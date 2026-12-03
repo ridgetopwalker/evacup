@@ -1,0 +1,130 @@
+/* EvacUp app overrides on top of the mockup stylesheet (styles.css). */
+
+html,
+body,
+#app {
+  height: 100%;
+  width: 100%;
+}
+
+body {
+  background: var(--foam);
+  overflow: hidden;
+}
+
+#app {
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+}
+
+/* Real app: the screen fills the viewport (the mockup .phone is a fixed 390x844 frame). */
+#app > .phone,
+#app > .desktop {
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+}
+
+/* Screenshot mode (?frame=1): draw the mockup frame exactly. */
+body.framed {
+  background: #d8e3ea;
+}
+body.framed #app > .phone {
+  width: 390px;
+  height: 844px;
+  flex: 0 0 390px;
+}
+body.framed #app > .desktop {
+  width: 1280px;
+  height: 800px;
+  flex: 0 0 1280px;
+}
+
+/* Bottom safe area on real phones when the mockup home indicator is not drawn. */
+.safe-bottom {
+  height: max(12px, env(safe-area-inset-bottom, 0px));
+  flex: 0 0 auto;
+}
+
+h1 {
+  margin: 0;
+}
+
+/* MapLibre fills the map area */
+/* MapLibre sets .maplibregl-map { position: relative }, so override with both classes. */
+.evac-map,
+.evac-map.maplibregl-map {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.map-credit {
+  position: absolute;
+  right: 22px;
+  bottom: 4px;
+  z-index: 3;
+  background: rgba(255, 255, 255, 0.85);
+  color: #0b2c4b;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.map-credit a {
+  color: inherit;
+}
+
+/* Toggle off state */
+.toggle.off {
+  background: #8fa3ae;
+  box-shadow: inset 0 0 0 2px #8fa3ae;
+}
+.acc-settings .toggle.off {
+  background: #6d8a8b;
+  box-shadow: inset 0 0 0 2px #6d8a8b;
+}
+.toggle.off::after {
+  left: 3px;
+}
+
+/* Add a point form (browser-only) */
+.add-point {
+  margin-top: 12px;
+  padding: 14px 16px;
+  background: var(--paper);
+  border: 2px solid var(--line);
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.add-point[hidden] {
+  display: none;
+}
+.add-point label {
+  font-size: 16px;
+  font-weight: 700;
+}
+.add-point input {
+  font: inherit;
+  font-size: 18px;
+  padding: 12px;
+  border: 2.5px solid var(--navy);
+  border-radius: 12px;
+}
+.add-point-actions {
+  display: flex;
+  gap: 10px;
+}
+.add-point-actions .btn {
+  min-height: 56px;
+  font-size: 17px;
+}
+
+:focus-visible {
+  outline: 3px solid #0b9ac6;
+  outline-offset: 2px;
+}

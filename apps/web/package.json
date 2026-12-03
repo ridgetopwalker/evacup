@@ -5,6 +5,21 @@
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
-    "test": "node -e \"process.exit(0)\""
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@evacup/core": "*",
+    "maplibre-gl": "^6.20.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "jsdom": "^31.0.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

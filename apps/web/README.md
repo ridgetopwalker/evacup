@@ -1,1 +1,44 @@
+# apps/web — EvacUp PWA (UI stream, M0)
+
 UI stream lives here; codes against `@evacup/core` types.
+
+Vite + TypeScript + MapLibre PWA shell and screens implementing the approved mockups
+and DESIGN-SPEC.md, including Sean's 13:19 button sizes:
+"GO to high ground" 128px (same as the upper rows) and the white "GO NOW" button 150px.
+
+## Run
+
+```bash
+npm ci                                   # at the repo root (workspaces)
+npm run dev -w @evacup/web
+npm run typecheck -w @evacup/web
+npm test -w @evacup/web
+npm run build -w @evacup/web
+```
+
+Screens (hash routes): `#/home`, `#/go`, `#/go-now`, `#/nav`, `#/stay`, `#/alert`,
+`#/practice`, `#/points`, `#/maps`.
+Flags: `?frame=1` draws the mockup phone frame (status bar + home indicator) and the
+"Mockup" pill for visual comparison; `#/nav?desktop=1` forces the desktop navigation
+layout (it is also used automatically at >= 900px wide); `?practice=1` shows the
+persistent PRACTICE banner.
+
+## Core boundary
+
+- `src/adapter/types.ts` defines `EvacCoreAdapter`, the only surface the UI uses.
+  It re-uses the core public types `Decision`, `DecisionAction`, `LngLat`,
+  `RouteResult`, `SafePoint` from `@evacup/core`.
+- `src/adapter/mockAdapter.ts` + `mockData.ts` are STUBs with example data
+  (Seaside, OR). Swap in the core once `evaluateRules`, `createRouter` and
+  `createPackReader` are implemented.
+- No rules, CAP parsing, geometry, pack reading, routing or Worker code lives here.
+
+## Privacy and map data
+
+- Nothing about users is sent to or stored on a server. Custom points and the
+  auto-download setting stay in this browser's `localStorage`.
+- The map uses free OpenStreetMap raster tiles (no key, no paid service) and shows
+  "© OpenStreetMap contributors" on the map screen. Tiles are not cached by the
+  service worker.
+- The service worker (`public/sw.js`) caches the same-origin app shell for offline
+  opening only.
