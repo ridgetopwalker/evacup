@@ -1,6 +1,7 @@
 import type {
-  CapAlert, CapArea, CapGeocode, CapInfo, CapParseResult, CapReference, DeduplicateAlerts,
-  GetActiveAlerts, LngLat, ParseCapXml, ParseNwsAlert, ParseNwsAlertCollection,
+  CapAlert, CapArea, CapGeocode, CapInfo, CapParseResult, CapReference, CapXmlParseOptions,
+  DeduplicateAlerts, GetActiveAlerts, LngLat, NwsAlertCollectionParseOptions, ParseCapXml,
+  ParseNwsAlert, ParseNwsAlertCollection,
 } from "../types.js";
 import { isAreaGeometry, isLinearRing, isLngLat, isRecord, isTimestamp } from "../validation.js";
 import { children, elementText, field, hasName, parseXml } from "./xml.js";
@@ -123,7 +124,7 @@ function parseArea(element: XmlElement): CapArea {
     circles: children(element, "circle").map((circle) => {
       const [location, radius, ...extra] = elementText(circle).split(/\s+/);
       const radiusKm = Number(radius);
-      if (extra.length || !decimal.test(radius) || !Number.isFinite(radiusKm) || radiusKm < 0) {
+      if (extra.length || !radius || !decimal.test(radius) || !Number.isFinite(radiusKm) || radiusKm < 0) {
         throw new InvalidField("area.circle", "Expected latitude,longitude and a nonnegative radius in km");
       }
       return { center: capPosition(location), radiusKm };
@@ -146,9 +147,9 @@ function parseFailure(error: unknown): CapParseResult {
   return { ok: false, errors: [{ message: error instanceof Error ? error.message : "Invalid alert" }] };
 }
 
-export const parseCapXml: ParseCapXml = (xml) => {
+export const parseCapXml: ParseCapXml = (xml, options?: CapXmlParseOptions) => {
   try {
-    const root = parseXml(xml);
+    const root = parseXml(xml, options);
     if (!hasName(root, "alert")) throw new InvalidField("alert", "Expected a CAP alert root");
     const fields = pickXml(root, ["identifier", "sender", "sent", "status", "msgType", "scope"]);
     const referenceText = field(root, "references");
@@ -221,12 +222,19 @@ export const parseNwsAlert: ParseNwsAlert = (feature) => {
   }
 };
 
-export const parseNwsAlertCollection: ParseNwsAlertCollection = (collection) => {
+export const parseNwsAlertCollection: ParseNwsAlertCollection = (collection, options?: NwsAlertCollectionParseOptions) => {
   try {
-    if (!isRecord(collection) || collection.type !== "FeatureCollection" || !Array.isArray(collection.features)) {
+    const features = isRecord(collection) && collection.type === "FeatureCollection" ? collection.features : undefined;
+    if (!Array.isArray(features)) {
       throw new InvalidField("features", "Expected an NWS GeoJSON FeatureCollection");
     }
-    return Array.from(collection.features, parseNwsAlert);
+    const { maxFeatures = 1_000 } = options ?? {};
+    if (!Number.isSafeInteger(maxFeatures) || maxFeatures < 0) {
+      throw new InvalidField("features", "NWS feature limit must be a nonnegative safe integer");
+    }
+    const count = features.length;
+    if (count > maxFeatures) throw new InvalidField("features", "NWS feature count limit exceeded");
+    return Array.from({ length: count }, (_, index) => parseNwsAlert(features[index]));
   } catch (error) {
     return [parseFailure(error)];
   }

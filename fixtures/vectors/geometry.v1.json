@@ -929,6 +929,132 @@
         "distanceM": 20015114.442036,
         "toleranceM": 0.001
       }
+    },
+    {
+      "id": "antimeridian-negative-side-inside",
+      "input": {
+        "point": [
+          -179.5,
+          1
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                179,
+                0
+              ],
+              [
+                -179,
+                0
+              ],
+              [
+                -179,
+                2
+              ],
+              [
+                179,
+                2
+              ],
+              [
+                179,
+                0
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 100
+      },
+      "expected": {
+        "inside": true,
+        "zoneStatus": "inside"
+      }
+    },
+    {
+      "id": "antimeridian-distance-to-crossing-edge",
+      "input": {
+        "point": [
+          -180,
+          -0.25
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                179,
+                0
+              ],
+              [
+                -179,
+                0
+              ],
+              [
+                -179,
+                2
+              ],
+              [
+                179,
+                2
+              ],
+              [
+                179,
+                0
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 30000
+      },
+      "expected": {
+        "inside": false,
+        "zoneStatus": "near",
+        "boundaryM": 27798.77005838323,
+        "toleranceM": 0.001
+      }
+    },
+    {
+      "id": "high-latitude-boundary-tolerance",
+      "input": {
+        "point": [
+          -1.5e-10,
+          60
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                0,
+                59
+              ],
+              [
+                1,
+                59
+              ],
+              [
+                1,
+                61
+              ],
+              [
+                0,
+                61
+              ],
+              [
+                0,
+                59
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 0
+      },
+      "expected": {
+        "inside": true,
+        "zoneStatus": "inside",
+        "boundaryM": 0
+      }
     }
   ]
 }

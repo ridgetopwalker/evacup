@@ -4,7 +4,7 @@ The [rules table](../packages/core/src/rules/rules.v1.json) evaluates the first 
 
 Official orders come first. Felt strong shaking in or near a coastal tsunami zone can trigger on-foot evacuation while alerts or pack data are stale or missing. Pass `hazard: "tsunami"` and the coastal zone classification for that scenario. The first actions protect the person during shaking and send them inland or to high ground once shaking stops. Other rows fall back to `NO_DATA` when either freshness input is stale or missing. `NO_DATA` is a prompt to follow officials.
 
-A local warning inside the zone gives `GO_NOW` on foot. A distant warning with a positive, externally supplied time window gives `GO`. A tsunami warning inside the zone still produces immediate action when source or timing is uncertain. A distant advisory uses `STAY` to indicate no general evacuation recommendation and explicitly directs the person away from beaches, harbors, and waterways. Any applicable order still takes precedence. A watch alone yields `NO_DATA` in this table.
+A local warning inside the zone gives `GO_NOW` on foot. A distant warning with a positive, externally supplied time window gives `GO` inside the evacuation zone. For an outside-zone location with only a timed distant warning and fresh data, the table yields `NO_DATA` and directs the person to follow official instructions. A tsunami warning inside the zone still produces immediate action when source or timing is uncertain. A distant advisory uses `STAY` to indicate no general evacuation recommendation and explicitly directs the person away from beaches, harbors, and waterways. Any applicable order still takes precedence. A watch alone yields `NO_DATA` in this table.
 
 Tornado warnings give shelter guidance. Evacuation decisions for flood carry `avoidWater: true`. Pass that flag into the router. Order rows always direct the person to follow officials. Live mode recognizes Actual alerts. Simulation uses Exercise and Test alerts.
 
@@ -25,7 +25,7 @@ Tornado warnings give shelter guidance. Evacuation decisions for flood carry `av
 <a id="wgs-tsunami"></a>
 ### wgs-tsunami · Washington Geological Survey tsunami guidance
 
-**TO VERIFY** Local and distant tsunami guidance, shore and waterway hazards during an advisory, and following evacuation instructions. The rule forwards the caller's time window. No generic distant-arrival time is encoded. [Washington DNR tsunami guidance](https://www.dnr.wa.gov/programs-and-services/geology/geologic-hazards/tsunamis)
+**TO VERIFY** Local and distant tsunami guidance, shore and waterway hazards during an advisory, and following evacuation instructions. The v1 change restricting `tsunami-distant-warning-timed` to inside-zone locations needs citation review, including the outside-zone `NO_DATA` outcome. The rule forwards the caller's time window. No generic distant-arrival time is encoded. [Washington DNR tsunami guidance](https://www.dnr.wa.gov/programs-and-services/geology/geologic-hazards/tsunamis)
 
 <a id="ready-tornado"></a>
 ### ready-tornado · FEMA Ready.gov tornado guidance

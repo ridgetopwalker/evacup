@@ -75,12 +75,51 @@ describe("CAP", () => {
     expect(parseCapXml(fixtureText("cap/warning.xml").replace("45.98,-123.96", "95.98,-123.96")).ok).toBe(false);
   });
 
+  it("reports a circle with a missing radius", () => {
+    const xml = fixtureText("cap/warning.xml").replace("46.0,-124.0 3.5", "46.0,-124.0");
+    expect(parseCapXml(xml)).toMatchObject({ ok: false, errors: [{ path: "area.circle" }] });
+  });
+
+  it("limits the original XML input length and permits a configurable boundary", () => {
+    const xml = fixtureText("cap/watch.xml");
+    const expected = { ok: false, errors: [{ message: "XML input length limit exceeded" }] };
+    expect(parseCapXml(xml.padEnd(1_048_577))).toEqual(expected);
+    expect(parseCapXml(xml, { maxInputChars: xml.length - 1 })).toEqual(expected);
+    expect(parseCapXml(xml, { maxInputChars: xml.length }).ok).toBe(true);
+  });
+
+  it("counts self-closing elements and the root toward the XML element limit", () => {
+    const xml = fixtureText("cap/watch.xml");
+    const withExtras = xml.replace("</alert>", "<extra/>".repeat(50_000) + "</alert>");
+    const expected = { ok: false, errors: [{ message: "XML element count limit exceeded" }] };
+    expect(parseCapXml(withExtras)).toEqual(expected);
+    const elements = xml.match(/<[a-z]/g)!.length;
+    expect(parseCapXml(xml, { maxElements: elements - 1 })).toEqual(expected);
+    expect(parseCapXml(xml, { maxElements: elements }).ok).toBe(true);
+  });
+
+  it("counts a self-closing leaf toward XML nesting depth and permits a higher override", () => {
+    const xml = fixtureText("cap/watch.xml");
+    const nested = xml.replace("</alert>", "<extra>".repeat(63) + "<leaf/>" + "</extra>".repeat(63) + "</alert>");
+    expect(parseCapXml(nested)).toEqual({ ok: false, errors: [{ message: "XML nesting depth limit exceeded" }] });
+    expect(parseCapXml(nested, { maxDepth: 65 }).ok).toBe(true);
+  });
+
   it("reports malformed collection entries while returning valid features", () => {
     const collection = JSON.parse(fixtureText("cap/nws-alerts.geojson"));
     collection.features.push(null);
     expect(parseNwsAlertCollection(collection).map((result) => result.ok)).toEqual([true, true, false]);
     expect(parseNwsAlertCollection(null)).toMatchObject([{ ok: false }]);
     expect(parseNwsAlert(collection)).toMatchObject({ ok: false });
+  });
+
+  it("rejects an oversized NWS collection as a whole and permits a feature limit override", () => {
+    const collection = JSON.parse(fixtureText("cap/nws-alerts.geojson"));
+    const oversized = { ...collection, features: Array(1_001) };
+    const expected = [{ ok: false, errors: [{ path: "features", message: "NWS feature count limit exceeded" }] }];
+    expect(parseNwsAlertCollection(oversized)).toEqual(expected);
+    expect(parseNwsAlertCollection(collection, { maxFeatures: 1 })).toEqual(expected);
+    expect(parseNwsAlertCollection(collection, { maxFeatures: 2 }).map(({ ok }) => ok)).toEqual([true, true]);
   });
 
   it("normalizes NWS geometry without hashing extra GeoJSON properties or key order", () => {

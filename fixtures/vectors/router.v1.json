@@ -726,6 +726,299 @@
         "toleranceM": 0.001,
         "etaSeconds": 0
       }
+    },
+    {
+      "id": "uphill-curved-route-with-turn-steps",
+      "input": {
+        "graph": {
+          "nodes": [
+            {
+              "id": "a",
+              "coordinates": [
+                0,
+                0
+              ],
+              "elevationM": 0
+            },
+            {
+              "id": "b",
+              "coordinates": [
+                0,
+                0.001
+              ],
+              "elevationM": 10
+            },
+            {
+              "id": "c",
+              "coordinates": [
+                0.001,
+                0.001
+              ],
+              "elevationM": 10
+            }
+          ],
+          "edges": [
+            {
+              "id": "ab",
+              "from": "a",
+              "to": "b",
+              "lengthM": 180,
+              "modes": [
+                "walk"
+              ],
+              "flags": [],
+              "name": "North Path",
+              "coordinates": [
+                [
+                  0,
+                  0
+                ],
+                [
+                  -0.0005,
+                  0.001
+                ],
+                [
+                  0,
+                  0.001
+                ]
+              ]
+            },
+            {
+              "id": "bc",
+              "from": "b",
+              "to": "c",
+              "lengthM": 180,
+              "modes": [
+                "walk"
+              ],
+              "flags": [],
+              "name": "East Path",
+              "coordinates": [
+                [
+                  0,
+                  0.001
+                ],
+                [
+                  0,
+                  0.0015
+                ],
+                [
+                  0.001,
+                  0.001
+                ]
+              ]
+            }
+          ]
+        },
+        "safePoints": [
+          {
+            "id": "c",
+            "kind": "assembly-area",
+            "coordinates": [
+              0.001,
+              0.001
+            ],
+            "nodeId": "c",
+            "sourceId": "synthetic"
+          }
+        ],
+        "request": {
+          "start": [
+            0,
+            0
+          ],
+          "mode": "walk"
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "c",
+        "distanceM": 360,
+        "toleranceM": 0.001,
+        "etaSeconds": 355.9236430552592,
+        "pathNodeIds": [
+          "a",
+          "b",
+          "c"
+        ],
+        "coordinates": [
+          [
+            0,
+            0
+          ],
+          [
+            -0.0005,
+            0.001
+          ],
+          [
+            0,
+            0.001
+          ],
+          [
+            0,
+            0.0015
+          ],
+          [
+            0.001,
+            0.001
+          ]
+        ],
+        "steps": [
+          {
+            "maneuver": "start",
+            "coordinates": [
+              0,
+              0
+            ],
+            "instruction": "Start on North Path.",
+            "edgeName": "North Path",
+            "distanceM": 180
+          },
+          {
+            "maneuver": "turn-left",
+            "coordinates": [
+              0,
+              0.001
+            ],
+            "instruction": "Turn left onto East Path.",
+            "edgeName": "East Path",
+            "distanceM": 180
+          },
+          {
+            "maneuver": "arrive",
+            "coordinates": [
+              0.001,
+              0.001
+            ],
+            "instruction": "Arrive at the evacuation point.",
+            "distanceM": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "hazard-zone-prefers-longer-route-that-exits",
+      "input": {
+        "graph": {
+          "nodes": [
+            {
+              "id": "a",
+              "coordinates": [
+                0,
+                0
+              ],
+              "elevationM": 0
+            },
+            {
+              "id": "b",
+              "coordinates": [
+                0,
+                0.001
+              ],
+              "elevationM": 10
+            },
+            {
+              "id": "d",
+              "coordinates": [
+                0,
+                -0.001
+              ],
+              "elevationM": 0
+            }
+          ],
+          "edges": [
+            {
+              "id": "ab",
+              "from": "a",
+              "to": "b",
+              "lengthM": 120,
+              "modes": [
+                "walk"
+              ],
+              "flags": []
+            },
+            {
+              "id": "ad",
+              "from": "a",
+              "to": "d",
+              "lengthM": 500,
+              "modes": [
+                "walk"
+              ],
+              "flags": []
+            }
+          ]
+        },
+        "safePoints": [
+          {
+            "id": "b",
+            "kind": "assembly-area",
+            "coordinates": [
+              0,
+              0.001
+            ],
+            "nodeId": "b",
+            "sourceId": "synthetic"
+          },
+          {
+            "id": "d",
+            "kind": "assembly-area",
+            "coordinates": [
+              0,
+              -0.001
+            ],
+            "nodeId": "d",
+            "sourceId": "synthetic"
+          }
+        ],
+        "options": {
+          "hazardZone": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  -0.02,
+                  -0.0001
+                ],
+                [
+                  0.02,
+                  -0.0001
+                ],
+                [
+                  0.02,
+                  0.02
+                ],
+                [
+                  -0.02,
+                  0.02
+                ],
+                [
+                  -0.02,
+                  -0.0001
+                ]
+              ]
+            ]
+          }
+        },
+        "request": {
+          "start": [
+            0,
+            0
+          ],
+          "mode": "walk"
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "d",
+        "distanceM": 500,
+        "toleranceM": 0.001,
+        "etaSeconds": 446.4285714285714,
+        "pathNodeIds": [
+          "a",
+          "d"
+        ]
+      }
     }
   ]
 }

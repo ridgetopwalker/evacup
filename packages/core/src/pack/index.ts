@@ -117,12 +117,28 @@ async function verifyBytes(file: PackFile, bytes: Uint8Array): Promise<PackFileE
   return hex === file.sha256.toLowerCase() ? null : "hash-mismatch";
 }
 
+export class PackSignatureError extends Error {
+  constructor(readonly reason: "unsigned" | "invalid") {
+    super(reason === "unsigned" ? "Pack manifest is unsigned" : "Pack manifest signature is invalid");
+    this.name = "PackSignatureError";
+  }
+}
+
 export const createPackReader: CreatePackReader = (source, options = {}) => {
-  const minimum = options.minimumBuiltAt;
+  const { minimumBuiltAt: minimum, verifySignature: verifier, allowUnsigned } = options;
   if (minimum !== undefined && !isTimestamp(minimum)) throw new Error("Invalid minimum pack build timestamp");
   const tooOld = (manifest: PackManifest) => minimum !== undefined
     && Date.parse(manifest.builtAt) < Date.parse(minimum);
   let manifestRead: Promise<PackManifest> | undefined;
+
+  async function checkSignature(manifest: PackManifest): Promise<boolean> {
+    if (!verifier || !manifest.signature.value) return false;
+    try {
+      return (await verifier.call(options, packSignaturePayload(manifest), { ...manifest.signature })) === true;
+    } catch {
+      return false;
+    }
+  }
 
   function readManifest(): Promise<PackManifest> {
     manifestRead ??= source.getBytes("manifest.json").then((bytes) => {
@@ -133,6 +149,15 @@ export const createPackReader: CreatePackReader = (source, options = {}) => {
     }).catch((error: unknown) => {
       manifestRead = undefined;
       throw error;
+    }).then(async (manifest) => {
+      // Cache this authentication decision, including rejection, for the reader's lifetime.
+      if (!verifier) return manifest;
+      if (!manifest.signature.value) {
+        if (allowUnsigned !== true) throw new PackSignatureError("unsigned");
+      } else if (!(await checkSignature(manifest))) {
+        throw new PackSignatureError("invalid");
+      }
+      return manifest;
     });
     return manifestRead;
   }
@@ -158,14 +183,7 @@ export const createPackReader: CreatePackReader = (source, options = {}) => {
       return structuredClone(await readManifest());
     },
     async verifySignature(manifest) {
-      if (!isManifest(manifest) || tooOld(manifest) || !options.verifySignature || !manifest.signature.value) {
-        return false;
-      }
-      try {
-        return await options.verifySignature(packSignaturePayload(manifest), manifest.signature);
-      } catch {
-        return false;
-      }
+      return isManifest(manifest) && !tooOld(manifest) && checkSignature(manifest);
     },
     async verifyFiles(manifest) {
       const errors: PackFileError[] = [];

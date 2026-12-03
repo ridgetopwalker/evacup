@@ -54,6 +54,26 @@ describe("health and alert snapshots", () => {
     expect(await (await request("/api/alerts/snapshot")).json()).toEqual(snapshot);
   });
 
+  it.each(["2026-02-30T00:00:00Z", "2026-03-01T00:00Z", "2026-02-28T24:00:00Z"])
+    ("rejects invalid snapshot timestamp %s in storage and polls", async (expiresAt) => {
+      const invalid = { ...snapshot, lastHeardAt: "2026-02-28T23:58:00Z", expiresAt };
+      const clock = () => Date.parse("2026-02-28T23:59:30Z");
+      const env = { ALERTS_KV: kv, PACKS_R2: r2 };
+      worker = createWorker({ fetchSnapshot: async () => invalid }, clock);
+      await worker.scheduled(tick, env);
+      expect(await kv.get(snapshotKey)).toBeNull();
+      expect(await kv.get(lastHeardKey)).toBeNull();
+      await kv.put(snapshotKey, JSON.stringify(invalid));
+      expect(await (await request("/api/alerts/snapshot")).json()).toEqual({ status: "no-data", lastHeardAt: null });
+    });
+
+  it("accepts a leap-day timestamp with seconds, a fraction, and a numeric offset", async () => {
+    worker = createWorker(undefined, () => Date.parse("2028-02-29T01:00:00Z"));
+    const leap = { ...snapshot, lastHeardAt: "2028-02-29T01:59:30.500+01:00", expiresAt: "2028-02-29T01:02:00Z" };
+    await kv.put(snapshotKey, JSON.stringify(leap));
+    expect(await (await request("/api/alerts/snapshot")).json()).toEqual(leap);
+  });
+
   it("preserves the last-heard time for expired, empty or corrupt snapshots", async () => {
     const old = { ...snapshot, lastHeardAt: "2026-01-02T00:05:00Z", expiresAt: "2026-01-02T00:10:00Z" };
     await kv.put(snapshotKey, JSON.stringify(old));

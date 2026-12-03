@@ -541,6 +541,611 @@
           "ready-alerts"
         ]
       }
+    },
+    {
+      "id": "tsunami-distant-warning-timed-outside",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "outside",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "tsunamiSource": "distant",
+        "timeWindowMinutes": 45
+      },
+      "expected": {
+        "action": "NO_DATA",
+        "mode": null,
+        "reasons": [
+          "Available information does not establish a recommendation. Follow official instructions."
+        ],
+        "matchedRuleId": "no-data",
+        "citationIds": [
+          "ready-alerts"
+        ]
+      }
+    },
+    {
+      "id": "official-order-precedes-shaking-and-unavailable-data",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "inside",
+        "officialOrderPresent": true,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": true,
+        "dataFreshness": {
+          "alerts": "stale",
+          "pack": "missing"
+        },
+        "tsunamiSource": "distant",
+        "timeWindowMinutes": 45
+      },
+      "expected": {
+        "action": "GO_NOW",
+        "mode": "foot",
+        "reasons": [
+          "An official evacuation order applies here."
+        ],
+        "firstActions": [
+          "Follow the official evacuation route and instructions."
+        ],
+        "matchedRuleId": "official-tsunami",
+        "citationIds": [
+          "ready-tsunami"
+        ]
+      }
+    },
+    {
+      "id": "stale-alert-data-precedes-warning",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "inside",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "stale",
+          "pack": "fresh"
+        },
+        "tsunamiSource": "distant",
+        "timeWindowMinutes": 45
+      },
+      "expected": {
+        "action": "NO_DATA",
+        "mode": null,
+        "reasons": [
+          "Alert or pack data is missing or stale. Follow official instructions."
+        ],
+        "matchedRuleId": "data-unavailable",
+        "citationIds": [
+          "ready-alerts"
+        ]
+      }
+    },
+    {
+      "id": "missing-pack-data-precedes-warning",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "inside",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "missing"
+        },
+        "tsunamiSource": "distant",
+        "timeWindowMinutes": 45
+      },
+      "expected": {
+        "action": "NO_DATA",
+        "mode": null,
+        "reasons": [
+          "Alert or pack data is missing or stale. Follow official instructions."
+        ],
+        "matchedRuleId": "data-unavailable",
+        "citationIds": [
+          "ready-alerts"
+        ]
+      }
+    },
+    {
+      "id": "live-excludes-exercise",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "inside",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Exercise",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "tsunamiSource": "unknown",
+        "mode": "live"
+      },
+      "expected": {
+        "action": "NO_DATA",
+        "mode": null,
+        "reasons": [
+          "Available information does not establish a recommendation. Follow official instructions."
+        ],
+        "matchedRuleId": "no-data",
+        "citationIds": [
+          "ready-alerts"
+        ]
+      }
+    },
+    {
+      "id": "simulation-includes-exercise",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "inside",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Exercise",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": false,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "tsunamiSource": "unknown",
+        "mode": "simulation"
+      },
+      "expected": {
+        "action": "GO_NOW",
+        "mode": "foot",
+        "reasons": [
+          "A tsunami warning applies inside the evacuation zone."
+        ],
+        "firstActions": [
+          "Go to high ground or inland on foot."
+        ],
+        "matchedRuleId": "tsunami-zone-warning",
+        "citationIds": [
+          "ready-tsunami"
+        ]
+      }
+    },
+    {
+      "id": "live-excludes-test",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "inside",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Test",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "tsunamiSource": "unknown",
+        "mode": "live"
+      },
+      "expected": {
+        "action": "NO_DATA",
+        "mode": null,
+        "reasons": [
+          "Available information does not establish a recommendation. Follow official instructions."
+        ],
+        "matchedRuleId": "no-data",
+        "citationIds": [
+          "ready-alerts"
+        ]
+      }
+    },
+    {
+      "id": "simulation-includes-test",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "inside",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Test",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": false,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "tsunamiSource": "unknown",
+        "mode": "simulation"
+      },
+      "expected": {
+        "action": "GO_NOW",
+        "mode": "foot",
+        "reasons": [
+          "A tsunami warning applies inside the evacuation zone."
+        ],
+        "firstActions": [
+          "Go to high ground or inland on foot."
+        ],
+        "matchedRuleId": "tsunami-zone-warning",
+        "citationIds": [
+          "ready-tsunami"
+        ]
+      }
+    },
+    {
+      "id": "simulation-excludes-actual",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "inside",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "tsunamiSource": "unknown",
+        "mode": "simulation"
+      },
+      "expected": {
+        "action": "NO_DATA",
+        "mode": null,
+        "reasons": [
+          "Available information does not establish a recommendation. Follow official instructions."
+        ],
+        "matchedRuleId": "no-data",
+        "citationIds": [
+          "ready-alerts"
+        ]
+      }
+    },
+    {
+      "id": "tornado-rejects-drive-from-custom-table",
+      "input": {
+        "table": {
+          "version": 1,
+          "rows": [
+            {
+              "id": "custom-drive",
+              "conditions": {},
+              "citationId": "ready-tornado",
+              "decision": {
+                "action": "GO",
+                "mode": "drive",
+                "reasons": [
+                  "SYNTHETIC custom row."
+                ]
+              }
+            }
+          ]
+        },
+        "situation": {
+          "hazard": "tornado",
+          "zoneStatus": "unknown",
+          "officialOrderPresent": false,
+          "alerts": [
+            {
+              "id": "synthetic-rule-alert",
+              "sender": "ntwc-fixture@example.invalid",
+              "sent": "2026-01-02T03:04:05Z",
+              "status": "Actual",
+              "msgType": "Alert",
+              "scope": "Public",
+              "references": [],
+              "info": [
+                {
+                  "event": "Tornado Warning",
+                  "category": [
+                    "Geo"
+                  ],
+                  "urgency": "Immediate",
+                  "severity": "Severe",
+                  "certainty": "Likely",
+                  "areas": []
+                }
+              ],
+              "isLive": true,
+              "contentHash": "0000000000000000"
+            }
+          ],
+          "feltStrongShaking": false,
+          "dataFreshness": {
+            "alerts": "fresh",
+            "pack": "fresh"
+          }
+        }
+      },
+      "expected": {
+        "action": "NO_DATA",
+        "mode": null,
+        "reasons": [
+          "Follow official instructions."
+        ],
+        "citationIds": [],
+        "matchedRuleId": null
+      }
+    },
+    {
+      "id": "flood-adds-avoid-water-to-custom-evacuation",
+      "input": {
+        "table": {
+          "version": 1,
+          "rows": [
+            {
+              "id": "custom-flood-evacuation",
+              "conditions": {
+                "hazard": "flood"
+              },
+              "citationId": "ready-flood",
+              "decision": {
+                "action": "GO",
+                "mode": "foot",
+                "reasons": [
+                  "SYNTHETIC custom row."
+                ]
+              }
+            }
+          ]
+        },
+        "situation": {
+          "hazard": "flood",
+          "zoneStatus": "unknown",
+          "officialOrderPresent": false,
+          "alerts": [
+            {
+              "id": "synthetic-rule-alert",
+              "sender": "ntwc-fixture@example.invalid",
+              "sent": "2026-01-02T03:04:05Z",
+              "status": "Actual",
+              "msgType": "Alert",
+              "scope": "Public",
+              "references": [],
+              "info": [
+                {
+                  "event": "Flash Flood Warning",
+                  "category": [
+                    "Geo"
+                  ],
+                  "urgency": "Immediate",
+                  "severity": "Severe",
+                  "certainty": "Likely",
+                  "areas": []
+                }
+              ],
+              "isLive": true,
+              "contentHash": "0000000000000000"
+            }
+          ],
+          "feltStrongShaking": false,
+          "dataFreshness": {
+            "alerts": "fresh",
+            "pack": "fresh"
+          }
+        }
+      },
+      "expected": {
+        "action": "GO",
+        "mode": "foot",
+        "reasons": [
+          "SYNTHETIC custom row."
+        ],
+        "avoidWater": true,
+        "citationIds": [
+          "ready-flood"
+        ],
+        "matchedRuleId": "custom-flood-evacuation"
+      }
     }
   ]
 }

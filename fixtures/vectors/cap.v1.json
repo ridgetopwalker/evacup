@@ -357,6 +357,153 @@
       "expected": {
         "ok": false
       }
+    },
+    {
+      "id": "nws-polygon",
+      "input": {
+        "format": "nws-geojson",
+        "feature": {
+          "type": "Feature",
+          "id": "synthetic-nws-polygon",
+          "geometry": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  -123.96,
+                  45.98
+                ],
+                [
+                  -123.95,
+                  45.98
+                ],
+                [
+                  -123.95,
+                  45.99
+                ],
+                [
+                  -123.96,
+                  45.98
+                ]
+              ]
+            ]
+          },
+          "properties": {
+            "sender": "nws-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "messageType": "Alert",
+            "category": "Met",
+            "severity": "Severe",
+            "urgency": "Immediate",
+            "certainty": "Likely",
+            "event": "Tsunami Warning",
+            "areaDesc": "SYNTHETIC NWS polygon"
+          }
+        }
+      },
+      "expected": {
+        "ok": true,
+        "alert": {
+          "id": "synthetic-nws-polygon",
+          "info": [
+            {
+              "areas": [
+                {
+                  "polygons": [
+                    {
+                      "type": "Polygon",
+                      "coordinates": [
+                        [
+                          [
+                            -123.96,
+                            45.98
+                          ],
+                          [
+                            -123.95,
+                            45.98
+                          ],
+                          [
+                            -123.95,
+                            45.99
+                          ],
+                          [
+                            -123.96,
+                            45.98
+                          ]
+                        ]
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "active-alerts-fold-update",
+      "input": {
+        "format": "active-alerts",
+        "fixtures": [
+          "cap/update.xml",
+          "cap/warning.xml",
+          "cap/watch.xml",
+          "cap/update.xml"
+        ],
+        "now": "2026-01-02T03:30:00Z"
+      },
+      "expected": {
+        "activeAlerts": [
+          {
+            "id": "synthetic-watch"
+          },
+          {
+            "id": "synthetic-update",
+            "msgType": "Update"
+          }
+        ]
+      }
+    },
+    {
+      "id": "active-alerts-fold-cancel",
+      "input": {
+        "format": "active-alerts",
+        "fixtures": [
+          "cap/cancel.xml",
+          "cap/warning.xml",
+          "cap/watch.xml",
+          "cap/warning.xml"
+        ],
+        "now": "2026-01-02T05:00:00Z"
+      },
+      "expected": {
+        "activeAlerts": []
+      }
+    },
+    {
+      "id": "active-alerts-fold-expiry",
+      "input": {
+        "format": "active-alerts",
+        "fixtures": [
+          "cap/watch.xml",
+          "cap/warning.xml"
+        ],
+        "now": "2026-01-02T07:04:05Z"
+      },
+      "expected": {
+        "activeAlerts": [
+          {
+            "id": "synthetic-warning",
+            "info": [
+              {
+                "language": "es-US"
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

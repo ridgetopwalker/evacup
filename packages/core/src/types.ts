@@ -119,14 +119,34 @@ export type CapParseResult =
   | { readonly ok: true; readonly alert: CapAlert }
   | { readonly ok: false; readonly errors: readonly CapParseError[] };
 
+export interface CapXmlParseOptions {
+  /** Maximum UTF-16 code units before XML normalization. Defaults to 1,048,576. */
+  readonly maxInputChars?: number;
+  /** Maximum total elements, including the root and self-closing elements. Defaults to 50,000. */
+  readonly maxElements?: number;
+  /** Maximum element depth, with the root at depth 1. Defaults to 64. */
+  readonly maxDepth?: number;
+}
+
+export interface NwsAlertCollectionParseOptions {
+  /** Maximum features accepted in a single collection. Defaults to 1,000. */
+  readonly maxFeatures?: number;
+}
+
 /** Malformed input is reported in the result. */
-export type ParseCapXml = (xml: string) => CapParseResult;
+export type ParseCapXml = {
+  (xml: string): CapParseResult;
+  (xml: string, options?: CapXmlParseOptions): CapParseResult;
+};
 
 /** Parses one NWS GeoJSON alert feature. Invalid input is reported in the result. */
 export type ParseNwsAlert = (feature: unknown) => CapParseResult;
 
 /** Parses an NWS FeatureCollection and retains individual feature errors. */
-export type ParseNwsAlertCollection = (collection: unknown) => readonly CapParseResult[];
+export type ParseNwsAlertCollection = {
+  (collection: unknown): readonly CapParseResult[];
+  (collection: unknown, options?: NwsAlertCollectionParseOptions): readonly CapParseResult[];
+};
 
 export type DeduplicateAlerts = (alerts: readonly CapAlert[]) => readonly CapAlert[];
 
@@ -324,7 +344,10 @@ export type PackVerificationResult =
 export type PackSignatureVerifier = (payload: Uint8Array, signature: PackSignature) => Promise<boolean>;
 
 export interface PackReaderOptions {
+  /** When supplied, manifest reads and data loaders require a valid signature. */
   readonly verifySignature?: PackSignatureVerifier;
+  /** Accept an empty signature even when a verifier is configured. Defaults to false. */
+  readonly allowUnsigned?: boolean;
   /** Optional trusted lower bound for this pack's build timestamp. */
   readonly minimumBuiltAt?: string;
 }

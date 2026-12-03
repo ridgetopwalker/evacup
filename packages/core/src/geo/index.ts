@@ -40,11 +40,12 @@ function segmentDistance(x1: number, y1: number, x2: number, y2: number): number
 function locateInRing(point: LngLat, ring: LinearRing): "inside" | "outside" | "boundary" {
   const ringInFrame = projectRing(point, ring);
   if (ringInFrame.length < 3) return "outside";
+  const lngScale = Math.cos(point[1] * radians);
   let inside = false;
   for (let i = 0, j = ringInFrame.length - 1; i < ringInFrame.length; j = i++) {
     const [x1, y1] = ringInFrame[j];
     const [x2, y2] = ringInFrame[i];
-    if (segmentDistance(x1, y1, x2, y2) <= boundaryEpsilon) return "boundary";
+    if (segmentDistance(x1 * lngScale, y1, x2 * lngScale, y2) <= boundaryEpsilon) return "boundary";
     if ((y1 > 0) !== (y2 > 0) && x1 - y1 * (x2 - x1) / (y2 - y1) > 0) inside = !inside;
   }
   return inside ? "inside" : "outside";

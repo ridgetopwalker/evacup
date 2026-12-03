@@ -130,6 +130,7 @@
       "id": "tsunami-distant-warning-timed",
       "conditions": {
         "hazard": "tsunami",
+        "zoneStatus": "inside",
         "tsunamiSource": "distant",
         "hasTimeWindow": true,
         "alert": {

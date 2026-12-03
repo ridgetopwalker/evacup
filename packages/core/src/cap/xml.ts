@@ -1,3 +1,5 @@
+import type { CapXmlParseOptions } from "../types.js";
+
 interface Element {
   readonly name: string;
   readonly text: string[];
@@ -34,7 +36,13 @@ function decodeEntities(text: string): string {
 }
 
 /** Reads CAP's element/text data without resolving DTDs or external entities. */
-export function parseXml(source: string): Element {
+export function parseXml(source: string, {
+  maxInputChars = 1_048_576, maxElements = 50_000, maxDepth = 64,
+}: CapXmlParseOptions = {}): Element {
+  if (![maxInputChars, maxElements, maxDepth].every((limit) => Number.isSafeInteger(limit) && limit >= 0)) {
+    throw new Error("XML limits must be nonnegative safe integers");
+  }
+  if (source.length > maxInputChars) throw new Error("XML input length limit exceeded");
   const xml = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   for (const character of xml) {
     if (!validXmlCodePoint(character.codePointAt(0)!)) throw new Error("Invalid XML character");
@@ -42,6 +50,7 @@ export function parseXml(source: string): Element {
 
   const document: Element = { name: "", text: [], children: [] };
   const stack = [document];
+  let elementCount = 0;
   let cursor = 0;
   while (cursor < xml.length) {
     const parent = stack[stack.length - 1];
@@ -88,6 +97,8 @@ export function parseXml(source: string): Element {
     startTag.lastIndex = cursor;
     const match = startTag.exec(xml);
     if (!match) throw new Error("Invalid XML start tag or unsupported declaration");
+    if (++elementCount > maxElements) throw new Error("XML element count limit exceeded");
+    if (stack.length > maxDepth) throw new Error("XML nesting depth limit exceeded");
     const attributeNames = new Set<string>();
     for (const field of match[2].matchAll(attribute)) {
       if (attributeNames.has(field[1])) throw new Error("Duplicate XML attribute");

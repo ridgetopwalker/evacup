@@ -8,6 +8,6 @@ export {
   haversineDistance,
   pointInPolygon,
 } from "./geo/index.js";
-export { createEd25519Verifier, createPackReader, packSignaturePayload } from "./pack/index.js";
+export { createEd25519Verifier, createPackReader, PackSignatureError, packSignaturePayload } from "./pack/index.js";
 export { createRouter } from "./router/index.js";
 export { evaluateRules, rulesV1 } from "./rules/index.js";

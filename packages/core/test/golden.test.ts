@@ -1,9 +1,11 @@
 import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import type { AreaGeometry, LngLat, RouteRequest, Router, Situation } from "../src/index.js";
+import type {
+  AreaGeometry, LngLat, RouteRequest, Router, RouteStep, RoutingGraph, RulesTable, SafePoint, Situation,
+} from "../src/index.js";
 import {
   boundingBox, classifyZoneLocation, createPackReader, createRouter, distanceToPolygonBoundary,
-  evaluateRules, haversineDistance, parseCapXml, parseNwsAlert, pointInPolygon, rulesV1,
+  evaluateRules, getActiveAlerts, haversineDistance, parseCapXml, parseNwsAlert, pointInPolygon, rulesV1,
 } from "../src/index.js";
 import { fileSource, fixtures, fixtureText } from "./fixtures.js";
 
@@ -17,18 +19,22 @@ interface VectorCases {
   };
   cap: {
     input: { format: "cap-xml"; fixture?: string; text?: string }
-      | { format: "nws-geojson"; fixture?: string; featureIndex?: number; feature?: unknown };
+      | { format: "nws-geojson"; fixture?: string; featureIndex?: number; feature?: unknown }
+      | { format: "active-alerts"; fixtures: string[]; now: string };
     expected: object;
   };
   rules: {
-    input: Situation;
+    input: Situation | { table: RulesTable; situation: Situation };
     expected: ReturnType<typeof evaluateRules>;
   };
   router: {
-    input: { pack: string; request: RouteRequest };
+    input: { request: RouteRequest } & ({ pack: string } | {
+      graph: RoutingGraph; safePoints: SafePoint[]; options?: { hazardZone?: AreaGeometry };
+    });
     expected: {
       status: string; targetSafePointId?: string; distanceM?: number; toleranceM?: number; etaSeconds?: number;
       snapDistanceM?: number; pathMustInclude?: string[]; pathMustExclude?: string[];
+      pathNodeIds?: readonly string[]; coordinates?: readonly LngLat[]; steps?: readonly RouteStep[];
     };
   };
 }
@@ -72,6 +78,15 @@ const handlers = {
     }
   },
   cap({ input, expected }: VectorCases["cap"]) {
+    if (input.format === "active-alerts") {
+      const alerts = input.fixtures.map((path) => {
+        const result = parseCapXml(fixtureText(path));
+        if (!result.ok) throw new Error("Bad CAP folding fixture: " + path);
+        return result.alert;
+      });
+      expect({ activeAlerts: getActiveAlerts(alerts, input.now) }).toMatchObject(expected);
+      return;
+    }
     const fixture = input.fixture ? fixtureText(input.fixture) : undefined;
     const result = input.format === "cap-xml"
       ? parseCapXml(fixture ?? input.text ?? "")
@@ -81,10 +96,12 @@ const handlers = {
     else expect(result.errors.length).toBeGreaterThan(0);
   },
   rules({ input, expected }: VectorCases["rules"]) {
-    expect(evaluateRules(rulesV1, input)).toEqual(expected);
+    const result = "table" in input ? evaluateRules(input.table, input.situation) : evaluateRules(rulesV1, input);
+    expect(result).toEqual(expected);
   },
   async router({ input, expected }: VectorCases["router"]) {
-    const result = (await loadRouter(input.pack)).route(input.request);
+    const router = "pack" in input ? await loadRouter(input.pack) : createRouter(input.graph, input.safePoints, input.options);
+    const result = router.route(input.request);
     expect(result.status).toBe(expected.status);
     if (expected.snapDistanceM !== undefined) expect(result.snapDistanceM).toBeCloseTo(expected.snapDistanceM, 2);
     if (result.status === "ok") {
@@ -93,6 +110,9 @@ const handlers = {
       expect(result.etaSeconds).toBeCloseTo(expected.etaSeconds!, 6);
       for (const node of expected.pathMustInclude ?? []) expect(result.pathNodeIds).toContain(node);
       for (const node of expected.pathMustExclude ?? []) expect(result.pathNodeIds).not.toContain(node);
+      if (expected.pathNodeIds) expect(result.pathNodeIds).toEqual(expected.pathNodeIds);
+      if (expected.coordinates) expect(result.coordinates).toEqual(expected.coordinates);
+      if (expected.steps) expect(result.steps).toEqual(expected.steps);
     }
   },
 };
@@ -124,7 +144,9 @@ it("loads all golden vector areas", () => {
 it("covers every rules table row with a golden case", () => {
   const covered = files.flatMap((name) => {
     const file = JSON.parse(fixtureText("vectors/" + name)) as VectorFile;
-    return file.area === "rules" ? file.cases.map(({ expected }) => expected.matchedRuleId) : [];
+    return file.area === "rules"
+      ? file.cases.filter(({ input }) => !("table" in input)).map(({ expected }) => expected.matchedRuleId)
+      : [];
   });
   expect(new Set(covered)).toEqual(new Set(rulesV1.rows.map(({ id }) => id)));
 });
