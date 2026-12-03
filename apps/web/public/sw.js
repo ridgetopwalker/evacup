@@ -65,7 +65,7 @@ self.addEventListener("fetch", (event) => {
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put("./index.html", copy));
+            event.waitUntil(caches.open(CACHE).then((c) => c.put("./index.html", copy)));
           }
           return res;
         })

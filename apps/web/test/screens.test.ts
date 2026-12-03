@@ -130,6 +130,44 @@ describe("screens", () => {
     expect(sw.getAttribute("aria-checked")).toBe("true");
   });
 
+  it("bindInteractions flips the autodownload switch", async () => {
+    const store = memoryStore();
+    const core = createMockAdapter(store);
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    root.innerHTML = mapsScreen(await core.getMapPack(), plain);
+    bindInteractions(root, { core, render: async () => {} });
+    const sw = root.querySelector("[data-toggle-autodownload]") as HTMLButtonElement;
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    expect(sw.classList.contains("off")).toBe(false);
+    sw.click();
+    await viWait(() => sw.getAttribute("aria-checked") === "false");
+    expect(sw.classList.contains("off")).toBe(true);
+    expect(sw.getAttribute("aria-label")).toContain("off");
+    expect((await core.getMapPack()).autoDownloadOnAlert).toBe(false);
+  });
+
+  it("escapes a script-like point name on form submit (no XSS)", async () => {
+    const store = memoryStore();
+    const core = createMockAdapter(store);
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const app = createApp(root, core);
+    history.replaceState(null, "", "#/points");
+    await app.render();
+    const add = root.querySelector("[data-add-point]") as HTMLButtonElement;
+    add.click();
+    const form = root.querySelector("#add-point-form") as HTMLFormElement;
+    const input = form.querySelector("input") as HTMLInputElement;
+    input.value = '<script>alert(1)</script>';
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await viWait(() => root.innerHTML.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    expect(root.querySelectorAll("script").length).toBe(0);
+    expect(root.innerHTML).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(root.innerHTML).not.toContain("<script>alert(1)</script>");
+    app.destroy();
+  });
+
   it("frame chrome only appears in screenshot mode", async () => {
     const d = await a.getDecision("safe");
     expect(decisionScreen(d, frame)).toContain('class="status"');

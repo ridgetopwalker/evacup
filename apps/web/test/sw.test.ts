@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { cacheNameFor, injectPrecache, toShell } from "../scripts/evacup-sw";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { cacheNameFor, digestAssets, injectCsp, injectPrecache, CSP, toShell } from "../scripts/evacup-sw";
 
 const swPath = join(dirname(fileURLToPath(import.meta.url)), "../public/sw.js");
 
@@ -14,6 +16,7 @@ describe("service worker source", () => {
     expect(sw).toContain("fetchWithTimeout");
     expect(sw).toContain('req.mode === "navigate"');
     expect(sw).toContain('caches.match("./index.html")');
+    expect(sw).toContain('event.waitUntil(caches.open(CACHE).then((c) => c.put("./index.html", copy)))');
   });
 
   it("never caches non-OK responses", () => {
@@ -53,5 +56,39 @@ describe("precache manifest helpers", () => {
     );
     expect(injected).toContain("./assets/maplibre-gl-def456.js");
     expect(injected).toMatch(/evacup-shell-[0-9a-f]+/);
+  });
+});
+
+describe("cacheNameFor content digest", () => {
+  it("changes the cache name when file contents change, even if the SHELL list is the same", () => {
+    const dir = mkdtempSync(join(tmpdir(), "evacup-digest-"));
+    try {
+      const a = join(dir, "icon.png");
+      writeFileSync(a, "one");
+      const shell = toShell(dir, [a]);
+      const first = cacheNameFor(shell, digestAssets(dir, [a]));
+      writeFileSync(a, "two");
+      const second = cacheNameFor(shell, digestAssets(dir, [a]));
+      expect(first).toMatch(/^evacup-shell-[0-9a-f]{10}$/);
+      expect(second).toMatch(/^evacup-shell-[0-9a-f]{10}$/);
+      expect(first).not.toBe(second);
+      expect(cacheNameFor(shell, "aaa")).not.toBe(cacheNameFor(shell, "bbb"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("injectCsp", () => {
+  it("inserts a CSP meta with blob: in img-src", () => {
+    const html = `<!doctype html><html><head><meta charset="UTF-8" /><title>EvacUp</title></head></html>`;
+    const out = injectCsp(html);
+    expect(out).toContain("Content-Security-Policy");
+    expect(out).toContain("img-src 'self' data: blob: https://tile.openstreetmap.org");
+    expect(CSP).toContain("blob:");
+    expect(injectCsp(out)).toBe(out);
+  });
+  it("throws if the charset meta is missing so the build fails loudly", () => {
+    expect(() => injectCsp("<html><head></head></html>")).toThrow(/missing <meta charset="UTF-8"/);
   });
 });

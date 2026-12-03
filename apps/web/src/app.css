@@ -175,14 +175,17 @@ h1 {
   grid-row: 1;
   min-width: 0;
   min-height: 128px;
-  padding-right: 90px; /* room for the sibling switch before the chevron */
+  /* default 18px right padding keeps the chevron at the row's right inset */
+}
+.acc-header .label-flex {
+  padding-right: 76px; /* wrap long labels before the sibling switch */
 }
 .acc-header button.toggle {
   appearance: none;
   -webkit-appearance: none;
   border: 0;
   padding: 0;
-  margin: 0 56px 0 0;
+  margin: 0 58px 0 0; /* 12px left of the 28px chevron at the 18px inset */
   font: inherit;
   cursor: pointer;
   grid-column: 2;
@@ -192,3 +195,5 @@ h1 {
 }
 
 .desktop .practice-bar { flex: 0 0 auto; }
+.phone.nav > .practice-bar,
+.desktop > .practice-bar { margin: 0; }
