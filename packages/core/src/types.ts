@@ -1,0 +1,390 @@
+// Geometry
+
+/** WGS 84 coordinates in GeoJSON order, in decimal degrees. */
+export type LngLat = readonly [lng: number, lat: number];
+
+export type BBox = readonly [west: number, south: number, east: number, north: number];
+
+/** A closed ring. Its first and last positions are equal. */
+export type LinearRing = readonly LngLat[];
+
+export interface Polygon {
+  readonly type: "Polygon";
+  /** Exterior ring first, followed by any interior rings. */
+  readonly coordinates: readonly LinearRing[];
+}
+
+export interface MultiPolygon {
+  readonly type: "MultiPolygon";
+  readonly coordinates: readonly Polygon["coordinates"][];
+}
+
+export type AreaGeometry = Polygon | MultiPolygon;
+export type ZoneStatus = "inside" | "outside" | "near" | "unknown";
+
+export type PointInPolygon = (point: LngLat, geometry: AreaGeometry) => boolean;
+
+/** Great-circle distance in meters. */
+export type HaversineDistance = (from: LngLat, to: LngLat) => number;
+
+/** Returns null for an empty geometry. */
+export type BoundingBox = (geometry: AreaGeometry) => BBox | null;
+
+/** Distance in meters to the closest exterior or interior ring, or null for empty geometry. */
+export type DistanceToPolygonBoundary = (point: LngLat, geometry: AreaGeometry) => number | null;
+
+/** A point outside the zone is near when it is at most nearDistanceM from the boundary. */
+export type ClassifyZoneLocation = (
+  point: LngLat | null,
+  geometry: AreaGeometry | null,
+  nearDistanceM: number,
+) => ZoneStatus;
+
+// CAP 1.2 and normalized NWS alerts
+
+export type CapStatus = "Actual" | "Exercise" | "System" | "Test" | "Draft";
+export type CapMsgType = "Alert" | "Update" | "Cancel" | "Ack" | "Error";
+export type CapScope = "Public" | "Restricted" | "Private";
+export type CapUrgency = "Immediate" | "Expected" | "Future" | "Past" | "Unknown";
+export type CapSeverity = "Extreme" | "Severe" | "Moderate" | "Minor" | "Unknown";
+export type CapCertainty = "Observed" | "Likely" | "Possible" | "Unlikely" | "Unknown";
+export type CapCategory =
+  | "Geo" | "Met" | "Safety" | "Security" | "Rescue" | "Fire" | "Health"
+  | "Env" | "Transport" | "Infra" | "CBRNE" | "Other";
+
+export interface CapReference {
+  readonly sender: string;
+  readonly identifier: string;
+  /** ISO 8601 timestamp with an offset or Z. */
+  readonly sent: string;
+}
+
+export interface CapCircle {
+  readonly center: LngLat;
+  readonly radiusKm: number;
+}
+
+export interface CapGeocode {
+  readonly valueName: string;
+  readonly value: string;
+}
+
+export interface CapArea {
+  readonly areaDesc: string;
+  readonly polygons: readonly AreaGeometry[];
+  readonly circles: readonly CapCircle[];
+  readonly geocodes: readonly CapGeocode[];
+}
+
+export interface CapInfo {
+  readonly language?: string;
+  readonly event: string;
+  readonly category: readonly CapCategory[];
+  readonly urgency: CapUrgency;
+  readonly severity: CapSeverity;
+  readonly certainty: CapCertainty;
+  /** Effective, onset, and expiry times are ISO 8601 timestamps with an offset or Z. */
+  readonly effective?: string;
+  readonly onset?: string;
+  readonly expires?: string;
+  readonly headline?: string;
+  readonly description?: string;
+  readonly instruction?: string;
+  readonly web?: string;
+  readonly areas: readonly CapArea[];
+}
+
+export interface CapAlert {
+  /** The CAP identifier, or equivalent identifier from NWS. */
+  readonly id: string;
+  readonly sender: string;
+  /** ISO 8601 timestamp with an offset or Z. */
+  readonly sent: string;
+  readonly status: CapStatus;
+  readonly msgType: CapMsgType;
+  readonly scope: CapScope;
+  readonly references: readonly CapReference[];
+  readonly info: readonly CapInfo[];
+  /** Only Actual alerts are eligible for live decisions. */
+  readonly isLive: boolean;
+  readonly contentHash: string;
+}
+
+export interface CapParseError {
+  readonly message: string;
+  readonly path?: string;
+}
+
+export type CapParseResult =
+  | { readonly ok: true; readonly alert: CapAlert }
+  | { readonly ok: false; readonly errors: readonly CapParseError[] };
+
+/** Malformed input is reported in the result. */
+export type ParseCapXml = (xml: string) => CapParseResult;
+
+/** Parses one NWS GeoJSON alert feature. Invalid input is reported in the result. */
+export type ParseNwsAlert = (feature: unknown) => CapParseResult;
+
+export type DeduplicateAlerts = (alerts: readonly CapAlert[]) => readonly CapAlert[];
+
+/** Folds updates and cancellations and checks expiry at the supplied ISO 8601 time. */
+export type GetActiveAlerts = (alerts: readonly CapAlert[], now: string) => readonly CapAlert[];
+
+// Stay-or-go rules
+
+export type HazardType = "tsunami" | "earthquake" | "tornado" | "flood" | "hurricane" | "volcano";
+export type TsunamiSource = "local" | "distant" | "unknown";
+export type FreshnessStatus = "fresh" | "stale" | "missing";
+export type EvaluationMode = "live" | "simulation";
+
+export interface DataFreshness {
+  readonly alerts: FreshnessStatus;
+  readonly pack: FreshnessStatus;
+}
+
+export interface Situation {
+  readonly hazard: HazardType;
+  readonly location?: LngLat;
+  readonly zoneStatus: ZoneStatus;
+  /** True when an official evacuation order applies to this location. */
+  readonly officialOrderPresent: boolean;
+  /** Active alerts relevant to the situation's location and hazard. */
+  readonly alerts: readonly CapAlert[];
+  readonly feltStrongShaking: boolean;
+  readonly minutesSinceFeltShaking?: number;
+  readonly dataFreshness: DataFreshness;
+  /** Defaults to live. */
+  readonly mode?: EvaluationMode;
+  readonly tsunamiSource?: TsunamiSource;
+  readonly timeWindowMinutes?: number;
+}
+
+export type DecisionAction = "GO" | "GO_NOW" | "STAY" | "NO_DATA";
+export type DecisionMode = "foot" | "drive" | "shelter";
+
+export interface Decision {
+  readonly action: DecisionAction;
+  /** Null when there is no travel or shelter recommendation. */
+  readonly mode: DecisionMode | null;
+  readonly timeWindowMinutes?: number;
+  readonly reasons: readonly string[];
+  readonly firstActions?: readonly string[];
+  readonly citationIds: readonly string[];
+  /** Null when no row matched. */
+  readonly matchedRuleId: string | null;
+}
+
+export interface RuleAlertConditions {
+  readonly event?: string;
+  readonly urgency?: CapUrgency;
+  readonly severity?: CapSeverity;
+  readonly certainty?: CapCertainty;
+}
+
+/** All supplied conditions must match. An empty object matches any situation. */
+export interface RuleConditions {
+  readonly hazard?: HazardType;
+  readonly zoneStatus?: ZoneStatus;
+  readonly officialOrderPresent?: boolean;
+  readonly feltStrongShaking?: boolean;
+  readonly maxMinutesSinceFeltShaking?: number;
+  readonly dataFreshness?: Partial<DataFreshness>;
+  readonly mode?: EvaluationMode;
+  readonly tsunamiSource?: TsunamiSource;
+  readonly hasTimeWindow?: boolean;
+  /** All supplied alert conditions must match the same info block on one eligible alert. */
+  readonly alert?: RuleAlertConditions;
+}
+
+export type RuleDecision = Omit<Decision, "citationIds" | "matchedRuleId">;
+
+export interface RuleRow {
+  readonly id: string;
+  readonly conditions: RuleConditions;
+  readonly decision: RuleDecision;
+  readonly citationId: string;
+}
+
+export interface RulesTable {
+  readonly version: number;
+  /** Rows are ordered by priority. */
+  readonly rows: readonly RuleRow[];
+}
+
+export type EvaluateRules = (table: RulesTable, situation: Situation) => Decision;
+
+// Offline packs
+
+export interface PackDatasetSource {
+  readonly id: string;
+  readonly dataset: string;
+  readonly version: string;
+  readonly license: string;
+  readonly attribution: string;
+}
+
+export interface PackFile {
+  readonly path: string;
+  /** SHA-256 digest encoded as hexadecimal. */
+  readonly sha256: string;
+  readonly bytes: number;
+}
+
+export interface PackSignature {
+  readonly algorithm: "Ed25519";
+  readonly keyId: string;
+  /** Signature bytes encoded as base64. */
+  readonly value: string;
+}
+
+export interface PackManifest {
+  readonly schemaVersion: number;
+  readonly packId: string;
+  readonly region: string;
+  /** ISO 8601 timestamp with an offset or Z. */
+  readonly builtAt: string;
+  readonly sources: readonly PackDatasetSource[];
+  readonly files: readonly PackFile[];
+  readonly signature: PackSignature;
+}
+
+export interface Zone {
+  readonly id: string;
+  readonly hazard: HazardType;
+  readonly geometry: AreaGeometry;
+  readonly sourceId: string;
+  readonly tsunamiSource?: Exclude<TsunamiSource, "unknown">;
+}
+
+export interface ZoneSet {
+  readonly zones: readonly Zone[];
+}
+
+export type SafePointKind = "assembly-area" | "route-high-end" | "ves" | "computed-boundary-node";
+
+export interface SafePoint {
+  readonly id: string;
+  readonly coordinates: LngLat;
+  readonly kind: SafePointKind;
+  readonly sourceId: string;
+  readonly name?: string;
+  readonly nodeId?: string;
+}
+
+export type RouteMode = "walk" | "drive";
+export type EdgeFlag = "bridge" | "closed" | "unpaved" | "water";
+
+export interface RoutingNode {
+  readonly id: string;
+  readonly coordinates: LngLat;
+  readonly elevationM: number;
+}
+
+/** A directed edge. The reverse direction requires its own edge. */
+export interface RoutingEdge {
+  readonly id: string;
+  readonly from: string;
+  readonly to: string;
+  readonly lengthM: number;
+  readonly modes: readonly RouteMode[];
+  readonly flags: readonly EdgeFlag[];
+  readonly name?: string;
+  /** Optional edge shape in travel order, including the endpoints. */
+  readonly coordinates?: readonly LngLat[];
+}
+
+export interface RoutingGraph {
+  readonly nodes: readonly RoutingNode[];
+  readonly edges: readonly RoutingEdge[];
+}
+
+export interface PackSource {
+  getBytes(path: string): Promise<Uint8Array>;
+  /** Reads the byte interval [start, endExclusive). */
+  getRange(path: string, start: number, endExclusive: number): Promise<Uint8Array>;
+}
+
+export interface PackFileError {
+  readonly path: string;
+  readonly reason: "unreadable" | "size-mismatch" | "hash-mismatch";
+}
+
+export type PackVerificationResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly errors: readonly PackFileError[] };
+
+/** Verifies the signed manifest payload with the trusted key identified by the signature. */
+export type PackSignatureVerifier = (payload: Uint8Array, signature: PackSignature) => Promise<boolean>;
+
+export interface PackReaderOptions {
+  readonly verifySignature?: PackSignatureVerifier;
+}
+
+export interface PackReader {
+  readManifest(): Promise<PackManifest>;
+  /** Resolves to false if a trusted signature verifier is unavailable. */
+  verifySignature(manifest: PackManifest): Promise<boolean>;
+  /** Verifies lengths and SHA-256 hashes using a Web Crypto-compatible digest. */
+  verifyFiles(manifest: PackManifest): Promise<PackVerificationResult>;
+  loadZones(): Promise<ZoneSet>;
+  loadSafePoints(): Promise<readonly SafePoint[]>;
+  loadGraph(): Promise<RoutingGraph>;
+}
+
+export type CreatePackReader = (source: PackSource, options?: PackReaderOptions) => PackReader;
+
+// Evacuation router
+
+export interface RouteRequest {
+  readonly start: LngLat;
+  readonly mode: RouteMode;
+  readonly closedEdgeIds?: readonly string[];
+  /** Defaults to 1.12 m/s, about 2.5 mph. */
+  readonly walkSpeedMps?: number;
+  readonly avoidWater?: boolean;
+}
+
+export type RouteManeuver = "start" | "continue" | "turn-left" | "turn-right" | "u-turn" | "arrive";
+
+export interface RouteStep {
+  readonly maneuver: RouteManeuver;
+  readonly coordinates: LngLat;
+  readonly distanceM: number;
+  readonly instruction: string;
+  readonly edgeName?: string;
+}
+
+export type RouteResult =
+  | {
+    readonly status: "ok";
+    readonly pathNodeIds: readonly string[];
+    readonly coordinates: readonly LngLat[];
+    readonly distanceM: number;
+    readonly etaSeconds: number;
+    readonly targetSafePointId: string;
+    readonly steps: readonly RouteStep[];
+    readonly snapDistanceM: number;
+  }
+  | {
+    readonly status: "unreachable";
+    /** Present when the start snapped to a node but no eligible route was found. */
+    readonly snapDistanceM?: number;
+  };
+
+export interface Router {
+  route(request: RouteRequest): RouteResult;
+}
+
+/** Returns a multiplier for walking speed given signed rise over run in the travel direction. */
+export type WalkSpeedFactor = (grade: number) => number;
+
+export interface RouterOptions {
+  readonly hazardZone?: AreaGeometry;
+  readonly walkSpeedFactor?: WalkSpeedFactor;
+}
+
+export type CreateRouter = (
+  graph: RoutingGraph,
+  safePoints: readonly SafePoint[],
+  options?: RouterOptions,
+) => Router;
