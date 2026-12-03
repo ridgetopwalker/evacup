@@ -1,0 +1,84 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "https://example.invalid/alerts/synthetic-nws-1",
+      "geometry": {
+        "type": "MultiPolygon",
+        "coordinates": [
+          [
+            [
+              [
+                -123.96,
+                45.98
+              ],
+              [
+                -123.95,
+                45.98
+              ],
+              [
+                -123.95,
+                45.99
+              ],
+              [
+                -123.96,
+                45.98
+              ]
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "id": "synthetic-nws-warning",
+        "sender": "nws-fixture@example.invalid",
+        "senderName": "Synthetic NWS",
+        "sent": "2026-01-02T03:04:05Z",
+        "status": "Actual",
+        "messageType": "Alert",
+        "category": "Met",
+        "severity": "Severe",
+        "urgency": "Immediate",
+        "certainty": "Likely",
+        "event": "Tsunami Warning",
+        "areaDesc": "SYNTHETIC NWS coastal sector",
+        "geocode": {
+          "UGC": [
+            "ZZZ000"
+          ],
+          "SAME": [
+            "000000"
+          ]
+        },
+        "references": [],
+        "expires": "2026-01-02T07:04:05Z",
+        "headline": "SYNTHETIC NWS warning"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "synthetic-nws-update",
+      "geometry": null,
+      "properties": {
+        "sender": "nws-fixture@example.invalid",
+        "sent": "2026-01-02T04:00:00Z",
+        "status": "Actual",
+        "messageType": "Update",
+        "scope": "Public",
+        "category": "Met",
+        "severity": "Moderate",
+        "urgency": "Expected",
+        "certainty": "Possible",
+        "event": "Tsunami Advisory",
+        "areaDesc": "SYNTHETIC without polygon",
+        "references": [
+          {
+            "sender": "nws-fixture@example.invalid",
+            "identifier": "synthetic-nws-warning",
+            "sent": "2026-01-02T03:04:05Z"
+          }
+        ]
+      }
+    }
+  ]
+}

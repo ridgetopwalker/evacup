@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>synthetic-cancel</identifier>
+  <sender>ntwc-fixture@example.invalid</sender>
+  <sent>2026-01-02T04:00:00Z</sent>
+  <status>Actual</status>
+  <msgType>Cancel</msgType>
+  <scope>Public</scope>
+  <references>ntwc-fixture@example.invalid,synthetic-warning,2026-01-02T03:04:05Z 
+    ntwc-fixture@example.invalid,synthetic-watch,2026-01-02T03:04:05Z</references>
+</alert>

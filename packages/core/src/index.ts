@@ -1,6 +1,6 @@
 export type * from "./types.js";
 
-export { deduplicateAlerts, getActiveAlerts, parseCapXml, parseNwsAlert } from "./cap/index.js";
+export { deduplicateAlerts, getActiveAlerts, parseCapXml, parseNwsAlert, parseNwsAlertCollection } from "./cap/index.js";
 export {
   boundingBox,
   classifyZoneLocation,
@@ -8,6 +8,6 @@ export {
   haversineDistance,
   pointInPolygon,
 } from "./geo/index.js";
-export { createPackReader } from "./pack/index.js";
+export { createEd25519Verifier, createPackReader, packSignaturePayload } from "./pack/index.js";
 export { createRouter } from "./router/index.js";
-export { evaluateRules } from "./rules/index.js";
+export { evaluateRules, rulesV1 } from "./rules/index.js";

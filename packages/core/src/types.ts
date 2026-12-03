@@ -125,6 +125,9 @@ export type ParseCapXml = (xml: string) => CapParseResult;
 /** Parses one NWS GeoJSON alert feature. Invalid input is reported in the result. */
 export type ParseNwsAlert = (feature: unknown) => CapParseResult;
 
+/** Parses an NWS FeatureCollection and retains individual feature errors. */
+export type ParseNwsAlertCollection = (collection: unknown) => readonly CapParseResult[];
+
 export type DeduplicateAlerts = (alerts: readonly CapAlert[]) => readonly CapAlert[];
 
 /** Folds updates and cancellations and checks expiry at the supplied ISO 8601 time. */
@@ -169,6 +172,8 @@ export interface Decision {
   readonly timeWindowMinutes?: number;
   readonly reasons: readonly string[];
   readonly firstActions?: readonly string[];
+  /** Forward this flag to RouteRequest when requesting a route. */
+  readonly avoidWater?: boolean;
   readonly citationIds: readonly string[];
   /** Null when no row matched. */
   readonly matchedRuleId: string | null;
@@ -189,6 +194,8 @@ export interface RuleConditions {
   readonly feltStrongShaking?: boolean;
   readonly maxMinutesSinceFeltShaking?: number;
   readonly dataFreshness?: Partial<DataFreshness>;
+  /** Matches when either source of data is stale or missing. */
+  readonly dataUnavailable?: boolean;
   readonly mode?: EvaluationMode;
   readonly tsunamiSource?: TsunamiSource;
   readonly hasTimeWindow?: boolean;
@@ -233,7 +240,7 @@ export interface PackFile {
 export interface PackSignature {
   readonly algorithm: "Ed25519";
   readonly keyId: string;
-  /** Signature bytes encoded as base64. */
+  /** Signature bytes encoded as base64. An empty value denotes an unsigned pack. */
   readonly value: string;
 }
 
@@ -318,6 +325,8 @@ export type PackSignatureVerifier = (payload: Uint8Array, signature: PackSignatu
 
 export interface PackReaderOptions {
   readonly verifySignature?: PackSignatureVerifier;
+  /** Optional trusted lower bound for this pack's build timestamp. */
+  readonly minimumBuiltAt?: string;
 }
 
 export interface PackReader {

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>synthetic-update</identifier>
+  <sender>ntwc-fixture@example.invalid</sender>
+  <sent>2026-01-02T03:20:00Z</sent>
+  <status>Actual</status>
+  <msgType>Update</msgType>
+  <scope>Public</scope>
+  <references>ntwc-fixture@example.invalid,synthetic-warning,2026-01-02T03:04:05Z</references>
+  <info>
+    <event>Tsunami Warning</event>
+    <urgency>Immediate</urgency>
+    <severity>Severe</severity>
+    <certainty>Likely</certainty>
+    <category>Geo</category>
+    <expires>2026-01-02T07:04:05Z</expires>
+    <headline>SYNTHETIC updated warning</headline>
+  </info>
+</alert>

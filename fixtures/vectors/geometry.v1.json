@@ -1,0 +1,934 @@
+{
+  "version": 1,
+  "area": "geometry",
+  "cases": [
+    {
+      "id": "inside-shell",
+      "input": {
+        "point": [
+          0.5,
+          0.5
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                0,
+                0
+              ],
+              [
+                4,
+                0
+              ],
+              [
+                4,
+                4
+              ],
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            [
+              [
+                1,
+                1
+              ],
+              [
+                3,
+                1
+              ],
+              [
+                3,
+                3
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                1,
+                1
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 100
+      },
+      "expected": {
+        "inside": true,
+        "zoneStatus": "inside",
+        "bbox": [
+          0,
+          0,
+          4,
+          4
+        ]
+      }
+    },
+    {
+      "id": "inside-hole",
+      "input": {
+        "point": [
+          2,
+          2
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                0,
+                0
+              ],
+              [
+                4,
+                0
+              ],
+              [
+                4,
+                4
+              ],
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            [
+              [
+                1,
+                1
+              ],
+              [
+                3,
+                1
+              ],
+              [
+                3,
+                3
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                1,
+                1
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 100
+      },
+      "expected": {
+        "inside": false,
+        "zoneStatus": "outside"
+      }
+    },
+    {
+      "id": "outer-edge",
+      "input": {
+        "point": [
+          2,
+          0
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                0,
+                0
+              ],
+              [
+                4,
+                0
+              ],
+              [
+                4,
+                4
+              ],
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            [
+              [
+                1,
+                1
+              ],
+              [
+                3,
+                1
+              ],
+              [
+                3,
+                3
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                1,
+                1
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 100
+      },
+      "expected": {
+        "inside": true,
+        "zoneStatus": "inside",
+        "boundaryM": 0
+      }
+    },
+    {
+      "id": "outer-vertex",
+      "input": {
+        "point": [
+          4,
+          4
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                0,
+                0
+              ],
+              [
+                4,
+                0
+              ],
+              [
+                4,
+                4
+              ],
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            [
+              [
+                1,
+                1
+              ],
+              [
+                3,
+                1
+              ],
+              [
+                3,
+                3
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                1,
+                1
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 100
+      },
+      "expected": {
+        "inside": true,
+        "zoneStatus": "inside",
+        "boundaryM": 0
+      }
+    },
+    {
+      "id": "hole-edge",
+      "input": {
+        "point": [
+          1,
+          2
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                0,
+                0
+              ],
+              [
+                4,
+                0
+              ],
+              [
+                4,
+                4
+              ],
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            [
+              [
+                1,
+                1
+              ],
+              [
+                3,
+                1
+              ],
+              [
+                3,
+                3
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                1,
+                1
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 100
+      },
+      "expected": {
+        "inside": true,
+        "zoneStatus": "inside",
+        "boundaryM": 0
+      }
+    },
+    {
+      "id": "hole-vertex",
+      "input": {
+        "point": [
+          3,
+          3
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                0,
+                0
+              ],
+              [
+                4,
+                0
+              ],
+              [
+                4,
+                4
+              ],
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            [
+              [
+                1,
+                1
+              ],
+              [
+                3,
+                1
+              ],
+              [
+                3,
+                3
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                1,
+                1
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 100
+      },
+      "expected": {
+        "inside": true,
+        "zoneStatus": "inside",
+        "boundaryM": 0
+      }
+    },
+    {
+      "id": "multi-second-member",
+      "input": {
+        "point": [
+          10.5,
+          10.5
+        ],
+        "geometry": {
+          "type": "MultiPolygon",
+          "coordinates": [
+            [
+              [
+                [
+                  0,
+                  0
+                ],
+                [
+                  4,
+                  0
+                ],
+                [
+                  4,
+                  4
+                ],
+                [
+                  0,
+                  4
+                ],
+                [
+                  0,
+                  0
+                ]
+              ],
+              [
+                [
+                  1,
+                  1
+                ],
+                [
+                  3,
+                  1
+                ],
+                [
+                  3,
+                  3
+                ],
+                [
+                  1,
+                  3
+                ],
+                [
+                  1,
+                  1
+                ]
+              ]
+            ],
+            [
+              [
+                [
+                  10,
+                  10
+                ],
+                [
+                  11,
+                  10
+                ],
+                [
+                  11,
+                  11
+                ],
+                [
+                  10,
+                  11
+                ],
+                [
+                  10,
+                  10
+                ]
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 100
+      },
+      "expected": {
+        "inside": true,
+        "zoneStatus": "inside",
+        "bbox": [
+          0,
+          0,
+          11,
+          11
+        ]
+      }
+    },
+    {
+      "id": "outside-all",
+      "input": {
+        "point": [
+          8,
+          8
+        ],
+        "geometry": {
+          "type": "MultiPolygon",
+          "coordinates": [
+            [
+              [
+                [
+                  0,
+                  0
+                ],
+                [
+                  4,
+                  0
+                ],
+                [
+                  4,
+                  4
+                ],
+                [
+                  0,
+                  4
+                ],
+                [
+                  0,
+                  0
+                ]
+              ],
+              [
+                [
+                  1,
+                  1
+                ],
+                [
+                  3,
+                  1
+                ],
+                [
+                  3,
+                  3
+                ],
+                [
+                  1,
+                  3
+                ],
+                [
+                  1,
+                  1
+                ]
+              ]
+            ],
+            [
+              [
+                [
+                  10,
+                  10
+                ],
+                [
+                  11,
+                  10
+                ],
+                [
+                  11,
+                  11
+                ],
+                [
+                  10,
+                  11
+                ],
+                [
+                  10,
+                  10
+                ]
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 100
+      },
+      "expected": {
+        "inside": false,
+        "zoneStatus": "outside"
+      }
+    },
+    {
+      "id": "near-within-threshold",
+      "input": {
+        "point": [
+          0.005,
+          -0.0005
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                0,
+                0
+              ],
+              [
+                0.01,
+                0
+              ],
+              [
+                0.01,
+                0.01
+              ],
+              [
+                0,
+                0.01
+              ],
+              [
+                0,
+                0
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 60
+      },
+      "expected": {
+        "inside": false,
+        "zoneStatus": "near",
+        "boundaryM": 55.59754,
+        "toleranceM": 0.001
+      }
+    },
+    {
+      "id": "outside-custom-threshold",
+      "input": {
+        "point": [
+          0.005,
+          -0.0005
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                0,
+                0
+              ],
+              [
+                0.01,
+                0
+              ],
+              [
+                0.01,
+                0.01
+              ],
+              [
+                0,
+                0.01
+              ],
+              [
+                0,
+                0
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 50
+      },
+      "expected": {
+        "inside": false,
+        "zoneStatus": "outside"
+      }
+    },
+    {
+      "id": "near-hole-boundary",
+      "input": {
+        "point": [
+          1.0005,
+          2
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                0,
+                0
+              ],
+              [
+                4,
+                0
+              ],
+              [
+                4,
+                4
+              ],
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            [
+              [
+                1,
+                1
+              ],
+              [
+                3,
+                1
+              ],
+              [
+                3,
+                3
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                1,
+                1
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 60
+      },
+      "expected": {
+        "inside": false,
+        "zoneStatus": "near"
+      }
+    },
+    {
+      "id": "empty-geometry",
+      "input": {
+        "point": [
+          0,
+          0
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": []
+        },
+        "nearDistanceM": 100
+      },
+      "expected": {
+        "inside": false,
+        "zoneStatus": "unknown",
+        "bbox": null,
+        "boundaryM": null
+      }
+    },
+    {
+      "id": "unknown-location",
+      "input": {
+        "point": null,
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                0,
+                0
+              ],
+              [
+                4,
+                0
+              ],
+              [
+                4,
+                4
+              ],
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            [
+              [
+                1,
+                1
+              ],
+              [
+                3,
+                1
+              ],
+              [
+                3,
+                3
+              ],
+              [
+                1,
+                3
+              ],
+              [
+                1,
+                1
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 100
+      },
+      "expected": {
+        "zoneStatus": "unknown"
+      }
+    },
+    {
+      "id": "empty-zone",
+      "input": {
+        "point": [
+          0,
+          0
+        ],
+        "geometry": null,
+        "nearDistanceM": 100
+      },
+      "expected": {
+        "zoneStatus": "unknown"
+      }
+    },
+    {
+      "id": "antimeridian-inside",
+      "input": {
+        "point": [
+          179.5,
+          1
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                179,
+                0
+              ],
+              [
+                -179,
+                0
+              ],
+              [
+                -179,
+                2
+              ],
+              [
+                179,
+                2
+              ],
+              [
+                179,
+                0
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 100
+      },
+      "expected": {
+        "inside": true,
+        "zoneStatus": "inside"
+      }
+    },
+    {
+      "id": "antimeridian-opposite-side",
+      "input": {
+        "point": [
+          0,
+          1
+        ],
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                179,
+                0
+              ],
+              [
+                -179,
+                0
+              ],
+              [
+                -179,
+                2
+              ],
+              [
+                179,
+                2
+              ],
+              [
+                179,
+                0
+              ]
+            ]
+          ]
+        },
+        "nearDistanceM": 100
+      },
+      "expected": {
+        "inside": false,
+        "zoneStatus": "outside"
+      }
+    },
+    {
+      "id": "haversine-one-degree",
+      "input": {
+        "from": [
+          0,
+          0
+        ],
+        "to": [
+          1,
+          0
+        ]
+      },
+      "expected": {
+        "distanceM": 111195.080234,
+        "toleranceM": 0.001
+      }
+    },
+    {
+      "id": "haversine-antipodes",
+      "input": {
+        "from": [
+          0,
+          0
+        ],
+        "to": [
+          180,
+          0
+        ]
+      },
+      "expected": {
+        "distanceM": 20015114.442036,
+        "toleranceM": 0.001
+      }
+    }
+  ]
+}

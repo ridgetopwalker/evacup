@@ -1,0 +1,46 @@
+[
+  {
+    "id": "assembly",
+    "kind": "assembly-area",
+    "name": "Synthetic Assembly Area",
+    "sourceId": "synthetic-m0",
+    "nodeId": "c5r2",
+    "coordinates": [
+      -123.955,
+      45.982
+    ]
+  },
+  {
+    "id": "tower",
+    "kind": "ves",
+    "name": "Synthetic Vertical Evacuation Structure",
+    "sourceId": "synthetic-m0",
+    "nodeId": "c3r0",
+    "coordinates": [
+      -123.957,
+      45.98
+    ]
+  },
+  {
+    "id": "high-end",
+    "kind": "route-high-end",
+    "name": "Synthetic Route High End",
+    "sourceId": "synthetic-m0",
+    "nodeId": "c5r5",
+    "coordinates": [
+      -123.955,
+      45.985
+    ]
+  },
+  {
+    "id": "boundary",
+    "kind": "computed-boundary-node",
+    "name": "Synthetic Boundary Point",
+    "sourceId": "synthetic-m0",
+    "nodeId": "c5r0",
+    "coordinates": [
+      -123.955,
+      45.98
+    ]
+  }
+]

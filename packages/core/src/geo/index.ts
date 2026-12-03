@@ -1,27 +1,111 @@
 import type {
-  BoundingBox,
-  ClassifyZoneLocation,
-  DistanceToPolygonBoundary,
-  HaversineDistance,
-  PointInPolygon,
+  AreaGeometry, BoundingBox, ClassifyZoneLocation, DistanceToPolygonBoundary,
+  HaversineDistance, LinearRing, LngLat, PointInPolygon,
 } from "../types.js";
+import { isLngLat } from "../validation.js";
 
-export const pointInPolygon: PointInPolygon = () => {
-  throw new Error("Point-in-polygon is not implemented");
+const earthRadiusM = 6_371_008.8;
+const radians = Math.PI / 180;
+const boundaryEpsilon = 1e-10;
+
+function polygons(geometry: AreaGeometry) {
+  return geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
+}
+
+function wrapLongitude(degrees: number): number {
+  return ((degrees + 180) % 360 + 360) % 360 - 180;
+}
+
+/** Unwrap consecutive vertices, then place the query in the ring's longitude frame. */
+function projectRing(point: LngLat, ring: LinearRing): LngLat[] {
+  if (ring.length === 0) return [];
+  let longitude = ring[0][0];
+  const vertices = ring.map(([lng, lat]) => {
+    longitude += wrapLongitude(lng - longitude);
+    return [longitude, lat] as const;
+  });
+  const query = ring[0][0] + wrapLongitude(point[0] - ring[0][0]);
+  return vertices.map(([lng, lat]) => [lng - query, lat - point[1]]);
+}
+
+function segmentDistance(x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const squaredLength = dx * dx + dy * dy;
+  if (squaredLength === 0) return Math.hypot(x1, y1);
+  const offset = Math.max(0, Math.min(1, -(x1 * dx + y1 * dy) / squaredLength));
+  return Math.hypot(x1 + offset * dx, y1 + offset * dy);
+}
+
+function locateInRing(point: LngLat, ring: LinearRing): "inside" | "outside" | "boundary" {
+  const ringInFrame = projectRing(point, ring);
+  if (ringInFrame.length < 3) return "outside";
+  let inside = false;
+  for (let i = 0, j = ringInFrame.length - 1; i < ringInFrame.length; j = i++) {
+    const [x1, y1] = ringInFrame[j];
+    const [x2, y2] = ringInFrame[i];
+    if (segmentDistance(x1, y1, x2, y2) <= boundaryEpsilon) return "boundary";
+    if ((y1 > 0) !== (y2 > 0) && x1 - y1 * (x2 - x1) / (y2 - y1) > 0) inside = !inside;
+  }
+  return inside ? "inside" : "outside";
+}
+
+export const pointInPolygon: PointInPolygon = (point, geometry) => polygons(geometry).some(
+  ([exterior, ...holes]) => {
+    if (!exterior) return false;
+    const outer = locateInRing(point, exterior);
+    if (outer !== "inside") return outer === "boundary";
+    return holes.every((hole) => locateInRing(point, hole) !== "inside");
+  },
+);
+
+export const haversineDistance: HaversineDistance = (from, to) => {
+  const halfLat = (to[1] - from[1]) * radians / 2;
+  const halfLng = wrapLongitude(to[0] - from[0]) * radians / 2;
+  const a = Math.sin(halfLat) ** 2
+    + Math.cos(from[1] * radians) * Math.cos(to[1] * radians) * Math.sin(halfLng) ** 2;
+  return 2 * earthRadiusM * Math.asin(Math.sqrt(Math.max(0, Math.min(1, a))));
 };
 
-export const haversineDistance: HaversineDistance = () => {
-  throw new Error("Haversine distance is not implemented");
+export const boundingBox: BoundingBox = (geometry) => {
+  let west = Infinity;
+  let south = Infinity;
+  let east = -Infinity;
+  let north = -Infinity;
+  for (const polygon of polygons(geometry)) {
+    for (const ring of polygon) {
+      for (const [lng, lat] of ring) {
+        west = Math.min(west, lng);
+        south = Math.min(south, lat);
+        east = Math.max(east, lng);
+        north = Math.max(north, lat);
+      }
+    }
+  }
+  return west === Infinity ? null : [west, south, east, north];
 };
 
-export const boundingBox: BoundingBox = () => {
-  throw new Error("Bounding box calculation is not implemented");
+export const distanceToPolygonBoundary: DistanceToPolygonBoundary = (point, geometry) => {
+  const lngScale = Math.cos(point[1] * radians);
+  let closest = Infinity;
+  for (const polygon of polygons(geometry)) {
+    for (const ring of polygon) {
+      const vertices = projectRing(point, ring);
+      for (let i = 0, j = vertices.length - 1; i < vertices.length; j = i++) {
+        const [x1, y1] = vertices[j];
+        const [x2, y2] = vertices[i];
+        closest = Math.min(closest, segmentDistance(x1 * lngScale, y1, x2 * lngScale, y2));
+      }
+    }
+  }
+  if (closest === Infinity) return null;
+  return closest <= boundaryEpsilon ? 0 : closest * radians * earthRadiusM;
 };
 
-export const distanceToPolygonBoundary: DistanceToPolygonBoundary = () => {
-  throw new Error("Distance to polygon boundary is not implemented");
-};
-
-export const classifyZoneLocation: ClassifyZoneLocation = () => {
-  throw new Error("Zone classification is not implemented");
+export const classifyZoneLocation: ClassifyZoneLocation = (point, geometry, nearDistanceM) => {
+  if (!isLngLat(point) || !geometry) return "unknown";
+  if (pointInPolygon(point, geometry)) return "inside";
+  const distance = distanceToPolygonBoundary(point, geometry);
+  if (distance === null) return "unknown";
+  return Number.isFinite(nearDistanceM) && distance <= nearDistanceM ? "near" : "outside";
 };

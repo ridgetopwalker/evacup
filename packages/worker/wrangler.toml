@@ -1,0 +1,20 @@
+# local dev only; deploys need Sean's OK
+name = "evacup-m0-local"
+main = "src/index.ts"
+compatibility_date = "2026-12-03"
+workers_dev = false
+
+[observability]
+enabled = false
+
+[[kv_namespaces]]
+binding = "ALERTS_KV"
+id = "00000000000000000000000000000000" # Local placeholder KV namespace
+
+[[r2_buckets]]
+binding = "PACKS_R2"
+bucket_name = "evacup-m0-local-packs"
+
+[triggers]
+# Future NWS/NTWC ingest must poll no more often than every 30 s.
+crons = ["* * * * *"]

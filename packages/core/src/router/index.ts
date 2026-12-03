@@ -1,5 +1,244 @@
-import type { CreateRouter } from "../types.js";
+import { distanceToPolygonBoundary, haversineDistance, pointInPolygon } from "../geo/index.js";
+import type {
+  CreateRouter, LngLat, RouteManeuver, RouteResult, RouteStep, RoutingEdge, RoutingNode, WalkSpeedFactor,
+} from "../types.js";
+import { isLngLat } from "../validation.js";
 
-export const createRouter: CreateRouter = () => {
-  throw new Error("Routing is not implemented");
+const defaultWalkSpeedMps = 1.12;
+const driveSpeedMps = 30 / 3.6;
+const radians = Math.PI / 180;
+const defaultWalkSpeedFactor: WalkSpeedFactor = (grade) =>
+  Math.max(0.2, Math.min(1.2, Math.exp(-3.5 * (Math.abs(grade + 0.05) - 0.05))));
+
+interface Edge {
+  readonly edge: RoutingEdge;
+  readonly from: RoutingNode;
+  readonly to: RoutingNode;
+  readonly shape: readonly LngLat[];
+  readonly deeperM: number;
+}
+
+interface Label {
+  readonly nodeId: string;
+  readonly seconds: number;
+  readonly deeperM: number;
+  readonly targetId: string;
+  readonly next?: Edge;
+}
+
+function compare(a: Label, b: Label): number {
+  return a.deeperM - b.deeperM || a.seconds - b.seconds
+    || compareIds(a.targetId, b.targetId) || compareIds(a.nodeId, b.nodeId);
+}
+
+function compareIds(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+class Queue {
+  private readonly items: Label[] = [];
+
+  push(label: Label): void {
+    let index = this.items.length;
+    this.items.push(label);
+    while (index > 0) {
+      const parent = Math.floor((index - 1) / 2);
+      if (compare(this.items[parent], label) <= 0) break;
+      this.items[index] = this.items[parent];
+      index = parent;
+    }
+    this.items[index] = label;
+  }
+
+  pop(): Label | undefined {
+    const first = this.items[0];
+    const last = this.items.pop();
+    if (!last || this.items.length === 0) return first;
+    let index = 0;
+    while (index * 2 + 1 < this.items.length) {
+      let child = index * 2 + 1;
+      if (child + 1 < this.items.length && compare(this.items[child + 1], this.items[child]) < 0) child++;
+      if (compare(last, this.items[child]) <= 0) break;
+      this.items[index] = this.items[child];
+      index = child;
+    }
+    this.items[index] = last;
+    return first;
+  }
+}
+
+function snap(point: LngLat, nodes: readonly RoutingNode[]) {
+  let best: { node: RoutingNode; distanceM: number } | undefined;
+  for (const node of nodes) {
+    const distanceM = haversineDistance(point, node.coordinates);
+    if (!best || distanceM < best.distanceM
+      || (distanceM === best.distanceM && compareIds(node.id, best.node.id) < 0)) {
+      best = { node, distanceM };
+    }
+  }
+  return best;
+}
+
+function midpoint(a: LngLat, b: LngLat): LngLat {
+  const delta = ((b[0] - a[0] + 540) % 360) - 180;
+  return [((a[0] + delta / 2 + 540) % 360) - 180, (a[1] + b[1]) / 2];
+}
+
+function samePoint(a: LngLat, b: LngLat): boolean {
+  return a[0] === b[0] && a[1] === b[1];
+}
+
+function bearing(from: LngLat, to: LngLat): number {
+  const lng = (to[0] - from[0]) * radians;
+  const lat1 = from[1] * radians;
+  const lat2 = to[1] * radians;
+  const east = Math.sin(lng) * Math.cos(lat2);
+  const north = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(lng);
+  return Math.atan2(east, north) / radians;
+}
+
+function directions(previous: Edge, current: Edge): RouteManeuver {
+  const junction = current.from.coordinates;
+  const before = previous.shape.slice().reverse().find((point) => !samePoint(point, junction));
+  const after = current.shape.find((point) => !samePoint(point, junction));
+  if (!before || !after) return "continue";
+  const turn = ((bearing(junction, after) - bearing(before, junction) + 540) % 360) - 180;
+  if (Math.abs(turn) >= 150) return "u-turn";
+  if (turn >= 35) return "turn-right";
+  if (turn <= -35) return "turn-left";
+  return "continue";
+}
+
+function instruction(maneuver: RouteManeuver, name?: string): string {
+  const onto = name ? " onto " + name : "";
+  switch (maneuver) {
+    case "start": return name ? "Start on " + name + "." : "Follow the route.";
+    case "turn-right": return "Turn right" + onto + ".";
+    case "turn-left": return "Turn left" + onto + ".";
+    case "u-turn": return "Make a U-turn" + onto + ".";
+    case "continue": return name ? "Continue on " + name + "." : "Continue along the route.";
+    case "arrive": return "Arrive at the evacuation point.";
+  }
+}
+
+function routeDetails(start: RoutingNode, path: readonly Edge[]) {
+  const pathNodeIds = [start.id];
+  const coordinates = [start.coordinates];
+  const hints: { step: Omit<RouteStep, "distanceM">; atM: number }[] = [];
+  let distanceM = 0;
+  for (const [index, entry] of path.entries()) {
+    const previous = path[index - 1];
+    const maneuver = previous ? directions(previous, entry) : "start";
+    const name = entry.edge.name;
+    if (maneuver !== "continue" || name !== previous?.edge.name) {
+      hints.push({
+        atM: distanceM,
+        step: {
+          maneuver, coordinates: entry.from.coordinates, instruction: instruction(maneuver, name),
+          ...(name ? { edgeName: name } : {}),
+        },
+      });
+    }
+    pathNodeIds.push(entry.to.id);
+    for (const point of entry.shape.slice(1)) {
+      if (!samePoint(point, coordinates[coordinates.length - 1])) coordinates.push(point);
+    }
+    distanceM += entry.edge.lengthM;
+  }
+  hints.push({
+    atM: distanceM,
+    step: { maneuver: "arrive", coordinates: coordinates[coordinates.length - 1], instruction: instruction("arrive") },
+  });
+  const steps = hints.map(({ step, atM }, index) => ({
+    ...step, distanceM: (hints[index + 1]?.atM ?? atM) - atM,
+  }));
+  return { pathNodeIds, coordinates, distanceM, steps };
+}
+
+export const createRouter: CreateRouter = (graph, safePoints, options = {}) => {
+  const nodes = new Map(graph.nodes.filter((node) => isLngLat(node.coordinates)).map((node) => [node.id, node]));
+  const allNodes = [...nodes.values()];
+  const { hazardZone } = options;
+  const speedFactor = options.walkSpeedFactor ?? defaultWalkSpeedFactor;
+  const depth = (point: LngLat) => hazardZone && pointInPolygon(point, hazardZone)
+    ? distanceToPolygonBoundary(point, hazardZone) ?? 0 : 0;
+
+  const incoming = new Map<string, Edge[]>();
+  for (const edge of [...graph.edges].sort((a, b) => compareIds(a.id, b.id))) {
+    const from = nodes.get(edge.from);
+    const to = nodes.get(edge.to);
+    if (!from || !to || !Number.isFinite(edge.lengthM) || edge.lengthM <= 0 || edge.flags.includes("closed")) continue;
+    const shape = [from.coordinates, ...(edge.coordinates?.slice(1, -1) ?? []), to.coordinates];
+    let deeperM = 0;
+    if (hazardZone) {
+      let last = depth(shape[0]);
+      for (let index = 1; index < shape.length; index++) {
+        for (const point of [midpoint(shape[index - 1], shape[index]), shape[index]]) {
+          const next = depth(point);
+          deeperM += Math.max(0, next - last - 0.01);
+          last = next;
+        }
+      }
+    }
+    const entries = incoming.get(to.id) ?? [];
+    entries.push({ edge, from, to, shape, deeperM });
+    incoming.set(to.id, entries);
+  }
+
+  const targets = new Map<string, Label>();
+  for (const point of safePoints) {
+    if (!isLngLat(point.coordinates)) continue;
+    const node = point.nodeId === undefined ? snap(point.coordinates, allNodes)?.node : nodes.get(point.nodeId);
+    if (!node || (hazardZone && point.kind === "computed-boundary-node"
+      && (pointInPolygon(node.coordinates, hazardZone) || pointInPolygon(point.coordinates, hazardZone)))) continue;
+    const label = { nodeId: node.id, targetId: point.id, seconds: 0, deeperM: 0 };
+    const existing = targets.get(node.id);
+    if (!existing || compare(label, existing) < 0) targets.set(node.id, label);
+  }
+
+  return {
+    route(request): RouteResult {
+      if (!isLngLat(request.start)) return { status: "unreachable" };
+      const start = snap(request.start, allNodes);
+      if (!start) return { status: "unreachable" };
+      const unreachable = { status: "unreachable", snapDistanceM: start.distanceM } as const;
+      const walkSpeed = request.walkSpeedMps ?? defaultWalkSpeedMps;
+      if (request.mode === "walk" && (!Number.isFinite(walkSpeed) || walkSpeed <= 0)) return unreachable;
+      const closed = new Set(request.closedEdgeIds);
+      const labels = new Map(targets);
+      const queue = new Queue();
+      for (const label of labels.values()) queue.push(label);
+
+      let current: Label | undefined;
+      while ((current = queue.pop())) {
+        if (labels.get(current.nodeId) !== current) continue;
+        if (current.nodeId === start.node.id) break;
+        for (const entry of incoming.get(current.nodeId) ?? []) {
+          const { edge, from, to } = entry;
+          if (!edge.modes.includes(request.mode) || closed.has(edge.id)
+            || (request.avoidWater && edge.flags.includes("water"))) continue;
+          const grade = (to.elevationM - from.elevationM) / edge.lengthM;
+          const speed = request.mode === "drive" ? driveSpeedMps : walkSpeed * speedFactor(grade);
+          if (!Number.isFinite(speed) || speed <= 0) continue;
+          const seconds = current.seconds + edge.lengthM / speed;
+          if (!Number.isFinite(seconds)) continue;
+          const candidate: Label = {
+            nodeId: from.id, seconds, targetId: current.targetId,
+            deeperM: current.deeperM + entry.deeperM, next: entry,
+          };
+          const previous = labels.get(from.id);
+          if (previous && compare(candidate, previous) >= 0) continue;
+          labels.set(from.id, candidate);
+          queue.push(candidate);
+        }
+      }
+      if (!current) return unreachable;
+      const path: Edge[] = [];
+      for (let next = current.next; next; next = labels.get(next.to.id)?.next) path.push(next);
+      return {
+        status: "ok", ...routeDetails(start.node, path), etaSeconds: current.seconds,
+        targetSafePointId: current.targetId, snapDistanceM: start.distanceM,
+      };
+    },
+  };
 };

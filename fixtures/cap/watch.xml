@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>synthetic-watch</identifier>
+  <sender>ntwc-fixture@example.invalid</sender>
+  <sent>2026-01-02T03:04:05Z</sent>
+  <status>Actual</status>
+  <msgType>Alert</msgType>
+  <scope>Public</scope>
+  <info>
+    <event>Tsunami Watch</event>
+    <urgency>Future</urgency>
+    <severity>Moderate</severity>
+    <certainty>Possible</certainty>
+    <category>Geo</category>
+    <expires>2026-01-02T07:04:05Z</expires>
+    <headline>SYNTHETIC watch</headline>
+  </info>
+</alert>

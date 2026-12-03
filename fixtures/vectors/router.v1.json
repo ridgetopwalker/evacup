@@ -1,0 +1,731 @@
+{
+  "version": 1,
+  "area": "router",
+  "cases": [
+    {
+      "id": "c0r0-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.96,
+            45.98
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "tower",
+        "distanceM": 450,
+        "toleranceM": 0.001,
+        "etaSeconds": 401.7857142857142
+      }
+    },
+    {
+      "id": "c1r0-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.959,
+            45.98
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "tower",
+        "distanceM": 350,
+        "toleranceM": 0.001,
+        "etaSeconds": 312.49999999999994
+      }
+    },
+    {
+      "id": "c2r0-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.958,
+            45.98
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "tower",
+        "distanceM": 450,
+        "toleranceM": 0.001,
+        "etaSeconds": 401.7857142857142
+      }
+    },
+    {
+      "id": "c3r0-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.957,
+            45.98
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "tower",
+        "distanceM": 0,
+        "toleranceM": 0.001,
+        "etaSeconds": 0
+      }
+    },
+    {
+      "id": "c0r1-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.96,
+            45.981
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "tower",
+        "distanceM": 340,
+        "toleranceM": 0.001,
+        "etaSeconds": 303.57142857142856
+      }
+    },
+    {
+      "id": "c1r1-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.959,
+            45.981
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "tower",
+        "distanceM": 240,
+        "toleranceM": 0.001,
+        "etaSeconds": 214.28571428571428
+      }
+    },
+    {
+      "id": "c2r1-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.958,
+            45.981
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "tower",
+        "distanceM": 340,
+        "toleranceM": 0.001,
+        "etaSeconds": 303.57142857142856
+      }
+    },
+    {
+      "id": "c3r1-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.957,
+            45.981
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "tower",
+        "distanceM": 110,
+        "toleranceM": 0.001,
+        "etaSeconds": 98.21428571428571
+      }
+    },
+    {
+      "id": "c0r2-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.96,
+            45.982
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "tower",
+        "distanceM": 450,
+        "toleranceM": 0.001,
+        "etaSeconds": 401.7857142857142
+      }
+    },
+    {
+      "id": "c1r2-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.959,
+            45.982
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "tower",
+        "distanceM": 350,
+        "toleranceM": 0.001,
+        "etaSeconds": 312.49999999999994
+      }
+    },
+    {
+      "id": "c2r2-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.958,
+            45.982
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "assembly",
+        "distanceM": 300,
+        "toleranceM": 0.001,
+        "etaSeconds": 267.85714285714283
+      }
+    },
+    {
+      "id": "c3r2-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.957,
+            45.982
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "assembly",
+        "distanceM": 200,
+        "toleranceM": 0.001,
+        "etaSeconds": 178.57142857142856
+      }
+    },
+    {
+      "id": "c0r3-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.96,
+            45.983
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "tower",
+        "distanceM": 560,
+        "toleranceM": 0.001,
+        "etaSeconds": 499.99999999999994
+      }
+    },
+    {
+      "id": "c1r3-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.959,
+            45.983
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "tower",
+        "distanceM": 460,
+        "toleranceM": 0.001,
+        "etaSeconds": 410.71428571428567
+      }
+    },
+    {
+      "id": "c2r3-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.958,
+            45.983
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "assembly",
+        "distanceM": 410,
+        "toleranceM": 0.001,
+        "etaSeconds": 366.07142857142856
+      }
+    },
+    {
+      "id": "c3r3-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.957,
+            45.983
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "assembly",
+        "distanceM": 310,
+        "toleranceM": 0.001,
+        "etaSeconds": 276.7857142857143
+      }
+    },
+    {
+      "id": "c0r4-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.96,
+            45.984
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "high-end",
+        "distanceM": 610,
+        "toleranceM": 0.001,
+        "etaSeconds": 544.6428571428571
+      }
+    },
+    {
+      "id": "c1r4-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.959,
+            45.984
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "high-end",
+        "distanceM": 510,
+        "toleranceM": 0.001,
+        "etaSeconds": 455.35714285714283
+      }
+    },
+    {
+      "id": "c2r4-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.958,
+            45.984
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "high-end",
+        "distanceM": 410,
+        "toleranceM": 0.001,
+        "etaSeconds": 366.07142857142856
+      }
+    },
+    {
+      "id": "c3r4-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.957,
+            45.984
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "high-end",
+        "distanceM": 310,
+        "toleranceM": 0.001,
+        "etaSeconds": 276.7857142857143
+      }
+    },
+    {
+      "id": "c0r5-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.96,
+            45.985
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "high-end",
+        "distanceM": 500,
+        "toleranceM": 0.001,
+        "etaSeconds": 446.4285714285714
+      }
+    },
+    {
+      "id": "c1r5-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.959,
+            45.985
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "high-end",
+        "distanceM": 400,
+        "toleranceM": 0.001,
+        "etaSeconds": 357.1428571428571
+      }
+    },
+    {
+      "id": "c2r5-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.958,
+            45.985
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "high-end",
+        "distanceM": 300,
+        "toleranceM": 0.001,
+        "etaSeconds": 267.85714285714283
+      }
+    },
+    {
+      "id": "c3r5-walk",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.957,
+            45.985
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "high-end",
+        "distanceM": 200,
+        "toleranceM": 0.001,
+        "etaSeconds": 178.57142857142856
+      }
+    },
+    {
+      "id": "isolated-first",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.96,
+            45.987
+          ],
+          "mode": "walk"
+        }
+      },
+      "expected": {
+        "status": "unreachable",
+        "snapDistanceM": 0
+      }
+    },
+    {
+      "id": "isolated-second",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.96,
+            45.988
+          ],
+          "mode": "drive"
+        }
+      },
+      "expected": {
+        "status": "unreachable",
+        "snapDistanceM": 0
+      }
+    },
+    {
+      "id": "bridge-open",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.958,
+            45.982
+          ],
+          "mode": "drive",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "assembly",
+        "distanceM": 300,
+        "toleranceM": 0.001,
+        "etaSeconds": 36,
+        "pathMustInclude": [
+          "c3r2"
+        ]
+      }
+    },
+    {
+      "id": "bridge-closed",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.958,
+            45.982
+          ],
+          "mode": "drive",
+          "avoidWater": true,
+          "closedEdgeIds": [
+            "bridge",
+            "bridge-return"
+          ]
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "high-end",
+        "distanceM": 630,
+        "toleranceM": 0.001,
+        "etaSeconds": 75.6,
+        "pathMustInclude": [
+          "c2r5",
+          "c3r5"
+        ],
+        "pathMustExclude": [
+          "c3r2"
+        ]
+      }
+    },
+    {
+      "id": "walk-uses-footpath",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.959,
+            45.981
+          ],
+          "mode": "walk",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "tower",
+        "distanceM": 240,
+        "toleranceM": 0.001,
+        "etaSeconds": 214.28571428571428,
+        "pathMustInclude": [
+          "c3r1",
+          "c3r0"
+        ]
+      }
+    },
+    {
+      "id": "drive-excludes-footpath",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.959,
+            45.981
+          ],
+          "mode": "drive",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "assembly",
+        "distanceM": 510,
+        "toleranceM": 0.001,
+        "etaSeconds": 61.199999999999996
+      }
+    },
+    {
+      "id": "water-shortcut",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.958,
+            45.984
+          ],
+          "mode": "drive"
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "high-end",
+        "distanceM": 225,
+        "toleranceM": 0.001,
+        "etaSeconds": 26.999999999999996,
+        "pathMustInclude": [
+          "c4r4"
+        ]
+      }
+    },
+    {
+      "id": "flood-avoids-water",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.958,
+            45.984
+          ],
+          "mode": "drive",
+          "avoidWater": true
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "high-end",
+        "distanceM": 410,
+        "toleranceM": 0.001,
+        "etaSeconds": 49.199999999999996
+      }
+    },
+    {
+      "id": "offset-start",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.9561,
+            45.983
+          ],
+          "mode": "walk"
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "assembly",
+        "distanceM": 210,
+        "toleranceM": 0.001,
+        "etaSeconds": 187.49999999999997,
+        "snapDistanceM": 7.725
+      }
+    },
+    {
+      "id": "already-at-target",
+      "input": {
+        "pack": "seaside-sample",
+        "request": {
+          "start": [
+            -123.955,
+            45.985
+          ],
+          "mode": "walk"
+        }
+      },
+      "expected": {
+        "status": "ok",
+        "targetSafePointId": "high-end",
+        "distanceM": 0,
+        "toleranceM": 0.001,
+        "etaSeconds": 0
+      }
+    }
+  ]
+}

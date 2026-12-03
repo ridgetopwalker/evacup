@@ -1,0 +1,13 @@
+EvacUp
+
+This project is provided under the Apache License, Version 2.0. EvacUp is not an
+official emergency information source. Use it as a companion to Wireless
+Emergency Alerts, sirens, and instructions from emergency officials. Follow
+official instructions for your location.
+
+The software and synthetic examples are provided as is, without warranty.
+Synthetic fixtures do not represent official hazards, roads, or safe places.
+
+Development dependencies and planned data source credits are listed in
+docs/DATA-LICENSES.md. Retain the applicable third-party license notices when
+redistributing those components.

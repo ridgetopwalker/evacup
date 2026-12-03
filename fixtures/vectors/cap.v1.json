@@ -1,0 +1,362 @@
+{
+  "version": 1,
+  "area": "cap",
+  "cases": [
+    {
+      "id": "warning",
+      "input": {
+        "format": "cap-xml",
+        "fixture": "cap/warning.xml"
+      },
+      "expected": {
+        "ok": true,
+        "alert": {
+          "id": "synthetic-warning",
+          "msgType": "Alert",
+          "status": "Actual",
+          "isLive": true,
+          "sender": "ntwc-fixture@example.invalid",
+          "sent": "2026-01-02T03:04:05Z",
+          "scope": "Public",
+          "references": [],
+          "info": [
+            {
+              "event": "Tsunami Warning",
+              "urgency": "Immediate",
+              "severity": "Severe",
+              "certainty": "Likely",
+              "category": [
+                "Geo"
+              ],
+              "language": "en-US",
+              "expires": "2026-01-02T07:04:05Z",
+              "headline": "SYNTHETIC warning & drill",
+              "description": "SYNTHETIC <coastal> warning.",
+              "areas": [
+                {
+                  "areaDesc": "SYNTHETIC coastal strip",
+                  "polygons": [
+                    {
+                      "type": "Polygon",
+                      "coordinates": [
+                        [
+                          [
+                            -123.96,
+                            45.98
+                          ],
+                          [
+                            -123.95,
+                            45.98
+                          ],
+                          [
+                            -123.95,
+                            45.99
+                          ],
+                          [
+                            -123.96,
+                            45.98
+                          ]
+                        ]
+                      ]
+                    }
+                  ],
+                  "circles": [],
+                  "geocodes": [
+                    {
+                      "valueName": "UGC",
+                      "value": "ZZZ000"
+                    }
+                  ]
+                },
+                {
+                  "areaDesc": "SYNTHETIC harbor",
+                  "polygons": [],
+                  "circles": [
+                    {
+                      "center": [
+                        -124,
+                        46
+                      ],
+                      "radiusKm": 3.5
+                    }
+                  ],
+                  "geocodes": []
+                }
+              ]
+            },
+            {
+              "language": "es-US",
+              "event": "Tsunami Warning",
+              "headline": "Aviso sintético",
+              "areas": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "advisory",
+      "input": {
+        "format": "cap-xml",
+        "fixture": "cap/advisory.xml"
+      },
+      "expected": {
+        "ok": true,
+        "alert": {
+          "id": "synthetic-advisory",
+          "msgType": "Alert",
+          "status": "Actual",
+          "isLive": true,
+          "info": [
+            {
+              "event": "Tsunami Advisory",
+              "areas": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "watch",
+      "input": {
+        "format": "cap-xml",
+        "fixture": "cap/watch.xml"
+      },
+      "expected": {
+        "ok": true,
+        "alert": {
+          "id": "synthetic-watch",
+          "msgType": "Alert",
+          "status": "Actual",
+          "isLive": true,
+          "info": [
+            {
+              "event": "Tsunami Watch",
+              "areas": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "cancel",
+      "input": {
+        "format": "cap-xml",
+        "fixture": "cap/cancel.xml"
+      },
+      "expected": {
+        "ok": true,
+        "alert": {
+          "id": "synthetic-cancel",
+          "msgType": "Cancel",
+          "status": "Actual",
+          "isLive": true,
+          "references": [
+            {
+              "sender": "ntwc-fixture@example.invalid",
+              "identifier": "synthetic-warning",
+              "sent": "2026-01-02T03:04:05Z"
+            },
+            {
+              "sender": "ntwc-fixture@example.invalid",
+              "identifier": "synthetic-watch",
+              "sent": "2026-01-02T03:04:05Z"
+            }
+          ],
+          "info": []
+        }
+      }
+    },
+    {
+      "id": "update",
+      "input": {
+        "format": "cap-xml",
+        "fixture": "cap/update.xml"
+      },
+      "expected": {
+        "ok": true,
+        "alert": {
+          "id": "synthetic-update",
+          "msgType": "Update",
+          "status": "Actual",
+          "isLive": true,
+          "references": [
+            {
+              "sender": "ntwc-fixture@example.invalid",
+              "identifier": "synthetic-warning",
+              "sent": "2026-01-02T03:04:05Z"
+            }
+          ],
+          "info": [
+            {
+              "headline": "SYNTHETIC updated warning"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "exercise",
+      "input": {
+        "format": "cap-xml",
+        "fixture": "cap/exercise.xml"
+      },
+      "expected": {
+        "ok": true,
+        "alert": {
+          "id": "synthetic-exercise",
+          "msgType": "Alert",
+          "status": "Exercise",
+          "isLive": false,
+          "info": [
+            {
+              "event": "Tsunami Warning",
+              "areas": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "test",
+      "input": {
+        "format": "cap-xml",
+        "fixture": "cap/test.xml"
+      },
+      "expected": {
+        "ok": true,
+        "alert": {
+          "id": "synthetic-test",
+          "msgType": "Alert",
+          "status": "Test",
+          "isLive": false,
+          "info": [
+            {
+              "event": "Tsunami Warning",
+              "areas": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "nws-multipolygon",
+      "input": {
+        "format": "nws-geojson",
+        "fixture": "cap/nws-alerts.geojson",
+        "featureIndex": 0
+      },
+      "expected": {
+        "ok": true,
+        "alert": {
+          "id": "synthetic-nws-warning",
+          "status": "Actual",
+          "isLive": true,
+          "info": [
+            {
+              "event": "Tsunami Warning",
+              "areas": [
+                {
+                  "polygons": [
+                    {
+                      "type": "MultiPolygon",
+                      "coordinates": [
+                        [
+                          [
+                            [
+                              -123.96,
+                              45.98
+                            ],
+                            [
+                              -123.95,
+                              45.98
+                            ],
+                            [
+                              -123.95,
+                              45.99
+                            ],
+                            [
+                              -123.96,
+                              45.98
+                            ]
+                          ]
+                        ]
+                      ]
+                    }
+                  ],
+                  "geocodes": [
+                    {
+                      "valueName": "SAME",
+                      "value": "000000"
+                    },
+                    {
+                      "valueName": "UGC",
+                      "value": "ZZZ000"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "nws-no-polygon",
+      "input": {
+        "format": "nws-geojson",
+        "fixture": "cap/nws-alerts.geojson",
+        "featureIndex": 1
+      },
+      "expected": {
+        "ok": true,
+        "alert": {
+          "id": "synthetic-nws-update",
+          "msgType": "Update",
+          "isLive": true,
+          "references": [
+            {
+              "sender": "nws-fixture@example.invalid",
+              "identifier": "synthetic-nws-warning",
+              "sent": "2026-01-02T03:04:05Z"
+            }
+          ],
+          "info": [
+            {
+              "event": "Tsunami Advisory",
+              "areas": [
+                {
+                  "polygons": [],
+                  "areaDesc": "SYNTHETIC without polygon"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "invalid-xml",
+      "input": {
+        "format": "cap-xml",
+        "text": "<alert><identifier>truncated</alert>"
+      },
+      "expected": {
+        "ok": false
+      }
+    },
+    {
+      "id": "invalid-nws-feature",
+      "input": {
+        "format": "nws-geojson",
+        "feature": {
+          "type": "Feature",
+          "properties": null
+        }
+      },
+      "expected": {
+        "ok": false
+      }
+    }
+  ]
+}
