@@ -35,7 +35,7 @@ export function levelFromAction(action: DecisionAction): DecisionLevel {
   }
 }
 
-export type ScenarioId = "safe" | "stay" | "go" | "go-now";
+export type ScenarioId = "safe" | "stay" | "go" | "go-now" | "no-data";
 
 export interface AlertSource {
   /** e.g. "National Weather Service, National Tsunami Warning Center." */
@@ -75,16 +75,19 @@ export interface DecisionView {
   source: AlertSource;
 }
 
-export type RowTone =
-  | "why"
-  | "pack"
-  | "people"
-  | "maps"
-  | "points"
-  | "source"
-  | "zone"
-  | "route"
-  | "settings";
+export const ROW_TONES = [
+  "why",
+  "pack",
+  "people",
+  "maps",
+  "points",
+  "source",
+  "zone",
+  "route",
+  "settings",
+] as const;
+
+export type RowTone = (typeof ROW_TONES)[number];
 
 export interface DecisionRow {
   tone: RowTone;
@@ -158,4 +161,16 @@ export interface EvacCoreAdapter {
   addCustomPoint(input: { name: string }): Promise<EvacPoint>;
   getMapPack(): Promise<MapPackStatus>;
   setAutoDownload(on: boolean): Promise<void>;
+  getAlertDetail(scenario?: ScenarioId): Promise<AlertDetailView>;
+}
+
+/** Official-alert detail shown on #/alert. Comes from the adapter, never hardcoded in the screen. */
+export interface AlertDetailView {
+  /** Presentation level used to style the heading (e.g. red NOW). */
+  headingLevel: DecisionLevel;
+  heading: string;
+  why: string[];
+  sourceParagraphs: string[];
+  officialUrl: string;
+  officialLabel: string;
 }

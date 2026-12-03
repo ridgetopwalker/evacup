@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createMockAdapter } from "../src/adapter/mockAdapter";
-import { memoryStore } from "../src/adapter/storage";
+import { createMockAdapter, parseCustomPoints } from "../src/adapter/mockAdapter";
+import { memoryStore, readBoolean, readJson } from "../src/adapter/storage";
+import { levelFromAction } from "../src/adapter/types";
 
 describe("mock adapter (STUB for @evacup/core)", () => {
   it("returns the four decision levels", async () => {
@@ -32,13 +33,41 @@ describe("mock adapter (STUB for @evacup/core)", () => {
   });
 });
 
-import { levelFromAction } from "../src/adapter/types";
-
 describe("core DecisionAction mapping", () => {
   it("maps core actions to UI levels", () => {
     expect(levelFromAction("GO")).toBe("go");
     expect(levelFromAction("GO_NOW")).toBe("go-now");
     expect(levelFromAction("STAY")).toBe("stay");
     expect(levelFromAction("NO_DATA")).toBe("no-data");
+  });
+});
+
+describe("storage validation", () => {
+  it("ignores invalid custom-point payloads", () => {
+    expect(parseCustomPoints(null)).toEqual([]);
+    expect(parseCustomPoints("nope")).toEqual([]);
+    expect(parseCustomPoints([{ id: 1, name: "x" }])).toEqual([]);
+    expect(
+      parseCustomPoints([
+        { id: "ok", name: "Hill", kind: "custom", inZone: false, detail: "yours" },
+        { id: "bad", name: "Nope", kind: "other", inZone: false, detail: "x" },
+      ]),
+    ).toHaveLength(1);
+  });
+  it("readBoolean only accepts booleans", () => {
+    const s = memoryStore();
+    s.set("k", JSON.stringify("yes"));
+    expect(readBoolean(s, "k", true)).toBe(true);
+    s.set("k", JSON.stringify(false));
+    expect(readBoolean(s, "k", true)).toBe(false);
+    s.set("k", "{not json");
+    expect(readJson(s, "k")).toBeNull();
+  });
+  it("getAlertDetail comes from the adapter, not a hardcoded URL in the result shape", async () => {
+    const a = createMockAdapter(memoryStore());
+    const d = await a.getAlertDetail("go-now");
+    expect(d.officialUrl).toMatch(/^https:\/\//);
+    expect(d.officialLabel.length).toBeGreaterThan(0);
+    expect(d.why.length).toBeGreaterThan(0);
   });
 });

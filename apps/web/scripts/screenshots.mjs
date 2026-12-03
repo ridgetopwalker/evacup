@@ -1,6 +1,6 @@
 // Headless screenshots of each app screen next to the matching approved mockup.
 // Usage: node scripts/screenshots.mjs <appBaseUrl> <outDir>
-import { chromium } from "playwright-core";
+import { chromium } from "playwright";
 import { readFileSync, mkdirSync } from "fs";
 import { join } from "path";
 
@@ -45,6 +45,45 @@ for (const s of screens) {
   await shot(`file://${join(mockDir, s.mock)}`, s.w, s.h, join(outDir, `${s.id}-mockup.png`), false);
   await shot(appUrl, s.w, s.h, join(outDir, `${s.id}-app.png`), isMap);
   console.log("shot", s.id);
+}
+
+// Extra states used in the review package.
+{
+  const stayUrl = `${appBase}?frame=1#/stay`;
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  await page.goto(stayUrl, { waitUntil: "load" });
+  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => document.querySelectorAll(".acc-row").forEach((b) => b.click()));
+  await page.waitForTimeout(300);
+  const el = await page.$("#stage");
+  await el.screenshot({ path: join(outDir, "04-stay-expanded-app.png"), type: "png" });
+  await page.close();
+  console.log("shot 04-stay-expanded");
+}
+{
+  const url = `${appBase}?frame=1#/nav`;
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  await page.goto(url, { waitUntil: "load" });
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForSelector('[data-map][data-map-ready="1"]', { timeout: 20000 }).catch(() => {});
+  await page.waitForTimeout(1500);
+  await page.click("[data-sheet-toggle]");
+  await page.waitForTimeout(300);
+  const el = await page.$("#stage");
+  await el.screenshot({ path: join(outDir, "03-nav-sheet-open-app.png"), type: "png" });
+  await page.close();
+  console.log("shot 03-nav-sheet-open");
+}
+{
+  const url = `${appBase}#/go-now?practice=1`;
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  await page.goto(url, { waitUntil: "load" });
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(200);
+  const el = await page.$("#stage") ?? page;
+  await (await page.$("#stage")).screenshot({ path: join(outDir, "extra-go-now-practice-noframe-app.png"), type: "png" });
+  await page.close();
+  console.log("shot extra-go-now-practice-noframe");
 }
 
 // Side-by-side composites (mockup | app) rendered in an HTML page.

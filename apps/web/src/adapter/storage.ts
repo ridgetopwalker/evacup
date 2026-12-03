@@ -37,12 +37,17 @@ export function memoryStore(): KeyValueStore {
   return new MemoryStore();
 }
 
-export function readJson<T>(store: KeyValueStore, key: string, fallback: T): T {
+export function readJson(store: KeyValueStore, key: string): unknown {
   const raw = store.get(key);
-  if (raw == null) return fallback;
+  if (raw == null) return null;
   try {
-    return JSON.parse(raw) as T;
+    return JSON.parse(raw);
   } catch {
-    return fallback;
+    return null;
   }
+}
+
+export function readBoolean(store: KeyValueStore, key: string, fallback: boolean): boolean {
+  const v = readJson(store, key);
+  return typeof v === "boolean" ? v : fallback;
 }

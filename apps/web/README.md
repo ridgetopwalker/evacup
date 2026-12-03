@@ -17,7 +17,7 @@ npm run build -w @evacup/web
 ```
 
 Screens (hash routes): `#/home`, `#/go`, `#/go-now`, `#/nav`, `#/stay`, `#/alert`,
-`#/practice`, `#/points`, `#/maps`.
+`#/practice`, `#/points`, `#/maps`, `#/no-data`.
 Flags: `?frame=1` draws the mockup phone frame (status bar + home indicator) and the
 "Mockup" pill for visual comparison; `#/nav?desktop=1` forces the desktop navigation
 layout (it is also used automatically at >= 900px wide); `?practice=1` shows the
@@ -41,4 +41,12 @@ persistent PRACTICE banner.
   "© OpenStreetMap contributors" on the map screen. Tiles are not cached by the
   service worker.
 - The service worker (`public/sw.js`) caches the same-origin app shell for offline
-  opening only.
+  opening only. A Vite plugin writes a build-time precache list of hashed JS/CSS
+  (including the lazy MapLibre chunk). Navigation is network-first with a short
+  timeout, then the cached shell. Non-OK responses and OSM tiles are never cached.
+- Asset and service-worker URLs are base-relative (`base: "./"`).
+
+## Copy / i18n
+
+English UI strings are still inline in the screen modules and mock data. A string
+table for translation (Spanish later) is deferred; not part of this fix round.

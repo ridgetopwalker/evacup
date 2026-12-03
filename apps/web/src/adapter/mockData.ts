@@ -135,6 +135,26 @@ export const MOCK_DECISIONS: Record<ScenarioId, DecisionView> = {
     ],
     source: { ...SOURCE, hazardText: "Hazard: Tsunami advisory · Seaside, Oregon." },
   },
+  "no-data": {
+    level: "no-data",
+    practice: false,
+    kicker: "",
+    headline: "We don't have enough data",
+    placeName: "Seaside, OR",
+    inZone: true,
+    inZoneText: "In the tsunami zone",
+    rows: [
+      {
+        tone: "why",
+        icon: "info",
+        label: "Why",
+        paragraphs: [
+          "EvacUp could not make a stay-or-go decision from the data on this device. Listen for official alerts, and use Practice to walk through a sample tsunami.",
+        ],
+      },
+    ],
+    source: SOURCE,
+  },
 };
 
 export const ALERT_DETAIL = {

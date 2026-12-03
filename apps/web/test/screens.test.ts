@@ -1,27 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createMockAdapter } from "../src/adapter/mockAdapter";
 import { memoryStore } from "../src/adapter/storage";
+import { bindInteractions, createApp } from "../src/app";
 import { decisionScreen } from "../src/screens/decision";
 import { navDesktopScreen, navPhoneScreen } from "../src/screens/nav";
-import { mapsScreen, pointsScreen, practiceScreen } from "../src/screens/other";
+import { alertDetailScreen, mapsScreen, practiceScreen } from "../src/screens/other";
+import { safeHref } from "../src/ui/html";
 
 const frame = { frame: true, mockPill: true };
 const plain = { frame: false, mockPill: false };
-
-function mount(html: string) {
-  document.body.innerHTML = `<div id="app">${html}</div>`;
-  // Mirror main.ts row toggle behavior.
-  document.querySelectorAll<HTMLButtonElement>(".acc > .acc-row").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const acc = btn.closest(".acc")!;
-      acc.classList.toggle("open");
-      btn.setAttribute("aria-expanded", String(acc.classList.contains("open")));
-    });
-  });
-  document.querySelectorAll<HTMLElement>("[data-sheet-toggle]").forEach((btn) => {
-    btn.addEventListener("click", () => btn.closest(".sheet-slim")!.classList.toggle("open"));
-  });
-}
 
 describe("screens", () => {
   const a = createMockAdapter(memoryStore());
@@ -36,37 +23,111 @@ describe("screens", () => {
     expect(now).toContain('class="now">NOW');
   });
 
-  it("rows start collapsed and expand on tap", async () => {
-    mount(decisionScreen(await a.getDecision("go"), plain));
-    const acc = document.querySelector(".acc")!;
+  it("bindInteractions expands rows on tap", async () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    root.innerHTML = decisionScreen(await a.getDecision("go"), plain);
+    bindInteractions(root, { core: a, render: async () => {} });
+    const acc = root.querySelector(".acc")!;
     expect(acc.classList.contains("open")).toBe(false);
     (acc.querySelector(".acc-row") as HTMLButtonElement).click();
     expect(acc.classList.contains("open")).toBe(true);
     expect(acc.querySelector(".acc-row")!.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("nav bottom sheet expands", async () => {
-    mount(navPhoneScreen(await a.getRoute("go-now"), plain));
-    const sheet = document.querySelector("#nav-sheet")!;
+  it("bindInteractions expands the nav bottom sheet", async () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    root.innerHTML = navPhoneScreen(await a.getRoute("go-now"), plain);
+    bindInteractions(root, { core: a, render: async () => {} });
+    const sheet = root.querySelector("#nav-sheet")!;
     expect(sheet.classList.contains("open")).toBe(false);
     (sheet.querySelector("[data-sheet-toggle]") as HTMLButtonElement).click();
     expect(sheet.classList.contains("open")).toBe(true);
   });
 
-  it("nav screens credit OpenStreetMap", async () => {
+  it("nav screens credit OpenStreetMap and use usesTrail copy", async () => {
     const r = await a.getRoute("go-now");
     expect(navPhoneScreen(r, plain)).toContain("OpenStreetMap contributors");
     expect(navDesktopScreen(r, plain)).toContain("OpenStreetMap contributors");
     expect(navDesktopScreen(r, plain)).toContain('class="desktop"');
+    expect(navPhoneScreen(r, plain)).toContain("uses a trail");
+    expect(navPhoneScreen({ ...r, usesTrail: false }, plain)).not.toContain("uses a trail");
+  });
+
+  it("practice mode stays on #/nav", async () => {
+    const r = await a.getRoute("go-now");
+    expect(navPhoneScreen(r, plain, { practice: true })).toContain("PRACTICE</strong> · This is not a real emergency");
+    expect(navDesktopScreen(r, plain, { practice: true })).toContain("PRACTICE</strong> · This is not a real emergency");
+    const go = decisionScreen(await a.getDecision("go-now", { practice: true }), plain);
+    expect(go).toContain("#/nav?scenario=go-now&practice=1");
   });
 
   it("practice screen shows the persistent PRACTICE banner", () => {
     expect(practiceScreen(plain)).toContain("PRACTICE</strong> · This is not a real emergency");
   });
 
-  it("points and maps screens render adapter data", async () => {
-    expect(pointsScreen(await a.listPoints(), plain)).toContain("Avenue U parking lot");
-    expect(mapsScreen(await a.getMapPack(), plain)).toContain('aria-checked="true"');
+  it("alert detail uses adapter data and has no hardcoded official URL in the screen module", async () => {
+    const store = memoryStore();
+    const core = createMockAdapter(store);
+    const detail = await core.getAlertDetail("go-now");
+    const html = alertDetailScreen(detail, plain);
+    expect(html).toContain(detail.officialUrl);
+    expect(html).toContain(detail.officialLabel);
+    const custom = alertDetailScreen(
+      { ...detail, officialUrl: "https://example.invalid/alert", officialLabel: "View official alert" },
+      plain,
+    );
+    expect(custom).toContain("https://example.invalid/alert");
+    expect(custom).toContain("View official alert");
+    expect(custom).not.toContain("https://www.tsunami.gov/");
+  });
+
+  it("no-data is reachable from the router and renders the decision screen", async () => {
+    const d = await a.getDecision("no-data");
+    expect(d.level).toBe("no-data");
+    expect(decisionScreen(d, plain)).toContain("We don&#39;t have enough data");
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const app = createApp(root, a);
+    history.replaceState(null, "", "#/no-data");
+    await app.render();
+    expect(root.textContent).toContain("We don't have enough data");
+    app.destroy();
+  });
+
+  it("points form submit adds a point through bindInteractions", async () => {
+    const store = memoryStore();
+    const core = createMockAdapter(store);
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const app = createApp(root, core);
+    history.replaceState(null, "", "#/points");
+    await app.render();
+    expect(root.textContent).toContain("Avenue U parking lot");
+    const add = root.querySelector("[data-add-point]") as HTMLButtonElement;
+    add.click();
+    const form = root.querySelector("#add-point-form") as HTMLFormElement;
+    expect(form.hidden).toBe(false);
+    const input = form.querySelector("input") as HTMLInputElement;
+    input.value = "Hill shed";
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await viWait(() => root.textContent?.includes("Hill shed") === true);
+    expect(root.textContent).toContain("Hill shed");
+    app.destroy();
+  });
+
+  it("maps switch is a sibling of the accordion button, not nested inside it", async () => {
+    const root = document.createElement("div");
+    root.innerHTML = mapsScreen(await a.getMapPack(), plain);
+    const sw = root.querySelector("[data-toggle-autodownload]")!;
+    const row = root.querySelector(".acc-settings .acc-row");
+    expect(sw.getAttribute("role")).toBe("switch");
+    expect(sw.tagName).toBe("BUTTON");
+    expect(sw.closest(".acc-row")).toBeNull();
+    expect(sw.parentElement?.classList.contains("acc-header")).toBe(true);
+    expect(row && sw.parentElement && row.parentElement === sw.parentElement).toBe(true);
+    expect(sw.getAttribute("aria-checked")).toBe("true");
   });
 
   it("frame chrome only appears in screenshot mode", async () => {
@@ -75,3 +136,21 @@ describe("screens", () => {
     expect(decisionScreen(d, plain)).not.toContain('class="status"');
   });
 });
+
+describe("safeHref", () => {
+  it("allowlists hash routes and https only", () => {
+    expect(safeHref("#/nav?scenario=go")).toBe("#/nav?scenario=go");
+    expect(safeHref("https://www.openstreetmap.org/copyright")).toContain("https://");
+    expect(safeHref("javascript:alert(1)")).toBeNull();
+    expect(safeHref("http://example.com")).toBeNull();
+    expect(safeHref("data:text/html,x")).toBeNull();
+  });
+});
+
+async function viWait(pred: () => boolean, ms = 1000) {
+  const start = Date.now();
+  while (!pred()) {
+    if (Date.now() - start > ms) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}

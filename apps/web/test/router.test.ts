@@ -7,7 +7,7 @@ describe("parseRoute", () => {
     expect(parseRoute("#/").name).toBe("home");
   });
   it("parses each screen", () => {
-    for (const n of ["home", "go", "go-now", "nav", "stay", "alert", "practice", "points", "maps"] as const) {
+    for (const n of ["home", "go", "go-now", "nav", "stay", "alert", "practice", "points", "maps", "no-data"] as const) {
       expect(parseRoute(`#/${n}`).name).toBe(n);
     }
   });
@@ -20,5 +20,11 @@ describe("parseRoute", () => {
     expect(r.frame).toBe(true);
     expect(parseRoute("#/nav?scenario=go").scenario).toBe("go");
     expect(parseRoute("#/nav").scenario).toBe("go-now");
+    expect(parseRoute("#/nav?practice=1").practice).toBe(true);
+  });
+  it("exposes no-data from the hash router", () => {
+    const r = parseRoute("#/no-data");
+    expect(r.name).toBe("no-data");
+    expect(r.scenario).toBe("no-data");
   });
 });

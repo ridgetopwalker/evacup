@@ -1,11 +1,16 @@
-import type { DecisionRow } from "../adapter/types";
-import { esc } from "./html";
+import type { DecisionRow, RowTone } from "../adapter/types";
+import { ROW_TONES } from "../adapter/types";
+import { esc, safeHref } from "./html";
 import { icon } from "./icons";
+
+export function isRowTone(value: string): value is RowTone {
+  return (ROW_TONES as readonly string[]).includes(value);
+}
 
 function panel(row: DecisionRow): string {
   const ps = (row.paragraphs ?? []).map((p) => `<p>${esc(p)}</p>`).join("");
   const list = row.checklist?.length
-    ? `<ul class="checklist"${ps ? "" : ' style="margin-top:0"'}>${row.checklist
+    ? `<ul class="checklist${ps ? "" : " checklist-flush"}">${row.checklist
         .map((c) => `<li><span class="check"></span>${esc(c.label)}</li>`)
         .join("")}</ul>`
     : "";
@@ -14,14 +19,16 @@ function panel(row: DecisionRow): string {
 
 /** A 128px color-coded row: accordion (button) or link row. Collapsed by default. */
 export function rowHtml(row: DecisionRow): string {
+  const tone = isRowTone(row.tone) ? row.tone : "why";
   const label = `<span class="label">${esc(row.label)}${
     row.sublabel ? `<span class="row-sub">${esc(row.sublabel)}</span>` : ""
   }</span>`;
   const bubble = `<div class="icon-bubble">${icon(row.icon)}</div>`;
-  if (row.href) {
-    return `<a class="row-link acc-${row.tone}" href="${esc(row.href)}">${bubble}${label}${icon("chevron")}</a>`;
+  const href = safeHref(row.href);
+  if (href) {
+    return `<a class="row-link acc-${tone}" href="${esc(href)}">${bubble}${label}${icon("chevron")}</a>`;
   }
-  return `<div class="acc acc-${row.tone}"><button class="acc-row" type="button" aria-expanded="false">${bubble}${label}${icon(
+  return `<div class="acc acc-${tone}"><button class="acc-row" type="button" aria-expanded="false">${bubble}${label}${icon(
     "chevron",
   )}</button>${panel(row)}</div>`;
 }

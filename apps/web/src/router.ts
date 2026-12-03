@@ -10,6 +10,7 @@ export type RouteName =
   | "practice"
   | "points"
   | "maps"
+  | "no-data"
   | "not-found";
 
 export interface ParsedRoute {
@@ -20,7 +21,25 @@ export interface ParsedRoute {
   desktop: boolean;
 }
 
-const NAMES: RouteName[] = ["home", "go", "go-now", "nav", "stay", "alert", "practice", "points", "maps"];
+const NAMES: RouteName[] = [
+  "home",
+  "go",
+  "go-now",
+  "nav",
+  "stay",
+  "alert",
+  "practice",
+  "points",
+  "maps",
+  "no-data",
+];
+
+function asScenario(value: string | null, fallback: ScenarioId): ScenarioId {
+  if (value === "safe" || value === "stay" || value === "go" || value === "go-now" || value === "no-data") {
+    return value;
+  }
+  return fallback;
+}
 
 /** Hash routing: "#/go-now?practice=1". Query flags in the page search also apply (screenshot mode). */
 export function parseRoute(hash: string, search = ""): ParsedRoute {
@@ -29,12 +48,12 @@ export function parseRoute(hash: string, search = ""): ParsedRoute {
   const name = (pathPart || "home") as RouteName;
   const q = new URLSearchParams(search);
   for (const [k, v] of new URLSearchParams(hashQuery)) q.set(k, v);
-  const scen = q.get("scenario");
-  const scenario: ScenarioId =
-    scen === "go" || scen === "go-now" || scen === "stay" ? scen : name === "go" ? "go" : "go-now";
+  const fallback: ScenarioId =
+    name === "go" ? "go" : name === "stay" ? "stay" : name === "no-data" || name === "home" ? (name === "home" ? "safe" : "no-data") : "go-now";
+  const scenario = asScenario(q.get("scenario"), name === "no-data" ? "no-data" : fallback);
   return {
     name: NAMES.includes(name) ? name : "not-found",
-    scenario,
+    scenario: name === "no-data" ? "no-data" : scenario,
     practice: q.get("practice") === "1",
     frame: q.get("frame") === "1",
     desktop: q.get("desktop") === "1",

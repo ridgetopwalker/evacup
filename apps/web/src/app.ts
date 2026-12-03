@@ -1,0 +1,187 @@
+import type { EvacCoreAdapter, RouteView, ScenarioId } from "./adapter/types";
+import { parseRoute } from "./router";
+import { decisionScreen } from "./screens/decision";
+import { navDesktopScreen, navPhoneScreen } from "./screens/nav";
+import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./screens/other";
+import type { FrameOpts } from "./screens/shell";
+import { mountMap } from "./ui/map";
+
+const DESKTOP_MIN_WIDTH = 900;
+
+export interface AppHandle {
+  render: () => Promise<void>;
+  destroy: () => void;
+}
+
+export interface BindOpts {
+  core: EvacCoreAdapter;
+  render: () => Promise<void>;
+}
+
+function setOpen(el: Element, open: boolean) {
+  el.classList.toggle("open", open);
+  const btn = el.querySelector<HTMLElement>("[aria-expanded]");
+  if (btn) btn.setAttribute("aria-expanded", String(open));
+}
+
+/** Row expand, sheet, settings toggle, and add-point form. Exported for tests. */
+export function bindInteractions(root: HTMLElement, opts: BindOpts): void {
+  const { core, render } = opts;
+  root.querySelectorAll<HTMLButtonElement>(".acc-row").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const acc = btn.closest(".acc");
+      if (acc) setOpen(acc, !acc.classList.contains("open"));
+    });
+  });
+  root.querySelectorAll<HTMLElement>("[data-sheet-toggle]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sheet = btn.closest(".sheet-slim");
+      if (sheet) setOpen(sheet, !sheet.classList.contains("open"));
+    });
+  });
+  const toggle = root.querySelector<HTMLElement>("[data-toggle-autodownload]");
+  if (toggle) {
+    const flip = async (e: Event) => {
+      e.stopPropagation();
+      const on = toggle.getAttribute("aria-checked") !== "true";
+      toggle.setAttribute("aria-checked", String(on));
+      toggle.setAttribute("aria-label", `Auto-download on alert, ${on ? "on" : "off"}`);
+      toggle.classList.toggle("off", !on);
+      await core.setAutoDownload(on);
+    };
+    toggle.addEventListener("click", (e) => void flip(e));
+  }
+  const addBtn = root.querySelector<HTMLElement>("[data-add-point]");
+  const form = root.querySelector<HTMLFormElement>("#add-point-form");
+  if (addBtn && form) {
+    addBtn.addEventListener("click", () => {
+      form.hidden = false;
+      form.querySelector<HTMLInputElement>("input")?.focus();
+    });
+    form.querySelector<HTMLElement>("[data-cancel-add]")?.addEventListener("click", () => {
+      form.hidden = true;
+      addBtn.focus();
+    });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = form.querySelector<HTMLInputElement>("input");
+      const name = input?.value.trim() ?? "";
+      if (!name) return;
+      await core.addCustomPoint({ name });
+      await render();
+    });
+  }
+}
+
+function titleFor(name: string): string {
+  const t: Record<string, string> = {
+    home: "EvacUp",
+    go: "GO · EvacUp",
+    "go-now": "GO NOW · EvacUp",
+    nav: "Route to high ground · EvacUp",
+    stay: "STAY · EvacUp",
+    alert: "Alert detail · EvacUp",
+    practice: "Practice · EvacUp",
+    points: "My evacuation points · EvacUp",
+    maps: "Offline maps · EvacUp",
+    "no-data": "Not enough data · EvacUp",
+  };
+  return t[name] ?? "EvacUp";
+}
+
+/** Create the PWA app. `render` is token-cancelled so a stale route or map does not overwrite a newer one. */
+export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { desktopMinWidth?: number }): AppHandle {
+  const desktopMin = opts?.desktopMinWidth ?? DESKTOP_MIN_WIDTH;
+  let unmountMap: (() => void) | null = null;
+  let renderSeq = 0;
+  let lastDesktop = typeof window !== "undefined" && window.innerWidth >= desktopMin;
+  let destroyed = false;
+
+  function clearMap() {
+    if (unmountMap) {
+      unmountMap();
+      unmountMap = null;
+    }
+  }
+
+  async function render(): Promise<void> {
+    if (destroyed) return;
+    const seq = ++renderSeq;
+    const route = parseRoute(location.hash, location.search);
+    const frame: FrameOpts = { frame: route.frame, mockPill: route.frame };
+    document.body.classList.toggle("framed", route.frame);
+
+    let html = "";
+    let routeView: RouteView | undefined;
+    const practice = route.practice;
+    switch (route.name) {
+      case "home":
+        html = decisionScreen(await core.getDecision("safe"), frame);
+        break;
+      case "go":
+      case "go-now":
+      case "stay":
+      case "no-data":
+        html = decisionScreen(await core.getDecision(route.name as ScenarioId, { practice }), frame);
+        break;
+      case "nav": {
+        routeView = await core.getRoute(route.scenario);
+        const desktop = route.desktop || window.innerWidth >= desktopMin;
+        html = desktop ? navDesktopScreen(routeView, frame, { practice }) : navPhoneScreen(routeView, frame, { practice });
+        break;
+      }
+      case "alert":
+        html = alertDetailScreen(await core.getAlertDetail(route.scenario), frame);
+        break;
+      case "practice":
+        html = practiceScreen(frame);
+        break;
+      case "points":
+        html = pointsScreen(await core.listPoints(), frame);
+        break;
+      case "maps":
+        html = mapsScreen(await core.getMapPack(), frame);
+        break;
+      default:
+        if (seq !== renderSeq) return;
+        location.replace("#/home");
+        return;
+    }
+    if (seq !== renderSeq) return;
+    clearMap();
+    root.innerHTML = html;
+    bindInteractions(root, { core, render });
+
+    const mapEl = root.querySelector<HTMLElement>("[data-map]");
+    if (mapEl && routeView) {
+      unmountMap = await mountMap(mapEl, routeView);
+      if (seq !== renderSeq) {
+        clearMap();
+        return;
+      }
+    }
+    document.title = titleFor(route.name);
+  }
+
+  const onHash = () => void render();
+  const onResize = () => {
+    const d = window.innerWidth >= desktopMin;
+    if (d !== lastDesktop) {
+      lastDesktop = d;
+      void render();
+    }
+  };
+  window.addEventListener("hashchange", onHash);
+  window.addEventListener("resize", onResize);
+
+  return {
+    render,
+    destroy() {
+      destroyed = true;
+      renderSeq += 1;
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("resize", onResize);
+      clearMap();
+    },
+  };
+}

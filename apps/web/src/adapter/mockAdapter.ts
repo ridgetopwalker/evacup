@@ -1,9 +1,30 @@
-import type { EvacCoreAdapter, EvacPoint, MapPackStatus, ScenarioId } from "./types";
-import { MOCK_DECISIONS, MOCK_PACK, MOCK_POINTS, MOCK_ROUTE } from "./mockData";
-import { browserStore, readJson, type KeyValueStore } from "./storage";
+import type { AlertDetailView, EvacCoreAdapter, EvacPoint, MapPackStatus, ScenarioId } from "./types";
+import { ALERT_DETAIL, MOCK_DECISIONS, MOCK_PACK, MOCK_POINTS, MOCK_ROUTE } from "./mockData";
+import { browserStore, readBoolean, readJson, type KeyValueStore } from "./storage";
 
 const POINTS_KEY = "evacup.points.custom.v1";
 const AUTO_DL_KEY = "evacup.settings.autoDownload.v1";
+
+export function parseCustomPoints(raw: unknown): EvacPoint[] {
+  if (!Array.isArray(raw)) return [];
+  const out: EvacPoint[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const p = item as Record<string, unknown>;
+    if (typeof p.id !== "string" || typeof p.name !== "string") continue;
+    if (p.kind !== "official" && p.kind !== "custom") continue;
+    if (typeof p.inZone !== "boolean" || typeof p.detail !== "string") continue;
+    const point: EvacPoint = {
+      id: p.id,
+      name: p.name,
+      kind: p.kind,
+      inZone: p.inZone,
+      detail: p.detail,
+    };
+    out.push(point);
+  }
+  return out;
+}
 
 /**
  * STUB: replace with @evacup/core (packages/core). Returns fixed example data.
@@ -15,11 +36,11 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
       const d = MOCK_DECISIONS[scenario];
       return { ...structuredClone(d), practice: Boolean(opts?.practice) || d.practice };
     },
-    async getRoute() {
+    async getRoute(_scenario?: ScenarioId) {
       return structuredClone(MOCK_ROUTE);
     },
     async listPoints() {
-      const custom = readJson<EvacPoint[]>(store, POINTS_KEY, []);
+      const custom = parseCustomPoints(readJson(store, POINTS_KEY));
       return [...structuredClone(MOCK_POINTS), ...custom];
     },
     async addCustomPoint({ name }) {
@@ -31,17 +52,39 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
         inZone: false,
         detail: "Your point. Stored only on this device.",
       };
-      const custom = readJson<EvacPoint[]>(store, POINTS_KEY, []);
+      const custom = parseCustomPoints(readJson(store, POINTS_KEY));
       custom.push(point);
       store.set(POINTS_KEY, JSON.stringify(custom));
       return point;
     },
     async getMapPack(): Promise<MapPackStatus> {
-      const auto = readJson<boolean>(store, AUTO_DL_KEY, MOCK_PACK.autoDownloadOnAlert);
+      const auto = readBoolean(store, AUTO_DL_KEY, MOCK_PACK.autoDownloadOnAlert);
       return { ...MOCK_PACK, autoDownloadOnAlert: auto };
     },
     async setAutoDownload(on: boolean) {
       store.set(AUTO_DL_KEY, JSON.stringify(on));
+    },
+    async getAlertDetail(scenario: ScenarioId = "go-now"): Promise<AlertDetailView> {
+      const d = MOCK_DECISIONS[scenario] ?? MOCK_DECISIONS["go-now"];
+      const level = d.level === "go" || d.level === "stay" ? d.level : "go-now";
+      if (scenario === "go-now" || scenario === "safe" || scenario === "no-data") {
+        return {
+          headingLevel: "go-now",
+          heading: ALERT_DETAIL.heading,
+          why: [...ALERT_DETAIL.why],
+          sourceParagraphs: [...ALERT_DETAIL.source],
+          officialUrl: d.source.officialUrl,
+          officialLabel: d.source.officialLabel,
+        };
+      }
+      return {
+        headingLevel: level,
+        heading: level === "go" ? "GO to high ground" : level === "stay" ? "STAY" : ALERT_DETAIL.heading,
+        why: d.rows.find((r) => r.tone === "why")?.paragraphs?.slice() ?? [...ALERT_DETAIL.why],
+        sourceParagraphs: [d.source.agency, d.source.issuedText, d.source.hazardText],
+        officialUrl: d.source.officialUrl,
+        officialLabel: d.source.officialLabel,
+      };
     },
   };
 }
