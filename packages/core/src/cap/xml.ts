@@ -124,13 +124,14 @@ export function children(element: Element, name: string): Element[] {
   return element.children.filter((child) => hasName(child, name));
 }
 
-export function elementText(element: Element): string {
+export function elementText(element: Element, preserveWhitespace = false): string {
   if (element.children.length > 0) throw new Error("Unexpected nested content in " + element.name);
-  return element.text.join("").trim();
+  const text = element.text.join("");
+  return preserveWhitespace ? text : text.trim();
 }
 
-export function field(element: Element, name: string): string | undefined {
+export function field(element: Element, name: string, preserveWhitespace = false): string | undefined {
   const fields = children(element, name);
   if (fields.length > 1) throw new Error("Duplicate CAP field " + name);
-  return fields[0] && elementText(fields[0]);
+  return fields[0] && elementText(fields[0], preserveWhitespace);
 }

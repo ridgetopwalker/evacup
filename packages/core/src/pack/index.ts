@@ -1,8 +1,8 @@
 import type {
-  CreatePackReader, PackDatasetSource, PackFile, PackFileError, PackManifest, PackSignature,
-  PackSignatureVerifier, RoutingGraph, SafePoint, ZoneSet,
+  PackDatasetSource, PackFile, PackFileError, PackLicenseMetadata, PackManifest, PackReader, PackReaderOptions,
+  PackSignature, PackSignatureVerifier, PackSource, RoutingGraph, SafePoint, WaterwayCollection, ZoneSet,
 } from "../types.js";
-import { isAreaGeometry, isFiniteNumber, isLngLat, isRecord, isTimestamp } from "../validation.js";
+import { isAreaGeometry, isFiniteNumber, isLineGeometry, isLngLat, isRecord, isTimestamp } from "../validation.js";
 
 const digestPattern = /^[a-f0-9]{64}$/i;
 const hazards = new Set(["tsunami", "earthquake", "tornado", "flood", "hurricane", "volcano"]);
@@ -38,11 +38,51 @@ function isSignature(value: unknown): value is PackSignature {
     && typeof value.value === "string";
 }
 
+function validLicenseFields(value: Partial<PackLicenseMetadata>): boolean {
+  return [value.license, value.attribution, value.licenseUrl, value.offer, value.disclaimer]
+    .every((field) => field === undefined || nonempty(field))
+    && (value.databaseType === undefined || value.databaseType === "Derivative Database");
+}
+
+function validInput(value: unknown): boolean {
+  return value === undefined || (isRecord(value) && safePath(value.inputPath)
+    && nonempty(value.pinnedUrl) && nonempty(value.archivePath)
+    && typeof value.sha256 === "string" && digestPattern.test(value.sha256)
+    && isFiniteNumber(value.bytes) && Number.isSafeInteger(value.bytes) && value.bytes >= 0
+    && ((value.archiveSha256 === undefined && value.archiveBytes === undefined)
+      || (typeof value.archiveSha256 === "string" && digestPattern.test(value.archiveSha256)
+        && isFiniteNumber(value.archiveBytes) && Number.isSafeInteger(value.archiveBytes) && value.archiveBytes >= 0)));
+}
+
+function validLandcover(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "boolean";
+}
+
 function isManifest(value: unknown): value is PackManifest {
-  return isRecord(value) && value.schemaVersion === 1 && nonempty(value.packId)
-    && nonempty(value.region) && isTimestamp(value.builtAt) && isSignature(value.signature)
-    && Array.isArray(value.sources) && value.sources.every(isDataset) && unique(value.sources, (source) => source.id)
-    && Array.isArray(value.files) && value.files.every(isPackFile) && unique(value.files, (file) => file.path);
+  if (!isRecord(value) || (value.schemaVersion !== 1 && value.schemaVersion !== 2)
+    || !nonempty(value.packId) || !nonempty(value.region) || !isTimestamp(value.builtAt) || !isSignature(value.signature)
+    || !Array.isArray(value.sources) || !value.sources.every(isDataset) || !unique(value.sources, (source) => source.id)
+    || !Array.isArray(value.files) || !value.files.every(isPackFile) || !unique(value.files, (file) => file.path)) {
+    return false;
+  }
+  if (value.schemaVersion === 1) return true;
+  const { bounds, distribution, attribution } = value;
+  return value.sources.every((entry) => (entry.retrievedAt === undefined || isTimestamp(entry.retrievedAt))
+      && validLicenseFields(entry) && validInput(entry.input))
+    && value.files.every((file) => (file.class === undefined || file.class === "S" || file.class === "H")
+      && validLicenseFields(file) && (file.sourceId === undefined || nonempty(file.sourceId))
+      && validLandcover(file.landcoverDetected))
+    && (value.packVersion === undefined || nonempty(value.packVersion))
+    && (value.license === undefined || nonempty(value.license))
+    && (bounds === undefined || (Array.isArray(bounds) && bounds.length === 4
+      && isLngLat(bounds.slice(0, 2)) && isLngLat(bounds.slice(2)) && bounds[0] < bounds[2] && bounds[1] < bounds[3]))
+    && (distribution === undefined || distribution === "public" || distribution === "local-only")
+    && (attribution === undefined || (Array.isArray(attribution) && attribution.every((entry) =>
+      isRecord(entry) && [entry.id, entry.license, entry.attribution].every(nonempty)
+      && Array.isArray(entry.files) && entry.files.every(nonempty) && validLicenseFields(entry)
+      && (entry.upstream === undefined || nonempty(entry.upstream)) && validLandcover(entry.landcoverDetected))))
+    && (value.safetyInventory === undefined || value.files.some((file) =>
+      file.path === value.safetyInventory && file.class === "S"));
 }
 
 function isZones(value: unknown): value is ZoneSet {
@@ -50,15 +90,25 @@ function isZones(value: unknown): value is ZoneSet {
     isRecord(zone) && nonempty(zone.id) && nonempty(zone.sourceId)
     && typeof zone.hazard === "string" && hazards.has(zone.hazard)
     && (zone.tsunamiSource === undefined || zone.tsunamiSource === "local" || zone.tsunamiSource === "distant")
+    && (zone.outsideHazard === undefined || typeof zone.outsideHazard === "boolean")
     && isAreaGeometry(zone.geometry)) && unique(value.zones, (zone) => zone.id);
 }
 
-function isSafePoints(value: unknown): value is readonly SafePoint[] {
-  return Array.isArray(value) && value.every((point) =>
+function isWaterways(value: unknown): value is WaterwayCollection {
+  return isRecord(value) && value.type === "FeatureCollection" && Array.isArray(value.features)
+    && value.features.every((feature) => isRecord(feature) && feature.type === "Feature"
+      && (feature.id === undefined || nonempty(feature.id) || Number.isSafeInteger(feature.id))
+      && isLineGeometry(feature.geometry) && (feature.properties === null || isRecord(feature.properties)));
+}
+
+function parseSafePoints(value: unknown, schemaVersion: number): readonly SafePoint[] | null {
+  const points = schemaVersion === 2 && isRecord(value) ? value.safePoints : value;
+  return Array.isArray(points) && points.every((point) =>
     isRecord(point) && nonempty(point.id) && nonempty(point.sourceId) && isLngLat(point.coordinates)
     && typeof point.kind === "string" && safePointKinds.has(point.kind)
     && (point.name === undefined || typeof point.name === "string")
-    && (point.nodeId === undefined || nonempty(point.nodeId))) && unique(value, (point) => point.id);
+    && (point.nodeId === undefined || nonempty(point.nodeId))) && unique(points, (point) => point.id)
+    ? points : null;
 }
 
 function isGraph(value: unknown): value is RoutingGraph {
@@ -79,18 +129,46 @@ function isGraph(value: unknown): value is RoutingGraph {
 }
 
 function parseJson(bytes: Uint8Array): unknown {
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
 }
 
-/** Encodes the signed schema-v1 fields in fixed field order, excluding the signature value. */
+function licensePayload({ licenseUrl, offer, databaseType, disclaimer }: Partial<PackLicenseMetadata>) {
+  return { licenseUrl, offer, databaseType, disclaimer };
+}
+
+/** Encodes the signed fields for the manifest's schema version in fixed field order. */
 export function packSignaturePayload(manifest: PackManifest): Uint8Array {
-  const { schemaVersion, packId, region, builtAt, sources, files, signature } = manifest;
+  const { schemaVersion, packId, region, builtAt, sources, files, safetyInventory,
+    packVersion, bounds, distribution, license, attribution: credits, signature } = manifest;
+  const v2 = schemaVersion === 2;
   return new TextEncoder().encode(JSON.stringify({
     schemaVersion, packId, region, builtAt,
-    sources: sources.map(({ id, dataset, version, license, attribution }) => ({
-      id, dataset, version, license, attribution,
-    })),
-    files: files.map(({ path, sha256, bytes }) => ({ path, sha256, bytes })),
+    sources: sources.map((entry) => {
+      const { id, dataset, version, license, attribution, retrievedAt, input } = entry;
+      return {
+        id, dataset, version, license, attribution, retrievedAt: v2 ? retrievedAt : undefined,
+        ...(v2 && licensePayload(entry)),
+        input: v2 && input ? {
+          inputPath: input.inputPath, pinnedUrl: input.pinnedUrl, archivePath: input.archivePath,
+          sha256: input.sha256, bytes: input.bytes, archiveSha256: input.archiveSha256, archiveBytes: input.archiveBytes,
+        } : undefined,
+      };
+    }),
+    files: files.map((entry) => {
+      const { path, sha256, bytes, class: fileClass, sourceId, license, attribution, landcoverDetected } = entry;
+      return {
+        path, sha256, bytes, class: v2 ? fileClass : undefined,
+        ...(v2 && { sourceId, license, attribution, ...licensePayload(entry), landcoverDetected }),
+      };
+    }),
+    safetyInventory: v2 ? safetyInventory : undefined,
+    ...(v2 && {
+      packVersion, bounds, distribution, license,
+      attribution: credits?.map((entry) => ({
+        id: entry.id, files: entry.files, license: entry.license, attribution: entry.attribution,
+        ...licensePayload(entry), upstream: entry.upstream, landcoverDetected: entry.landcoverDetected,
+      })),
+    }),
     signature: { algorithm: signature.algorithm, keyId: signature.keyId },
   }));
 }
@@ -124,11 +202,18 @@ export class PackSignatureError extends Error {
   }
 }
 
-export const createPackReader: CreatePackReader = (source, options = {}) => {
-  const { minimumBuiltAt: minimum, verifySignature: verifier, allowUnsigned } = options;
+export function createPackReader(
+  source: PackSource, options: PackReaderOptions = {},
+): PackReader & Required<Pick<PackReader, "loadFloodPack">> {
+  const { minimumBuiltAt: minimum, verifySignature: verifier, allowUnsigned, rollbackStore } = options;
   if (minimum !== undefined && !isTimestamp(minimum)) throw new Error("Invalid minimum pack build timestamp");
-  const tooOld = (manifest: PackManifest) => minimum !== undefined
-    && Date.parse(manifest.builtAt) < Date.parse(minimum);
+  async function tooOld(manifest: PackManifest): Promise<boolean> {
+    if (minimum !== undefined && Date.parse(manifest.builtAt) < Date.parse(minimum)) return true;
+    const persisted = await rollbackStore?.getMinimumBuiltAt(manifest.packId);
+    if (persisted === undefined) return false;
+    if (!isTimestamp(persisted)) throw new Error("Invalid persisted pack build timestamp");
+    return Date.parse(manifest.builtAt) < Date.parse(persisted);
+  }
   let manifestRead: Promise<PackManifest> | undefined;
 
   async function checkSignature(manifest: PackManifest): Promise<boolean> {
@@ -141,30 +226,38 @@ export const createPackReader: CreatePackReader = (source, options = {}) => {
   }
 
   function readManifest(): Promise<PackManifest> {
-    manifestRead ??= source.getBytes("manifest.json").then((bytes) => {
+    manifestRead ??= source.getBytes("manifest.json").then(async (bytes) => {
       const manifest = parseJson(bytes);
       if (!isManifest(manifest)) throw new Error("Invalid or unsupported pack manifest");
-      if (tooOld(manifest)) throw new Error("Pack build predates the trusted minimum");
-      return manifest;
-    }).catch((error: unknown) => {
-      manifestRead = undefined;
-      throw error;
-    }).then(async (manifest) => {
-      // Cache this authentication decision, including rejection, for the reader's lifetime.
-      if (!verifier) return manifest;
-      if (!manifest.signature.value) {
-        if (allowUnsigned !== true) throw new PackSignatureError("unsigned");
-      } else if (!(await checkSignature(manifest))) {
-        throw new PackSignatureError("invalid");
+      if (await tooOld(manifest)) throw new Error("Pack build predates the trusted minimum");
+      if (verifier) {
+        if (!manifest.signature.value) {
+          if (allowUnsigned !== true) throw new PackSignatureError("unsigned");
+        } else {
+          if (!(await checkSignature(manifest))) throw new PackSignatureError("invalid");
+          if (rollbackStore) {
+            const verified = await verifyFiles(manifest);
+            if (!verified.ok) {
+              const { path, reason } = verified.errors[0];
+              throw new Error("Pack file " + path + " failed verification (" + reason + ")");
+            }
+            if (!await rollbackStore.acceptBuiltAt(manifest.packId, manifest.builtAt)) {
+              throw new Error("Pack build predates the trusted minimum");
+            }
+          }
+        }
       }
       return manifest;
+    }).catch((error: unknown) => {
+      if (!(error instanceof PackSignatureError)) manifestRead = undefined;
+      throw error;
     });
     return manifestRead;
   }
 
   async function loadFile<T>(
     path: string,
-    validate: (value: unknown) => value is T,
+    parse: (value: unknown, schemaVersion: number) => T | null,
   ): Promise<{ value: T; sourceIds: Set<string> }> {
     const manifest = await readManifest();
     const file = manifest.files.find((entry) => entry.path === path);
@@ -173,9 +266,35 @@ export const createPackReader: CreatePackReader = (source, options = {}) => {
     const bytes = Uint8Array.from(await source.getBytes(path));
     const reason = await verifyBytes(file, bytes);
     if (reason) throw new Error("Pack file " + path + " failed verification (" + reason + ")");
-    const value = parseJson(bytes);
-    if (!validate(value)) throw new Error("Invalid pack file " + path);
+    const value = parse(parseJson(bytes), manifest.schemaVersion);
+    if (value === null) throw new Error("Invalid pack file " + path);
     return { value, sourceIds: new Set(manifest.sources.map(({ id }) => id)) };
+  }
+
+  async function verifyFiles(manifest: PackManifest) {
+    const errors: PackFileError[] = [];
+    for (const file of manifest.files) {
+      const { path } = file;
+      try {
+        if (!isPackFile(file)) throw new Error("Invalid pack entry");
+        const reason = await verifyBytes(file, await source.getBytes(path));
+        if (reason) errors.push({ path, reason });
+      } catch {
+        errors.push({ path, reason: "unreadable" });
+      }
+    }
+    return errors.length ? { ok: false as const, errors } : { ok: true as const };
+  }
+
+  async function loadZones(path: string, floodOnly = false): Promise<ZoneSet> {
+    const { value, sourceIds } = await loadFile(path, (data) => isZones(data)
+      && (!floodOnly || data.zones.every(({ hazard }) => hazard === "flood")) ? data : null);
+    if (value.zones.some(({ sourceId }) => !sourceIds.has(sourceId))) throw new Error("Unknown zone source");
+    return value;
+  }
+
+  async function loadGraph(): Promise<RoutingGraph> {
+    return (await loadFile("graph.json", (data) => isGraph(data) ? data : null)).value;
   }
 
   return {
@@ -183,34 +302,30 @@ export const createPackReader: CreatePackReader = (source, options = {}) => {
       return structuredClone(await readManifest());
     },
     async verifySignature(manifest) {
-      return isManifest(manifest) && !tooOld(manifest) && checkSignature(manifest);
+      return isManifest(manifest) && !await tooOld(manifest) && checkSignature(manifest);
     },
-    async verifyFiles(manifest) {
-      const errors: PackFileError[] = [];
-      for (const file of manifest.files) {
-        const { path } = file;
-        try {
-          if (!isPackFile(file)) throw new Error("Invalid pack entry");
-          const reason = await verifyBytes(file, await source.getBytes(path));
-          if (reason) errors.push({ path, reason });
-        } catch {
-          errors.push({ path, reason: "unreadable" });
-        }
-      }
-      return errors.length ? { ok: false, errors } : { ok: true };
-    },
-    async loadZones() {
-      const { value, sourceIds } = await loadFile("zones.json", isZones);
-      if (value.zones.some(({ sourceId }) => !sourceIds.has(sourceId))) throw new Error("Unknown zone source");
-      return value;
-    },
+    verifyFiles,
+    loadZones: () => loadZones("zones.json"),
     async loadSafePoints() {
-      const { value, sourceIds } = await loadFile("safe-points.json", isSafePoints);
+      const { value, sourceIds } = await loadFile("safe-points.json", parseSafePoints);
       if (value.some(({ sourceId }) => !sourceIds.has(sourceId))) throw new Error("Unknown safe point source");
       return value;
     },
-    async loadGraph() {
-      return (await loadFile("graph.json", isGraph)).value;
+    loadGraph,
+    async loadFloodPack() {
+      const { bounds, files } = await readManifest();
+      const listed = (path: string) => files.some((file) => file.path === path);
+      const [general, flood, graph, waterways] = await Promise.all([
+        loadZones("zones.json"),
+        listed("flood-zones.json") ? loadZones("flood-zones.json", true) : undefined,
+        loadGraph(),
+        listed("waterways.geojson")
+          ? loadFile("waterways.geojson", (data) => isWaterways(data) ? data : null).then(({ value }) => value)
+          : undefined,
+      ]);
+      const generalFloodZones = general.zones.filter(({ hazard }) => hazard === "flood");
+      return { bounds, graph, waterways, zones: flood || generalFloodZones.length
+        ? { zones: [...generalFloodZones, ...(flood?.zones ?? [])] } : undefined };
     },
   };
-};
+}

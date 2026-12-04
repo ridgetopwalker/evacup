@@ -5,6 +5,13 @@ import { MemoryKv, MemoryR2 } from "./fakes.js";
 
 const path = "/packs/seaside/v1/coast.pmtiles";
 const now = Date.parse("2026-01-02T01:00:00Z");
+function noData(lastHeardAt: string | null) {
+  return {
+    status: "no-data", lastHeardAt,
+    guidance: { label: "EvacUp guidance:", status: "follow-officials", message: "Follow official instructions." },
+  };
+}
+
 const snapshot = {
   status: "ok" as const,
   lastHeardAt: "2026-01-02T00:59:30Z",
@@ -46,7 +53,7 @@ describe("health and alert snapshots", () => {
   it("returns explicit no data and a null time before the first poll", async () => {
     const response = await request("/api/alerts/snapshot");
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(await response.json()).toEqual({ status: "no-data", lastHeardAt: null });
+    expect(await response.json()).toEqual(noData(null));
   });
 
   it("returns the stored fresh snapshot unchanged", async () => {
@@ -64,7 +71,7 @@ describe("health and alert snapshots", () => {
       expect(await kv.get(snapshotKey)).toBeNull();
       expect(await kv.get(lastHeardKey)).toBeNull();
       await kv.put(snapshotKey, JSON.stringify(invalid));
-      expect(await (await request("/api/alerts/snapshot")).json()).toEqual({ status: "no-data", lastHeardAt: null });
+      expect(await (await request("/api/alerts/snapshot")).json()).toEqual(noData(null));
     });
 
   it("accepts a leap-day timestamp with seconds, a fraction, and a numeric offset", async () => {
@@ -78,12 +85,12 @@ describe("health and alert snapshots", () => {
     const old = { ...snapshot, lastHeardAt: "2026-01-02T00:05:00Z", expiresAt: "2026-01-02T00:10:00Z" };
     await kv.put(snapshotKey, JSON.stringify(old));
     expect(await (await request("/api/alerts/snapshot")).json())
-      .toEqual({ status: "no-data", lastHeardAt: old.lastHeardAt });
+      .toEqual(noData(old.lastHeardAt));
     await kv.put(lastHeardKey, snapshot.lastHeardAt);
     for (const stored of ["broken JSON", JSON.stringify({ ...snapshot, alerts: [] })]) {
       await kv.put(snapshotKey, stored);
       expect(await (await request("/api/alerts/snapshot")).json())
-        .toEqual({ status: "no-data", lastHeardAt: snapshot.lastHeardAt });
+        .toEqual(noData(snapshot.lastHeardAt));
     }
   });
 
@@ -92,7 +99,7 @@ describe("health and alert snapshots", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const response = await request("/api/alerts/snapshot?unused=synthetic-query");
     expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ status: "no-data", lastHeardAt: null });
+    expect(await response.json()).toEqual(noData(null));
     expect(log).toHaveBeenCalledWith('{"route":"snapshot","status":503,"error":"storage"}');
   });
 });

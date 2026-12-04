@@ -1,17 +1,18 @@
 import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type {
-  AreaGeometry, LngLat, RouteRequest, Router, RouteStep, RoutingGraph, RulesTable, SafePoint, Situation,
+  AreaGeometry, LngLat, RouteRequest, Router, RouteStep, RoutingGraph, RulesTable, SafePoint, SafetyInvariantFailureCode,
+  SafetyInvariantInput, Situation, ZoneSet,
 } from "../src/index.js";
 import {
-  boundingBox, classifyZoneLocation, createPackReader, createRouter, distanceToPolygonBoundary,
+  boundingBox, checkSafetyInvariants, classifyTsunamiZoneLocation, classifyZoneLocation, createPackReader, createRouter, distanceToPolygonBoundary,
   evaluateRules, getActiveAlerts, haversineDistance, parseCapXml, parseNwsAlert, pointInPolygon, rulesV1,
 } from "../src/index.js";
 import { fileSource, fixtures, fixtureText } from "./fixtures.js";
 
 interface VectorCases {
   geometry: {
-    input: { point?: LngLat | null; geometry?: AreaGeometry | null; nearDistanceM?: number; from?: LngLat; to?: LngLat };
+    input: { point?: LngLat | null; geometry?: AreaGeometry | null; zoneSet?: ZoneSet; nearDistanceM?: number; from?: LngLat; to?: LngLat };
     expected: {
       inside?: boolean; zoneStatus?: string; bbox?: readonly number[] | null;
       boundaryM?: number | null; distanceM?: number; toleranceM?: number;
@@ -37,6 +38,10 @@ interface VectorCases {
       pathNodeIds?: readonly string[]; coordinates?: readonly LngLat[]; steps?: readonly RouteStep[];
     };
   };
+  safety: {
+    input: SafetyInvariantInput;
+    expected: { ok: boolean; failureCodes: readonly SafetyInvariantFailureCode[] };
+  };
 }
 
 type Area = keyof VectorCases;
@@ -59,9 +64,12 @@ function loadRouter(pack: string): Promise<Router> {
 
 const handlers = {
   geometry({ input, expected }: VectorCases["geometry"]) {
-    const { point, geometry, nearDistanceM = 0, from, to } = input;
+    const { point, geometry, zoneSet, nearDistanceM = 0, from, to } = input;
     if (expected.zoneStatus !== undefined) {
-      expect(classifyZoneLocation(point ?? null, geometry ?? null, nearDistanceM)).toBe(expected.zoneStatus);
+      const zoneStatus = zoneSet
+        ? classifyTsunamiZoneLocation(point ?? null, zoneSet, nearDistanceM)
+        : classifyZoneLocation(point ?? null, geometry ?? null, nearDistanceM);
+      expect(zoneStatus).toBe(expected.zoneStatus);
     }
     if (point && geometry && expected.inside !== undefined) expect(pointInPolygon(point, geometry)).toBe(expected.inside);
     if (geometry && "bbox" in expected) expect(boundingBox(geometry)).toEqual(expected.bbox);
@@ -115,6 +123,10 @@ const handlers = {
       if (expected.steps) expect(result.steps).toEqual(expected.steps);
     }
   },
+  safety({ input, expected }: VectorCases["safety"]) {
+    const { ok, failures } = checkSafetyInvariants(input);
+    expect({ ok, failureCodes: failures.map(({ code }) => code) }).toEqual(expected);
+  },
 };
 
 const files = readdirSync(new URL("vectors/", fixtures)).filter((name) => name.endsWith(".json")).sort();
@@ -134,11 +146,12 @@ for (const name of files) {
     if (file.area === "geometry") for (const entry of file.cases) it(entry.id, () => handlers.geometry(entry));
     if (file.area === "router") for (const entry of file.cases) it(entry.id, () => handlers.router(entry));
     if (file.area === "rules") for (const entry of file.cases) it(entry.id, () => handlers.rules(entry));
+    if (file.area === "safety") for (const entry of file.cases) it(entry.id, () => handlers.safety(entry));
   });
 }
 
 it("loads all golden vector areas", () => {
-  expect(areas).toEqual(new Set(["geometry", "cap", "rules", "router"]));
+  expect(areas).toEqual(new Set(["geometry", "cap", "rules", "router", "safety"]));
 });
 
 it("covers every rules table row with a golden case", () => {

@@ -1,0 +1,69 @@
+import type { PackLicenseMetadata } from "@evacup/core";
+import type { InputArtifact } from "./inputs.js";
+import { licenseOf } from "./inputs.js";
+
+const odblUrl = "https://opendatacommons.org/licenses/odbl/1-0/";
+const copyrightUrl = "https://www.openstreetmap.org/copyright";
+export const dogamiDisclaimer = "DOGAMI data is for informational purposes and may not have been prepared for or be suitable for legal, engineering, surveying, or site-specific purposes. DOGAMI reserves the right to update data without notification as new information becomes available. EvacUp is not an official emergency information source. Follow Wireless Emergency Alerts, sirens, and instructions from emergency officials. EvacUp is an independent project of RidgetopWalker LLC and is not affiliated with or endorsed by DOGAMI or the State of Oregon.";
+const assemblyAreaLimits = "Assembly areas were determined for emergency planning and preparedness. There is no guarantee of safety at temporary assembly areas, and some are on private property where access may not be granted outside a disaster.";
+
+export const metadataId = "pack-metadata";
+export const metadataLicense = {
+  license: "Apache-2.0",
+  licenseUrl: "https://www.apache.org/licenses/LICENSE-2.0",
+  attribution: "EvacUp, an independent project of RidgetopWalker LLC.",
+  disclaimer: "EvacUp is not an official emergency information source. Follow Wireless Emergency Alerts, sirens, and instructions from emergency officials.",
+} satisfies PackLicenseMetadata;
+
+export const worldCoverId = "esa-worldcover";
+export const worldCoverLicense = {
+  license: "CC-BY-4.0",
+  licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+  attribution: "Land cover: © ESA WorldCover project 2020/2021 / Contains modified Copernicus Sentinel data (2020/2021) processed by ESA WorldCover consortium. Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/",
+} satisfies PackLicenseMetadata;
+
+const standardLicenseUrls: ReadonlyMap<string, string> = new Map([
+  ["Apache-2.0", metadataLicense.licenseUrl],
+  ["CC-BY-4.0", worldCoverLicense.licenseUrl],
+  ["ODbL-1.0", odblUrl],
+]);
+
+function dogamiAttribution({ dataset, attribution }: InputArtifact["source"]): string {
+  if (!/\bOTGC[-_. ]?1\b/i.test(dataset) || /\blayers?\s+\d/i.test(attribution)) return attribution;
+  const layers = new Set<number>();
+  for (const [, list] of dataset.matchAll(/\blayers?\s+(\d+(?:(?:,\s*|\s+and\s+|\s*&\s*)\d+)*)/gi)) {
+    for (const number of list.match(/\d+/g) ?? []) layers.add(Number(number));
+  }
+  if (!layers.size) return attribution;
+  const layerList = new Intl.ListFormat("en").format([...layers].sort((a, b) => a - b).map(String));
+  return `${attribution} ${layers.size === 1 ? "Source layer" : "Source layers"} ${layerList}.`;
+}
+
+export function sourceLicense(
+  input: InputArtifact, elevation: InputArtifact, offer: { packVersion: string; releaseUrl?: string }, outputPath?: string,
+): PackLicenseMetadata {
+  if (input.dogami) {
+    return {
+      ...licenseOf(input.source), attribution: dogamiAttribution(input.source),
+      disclaimer: input.path === "safe-points.geojson" ? `${dogamiDisclaimer} ${assemblyAreaLimits}` : dogamiDisclaimer,
+    };
+  }
+  if (input.origin === "osm" || input.path === "ways.geojson" || input.path === "seaside-base.pmtiles") {
+    const subject = input.path === "ways.geojson" ? "Routing data" : "Map data";
+    const dem = input.path === "ways.geojson" ? " Node elevations from " + elevation.source.attribution : "";
+    const availability = offer.releaseUrl
+      ? `You can download this file and the build scripts and source-input details for pack version ${offer.packVersion} at ${offer.releaseUrl}.`
+      : `Downloads for pack version ${offer.packVersion} are not yet published.`;
+    return {
+      license: "ODbL-1.0", licenseUrl: odblUrl, databaseType: "Derivative Database",
+      attribution: subject + " © OpenStreetMap contributors, available under the Open Database License (ODbL) 1.0. "
+        + copyrightUrl + " · " + odblUrl + dem,
+      offer: outputPath === undefined ? undefined
+        : `OpenStreetMap-derived data (\`${outputPath}\`) is © OpenStreetMap contributors and is available under the Open Database License (ODbL) 1.0: ${odblUrl}. ${availability}`,
+    };
+  }
+  const license = licenseOf(input.source);
+  const licenseUrl = license.licenseUrl ?? standardLicenseUrls.get(license.license);
+  if (!licenseUrl) throw new Error(input.path + " requires a licenseUrl for " + license.license);
+  return { ...license, licenseUrl };
+}

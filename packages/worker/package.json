@@ -9,6 +9,9 @@
     "test": "vitest run",
     "typecheck": "tsc -p . --noEmit"
   },
+  "dependencies": {
+    "@evacup/core": "0.0.0"
+  },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250525.0"
   }

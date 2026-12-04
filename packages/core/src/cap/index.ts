@@ -44,12 +44,16 @@ function choice<T extends string>(value: unknown, values: readonly T[], path: st
   return match;
 }
 
-function normalizeInfo(fields: Record<string, unknown>, areas: readonly CapArea[]): CapInfo {
+const officialTextFields = ["headline", "description", "instruction"] as const;
+
+function normalizeInfo(
+  fields: Record<string, unknown>, areas: readonly CapArea[], preserveOfficialText = false,
+): CapInfo {
   if (!Array.isArray(fields.category) || fields.category.length === 0) {
     throw new InvalidField("info.category", "Expected one or more categories");
   }
   const times = ["effective", "onset", "expires"] as const;
-  const textFields = ["language", "headline", "description", "instruction", "web"] as const;
+  const textFields = ["language", ...officialTextFields, "web"] as const;
   const info = {
     event: requiredText(fields.event, "info.event"),
     category: fields.category.map((value) => choice(value, categories, "info.category")),
@@ -60,7 +64,9 @@ function normalizeInfo(fields: Record<string, unknown>, areas: readonly CapArea[
   };
   const optional: Partial<Record<typeof times[number] | typeof textFields[number], string>> = {};
   for (const key of textFields) {
-    const value = optionalText(fields[key], "info." + key);
+    const original = fields[key];
+    const value = preserveOfficialText && key !== "language" && key !== "web" && typeof original === "string"
+      ? original : optionalText(original, "info." + key);
     if (value !== undefined) optional[key] = value;
   }
   for (const key of times) {
@@ -161,10 +167,11 @@ export const parseCapXml: ParseCapXml = (xml, options?: CapXmlParseOptions) => {
     const info = children(root, "info").map((entry) => normalizeInfo({
       ...pickXml(entry, [
         "language", "event", "urgency", "severity", "certainty", "effective", "onset", "expires",
-        "headline", "description", "instruction", "web",
+        "web",
       ]),
-      category: children(entry, "category").map(elementText),
-    }, children(entry, "area").map(parseArea)));
+      ...Object.fromEntries(officialTextFields.map((name) => [name, field(entry, name, options?.preserveOfficialText)])),
+      category: children(entry, "category").map((category) => elementText(category)),
+    }, children(entry, "area").map(parseArea), options?.preserveOfficialText));
     return { ok: true, alert: normalizeAlert(fields, references, info) };
   } catch (error) {
     return parseFailure(error);
@@ -181,7 +188,19 @@ function nwsGeocodes(value: unknown): CapGeocode[] {
   });
 }
 
-export const parseNwsAlert: ParseNwsAlert = (feature) => {
+function nwsZoneCodes(value: unknown, geocodes: CapGeocode[]): CapGeocode[] {
+  if (!Array.isArray(value)) return geocodes;
+  const ugc = new Set(geocodes.filter((code) => code.valueName === "UGC").map((code) => code.value));
+  const zones = new Set<string>();
+  for (const url of value) {
+    if (typeof url !== "string") continue;
+    const code = /^(?:https:\/\/api\.weather\.gov\/zones\/[a-z]+\/)?([A-Z]{2}[CZ]\d{3})$/.exec(url)?.[1];
+    if (code && !ugc.has(code)) zones.add(code);
+  }
+  return [...geocodes, ...[...zones].sort().map((code) => ({ valueName: "UGC", value: code }))];
+}
+
+function normalizeNwsAlert(feature: unknown, preserveOfficialText = false): CapParseResult {
   try {
     if (!isRecord(feature) || feature.type !== "Feature" || !isRecord(feature.properties)) {
       throw new InvalidField("feature", "Expected an NWS GeoJSON alert feature");
@@ -199,7 +218,7 @@ export const parseNwsAlert: ParseNwsAlert = (feature) => {
     });
     const msgType = properties.messageType;
     const areaDesc = optionalText(properties.areaDesc, "properties.areaDesc");
-    const geocodes = nwsGeocodes(properties.geocode);
+    const geocodes = nwsZoneCodes(properties.affectedZones, nwsGeocodes(properties.geocode));
     const polygons: CapArea["polygons"] = !geometry ? [] : [
       geometry.type === "Polygon"
         ? { type: "Polygon", coordinates: geometry.coordinates }
@@ -209,7 +228,7 @@ export const parseNwsAlert: ParseNwsAlert = (feature) => {
       ? [{ areaDesc: areaDesc ?? "", polygons, circles: [], geocodes }]
       : [];
     const info = properties.event == null && ["Cancel", "Ack", "Error"].includes(String(msgType)) ? [] : [
-      normalizeInfo({ ...properties, category: [properties.category] }, areas),
+      normalizeInfo({ ...properties, category: [properties.category] }, areas, preserveOfficialText),
     ];
     return { ok: true, alert: normalizeAlert({
       ...properties,
@@ -220,7 +239,9 @@ export const parseNwsAlert: ParseNwsAlert = (feature) => {
   } catch (error) {
     return parseFailure(error);
   }
-};
+}
+
+export const parseNwsAlert: ParseNwsAlert = (feature) => normalizeNwsAlert(feature);
 
 export const parseNwsAlertCollection: ParseNwsAlertCollection = (collection, options?: NwsAlertCollectionParseOptions) => {
   try {
@@ -234,7 +255,7 @@ export const parseNwsAlertCollection: ParseNwsAlertCollection = (collection, opt
     }
     const count = features.length;
     if (count > maxFeatures) throw new InvalidField("features", "NWS feature count limit exceeded");
-    return Array.from({ length: count }, (_, index) => parseNwsAlert(features[index]));
+    return Array.from({ length: count }, (_, index) => normalizeNwsAlert(features[index], options?.preserveOfficialText));
   } catch (error) {
     return [parseFailure(error)];
   }

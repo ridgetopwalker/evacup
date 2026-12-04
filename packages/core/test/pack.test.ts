@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PackManifest, PackSource } from "../src/index.js";
 import { createEd25519Verifier, createPackReader, PackSignatureError, packSignaturePayload } from "../src/index.js";
-import { fileSource, samplePack } from "./fixtures.js";
+import { fileSource, fixtureText, samplePack } from "./fixtures.js";
 
 function memorySource(entries: Record<string, Uint8Array>): PackSource {
   return {
@@ -104,7 +104,7 @@ describe("pack reader", () => {
   it("rejects duplicate, unsafe, or unsupported manifest entries without reading them", async () => {
     const manifest = await samplePack().readManifest();
     const variants = [
-      { ...manifest, schemaVersion: 2 },
+      { ...manifest, schemaVersion: 3 },
       { ...manifest, files: [manifest.files[0], manifest.files[0]] },
       { ...manifest, files: [{ ...manifest.files[0], path: "../zones.json" }] },
     ];
@@ -112,6 +112,82 @@ describe("pack reader", () => {
       const pack = createPackReader(memorySource({ "manifest.json": encode(variant) }));
       await expect(pack.readManifest()).rejects.toThrow("Invalid or unsupported pack manifest");
     }
+  });
+
+  it("preserves the original v1 payload bytes with or without v2 fields", async () => {
+    const manifest = await samplePack().readManifest();
+    const fixture = JSON.parse(fixtureText("packs/seaside-sample/manifest.json"));
+    delete fixture.signature.value;
+    const legacyPayload = encode(fixture);
+    expect(packSignaturePayload(manifest)).toEqual(legacyPayload);
+    expect(packSignaturePayload({
+      ...manifest,
+      safetyInventory: "safety-inventory.json",
+      sources: manifest.sources.map((source) => ({ ...source, retrievedAt: manifest.builtAt })),
+      files: manifest.files.map((file) => ({ ...file, class: "S" })),
+    })).toEqual(legacyPayload);
+  });
+
+  it("reads v2 manifests with optional metadata and rejects malformed v2 fields", async () => {
+    const manifest = { ...await samplePack().readManifest(), schemaVersion: 2 };
+    const createReader = (value: unknown) => createPackReader(memorySource({ "manifest.json": encode(value) }));
+    await expect(createReader(manifest).readManifest()).resolves.toEqual(manifest);
+    for (const invalid of [
+      { ...manifest, safetyInventory: "missing.json" },
+      { ...manifest, safetyInventory: manifest.files[0].path },
+      { ...manifest, files: [{ ...manifest.files[0], class: "X" }] },
+      { ...manifest, sources: [{ ...manifest.sources[0], retrievedAt: "yesterday" }] },
+    ]) {
+      await expect(createReader(invalid).readManifest()).rejects.toThrow("Invalid or unsupported pack manifest");
+    }
+  });
+
+  it("binds v2 inventory, retrieval times, and file classes to the signed payload", async () => {
+    const source = fileSource("seaside-sample");
+    const original = await samplePack().readManifest();
+    const inventoryPath = "safety-inventory.json";
+    const inventory = encode({ layers: [] });
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", inventory));
+    const sha256 = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const unsigned: PackManifest = {
+      ...original, schemaVersion: 2, safetyInventory: inventoryPath,
+      sources: original.sources.map((entry) => ({ ...entry, retrievedAt: original.builtAt })),
+      files: [
+        ...original.files.map((file) => ({ ...file, class: "S" as const })),
+        { path: inventoryPath, bytes: inventory.byteLength, sha256, class: "S" },
+      ],
+      signature: { algorithm: "Ed25519", keyId: "ephemeral-test-v2", value: "" },
+    };
+    const key = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+    const raw = new Uint8Array(await crypto.subtle.sign("Ed25519", key.privateKey, Uint8Array.from(packSignaturePayload(unsigned))));
+    const manifest = { ...unsigned, signature: { ...unsigned.signature, value: btoa(String.fromCharCode(...raw)) } };
+    const verifySignature = createEd25519Verifier(new Map([[manifest.signature.keyId, key.publicKey]]));
+    let inventoryBytes = inventory;
+    const pack = createPackReader({
+      ...source,
+      getBytes(path) {
+        if (path === "manifest.json") return Promise.resolve(encode(manifest));
+        if (path === inventoryPath) return Promise.resolve(inventoryBytes);
+        return source.getBytes(path);
+      },
+    }, { verifySignature });
+    await expect(pack.readManifest()).resolves.toEqual(manifest);
+    await expect(pack.loadGraph()).resolves.toMatchObject({ nodes: expect.any(Array) });
+    await expect(pack.verifyFiles(manifest)).resolves.toEqual({ ok: true });
+    for (const changed of [
+      { ...manifest, schemaVersion: 1 },
+      { ...manifest, safetyInventory: "zones.json" },
+      { ...manifest, safetyInventory: undefined },
+      { ...manifest, files: [{ ...manifest.files[0], class: "H" as const }, ...manifest.files.slice(1)] },
+      { ...manifest, sources: [{ ...manifest.sources[0], retrievedAt: "2026-01-01T00:00:00Z" }] },
+    ]) {
+      await expect(pack.verifySignature(changed)).resolves.toBe(false);
+    }
+    inventoryBytes = inventory.slice();
+    inventoryBytes[0] ^= 1;
+    await expect(pack.verifyFiles(manifest)).resolves.toEqual({
+      ok: false, errors: [{ path: inventoryPath, reason: "hash-mismatch" }],
+    });
   });
 
   it("rejects packs older than a trusted rollback floor", async () => {
