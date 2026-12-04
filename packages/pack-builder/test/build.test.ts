@@ -12,6 +12,8 @@ const fixture = fileURLToPath(new URL("../../../fixtures/pack-builder/", import.
 const pmtilesFixture = join(fixture, "pmtiles-metadata");
 const builtAt = "2026-12-03T00:00:00Z";
 const later = "2026-12-04T00:00:00Z";
+const packVersion = "synthetic-2026-12-03";
+const releaseUrl = "https://example.invalid/packs/" + packVersion;
 let directory: string;
 let inputDir: string;
 let outDir: string;
@@ -119,13 +121,34 @@ describe("synthetic pack builds", () => {
     expect(await readFile(join(outDir, "seaside-base.pmtiles"))).toEqual(await readFile(join(inputDir, "seaside-base.pmtiles")));
   });
 
-  it("uses a configurable bbox and can compare file metadata to a prior build", async () => {
+  it("uses caller-supplied pack identity, bbox and release URL and can compare a prior build", async () => {
     const { manifest } = await buildPack({ inputDir, outDir, builtAt });
     const bounds = [-123.98, 45.96, -123.885, 46.02] as const;
-    const next = await buildPack({ inputDir, outDir: join(directory, "next"), bounds, builtAt: later, previousManifest: manifest });
-    expect(next.manifest.bounds).toEqual(bounds);
+    const nextRelease = "https://example.invalid/packs/v2";
+    await editInput("sources.json", (data) => {
+      Object.assign(data, { packId: "regional-fixture", region: "Synthetic region", packVersion: "v2" });
+    });
+    const next = await buildPack({ inputDir, outDir: join(directory, "next"), bounds, builtAt: later,
+      previousManifest: manifest, releaseUrl: nextRelease });
+    expect(next.manifest).toMatchObject({ packId: "regional-fixture", region: "Synthetic region", packVersion: "v2", bounds });
+    expect(next.manifest.files.find(({ path }) => path === "graph.json")?.offer)
+      .toContain(`pack version v2 at ${nextRelease}`);
     expect(next.report.counts.safePoints).toBe(1);
     expect(next.report.previousBuild?.changed).toContainEqual(expect.objectContaining({ path: "safe-points.json" }));
+  });
+
+  it.each([undefined, "", "   "])("requires a release URL for a public build with config value %j", async (value) => {
+    await editInput("sources.json", (data) => { data.releaseUrl = value; });
+    await expect(buildPack({ inputDir, outDir })).rejects.toThrow(/Public builds require a release URL/);
+    await expect(readdir(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("describes an unpublished local build when there is no release URL", async () => {
+    await editInput("sources.json", (data) => { delete data.releaseUrl; });
+    const { manifest } = await buildPack({ inputDir, outDir, distribution: "local", builtAt });
+    const graph = await json(join(outDir, "graph.json"));
+    expect(manifest.distribution).toBe("local-only");
+    expect(graph._license.offer).toContain(`Downloads for pack version ${packVersion} are not yet published.`);
   });
 
   it("marks derivative databases and applies WorldCover attribution from the declared layers", async () => {
@@ -277,7 +300,7 @@ describe("synthetic pack builds", () => {
     const notice = {
       license: "ODbL-1.0", licenseUrl: "https://opendatacommons.org/licenses/odbl/1-0/",
       databaseType: "Derivative Database", attribution: expect.stringContaining("© OpenStreetMap contributors"),
-      offer: expect.stringMatching(/`waterways\.geojson`.*build scripts and source-input details.*<packVersion> at <release URL>/),
+      offer: expect.stringContaining(`build scripts and source-input details for pack version ${packVersion} at ${releaseUrl}`),
     };
     expect(file).toMatchObject({ ...notice, class: "S", sourceId });
     expect(file?.offer).not.toContain("`seaside-base.pmtiles`");
@@ -287,15 +310,28 @@ describe("synthetic pack builds", () => {
     for (const entries of [manifest.attribution, report.attribution, attribution.sources]) {
       expect(entries).toContainEqual(expect.objectContaining({ id: sourceId, files: [path], ...notice }));
     }
+    await editInput(path, (data) => { data.features[0].properties = { links: [{ ref: "dogami-assembly-1" }] }; });
+    await expect(buildPack({ inputDir, outDir: join(directory, "mixed-waterways") }))
+      .rejects.toThrow(/waterways.geojson.*DOGAMI cross-reference/);
   });
 
-  it("isolates held DOGAMI data in a local-only build and excludes it from the public pack", async () => {
+  it("keeps DOGAMI files and their distinct credits and terms in both distribution modes", async () => {
+    const layers = [
+      { input: "zones.geojson", output: "zones.json", origin: "dogami", dataset: "OTGC-1.0 zones (layer 12)",
+        attribution: "Synthetic DOGAMI OTGC-1.0 evacuation zones.", layerCredit: "layer 12", assembly: false },
+      { input: "safe-points.geojson", output: "safe-points.json", origin: "synthetic", dataset: "DOGAMI O-13-19 assembly areas",
+        attribution: "Synthetic Oregon DOGAMI O-13-19 assembly areas.", layerCredit: "O-13-19", assembly: true },
+      { input: "routes.geojson", output: "routes.json", origin: "dogami", dataset: "DOGAMI O-15-02 routes",
+        attribution: "Synthetic Oregon DOGAMI O-15-02 routes.", layerCredit: "O-15-02", assembly: false },
+      { input: "wave-arrival.geojson", output: "wave-arrival.json", origin: "dogami", dataset: "OTGC-1.0 wave arrival: layer 9 XXL1 and layer 6 AKmax",
+        attribution: "Synthetic Oregon DOGAMI OTGC-1.0 wave arrival.", layerCredit: "layers 6 and 9", assembly: false },
+    ].map((layer) => ({ ...layer, license: "Test source terms for " + layer.dataset,
+      licenseUrl: "https://example.invalid/terms/" + layer.output }));
     await editInput("sources.json", (data) => {
-      const zones = data.inputs["zones.geojson"];
-      zones.origin = "dogami";
-      data.inputs["safe-points.geojson"].dataset = "SYNTHETIC Oregon Department of Geology and Mineral Industries";
-      for (const path of ["routes.geojson", "wave-arrival.geojson"]) {
-        data.inputs[path] = { ...zones, id: path, pinnedUrl: "https://example.invalid/20261203/" + path };
+      const base = data.inputs["zones.geojson"];
+      for (const { input, origin, dataset, attribution, license, licenseUrl } of layers) {
+        data.inputs[input] = { ...base, id: input, origin, dataset, attribution, license, licenseUrl,
+          pinnedUrl: "https://example.invalid/20261203/" + input };
       }
     });
     const overlay = async (path: string, geometry: object, properties: object) =>
@@ -307,36 +343,47 @@ describe("synthetic pack builds", () => {
     await overlay("wave-arrival.geojson", { type: "Point", coordinates: [-123.95, 45.99] }, { minutes: 21 });
 
     const pub = await buildPack({ inputDir, outDir, builtAt });
-    expect(pub.report.excluded).toHaveLength(4);
-    expect(pub.report.excluded.every(({ reason }) => reason === "excluded: DOGAMI licence HOLD")).toBe(true);
-    for (const file of await readdir(outDir)) {
-      const bytes = await readFile(join(outDir, file), "utf8");
-      expect(bytes).not.toMatch(/DOGAMI|local-synthetic|assembly-east|routes.geojson-synthetic/);
-    }
-    await expect(createPackReader(source(outDir)).loadSafePoints()).resolves.toEqual([]);
-    const audit = await json(join(pub.auditDir, "source-manifest.json"));
-    expect(audit.sources[0].features[0]).toMatchObject({ id: "local-synthetic", status: "excluded: DOGAMI licence HOLD" });
-
     const local = await buildPack({ inputDir, outDir: join(directory, "local"), builtAt, distribution: "local" });
-    expect(local.manifest).toMatchObject({ distribution: "local-only", license: "HOLD: pending DOGAMI written confirmation" });
-    expect(local.report).toMatchObject({ counts: { zones: 3, safePoints: 2, routes: 1, waveArrival: 1 }, excluded: [] });
-    const attribution = await json(join(local.outDir, "attribution.json"));
-    expect(attribution.sources[0]).toMatchObject({
-      attribution: expect.stringContaining("OTGC-1.0 (2022)"),
-      disclaimer: expect.stringMatching(/legal, engineering, surveying.*private property.*not affiliated with or endorsed by DOGAMI/),
-    });
-    expect(await readFile(join(local.outDir, "safe-points.json"), "utf8")).not.toContain("nodeId");
-    expect(await readFile(join(local.outDir, "graph.json"), "utf8")).not.toMatch(/DOGAMI|assembly-east/);
+    expect(pub.manifest.distribution).toBe("public");
+    expect(local.manifest.distribution).toBe("local-only");
+    expect(pub.manifest.files).toEqual(local.manifest.files);
+    for (const build of [pub, local]) {
+      expect(build.manifest.license).toBeUndefined();
+      expect(build.report).toMatchObject({ counts: { zones: 3, safePoints: 2, routes: 1, waveArrival: 1 }, excluded: [] });
+      const attribution = await json(join(build.outDir, "attribution.json"));
+      const audit = await json(join(build.auditDir, "source-manifest.json"));
+      expect(audit.sources[0].features[0]).toMatchObject({ id: "local-synthetic", status: "included" });
+      const credits = new Set<string>();
+      for (const layer of layers) {
+        const metadata = (await json(join(build.outDir, layer.output)))._license;
+        expect(metadata).toMatchObject({ license: layer.license, licenseUrl: layer.licenseUrl });
+        expect(metadata.attribution).toContain(layer.attribution);
+        expect(metadata.attribution).toContain(layer.layerCredit);
+        expect(metadata.disclaimer).toMatch(/informational purposes.*not affiliated with or endorsed by DOGAMI or the State of Oregon/);
+        for (const limit of ["planning and preparedness", "no guarantee of safety", "private property"]) {
+          expect(metadata.disclaimer.includes(limit)).toBe(layer.assembly);
+        }
+        credits.add(metadata.attribution);
+        for (const entries of [build.manifest.sources, build.manifest.attribution, build.report.attribution, attribution.sources]) {
+          expect(entries.find(({ id }: { id: string }) => id === layer.input)).toMatchObject(metadata);
+        }
+        expect(build.manifest.files.find(({ path }) => path === layer.output)).toMatchObject(metadata);
+      }
+      expect(credits.size).toBe(layers.length);
+      expect(await readFile(join(build.outDir, "safe-points.json"), "utf8")).not.toContain("nodeId");
+      expect(await readFile(join(build.outDir, "graph.json"), "utf8")).not.toMatch(/DOGAMI|assembly-east/);
+    }
   });
 
   it.each([
-    ["ways.geojson", { tags: { highway: "path", dogamiAssemblyId: "join" } }, /DOGAMI cross-reference/],
-    ["zones.geojson", { osmWayId: 123 }, /OSM cross-reference/],
-    ["safe-points.geojson", { kind: "assembly-area", nodeId: "123" }, /OSM cross-reference/],
-  ])("fails %s with stored references across DOGAMI and OSM", async (path, properties, error) => {
-    if (path !== "ways.geojson") await editInput("sources.json", (config) => { config.inputs[path].origin = "dogami"; });
+    ["ways.geojson", "osm", { tags: { highway: "path", dogamiAssemblyId: "join" } }, /DOGAMI cross-reference/],
+    ["ways.geojson", "synthetic", { tags: { highway: "path" }, nodeIds: ["dogami-assembly-1", "node-2"] }, /DOGAMI cross-reference/],
+    ["zones.geojson", "dogami", { osmWayId: 123 }, /OSM cross-reference/],
+    ["safe-points.geojson", "dogami", { kind: "assembly-area", nodeId: "123" }, /OSM cross-reference/],
+  ])("fails %s with %s origin when references cross DOGAMI and OSM", async (path, origin, properties, error) => {
+    await editInput("sources.json", (config) => { config.inputs[path].origin = origin; });
     await editInput(path, (data) => { data.features[0].properties = properties; });
-    await expect(buildPack({ inputDir, outDir, distribution: "local" })).rejects.toThrow(error);
+    await expect(buildPack({ inputDir, outDir, distribution: "public" })).rejects.toThrow(error);
     await expect(readdir(outDir)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
@@ -345,13 +392,15 @@ describe("synthetic pack builds", () => {
     await expect(buildPack({ inputDir, outDir })).rejects.toThrow(/DOGAMI data found without/);
   });
 
-  it("excludes an opaque basemap with declared DOGAMI layers and rejects it for a local OSM pack", async () => {
-    await editInput("sources.json", (data) => { data.inputs["seaside-base.pmtiles"].layers.push("dogami-tsunami"); });
-    const built = await buildPack({ inputDir, outDir, builtAt });
-    expect(built.report.excluded).toContainEqual(expect.objectContaining({ path: "seaside-base.pmtiles" }));
-    expect(built.manifest.files.some(({ path }) => path === "seaside-base.pmtiles")).toBe(false);
-    await expect(buildPack({ inputDir, outDir: join(directory, "local"), distribution: "local" }))
-      .rejects.toThrow(/DOGAMI data cannot be stored in an OSM derivative database/);
+  it.each(["seaside-base.pmtiles", "topo.pmtiles"])("rejects declared DOGAMI layers in OSM-origin %s", async (path) => {
+    await editInput("sources.json", (data) => {
+      data.inputs[path].origin = "osm";
+      data.inputs[path].layers.push("dogami-tsunami");
+    });
+    for (const distribution of ["public", "local"] as const) {
+      await expect(buildPack({ inputDir, outDir, distribution }))
+        .rejects.toThrow(/DOGAMI data cannot be stored in an OSM derivative database/);
+    }
   });
 
   it.each([
@@ -391,6 +440,30 @@ describe("synthetic pack builds", () => {
     expect(trimmed.report.trimmed).toMatchObject([{ path: "topo.pmtiles", class: "H" }]);
     expect(trimmed.report.budget.originalBytes).toBeGreaterThan(SEASIDE_PACK_BUDGET_BYTES);
     expect(trimmed.report.budget.ok).toBe(true);
+    expect(trimmed.manifest.files.filter(({ class: kind }) => kind === "S"))
+      .toEqual(original.manifest.files.filter(({ class: kind }) => kind === "S"));
+  });
+
+  it("credits an optional hillshade separately and trims it under budget pressure", async () => {
+    const path = "hillshade.pmtiles";
+    const credit = "Synthetic hillshade derived from the elevation grid";
+    await copyFile(join(inputDir, "topo.pmtiles"), join(inputDir, path));
+    await editInput("sources.json", (data) => {
+      data.inputs[path] = { ...data.inputs["topo.pmtiles"], id: "synthetic-hillshade", origin: "elevation",
+        dataset: "Synthetic hillshade", attribution: credit, layers: ["hillshade"],
+        pinnedUrl: "https://example.invalid/20261203/" + path, archivePath: path };
+    });
+    const original = await buildPack({ inputDir, outDir, builtAt });
+    const attribution = await json(join(outDir, "attribution.json"));
+    expect(attribution.sources).toContainEqual(expect.objectContaining({ files: [path], attribution: credit }));
+    expect(original.manifest.files.find((file) => file.path === path)).toMatchObject({ class: "H", attribution: credit });
+    expect(await readFile(join(outDir, path))).toEqual(await readFile(join(inputDir, path)));
+
+    await truncate(join(inputDir, path), SEASIDE_PACK_BUDGET_BYTES);
+    const trimmed = await buildPack({ inputDir, outDir: join(directory, "trimmed"), builtAt });
+    expect(trimmed.report.trimmed).toMatchObject([{ path, class: "H" }]);
+    expect(trimmed.report.budget.ok).toBe(true);
+    expect(await readdir(trimmed.outDir)).not.toContain(path);
     expect(trimmed.manifest.files.filter(({ class: kind }) => kind === "S"))
       .toEqual(original.manifest.files.filter(({ class: kind }) => kind === "S"));
   });

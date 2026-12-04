@@ -4,9 +4,8 @@ import { licenseOf } from "./inputs.js";
 
 const odblUrl = "https://opendatacommons.org/licenses/odbl/1-0/";
 const copyrightUrl = "https://www.openstreetmap.org/copyright";
-export const dogamiHold = "HOLD: pending DOGAMI written confirmation";
-export const dogamiCredit = "Tsunami evacuation zones, assembly areas, evacuation routes and wave-arrival times: Oregon Department of Geology and Mineral Industries (DOGAMI), OTGC-1.0 (2022), O-13-19 (2013), O-15-02 (2015).";
-export const dogamiDisclaimer = "DOGAMI data is for informational purposes and may not have been prepared for or be suitable for legal, engineering, surveying, or site-specific purposes. DOGAMI reserves the right to update data without notification as new information becomes available. Assembly areas were determined for emergency planning and preparedness. There is no guarantee of safety at temporary assembly areas, and some are on private property where access may not be granted outside a disaster. EvacUp is not an official emergency information source. Follow Wireless Emergency Alerts, sirens, and instructions from emergency officials. EvacUp is an independent project of RidgetopWalker LLC and is not affiliated with or endorsed by DOGAMI or the State of Oregon.";
+export const dogamiDisclaimer = "DOGAMI data is for informational purposes and may not have been prepared for or be suitable for legal, engineering, surveying, or site-specific purposes. DOGAMI reserves the right to update data without notification as new information becomes available. EvacUp is not an official emergency information source. Follow Wireless Emergency Alerts, sirens, and instructions from emergency officials. EvacUp is an independent project of RidgetopWalker LLC and is not affiliated with or endorsed by DOGAMI or the State of Oregon.";
+const assemblyAreaLimits = "Assembly areas were determined for emergency planning and preparedness. There is no guarantee of safety at temporary assembly areas, and some are on private property where access may not be granted outside a disaster.";
 
 export const metadataId = "pack-metadata";
 export const metadataLicense = {
@@ -29,22 +28,38 @@ const standardLicenseUrls: ReadonlyMap<string, string> = new Map([
   ["ODbL-1.0", odblUrl],
 ]);
 
-export function sourceLicense(input: InputArtifact, elevation: InputArtifact, outputPath?: string): PackLicenseMetadata {
+function dogamiAttribution({ dataset, attribution }: InputArtifact["source"]): string {
+  if (!/\bOTGC[-_. ]?1\b/i.test(dataset) || /\blayers?\s+\d/i.test(attribution)) return attribution;
+  const layers = new Set<number>();
+  for (const [, list] of dataset.matchAll(/\blayers?\s+(\d+(?:(?:,\s*|\s+and\s+|\s*&\s*)\d+)*)/gi)) {
+    for (const number of list.match(/\d+/g) ?? []) layers.add(Number(number));
+  }
+  if (!layers.size) return attribution;
+  const layerList = new Intl.ListFormat("en").format([...layers].sort((a, b) => a - b).map(String));
+  return `${attribution} ${layers.size === 1 ? "Source layer" : "Source layers"} ${layerList}.`;
+}
+
+export function sourceLicense(
+  input: InputArtifact, elevation: InputArtifact, offer: { packVersion: string; releaseUrl?: string }, outputPath?: string,
+): PackLicenseMetadata {
   if (input.dogami) {
     return {
-      license: dogamiHold, licenseUrl: "https://www.oregon.gov/dogami/tsuclearinghouse/pages/faq-tsunami.aspx",
-      attribution: dogamiCredit, disclaimer: dogamiDisclaimer,
+      ...licenseOf(input.source), attribution: dogamiAttribution(input.source),
+      disclaimer: input.path === "safe-points.geojson" ? `${dogamiDisclaimer} ${assemblyAreaLimits}` : dogamiDisclaimer,
     };
   }
   if (input.origin === "osm" || input.path === "ways.geojson" || input.path === "seaside-base.pmtiles") {
     const subject = input.path === "ways.geojson" ? "Routing data" : "Map data";
     const dem = input.path === "ways.geojson" ? " Node elevations from " + elevation.source.attribution : "";
+    const availability = offer.releaseUrl
+      ? `You can download this file and the build scripts and source-input details for pack version ${offer.packVersion} at ${offer.releaseUrl}.`
+      : `Downloads for pack version ${offer.packVersion} are not yet published.`;
     return {
       license: "ODbL-1.0", licenseUrl: odblUrl, databaseType: "Derivative Database",
       attribution: subject + " © OpenStreetMap contributors, available under the Open Database License (ODbL) 1.0. "
         + copyrightUrl + " · " + odblUrl + dem,
       offer: outputPath === undefined ? undefined
-        : `OpenStreetMap-derived data (\`${outputPath}\`) is © OpenStreetMap contributors and is available under the Open Database License (ODbL) 1.0: ${odblUrl}. You can download this file and the build scripts and source-input details for pack version <packVersion> at <release URL>.`,
+        : `OpenStreetMap-derived data (\`${outputPath}\`) is © OpenStreetMap contributors and is available under the Open Database License (ODbL) 1.0: ${odblUrl}. ${availability}`,
     };
   }
   const license = licenseOf(input.source);

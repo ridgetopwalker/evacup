@@ -3,6 +3,7 @@ export type * from "./types.js";
 export { deduplicateAlerts, getActiveAlerts, parseCapXml, parseNwsAlert, parseNwsAlertCollection } from "./cap/index.js";
 export {
   boundingBox,
+  classifyTsunamiZoneLocation,
   classifyZoneLocation,
   distanceToPolygonBoundary,
   haversineDistance,

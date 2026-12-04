@@ -5,19 +5,19 @@ import { mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from "node:f
 import { basename, dirname, join, resolve } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { checkSafetyInvariants, isTimestamp, pointInPolygon, SEASIDE_PACK_BUDGET_BYTES } from "@evacup/core";
+import { classifyTsunamiZoneLocation, checkSafetyInvariants, isTimestamp, pointInPolygon, SEASIDE_PACK_BUDGET_BYTES } from "@evacup/core";
 import type {
   BBox, LngLat, PackAttributionSource, PackFile, PackFileClass, PackLicenseMetadata, PackManifest,
   SafetyInvariantInput, SafetyInvariantResult, SafetyInventory,
 } from "@evacup/core";
 import {
-  convertGraph, convertOverlay, convertSafePoints, convertWaterways, convertZones, elevationSampler, holdExclusion, snapForSafety,
+  convertGraph, convertOverlay, convertSafePoints, convertWaterways, convertZones, elevationSampler, snapForSafety,
   verifyZoneClassification,
 } from "./convert.js";
 import { insideBounds } from "./geometry.js";
 import { digest, fileStatus, loadInputs, openInput, parseBounds } from "./inputs.js";
 import type { InputArtifact, InputPath } from "./inputs.js";
-import { dogamiHold, metadataId, metadataLicense, sourceLicense, worldCoverId, worldCoverLicense } from "./licenses.js";
+import { metadataId, metadataLicense, sourceLicense, worldCoverId, worldCoverLicense } from "./licenses.js";
 import { signManifest } from "./signing.js";
 
 export const SEASIDE_BOUNDS: BBox = [-123.98, 45.94, -123.85, 46.05];
@@ -34,6 +34,7 @@ export interface BuildPackOptions {
   outDir: string;
   bounds?: BBox;
   distribution?: "public" | "local";
+  releaseUrl?: string;
   builtAt?: string;
   signing?: { keyId: string; loadKey: () => KeyObject | Promise<KeyObject> };
   previousManifest?: Pick<PackManifest, "files">;
@@ -199,6 +200,15 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const inputs = await loadInputs(inputDir);
   const bounds = options.bounds === undefined ? inputs.bounds ?? SEASIDE_BOUNDS : parseBounds(options.bounds);
   const distribution = options.distribution === "local" ? "local-only" : "public";
+  const packVersion = inputs.packVersion ?? builtAt;
+  const releaseUrl = (options.releaseUrl ?? inputs.releaseUrl)?.trim();
+  if (!releaseUrl && distribution === "public") {
+    throw new Error("Public builds require a release URL. Set --release-url or releaseUrl in sources.json.");
+  }
+  if (releaseUrl && (!/^https?:\/\//i.test(releaseUrl) || !URL.canParse(releaseUrl))) {
+    throw new Error("Release URL must be an absolute HTTP or HTTPS URL.");
+  }
+  const offer = { packVersion, releaseUrl };
   const testPoints = inputs.zoneTestPoints ?? defaultTestPoints.filter((point) => insideBounds(point, bounds));
   if (inputs.zoneTestPoints?.some((point) => !insideBounds(point, bounds))) throw new Error("zoneTestPoints must be inside the pack bbox");
   const zoneTestPoints: readonly LngLat[] = testPoints.length ? testPoints
@@ -207,57 +217,51 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const get = (path: InputPath) => byPath.get(path)!;
   const elevation = get("elevation.json");
   const ways = get("ways.geojson");
-  if (ways.dogami || elevation.dogami || (distribution === "local-only" && byPath.get("seaside-base.pmtiles")?.dogami)) {
+  if (ways.dogami || elevation.dogami || inputs.artifacts.some((input) => input.origin === "osm" && input.dogami)) {
     throw new Error("DOGAMI data cannot be stored in an OSM derivative database or used in the routing elevation grid");
   }
 
-  const excludedInputs = distribution === "public" ? inputs.artifacts.filter((input) => input.dogami) : [];
-  const excludedIds = new Set(excludedInputs.map(({ source }) => source.id));
-  const held = (input: InputArtifact) => excludedIds.has(input.source.id);
-  const active = inputs.artifacts.filter((input) => !held(input));
-  const activeSources = new Map(active.map((input) => [input.source.id, input]));
   const zonesInput = get("zones.geojson");
   const pointsInput = get("safe-points.geojson");
-  const zones = convertZones(zonesInput, bounds, held(zonesInput));
-  const points = convertSafePoints(pointsInput, bounds, held(pointsInput));
-  if (!held(zonesInput)) verifyZoneClassification(zonesInput, zones.output, zoneTestPoints);
+  const zones = convertZones(zonesInput, bounds);
+  const points = convertSafePoints(pointsInput, bounds);
+  verifyZoneClassification(zonesInput, zones.output, zoneTestPoints);
   const graph = convertGraph(ways, bounds, elevationSampler(elevation));
   const routesInput = byPath.get("routes.geojson");
   const waveInput = byPath.get("wave-arrival.geojson");
   const floodZonesInput = byPath.get("flood-zones.geojson");
   const waterwaysInput = byPath.get("waterways.geojson");
-  const routes = routesInput && convertOverlay(routesInput, bounds, held(routesInput));
-  const wave = waveInput && convertOverlay(waveInput, bounds, held(waveInput));
-  const floodZones = floodZonesInput && convertZones(floodZonesInput, bounds, held(floodZonesInput));
-  const waterways = waterwaysInput && convertWaterways(waterwaysInput, bounds, held(waterwaysInput));
-  if (floodZones && floodZonesInput && !held(floodZonesInput)) {
+  const routes = routesInput && convertOverlay(routesInput, bounds);
+  const wave = waveInput && convertOverlay(waveInput, bounds);
+  const floodZones = floodZonesInput && convertZones(floodZonesInput, bounds);
+  const waterways = waterwaysInput && convertWaterways(waterwaysInput, bounds);
+  if (floodZones && floodZonesInput) {
     verifyZoneClassification(floodZonesInput, floodZones.output, zoneTestPoints);
   }
   const layers = [zones, points, graph, routes, wave, floodZones, waterways].filter((layer) => layer !== undefined);
   const featureAudit = new Map(layers.map(({ audit, layer }) => [layer.sourceId, audit]));
   const snapped = snapForSafety(graph.output, points.output);
-  const evacuationZones = zones.output.filter((zone) => !zone.outsideHazard);
+  const zoneSet = { zones: zones.output };
+  const otherEvacuationZones = zones.output.filter(({ hazard, outsideHazard }) => hazard !== "tsunami" && !outsideHazard);
   const evacuationStartNodeIds = graph.output.nodes.filter((node) =>
-    evacuationZones.some((zone) => pointInPolygon(node.coordinates, zone.geometry))).map(({ id }) => id);
+    classifyTsunamiZoneLocation(node.coordinates, zoneSet) === "inside"
+      || otherEvacuationZones.some((zone) => pointInPolygon(node.coordinates, zone.geometry))).map(({ id }) => id);
   const invariantInput: SafetyInvariantInput = {
     inventory: { layers: layers.map(({ layer }) => layer) }, geometryChecks: layers.flatMap(({ checks }) => checks),
     zoneTestPoints, safePoints: snapped, graph: graph.output, evacuationStartNodeIds,
     pack: { files: [], manifestBytes: 0 },
   };
   const inventory = withReachabilityReasons(invariantInput);
-  const packInventory = { layers: inventory.layers.filter(({ sourceId }) => !excludedIds.has(sourceId)) };
 
-  // Required loader entries always exist. Held optional inputs contribute neither records nor metadata.
   const sourceOutputs = new Map<string, { path: string; license: PackLicenseMetadata }>();
   function outputLicense(input: InputArtifact, path: string) {
-    const license = sourceLicense(input, elevation, path);
+    const license = sourceLicense(input, elevation, offer, path);
     sourceOutputs.set(input.source.id, { path, license });
     return license;
   }
   const license = (input: InputArtifact) => sourceOutputs.get(input.source.id)?.license
-    ?? sourceLicense(input, elevation, input === elevation ? "graph.json" : undefined);
+    ?? sourceLicense(input, elevation, offer, input === elevation ? "graph.json" : undefined);
   function outputFor(input: InputArtifact, path: string, data: object) {
-    if (held(input)) return jsonOutput(path, metadataId, metadataLicense, data);
     return jsonOutput(path, input.source.id, outputLicense(input, path), data);
   }
   const inventoryPath = "safety-inventory.json";
@@ -265,26 +269,26 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     outputFor(zonesInput, "zones.json", { zones: zones.output }),
     outputFor(pointsInput, "safe-points.json", { safePoints: points.output }),
     outputFor(ways, "graph.json", graph.output),
-    jsonOutput(inventoryPath, metadataId, metadataLicense, packInventory),
+    jsonOutput(inventoryPath, metadataId, metadataLicense, inventory),
   ];
-  if (routes && routesInput && !held(routesInput)) outputs.push(outputFor(routesInput, "routes.json", { features: routes.output }));
-  if (wave && waveInput && !held(waveInput)) outputs.push(outputFor(waveInput, "wave-arrival.json", { features: wave.output }));
-  if (floodZones && floodZonesInput && !held(floodZonesInput)) {
+  if (routes && routesInput) outputs.push(outputFor(routesInput, "routes.json", { features: routes.output }));
+  if (wave && waveInput) outputs.push(outputFor(waveInput, "wave-arrival.json", { features: wave.output }));
+  if (floodZones && floodZonesInput) {
     outputs.push(outputFor(floodZonesInput, "flood-zones.json", { zones: floodZones.output }));
   }
-  if (waterways && waterwaysInput && !held(waterwaysInput)) {
+  if (waterways && waterwaysInput) {
     outputs.push(outputFor(waterwaysInput, "waterways.geojson", { type: "FeatureCollection", features: waterways.output }));
   }
 
   const pmtilesLayerChecks = inputs.artifacts.filter(({ path }) => path.endsWith(".pmtiles")).map(describePmtiles);
   const tileChecks = new Map(pmtilesLayerChecks.map((check) => [check.path, check]));
-  const tiles = active.filter(({ path }) => tileChecks.has(path));
+  const tiles = inputs.artifacts.filter(({ path }) => tileChecks.has(path));
   for (const tile of tiles) {
     outputs.push(pmtilesOutput(tile, outputLicense(tile, tile.path), tileChecks.get(tile.path)!.landcoverDetected));
   }
   const worldCoverTiles = tiles.map(({ path }) => tileChecks.get(path)!)
     .filter(({ landcoverDetected, layerListMismatch }) => landcoverDetected !== false || layerListMismatch);
-  const attribution: PackAttributionSource[] = active.map((input) => ({
+  const attribution: PackAttributionSource[] = inputs.artifacts.map((input) => ({
     id: input.source.id,
     files: [sourceOutputs.get(input.source.id)?.path ?? "graph.json (node elevations)"],
     ...license(input), upstream: input.source.dataset + " " + input.source.version,
@@ -304,18 +308,11 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   });
   outputs.push(jsonOutput("attribution.json", metadataId, metadataLicense, { sources: attribution }));
 
-  // Audit the actual file entries before writing any pack. Artifact paths are fixed by the builder.
-  if (distribution === "public" && outputs.some(({ file }) =>
-    activeSources.get(file.sourceId)?.dogami || excludedIds.has(file.sourceId) || file.license === dogamiHold)) {
-    throw new Error("Public output would include a DOGAMI-derived file");
-  }
-
   const manifestBase: PackManifest = {
-    schemaVersion: 2, packId: "seaside-or", region: inputs.region ?? "Seaside, Oregon", builtAt,
-    packVersion: inputs.packVersion ?? builtAt, bounds, distribution,
-    license: distribution === "local-only" ? dogamiHold : undefined,
+    schemaVersion: 2, packId: inputs.packId ?? "seaside-or", region: inputs.region ?? "Seaside, Oregon", builtAt,
+    packVersion, bounds, distribution,
     sources: [
-      ...active.map((input) => ({ ...input.source, ...license(input) })),
+      ...inputs.artifacts.map((input) => ({ ...input.source, ...license(input) })),
       { id: metadataId, dataset: "EvacUp pack metadata", version: "1", ...metadataLicense },
       ...(worldCoverTiles.length ? [{ id: worldCoverId, dataset: "ESA WorldCover", version: "2020/2021", ...worldCoverLicense }] : []),
     ],
@@ -347,7 +344,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     _license: metadataLicense, distribution,
     manifest: { path: "manifest.json", class: "S", bytes: final.size.manifestBytes },
     files: final.manifest.files, attribution,
-    excluded: excludedInputs.map(({ path, source }) => ({ path, sourceId: source.id, reason: holdExclusion })),
+    excluded: [],
     trimmed, pmtilesLayerChecks: pmtilesLayerChecks.length ? pmtilesLayerChecks : undefined,
     counts: {
       zones: zones.output.length, safePoints: points.output.length, graphNodes: graph.output.nodes.length,
@@ -364,8 +361,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     await writeFile(join(temporary, "source-manifest.json"), auditJson({
       _license: metadataLicense, bounds, config: inputs.config,
       sources: inputs.artifacts.map((input) => ({
-        ...input.source, ...license(input), status: held(input) ? holdExclusion
-          : trimmed.some(({ path }) => path === input.path) ? "trimmed: 25 MB budget" : "used",
+        ...input.source, ...license(input), status: trimmed.some(({ path }) => path === input.path) ? "trimmed: 25 MB budget" : "used",
         layers: input.layers, archiveLayers: input.archiveLayers,
         landcoverDetected: tileChecks.get(input.path)?.landcoverDetected,
         layerListMismatch: tileChecks.get(input.path)?.layerListMismatch,

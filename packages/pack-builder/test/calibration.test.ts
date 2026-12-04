@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { calibrateWalkTime, formatWalkTimeCalibration } from "../src/index.js";
 import type { WalkTimeCalibrationInput } from "../src/index.js";
 import { runCalibration } from "../src/calibration-cli.js";
+import { dogamiDisclaimer } from "../src/licenses.js";
 import { parseCalibrationDesign, parseCalibrationOracle, parseCalibrationReference } from "../src/calibration-input.js";
 
 const fixtures = fileURLToPath(new URL("../../../fixtures/", import.meta.url));
@@ -116,11 +117,25 @@ describe("walk-time calibration", () => {
     const oracle = { engine: "graphhopper", version: "test", synthetic: false, scenarios } as const;
     const candidate = calibrateWalkTime({ ...input, reference, oracle });
     expect(candidate.recommendation).toMatch(/^Consider 1.22 m\/s with the current grade factor for independent review/);
-    expect(candidate.dogami?.license).toBe("HOLD: pending DOGAMI written confirmation");
+    expect(candidate.dogami).toMatchObject({ license: "License metadata unavailable", attribution: expect.stringContaining("O-15-02") });
     expect(formatWalkTimeCalibration(candidate)).toContain("not affiliated with or endorsed by DOGAMI");
     const regressions = [{ id: "intact", timeLimitSeconds: 120, samples: [{ startId: "sample", reachable: false, etaSeconds }] }];
     expect(calibrateWalkTime({ ...input, reference: { ...reference, scenarios: regressions }, oracle }).recommendation)
       .toMatch(/^Retain 1.12/);
+  });
+
+  it("reports the DOGAMI reference route terms from the pack's source attribution", async () => {
+    const input = await uphillInput();
+    const routes = { license: "Synthetic O-15-02 source terms", licenseUrl: "https://example.invalid/route-terms",
+      attribution: "Synthetic O-15-02 evacuation routes", disclaimer: dogamiDisclaimer };
+    const report = calibrateWalkTime({
+      ...input, reference: { ...input.reference, source: "dogami-o-15-02" },
+      pack: { packId: "test-region", builtAt: "2026-12-04T00:00:00Z", attribution: [
+        { id: "routes", files: ["routes.json"], ...routes },
+      ] },
+    });
+    expect(report.dogami).toEqual(routes);
+    expect(formatWalkTimeCalibration(report)).toContain(routes.licenseUrl);
   });
 
   it("rejects out-of-zone starts, mismatched comparison keys and unknown closure IDs", async () => {

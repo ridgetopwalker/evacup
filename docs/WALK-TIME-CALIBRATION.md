@@ -49,6 +49,6 @@ Synthetic inputs and missing independent time comparisons lead to retaining 1.12
 
 ## Local data handling
 
-Reports carry `distribution: "local-only"`. Keep DOGAMI inputs and derived reports outside any published pack or other shared output. For DOGAMI O-15-02 results, the reports carry the license hold, source credit, disclaimer and non-endorsement notice. Route geometry and scalar comparison results are paired in memory by analyst-assigned start and scenario. The reports omit graph node and edge IDs, target safe-point IDs and DOGAMI feature IDs. The calibration command writes no pack layers or pack indexes.
+Reports carry `distribution: "local-only"` and stay outside published packs. For DOGAMI O-15-02 results, the reports use the pack's route license, URL and source credit when available. Without that source metadata they identify the reference and mark the license metadata unavailable. Both cases carry the DOGAMI disclaimer and non-endorsement notice. Route geometry and scalar comparison results are paired in memory by analyst-assigned start and scenario. The reports omit graph node and edge IDs, target safe-point IDs and DOGAMI feature IDs. The calibration command writes no pack layers or pack indexes.
 
 See the pack builder's source separation and local build requirements for the real pack. [Pack builder](PACK-BUILDER.md)

@@ -1,6 +1,6 @@
 import type {
   AreaGeometry, BoundingBox, ClassifyZoneLocation, DistanceToPolygonBoundary,
-  HaversineDistance, LinearRing, LngLat, PointInPolygon,
+  HaversineDistance, LinearRing, LngLat, PointInPolygon, ZoneSet, ZoneStatus,
 } from "../types.js";
 import { isLngLat } from "../validation.js";
 
@@ -120,3 +120,26 @@ export const classifyZoneLocation: ClassifyZoneLocation = (point, geometry, near
   if (distance === null) return "unknown";
   return Number.isFinite(nearDistanceM) && distance <= nearDistanceM ? "near" : "outside";
 };
+
+/** Classifies tsunami zones for a point within the pack's coverage. */
+export function classifyTsunamiZoneLocation(
+  point: LngLat | null, zoneSet: ZoneSet | null, nearDistanceM = 0,
+): ZoneStatus {
+  if (!isLngLat(point) || !zoneSet) return "unknown";
+  let status: ZoneStatus = "unknown";
+  for (const { hazard, tsunamiSource, outsideHazard, geometry } of zoneSet.zones) {
+    if (hazard !== "tsunami") continue;
+    if (outsideHazard && tsunamiSource !== "local") {
+      if (status === "unknown" && pointInPolygon(point, geometry)) status = "outside";
+      continue;
+    }
+    // An evacuation polygon takes precedence over any overlapping outside-hazard polygon.
+    if (pointInPolygon(point, geometry)) return "inside";
+    if (status === "unknown") status = "outside";
+    if (status !== "near" && Number.isFinite(nearDistanceM) && nearDistanceM > 0) {
+      const distance = distanceToPolygonBoundary(point, geometry);
+      if (distance !== null && distance <= nearDistanceM) status = "near";
+    }
+  }
+  return status;
+}

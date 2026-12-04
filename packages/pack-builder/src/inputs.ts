@@ -9,7 +9,7 @@ import { readPmtilesLayers } from "./pmtiles.js";
 export const inputPaths = [
   "zones.geojson", "safe-points.geojson", "ways.geojson", "elevation.json",
   "routes.geojson", "wave-arrival.geojson", "seaside-base.pmtiles", "topo.pmtiles",
-  "flood-zones.geojson", "waterways.geojson",
+  "flood-zones.geojson", "waterways.geojson", "hillshade.pmtiles",
 ] as const;
 export type InputPath = typeof inputPaths[number];
 type Origin = "dogami" | "osm" | "elevation" | "synthetic" | "other";
@@ -28,8 +28,10 @@ export interface BuildInputs {
   artifacts: readonly InputArtifact[];
   bounds?: BBox;
   zoneTestPoints?: readonly LngLat[];
+  packId?: string;
   packVersion?: string;
   region?: string;
+  releaseUrl?: string;
   config: { path: string; bytes: number; sha256: string };
 }
 
@@ -78,7 +80,7 @@ export function readFeatures(input: InputArtifact): Feature[] {
 
 const origins = new Set<unknown>(["dogami", "osm", "elevation", "synthetic", "other"]);
 const dogamiText = /dogami|department of geology and mineral industries|\botgc[-_. ]?1|\bo[-_. ]?(?:13[-_. ]?19|15[-_. ]?02)\b/i;
-const heldLayer = /dogami|tsunami|assembly[-_. ]?areas?|evacuation|wave[-_. ]?arrival/i;
+const dogamiLayer = /dogami|tsunami|assembly[-_. ]?areas?|evacuation|wave[-_. ]?arrival/i;
 
 export function assertIndependentFeature(feature: Feature, foreign: "dogami" | "osm"): void {
   const idPattern = foreign === "dogami" ? /^dogami/i : /^(?:osm(?:[\W_]|id\b|way|node|relation|\d)|openstreetmap)/i;
@@ -187,7 +189,7 @@ function readSource(entry: unknown, path: InputPath) {
     throw new Error(path + " layers must list PMTiles layer names");
   }
   const dogami = origin === "dogami" || [id, dataset, version, license, attribution, url, archivePath]
-    .some((field) => dogamiText.test(field)) || (layers?.some((layer) => heldLayer.test(layer)) ?? false);
+    .some((field) => dogamiText.test(field)) || (layers?.some((layer) => dogamiLayer.test(layer)) ?? false);
   return {
     origin, dogami, layers: (layers as string[] | undefined)?.map((layer) => layer.trim()),
     source: { id, dataset, version, license, licenseUrl, attribution, retrievedAt: entry.retrievedAt },
@@ -226,16 +228,21 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     const { data, bytes, sha256, archiveLayers } = await readInput(filePath, path.endsWith(".pmtiles"));
     artifacts.push({
       path, filePath, data, origin, layers, archiveLayers,
-      dogami: dogami || (archiveLayers?.some((layer) => heldLayer.test(layer)) ?? false),
+      dogami: dogami || (archiveLayers?.some((layer) => dogamiLayer.test(layer)) ?? false),
       source: { ...source, input: { ...provenance, bytes, sha256 } },
     });
+  }
+  if (config.releaseUrl !== undefined && typeof config.releaseUrl !== "string") {
+    throw new Error("Expected releaseUrl to be a string");
   }
   return {
     artifacts, config: { path: "sources.json", bytes, sha256 },
     bounds: config.bounds === undefined ? undefined : parseBounds(config.bounds),
     zoneTestPoints: testPoints,
+    packId: config.packId === undefined ? undefined : requiredText(config.packId, "packId"),
     packVersion: config.packVersion === undefined ? undefined : requiredText(config.packVersion, "packVersion"),
     region: config.region === undefined ? undefined : requiredText(config.region, "region"),
+    releaseUrl: config.releaseUrl,
   };
 }
 

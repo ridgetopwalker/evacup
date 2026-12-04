@@ -33,7 +33,10 @@ export function formatWalkTimeCalibration(report: WalkTimeCalibrationReport): st
     const { packId, packVersion, builtAt } = report.pack;
     lines.push("Pack " + cell(packId) + (packVersion ? " (" + cell(packVersion) + ")" : "") + ", built " + cell(builtAt) + ".");
   }
-  if (report.dogami) lines.push("", report.dogami.license, "", report.dogami.attribution, "", report.dogami.disclaimer);
+  if (report.dogami) {
+    const { license, licenseUrl, attribution, disclaimer } = report.dogami;
+    lines.push("", license, ...(licenseUrl ? ["", licenseUrl] : []), "", attribution, "", disclaimer);
+  }
   lines.push(
     "", "## Recommendation", "", report.recommendation,
     "", "## Starts", "", "Seed " + report.seed + ". Coordinates are longitude, latitude.",

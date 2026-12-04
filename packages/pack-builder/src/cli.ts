@@ -9,7 +9,7 @@ import { loadSigningKey } from "./signing.js";
 
 const usage = [
   "Usage: node packages/pack-builder/dist/cli.js build --input <dir> --out <dir>",
-  "       [--bbox=west,south,east,north] [--distribution public|local]",
+  "       [--bbox=west,south,east,north] [--distribution public|local] [--release-url <url>]",
   "       [--previous-manifest <path>] [--sign --key-file <path> --key-id <id>]",
   calibrationUsage,
 ].join("\n");
@@ -39,7 +39,7 @@ async function main(args: string[]): Promise<void> {
       return parseArgs({
         args: args.slice(1), options: {
           input: { type: "string" }, out: { type: "string" }, bbox: { type: "string" },
-          distribution: { type: "string" }, "previous-manifest": { type: "string" },
+          distribution: { type: "string" }, "release-url": { type: "string" }, "previous-manifest": { type: "string" },
           sign: { type: "boolean" }, "key-file": { type: "string" }, "key-id": { type: "string" },
         },
       }).values;
@@ -63,7 +63,7 @@ async function main(args: string[]): Promise<void> {
   const bbox = values.bbox?.split(",");
   const bounds = bbox && parseBounds(bbox.map((part) => part.trim() === "" ? NaN : Number(part)));
   const result = await buildPack({
-    inputDir: values.input, outDir: values.out, distribution, bounds,
+    inputDir: values.input, outDir: values.out, distribution, bounds, releaseUrl: values["release-url"],
     signing: values.sign && keyFile && keyId ? { keyId, loadKey: () => loadSigningKey(keyFile) } : undefined,
     previousManifest: values["previous-manifest"] === undefined ? undefined : await previousManifest(values["previous-manifest"]),
   });

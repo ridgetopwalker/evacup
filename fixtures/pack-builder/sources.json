@@ -1,6 +1,7 @@
 {
   "region": "SYNTHETIC Seaside-like, Oregon",
   "packVersion": "synthetic-2026-12-03",
+  "releaseUrl": "https://example.invalid/packs/synthetic-2026-12-03",
   "bounds": [
     -123.98,
     45.94,
