@@ -86,7 +86,7 @@ function isGraph(value: unknown): value is RoutingGraph {
 }
 
 function parseJson(bytes: Uint8Array): unknown {
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
 }
 
 /** Encodes the signed fields for the manifest's schema version in fixed field order. */

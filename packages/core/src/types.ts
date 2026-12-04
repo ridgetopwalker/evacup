@@ -120,6 +120,8 @@ export type CapParseResult =
   | { readonly ok: false; readonly errors: readonly CapParseError[] };
 
 export interface CapXmlParseOptions {
+  /** Keep the decoded headline, description and instruction, including surrounding whitespace. */
+  readonly preserveOfficialText?: boolean;
   /** Maximum UTF-16 code units before XML normalization. Defaults to 1,048,576. */
   readonly maxInputChars?: number;
   /** Maximum total elements, including the root and self-closing elements. Defaults to 50,000. */
@@ -129,6 +131,8 @@ export interface CapXmlParseOptions {
 }
 
 export interface NwsAlertCollectionParseOptions {
+  /** Keep headline, description and instruction exactly as supplied. */
+  readonly preserveOfficialText?: boolean;
   /** Maximum features accepted in a single collection. Defaults to 1,000. */
   readonly maxFeatures?: number;
 }

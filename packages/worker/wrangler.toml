@@ -16,5 +16,5 @@ binding = "PACKS_R2"
 bucket_name = "evacup-m0-local-packs"
 
 [triggers]
-# Future NWS/NTWC ingest must poll no more often than every 30 s.
-crons = ["* * * * *"]
+# One shared alert snapshot write per tick gives a 720-write daily worst case.
+crons = ["*/2 * * * *"]

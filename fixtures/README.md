@@ -2,6 +2,8 @@
 
 All data here is synthetic. The alerts use reserved example addresses and invented identifiers and text. The `seaside-sample` pack is a made-up 38-node coastal graph with two zones, four safe points, a bridge, and an isolated component. Its coordinates evoke a coast, and its roads and safe points were invented. Never use this data for navigation or emergency decisions.
 
+`alerts/` contains synthetic feed-shape samples for the Worker poller. `nws-seaside.geojson` contains warning, advisory, watch, update, cancel, Exercise and Test features. The two NTWC CAP documents simulate a warning for a coastal segment and its cancellation. The Worker tests replay these files through an injected fetch function.
+
 ## Golden vector format
 
 The core runner discovers every JSON file directly under `fixtures/vectors`. Each file has `version: 1`, an `area` of `cap`, `geometry`, `rules`, `router`, or `safety`, and a nonempty `cases` array. A case contains a stable `id` unique to its file plus `input` and `expected` fields. Use longitude then latitude in decimal degrees unless reading CAP XML, which uses latitude then longitude. Times use ISO 8601 with an offset. Distances are meters and ETAs are seconds.
