@@ -52,6 +52,9 @@ export const en = {
   // Sean 2026-12-04 1:34 PM PT: corner toggle for the hazard overlay.
   showDangerZone: "Show danger zone",
   hideDangerZone: "Hide danger zone",
+  // Legend while the danger zone is shown. Lawyer rule: never "safe".
+  zoneLegendHazard: "Tsunami hazard zone",
+  zoneLegendOutside: "Outside hazard zone",
   layerSafePoints: "Evacuation points",
   layerRoute: "Evacuation route",
   layerLocked: "Always on",

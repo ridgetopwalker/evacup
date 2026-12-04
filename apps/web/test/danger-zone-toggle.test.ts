@@ -45,19 +45,23 @@ describe("danger zone overlay toggle (Sean 1:34 PM PT)", () => {
     expect(map.state).toEqual({ "zones-fill": "none", "zones-line": "none" });
     applyDangerZoneVisibility(map, true);
     expect(map.state).toEqual({ "zones-fill": "visible", "zones-line": "visible" });
+    const withOutside = fakeMap(["zones-outside-fill", "zones-fill", "zones-line"]);
+    applyDangerZoneVisibility(withOutside, false);
+    expect(withOutside.state["zones-outside-fill"]).toBe("none");
   });
 
-  it("every map (route, Home area, point mini-map) applies the stored choice and draws an outline", () => {
+  it("every map (route, Home area, point mini-map) adds the zone layers through one helper", () => {
     const map = src("ui/map.ts");
-    expect(map.match(/applyDangerZoneVisibility\(map, loadDangerZoneShown\(\)\)/g)?.length).toBe(3);
-    expect(map.match(/id: "zones-line"/g)?.length).toBe(3);
+    expect(map.match(/addDangerZoneLayers\(map, layers\.zones\)/g)?.length).toBe(3);
+    expect(map.match(/applyDangerZoneVisibility\(map, loadDangerZoneShown\(\)\)/g)?.length).toBe(1);
+    expect(map).toContain('id: "zones-line"');
     expect(map).toContain('group === "zones" ? loadDangerZoneShown()');
   });
 
   it("uses a lighter fill so streets still read", () => {
     expect(DANGER_ZONE_FILL_OPACITY).toBeLessThanOrEqual(0.2);
     const map = src("ui/map.ts");
-    expect(map.match(/"fill-opacity": DANGER_ZONE_FILL_OPACITY/g)?.length).toBe(3);
+    expect(map.match(/"fill-opacity": DANGER_ZONE_FILL_OPACITY/g)?.length).toBe(1);
   });
 
   it("labels are Show/Hide danger zone and never say safe", () => {

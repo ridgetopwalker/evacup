@@ -9,7 +9,7 @@ import {
 } from "../map/pmtilesSource";
 import { DEFAULT_LAYER_VISIBILITY, enforceMustKeep, type LayerVisibility, type MapLayerId } from "../map/layers";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import { DANGER_ZONE_FILL_OPACITY, applyDangerZoneVisibility, loadDangerZoneShown } from "../map/dangerZone";
+import { DANGER_ZONE_FILL_OPACITY, DANGER_ZONE_OUTSIDE_OPACITY, applyDangerZoneVisibility, loadDangerZoneShown } from "../map/dangerZone";
 
 /**
  * Offline map: the basemap is a PMTiles archive bundled in the pack (same origin,
@@ -51,7 +51,7 @@ export const MAPLIBRE_LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
     "poi-key-dot",
   ],
   topo: ["topo-hillshade", "topo-contours", "topo-contour-labels"],
-  zones: ["zones-fill", "zones-line"],
+  zones: ["zones-outside-fill", "zones-fill", "zones-line"],
   "safe-points": ["safe-points-dot"],
   route: ["route-casing", "route-line", "start-dot", "end-dot"],
 };
@@ -293,6 +293,55 @@ function roadPair(
   ];
 }
 
+
+/**
+ * DOGAMI tsunami zones, drawn only when the user shows the danger zone (hidden by default).
+ * Evacuation tiers (local/distant) get a translucent amber/orange fill with a clear outline.
+ * DOGAMI "Outside Hazard Area" polygons get a light green tint so land outside the hazard
+ * zone (where the official assembly areas are) reads at a glance. Assembly-area markers
+ * are added after this, so they stay on top.
+ */
+export const ZONE_HAZARD_FILTER = ["!=", ["get", "outsideHazard"], true] as const;
+export const ZONE_OUTSIDE_FILTER = ["==", ["get", "outsideHazard"], true] as const;
+
+type ZoneLayerMap = {
+  addSource: (id: string, source: never) => unknown;
+  addLayer: (layer: never) => unknown;
+  getLayer: (id: string) => unknown;
+  setLayoutProperty: (id: string, name: "visibility", value: "visible" | "none") => unknown;
+};
+
+export function addDangerZoneLayers(map: ZoneLayerMap, zones: unknown): void {
+  map.addSource("zones", { type: "geojson", data: zones } as never);
+  map.addLayer({
+    id: "zones-outside-fill",
+    type: "fill",
+    source: "zones",
+    filter: ZONE_OUTSIDE_FILTER,
+    paint: { "fill-color": "#5fa86b", "fill-opacity": DANGER_ZONE_OUTSIDE_OPACITY },
+  } as never);
+  map.addLayer({
+    id: "zones-fill",
+    type: "fill",
+    source: "zones",
+    filter: ZONE_HAZARD_FILTER,
+    paint: {
+      // DOGAMI tiers do not overlap: "distant" is the inner tier (floods in distant and
+      // local events), "local" is the outer band a Cascadia (local) event adds.
+      "fill-color": ["match", ["get", "tsunamiSource"], "distant", "#e8812a", "local", "#f2b134", "#f2b134"],
+      "fill-opacity": DANGER_ZONE_FILL_OPACITY,
+    },
+  } as never);
+  map.addLayer({
+    id: "zones-line",
+    type: "line",
+    source: "zones",
+    filter: ZONE_HAZARD_FILTER,
+    paint: { "line-color": "#a8641a", "line-width": 2 },
+  } as never);
+  applyDangerZoneVisibility(map, loadDangerZoneShown());
+}
+
 export function offlineBaseStyle(bounds: Bounds, pmtilesUrl?: string) {
   const glyphs = glyphsUrlForPack(pmtilesUrl);
   return {
@@ -486,23 +535,7 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
       }
 
       // DOGAMI tsunami zones (S): local vs distant distinguished by color.
-      map.addSource("zones", { type: "geojson", data: layers.zones as never });
-      map.addLayer({
-        id: "zones-fill",
-        type: "fill",
-        source: "zones",
-        paint: {
-          "fill-color": ["match", ["get", "tsunamiSource"], "local", "#f2b134", "distant", "#f7d98a", "#f2b134"],
-          "fill-opacity": DANGER_ZONE_FILL_OPACITY,
-        },
-      });
-      map.addLayer({
-        id: "zones-line",
-        type: "line",
-        source: "zones",
-        paint: { "line-color": "#b7791f", "line-width": 2 },
-      });
-      applyDangerZoneVisibility(map, loadDangerZoneShown());
+      addDangerZoneLayers(map, layers.zones);
 
       map.addSource("safe-points", { type: "geojson", data: layers.safePoints as never });
       map.addLayer({
@@ -616,23 +649,7 @@ export async function mountPointMiniMap(
 
   map.on("load", () => {
     if (layers?.zones) {
-      map.addSource("zones", { type: "geojson", data: layers.zones as never });
-      map.addLayer({
-        id: "zones-fill",
-        type: "fill",
-        source: "zones",
-        paint: {
-          "fill-color": ["match", ["get", "tsunamiSource"], "local", "#f2b134", "distant", "#f7d98a", "#f2b134"],
-          "fill-opacity": DANGER_ZONE_FILL_OPACITY,
-        },
-      });
-      map.addLayer({
-        id: "zones-line",
-        type: "line",
-        source: "zones",
-        paint: { "line-color": "#b7791f", "line-width": 2 },
-      });
-      applyDangerZoneVisibility(map, loadDangerZoneShown());
+      addDangerZoneLayers(map, layers.zones);
     }
     map.addSource("point-marker", { type: "geojson", data: point(location) });
     map.addLayer({
@@ -688,23 +705,7 @@ export async function mountAreaMap(container: HTMLElement, layers?: MapLayerData
 
   map.on("load", () => {
     if (layers?.zones) {
-      map.addSource("zones", { type: "geojson", data: layers.zones as never });
-      map.addLayer({
-        id: "zones-fill",
-        type: "fill",
-        source: "zones",
-        paint: {
-          "fill-color": ["match", ["get", "tsunamiSource"], "local", "#f2b134", "distant", "#f7d98a", "#f2b134"],
-          "fill-opacity": DANGER_ZONE_FILL_OPACITY,
-        },
-      });
-      map.addLayer({
-        id: "zones-line",
-        type: "line",
-        source: "zones",
-        paint: { "line-color": "#b7791f", "line-width": 2 },
-      });
-      applyDangerZoneVisibility(map, loadDangerZoneShown());
+      addDangerZoneLayers(map, layers.zones);
     }
     if (layers?.safePoints) {
       map.addSource("safe-points", { type: "geojson", data: layers.safePoints as never });

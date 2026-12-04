@@ -8,9 +8,12 @@ import { browserStore, type KeyValueStore } from "../adapter/storage";
 export const DANGER_ZONE_PREF_KEY = "evacup.map.dangerZone.v1";
 
 /** Fill opacity while the danger zone is shown (lighter so streets still read). */
-export const DANGER_ZONE_FILL_OPACITY = 0.16;
+export const DANGER_ZONE_FILL_OPACITY = 0.2;
 
-export const DANGER_ZONE_LAYER_IDS = ["zones-fill", "zones-line"] as const;
+/** Light green tint on DOGAMI "Outside Hazard Area" polygons while the danger zone is shown. */
+export const DANGER_ZONE_OUTSIDE_OPACITY = 0.2;
+
+export const DANGER_ZONE_LAYER_IDS = ["zones-outside-fill", "zones-fill", "zones-line"] as const;
 
 export function loadDangerZoneShown(store: KeyValueStore = browserStore()): boolean {
   try {

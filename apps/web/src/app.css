@@ -926,3 +926,39 @@ button.handle::before {
   right: 4px;
   top: 4px;
 }
+
+/* Legend shown with the danger zone overlay. Never "safe" (Lawyer). */
+.zone-legend {
+  position: absolute;
+  top: 58px;
+  left: 10px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 1px 4px rgba(11, 44, 75, 0.25);
+  color: #0b2c4b;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  pointer-events: none;
+}
+.zone-legend[hidden] { display: none; }
+.zone-legend.compact {
+  top: auto;
+  left: 6px;
+  bottom: 6px;
+}
+.zl-row { display: flex; align-items: center; gap: 6px; }
+.zl-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  flex: none;
+}
+.zl-hazard { background: rgba(232, 129, 42, 0.45); border: 2px solid #a8641a; }
+.zl-outside { background: rgba(95, 168, 107, 0.45); border: 1px solid #5fa86b; }
+.zl-point { background: #2c5034; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 0 0 1px #2c5034; }

@@ -105,9 +105,13 @@ function parseAlert(xml: string): CapAlert {
   return parsed.alert;
 }
 
-/** All tsunami evacuation zones in the pack (Local and Distant), as one geometry. */
-function zoneGeometryUnion(zones: readonly Zone[]): AreaGeometry | undefined {
-  return unionAreas(zones.map((z) => z.geometry));
+/**
+ * All tsunami evacuation zones in the pack (Local and Distant tiers), as one geometry.
+ * DOGAMI "Outside Hazard Area" polygons (outsideHazard: true) are NOT hazard and must
+ * never be merged in: they cover the high ground where the official assembly areas are.
+ */
+export function zoneGeometryUnion(zones: readonly Zone[]): AreaGeometry | undefined {
+  return unionAreas(zones.filter((z) => z.hazard === "tsunami" && !z.outsideHazard).map((z) => z.geometry));
 }
 
 function miles(distanceM: number): number {
@@ -766,6 +770,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
             id: z.id,
             tsunamiSource: z.tsunamiSource ?? "",
             hazard: z.hazard,
+            // Drawn as "Outside hazard zone" (green tint), never as hazard.
+            outsideHazard: z.outsideHazard === true,
             relevance: "S",
           },
           geometry: z.geometry as GeoJsonFeatureCollection["features"][number]["geometry"],
