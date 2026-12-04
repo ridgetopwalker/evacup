@@ -434,16 +434,14 @@ export async function mountAreaMap(container: HTMLElement, layers?: MapLayerData
       [bounds[2], bounds[3]],
     ];
     map.fitBounds(box, { padding: 0, duration: 0 });
-    // fitBounds is contain: a wide card leaves side margins outside the pack.
-    // Zoom in so the pack bounds cover the card (no pale letterbox).
-    const fitted = map.getBounds();
-    const containerAspect = container.clientWidth / Math.max(1, container.clientHeight);
-    const fittedAspect = (fitted.getEast() - fitted.getWest()) / Math.max(1e-9, fitted.getNorth() - fitted.getSouth());
-    if (containerAspect > fittedAspect) {
-      map.setZoom(map.getZoom() + Math.log2(containerAspect / fittedAspect));
-    } else if (fittedAspect > containerAspect) {
-      map.setZoom(map.getZoom() + Math.log2(fittedAspect / containerAspect));
-    }
+    // fitBounds is contain. map.getBounds() is the viewport, so compare the
+    // projected pack-bounds rectangle with the card and zoom until it covers.
+    const sw = map.project([bounds[0], bounds[1]]);
+    const ne = map.project([bounds[2], bounds[3]]);
+    const packW = Math.abs(ne.x - sw.x);
+    const packH = Math.abs(ne.y - sw.y);
+    const scale = Math.max(container.clientWidth / Math.max(1, packW), container.clientHeight / Math.max(1, packH));
+    if (scale > 1.01) map.setZoom(map.getZoom() + Math.log2(scale));
     container.dataset.mapReady = "1";
   });
 
