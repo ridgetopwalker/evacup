@@ -10,6 +10,7 @@ import {
   type LngLat,
   type PackManifest,
   type PackSignatureVerifier,
+  type RouteResult,
   type PackSource,
   type SafePoint,
   type Zone,
@@ -128,6 +129,13 @@ function featureCollection(features: GeoJsonFeatureCollection["features"]): GeoJ
  *
  * The preview adapter supplies verifySignature. A failed verify blocks use.
  */
+let lastWalkRoute: Extract<RouteResult, { status: "ok" }> | null = null;
+
+/** Core route behind the last successful getRoute, for the on-device progress tracker. */
+export function getLastWalkRoute(): Extract<RouteResult, { status: "ok" }> | null {
+  return lastWalkRoute;
+}
+
 export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
   const store = opts.store ?? browserStore();
   const allowUnsigned = opts.allowUnsigned ?? opts.verifySignature === undefined;
@@ -493,6 +501,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const start = pack.defaultLocation;
       const walk = router.route({ start, mode: "walk" });
       const drive = router.route({ start, mode: "drive" });
+      lastWalkRoute = walk.status === "ok" ? walk : null;
       if (walk.status !== "ok") {
         return {
           destinationName: t("highGround"),
@@ -529,7 +538,9 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           instruction: s.instruction,
           maneuver: s.maneuver,
           distanceM: s.distanceM,
-          edgeName: s.edgeName,
+          edgeName: s.name ?? s.edgeName ?? s.ref,
+          name: s.name,
+          ref: s.ref,
           coordinates: s.coordinates,
         })),
         walkMinutes: minutes(walk.etaSeconds),

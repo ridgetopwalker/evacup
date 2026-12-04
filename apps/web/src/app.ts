@@ -13,6 +13,8 @@ import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./s
 import type { FrameOpts } from "./screens/shell";
 import { mountAreaMap, mountMap, mountPointMiniMap } from "./ui/map";
 import { bindLiveNav, type LiveNavSession } from "./nav/liveNav";
+import { getLastWalkRoute } from "./adapter/coreAdapter";
+import { CoreNavProgress, setNavProgressProvider } from "./nav/navProgress";
 import { bindMoreSheet } from "./nav/moreSheet";
 import { aboutScreen } from "./screens/credits";
 import { settingsScreen } from "./screens/settings";
@@ -159,104 +161,14 @@ async function saveOfflineMaps(core: EvacCoreAdapter): Promise<void> {
   await core.markOfflineMapsSaved();
 }
 
-const NAV_CHROME_KEY = "evacup.nav.chrome.v1";
+/** Old collapse / "Map only" state. Dropped by the map-first layout (Sean 12:42 PT); clear any saved copy. */
+const LEGACY_NAV_CHROME_KEY = "evacup.nav.chrome.v1";
 
-interface NavChrome {
-  hideTurn: boolean;
-  hideWeather: boolean;
-  hideSheet: boolean;
-}
-
-function readNavChrome(store: KeyValueStore): NavChrome {
+function clearLegacyNavChrome(): void {
   try {
-    const raw = store.get(NAV_CHROME_KEY);
-    if (!raw) return { hideTurn: false, hideWeather: false, hideSheet: false };
-    const parsed = JSON.parse(raw) as Partial<NavChrome>;
-    return {
-      hideTurn: parsed.hideTurn === true,
-      hideWeather: parsed.hideWeather === true,
-      hideSheet: parsed.hideSheet === true,
-    };
+    globalThis.localStorage?.removeItem(LEGACY_NAV_CHROME_KEY);
   } catch {
-    return { hideTurn: false, hideWeather: false, hideSheet: false };
-  }
-}
-
-function writeNavChrome(store: KeyValueStore, chrome: NavChrome): void {
-  store.set(NAV_CHROME_KEY, JSON.stringify(chrome));
-}
-
-function applyNavChrome(root: HTMLElement, chrome: NavChrome, resize?: () => void): void {
-  const nav = root.querySelector<HTMLElement>(".phone.nav, .desktop");
-  if (!nav) return;
-  // Designer route view and desktop have no restore control for the old collapse
-  // flags. Ignore persisted evacup.nav.chrome.v1 so stale state cannot strand the user.
-  nav.classList.remove("hide-turn", "hide-weather", "hide-sheet", "map-only");
-  const turnBtn = nav.querySelector<HTMLButtonElement>("[data-collapse-turn]");
-  if (turnBtn) {
-    turnBtn.setAttribute("aria-expanded", String(!chrome.hideTurn));
-    turnBtn.setAttribute("aria-label", chrome.hideTurn ? t("expandNextTurn") : t("collapseNextTurn"));
-  }
-  const wxBtn = nav.querySelector<HTMLButtonElement>("[data-collapse-weather]");
-  if (wxBtn) {
-    wxBtn.setAttribute("aria-expanded", String(!chrome.hideWeather));
-    wxBtn.setAttribute("aria-label", chrome.hideWeather ? t("expandWeather") : t("collapseWeather"));
-  }
-  const sheetBtn = nav.querySelector<HTMLButtonElement>("[data-collapse-sheet]");
-  if (sheetBtn) {
-    sheetBtn.setAttribute("aria-expanded", String(!chrome.hideSheet));
-    sheetBtn.setAttribute("aria-label", chrome.hideSheet ? t("expandSheet") : t("collapseSheet"));
-  }
-  resize?.();
-}
-
-function bindNavChrome(root: HTMLElement, store: KeyValueStore, resize?: () => void): void {
-  let chrome = readNavChrome(store);
-  applyNavChrome(root, chrome, resize);
-
-  const save = () => {
-    writeNavChrome(store, chrome);
-    applyNavChrome(root, chrome, resize);
-  };
-
-  root.querySelector<HTMLButtonElement>("[data-map-only]")?.addEventListener("click", () => {
-    const mapOnly = chrome.hideTurn && chrome.hideWeather && chrome.hideSheet;
-    const next = !mapOnly;
-    chrome = { hideTurn: next, hideWeather: next, hideSheet: next };
-    save();
-  });
-  root.querySelector<HTMLButtonElement>("[data-collapse-turn]")?.addEventListener("click", () => {
-    chrome = { ...chrome, hideTurn: !chrome.hideTurn };
-    save();
-  });
-  root.querySelector<HTMLButtonElement>("[data-collapse-weather]")?.addEventListener("click", () => {
-    chrome = { ...chrome, hideWeather: !chrome.hideWeather };
-    save();
-  });
-  const sheetHandle = root.querySelector<HTMLButtonElement>("[data-collapse-sheet]");
-  if (sheetHandle) {
-    let startY = 0;
-    let dragged = false;
-    sheetHandle.addEventListener("pointerdown", (e) => {
-      startY = e.clientY;
-      dragged = false;
-    });
-    sheetHandle.addEventListener("pointerup", (e) => {
-      const dy = e.clientY - startY;
-      if (Math.abs(dy) > 36) {
-        dragged = true;
-        chrome = { ...chrome, hideSheet: dy > 0 };
-        save();
-      }
-    });
-    sheetHandle.addEventListener("click", () => {
-      if (dragged) {
-        dragged = false;
-        return;
-      }
-      chrome = { ...chrome, hideSheet: !chrome.hideSheet };
-      save();
-    });
+    // Restricted storage: nothing to clear.
   }
 }
 
@@ -366,6 +278,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         break;
       case "nav": {
         routeView = await core.getRoute(route.scenario);
+        setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
         layerData = await core.getMapLayers();
         weather = await core.getWeather();
         const desktop = route.desktop || window.innerWidth >= desktopMin;
@@ -435,7 +348,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       const handle = await mountMap(mapEl, routeView, { layers: layerData, visibility: loadLayerVisibility() });
       unmountMap = handle.destroy;
       setMapVisibility = handle.setVisibility;
-      bindNavChrome(root, browserStore(), () => handle.resize?.());
+      clearLegacyNavChrome();
       if (root.querySelector(".route-view")) {
         liveNav = bindLiveNav(root, handle, routeView.start);
       }

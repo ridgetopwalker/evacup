@@ -1,4 +1,5 @@
 import type { MapHandle } from "../ui/map";
+import { navProgress } from "./navProgress";
 
 const VOICE_KEY = "evacup.nav.voice.v1";
 
@@ -140,12 +141,23 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   if (typeof navigator !== "undefined" && "geolocation" in navigator) {
     geoId = navigator.geolocation.watchPosition(
       (pos) => {
+        if (destroyed) return;
         if (typeof pos.coords.heading === "number" && Number.isFinite(pos.coords.heading)) {
           gpsCourse = pos.coords.heading;
           if (headingUp && deviceHeading == null) applyBearing();
         }
-        lastPos = [pos.coords.longitude, pos.coords.latitude];
+        const raw: [number, number] = [pos.coords.longitude, pos.coords.latitude];
+        const progress = navProgress.getProgress({
+          steps: [],
+          routeGeometry: [],
+          position: raw,
+          accuracyM: pos.coords.accuracy,
+        });
+        lastPos = progress.snappedPosition ? [progress.snappedPosition[0], progress.snappedPosition[1]] : raw;
         if (follow) handle.easeToCenter?.(lastPos);
+        const view = root.querySelector(".route-view");
+        if (progress.arrived) view?.dispatchEvent(new Event("evacup:arrived"));
+        if (progress.offRoute) view?.dispatchEvent(new Event("evacup:reroute"));
       },
       () => undefined,
       { enableHighAccuracy: true, maximumAge: 2000 },

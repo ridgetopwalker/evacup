@@ -162,6 +162,10 @@ export interface RouteStep {
   /** OSM street name on the edge, when the graph has one. */
   edgeName?: string;
   coordinates?: LngLat;
+  /** Street name from core RouteStep.name, when present. */
+  name?: string;
+  /** Road reference from core RouteStep.ref, when present. */
+  ref?: string;
 }
 
 export interface RouteView {

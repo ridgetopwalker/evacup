@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createEd25519Verifier, loadTrustedPackKeys } from "@evacup/core";
@@ -18,9 +18,15 @@ describe.skipIf(!existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.
 
   beforeAll(async () => {
     const files: Record<string, Uint8Array> = {};
-    for (const name of readdirSync(packDir)) {
-      files[name] = new Uint8Array(readFileSync(path.join(packDir, name)));
-    }
+    const walk = (current: string, prefix: string) => {
+      for (const name of readdirSync(current)) {
+        const full = path.join(current, name);
+        const rel = prefix ? `${prefix}/${name}` : name;
+        if (statSync(full).isDirectory()) walk(full, rel);
+        else files[rel] = new Uint8Array(readFileSync(full));
+      }
+    };
+    walk(packDir, "");
     const keys = await loadTrustedPackKeys();
     core = createCoreAdapter({
       pack: memoryPackSource(files),

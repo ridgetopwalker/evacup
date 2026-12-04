@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createEd25519Verifier, loadTrustedPackKeys } from "@evacup/core";
@@ -17,9 +17,15 @@ const plain = { frame: false, mockPill: false };
 
 function filesFrom(dir: string): Record<string, Uint8Array> {
   const files: Record<string, Uint8Array> = {};
-  for (const name of readdirSync(dir)) {
-    files[name] = new Uint8Array(readFileSync(path.join(dir, name)));
-  }
+  const walk = (current: string, prefix: string) => {
+    for (const name of readdirSync(current)) {
+      const full = path.join(current, name);
+      const rel = prefix ? `${prefix}/${name}` : name;
+      if (statSync(full).isDirectory()) walk(full, rel);
+      else files[rel] = new Uint8Array(readFileSync(full));
+    }
+  };
+  walk(dir, "");
   return files;
 }
 

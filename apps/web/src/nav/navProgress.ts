@@ -1,5 +1,5 @@
 import { readUnitsPreference, resolveUnits, type DistanceUnits } from "./units";
-import type { LngLat } from "@evacup/core";
+import { createRouteProgressTracker, type LngLat, type RouteResult } from "@evacup/core";
 import type { RouteStep } from "../adapter/types";
 import { fillCopy, navCopy } from "./navCopy";
 
@@ -17,6 +17,8 @@ export interface NavProgress {
   distanceToManeuverM: number;
   offRoute: boolean;
   arrived: boolean;
+  /** Position snapped to the route by core, when a live fix was applied. */
+  snappedPosition?: LngLat;
 }
 
 export interface NavProgressInput {
@@ -24,6 +26,8 @@ export interface NavProgressInput {
   routeGeometry: readonly LngLat[];
   /** Device position, if the user allowed location. Never sent to a server. */
   position?: LngLat;
+  /** Horizontal accuracy in metres, when the fix reports it. */
+  accuracyM?: number;
 }
 
 export interface NavProgressProvider {
@@ -54,7 +58,47 @@ export class PlaceholderNavProgress implements NavProgressProvider {
   }
 }
 
-export const navProgress: NavProgressProvider = new PlaceholderNavProgress();
+/**
+ * Wraps core createRouteProgressTracker (312b50d). Falls back to the placeholder
+ * until a core route and a device fix are both available. Position stays on device.
+ */
+export class CoreNavProgress implements NavProgressProvider {
+  private tracker: ReturnType<typeof createRouteProgressTracker> | null = null;
+  constructor(route: Extract<RouteResult, { status: "ok" }> | null) {
+    if (route) {
+      try {
+        this.tracker = createRouteProgressTracker(route);
+      } catch {
+        this.tracker = null;
+      }
+    }
+  }
+  getProgress(input: NavProgressInput): NavProgress {
+    if (!this.tracker || !input.position) return new PlaceholderNavProgress().getProgress(input);
+    try {
+      const snap = this.tracker.update({
+        lat: input.position[1],
+        lon: input.position[0],
+        accuracyM: input.accuracyM ?? 0,
+      });
+      return {
+        currentStepIndex: snap.stepIndex,
+        distanceToManeuverM: snap.distanceToNextManeuverM,
+        offRoute: snap.offRoute,
+        arrived: snap.arrived,
+        snappedPosition: snap.snappedPosition,
+      };
+    } catch {
+      return new PlaceholderNavProgress().getProgress(input);
+    }
+  }
+}
+
+export let navProgress: NavProgressProvider = new PlaceholderNavProgress();
+
+export function setNavProgressProvider(provider: NavProgressProvider): void {
+  navProgress = provider;
+}
 
 
 export type { DistanceUnits };
@@ -90,8 +134,8 @@ export function formatDistance(meters: number, units: DistanceUnits = resolveUni
   return `${mi >= 10 ? Math.round(mi) : trimNumber(mi)} mi`;
 }
 
-function streetOf(step: RouteStep | undefined): string {
-  return (step?.edgeName ?? "").trim();
+export function streetOf(step: RouteStep | undefined): string {
+  return (step?.name ?? step?.edgeName ?? step?.ref ?? "").trim();
 }
 
 export function maneuverPhrase(step: RouteStep | undefined): string {

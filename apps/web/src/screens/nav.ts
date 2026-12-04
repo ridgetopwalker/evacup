@@ -4,7 +4,7 @@ import { layerToggleHtml, mapCreditHtml, weatherStripHtml } from "../ui/mapOverl
 import { aboutHref } from "../router";
 import { MAP_LAYERS } from "../map/layers";
 import { navCopy, fillCopy, SHOW_DEFAULT_VIEW_GUIDE_LINE } from "../nav/navCopy";
-import { formatDistance, maneuverBannerText, maneuverPhrase, navProgress, type NavProgressProvider } from "../nav/navProgress";
+import { formatDistance, maneuverBannerText, maneuverPhrase, navProgress, streetOf, type NavProgressProvider } from "../nav/navProgress";
 import { readUnitsPreference, resolveUnits } from "../nav/units";
 import { type CreditFlags } from "../router";
 import type { ScenarioId } from "../adapter/types";
@@ -92,6 +92,10 @@ export interface InstructionCard {
   icon: ManeuverKind;
   distance: string;
   text: string;
+  /** Maneuver words before the street name, so only the street truncates at 200% font. */
+  lead?: string;
+  /** Street name (core name, else edgeName, else ref). */
+  street?: string;
   /** Full Lawyer sentence for the polite live region. */
   spoken: string;
   hazardNote: string;
@@ -118,11 +122,32 @@ export function instructionCardFor(r: RouteView, provider: NavProgressProvider =
   }
   let phrase = maneuverPhrase(step);
   if (!phrase) phrase = t("continueToHighGround").replace(/\.$/, "");
+  const street = streetOf(step);
   const distance = formatDistance(progress.distanceToManeuverM);
   const icon: ManeuverKind =
     step.maneuver === "turn-left" || step.maneuver === "turn-right" || step.maneuver === "u-turn" ? step.maneuver : "continue";
   const spoken = maneuverBannerText(step, progress.distanceToManeuverM) || phrase;
-  return { state: "navigating", icon, distance, text: phrase, spoken, hazardNote: "" };
+  const streetAt = street && phrase.endsWith(street) ? phrase.length - street.length : -1;
+  // Keep the connector ("onto" / "on") with the street so the first line is only the
+  // maneuver. At 200% font that first line stays one line, and the second line is the
+  // street, which can ellipsize.
+  let lead = streetAt > 0 ? phrase.slice(0, streetAt) : phrase;
+  let streetLine = streetAt > 0 ? street : "";
+  const connector = lead.match(/\s(onto|on)\s$/i);
+  if (connector && streetLine) {
+    streetLine = `${connector[1]} ${streetLine}`;
+    lead = lead.slice(0, connector.index).trimEnd();
+  }
+  return {
+    state: "navigating",
+    icon,
+    distance,
+    text: phrase,
+    lead,
+    street: streetLine,
+    spoken,
+    hazardNote: "",
+  };
 }
 
 function stepRowsHtml(r: RouteView): string {
@@ -193,7 +218,11 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
 
   return `<div class="phone nav route-view" id="stage" data-route-state="${card.state}">${status}${practice}<section class="instr-card${card.state === "navigating" ? "" : " msg"}" data-instr-card><div class="instr-arrow" aria-hidden="true">${maneuverIcon(card.icon)}</div><div class="instr-txt">${
     card.distance ? `<div class="instr-dist" data-instr-distance>${esc(card.distance)}</div>` : ""
-  }<div class="instr-main" data-instr-text>${esc(card.text)}</div>${
+  }<div class="instr-main" data-instr-text>${
+      card.street
+        ? `<span class="instr-lead">${esc(card.lead ?? "")}</span><span class="instr-street" data-instr-street>${esc(card.street)}</span>`
+        : esc(card.text)
+    }</div>${
     card.hazardNote ? `<div class="instr-sub">${icon("warning", 18)}<span>${esc(card.hazardNote)}</span></div>` : ""
   }</div><div class="sr-only" aria-live="polite" data-nav-live>${esc(card.spoken)}</div></section><div class="map-wrap route-map"><div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><div class="route-map-buttons"><button type="button" class="mapbtn" data-recenter hidden aria-label="${esc(navCopy.recenter)}">${icon("pin")}</button><button type="button" class="mapbtn" data-compass-toggle aria-pressed="false" aria-label="${esc(navCopy.compass)}">${COMPASS_ICON}</button></div><div class="map-legal route-credit">${mapCreditHtml("nav", flags, t("osmCredit"))}</div></div>${guideLine}<div class="route-bar" id="nav-bar"><div class="handle" aria-hidden="true"></div><div class="bar-row">${
     arrived ? "" : `<button type="button" class="more-btn" data-more-open aria-expanded="false" aria-controls="nav-sheet">${MORE_CHEVRON} ${esc(navCopy.more)}</button>`

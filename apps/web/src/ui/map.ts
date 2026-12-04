@@ -162,6 +162,12 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
   });
   let visibility = enforceMustKeep(opts.visibility ?? DEFAULT_LAYER_VISIBILITY);
   container.dataset.basemap = baseOk ? "pmtiles" : "missing";
+  const onUserCamera = (e: { originalEvent?: unknown }) => {
+    if (!e.originalEvent) return;
+    container.dispatchEvent(new Event("evacup:map-user-gesture"));
+  };
+  map.on("movestart", onUserCamera);
+  map.on("zoomstart", onUserCamera);
 
   map.on("load", () => {
     const layers = opts.layers;
@@ -300,6 +306,7 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
     setBearing: (bearing) => map.setBearing(bearing),
     setPitch: (pitch) => map.setPitch(pitch),
     easeToCenter: (center) => map.easeTo({ center: [center[0], center[1]], duration: 400 }),
+
   };
 }
 

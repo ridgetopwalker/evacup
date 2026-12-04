@@ -32,7 +32,7 @@ export function bindMoreSheet(root: HTMLElement, resize?: () => void): () => voi
   };
   const onUp = (e: PointerEvent) => {
     const dy = e.clientY - startY;
-    if (dy < -36) setOpen(true);
+    // Opening is only the More button. A swipe up must not open the sheet.
     if (dy > 36) setOpen(false);
   };
 
@@ -70,6 +70,9 @@ export function bindMoreSheet(root: HTMLElement, resize?: () => void): () => voi
     if (!sheet.hidden) setOpen(false);
   };
   view.addEventListener("evacup:more-close", onAutoClose);
+  view.addEventListener("evacup:reroute", onAutoClose);
+  view.addEventListener("evacup:arrived", onAutoClose);
+  mapEl?.addEventListener("evacup:map-user-gesture", onAutoClose);
 
   return () => {
     openBtn?.removeEventListener("click", onOpen);
@@ -84,5 +87,8 @@ export function bindMoreSheet(root: HTMLElement, resize?: () => void): () => voi
     mapEl?.removeEventListener("wheel", onWheel);
     sheet.removeEventListener("click", onLayer);
     view.removeEventListener("evacup:more-close", onAutoClose);
+    view.removeEventListener("evacup:reroute", onAutoClose);
+    view.removeEventListener("evacup:arrived", onAutoClose);
+    mapEl?.removeEventListener("evacup:map-user-gesture", onAutoClose);
   };
 }

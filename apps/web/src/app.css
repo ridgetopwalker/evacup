@@ -462,7 +462,8 @@ h1 {
 }
 body.has-test-banner #app {
   box-sizing: border-box;
-  padding-top: 3.6rem;
+  /* Match the compact one-line banner in px so 200% font does not open a gap under it. */
+  padding-top: 58px;
 }
 body.has-test-banner #app > .phone,
 body.has-test-banner #app > .desktop {
@@ -486,23 +487,6 @@ body.has-test-banner #app > .desktop {
   font-size: 12px;
 }
 
-.map-only-toggle {
-  margin-left: auto;
-  min-height: 44px;
-  min-width: 88px;
-  padding: 8px 12px;
-  border-radius: 12px;
-  border: 2px solid #0b2c4b;
-  background: #ffffff;
-  color: #0b2c4b;
-  font: inherit;
-  font-weight: 750;
-  font-size: 15px;
-}
-.map-only-toggle[aria-pressed="true"] {
-  background: #0b2c4b;
-  color: #ffffff;
-}
 .header-nav {
   display: flex;
   align-items: center;
@@ -570,19 +554,6 @@ button.handle::before {
   font-weight: 800;
   line-height: 1.15;
 }
-.phone.nav.hide-turn .next-turn-chip,
-.desktop.hide-turn .next-turn-chip {
-  display: block;
-}
-
-.phone.nav.hide-turn .nav-turn,
-.desktop.hide-turn .turn-block {
-  display: none;
-}
-.phone.nav.hide-weather .wx-strip,
-.desktop.hide-weather .wx-strip {
-  display: none;
-}
 /* Keep I'm safe reachable when the bottom sheet is collapsed. */
 .phone.nav.hide-sheet .sheet-bar .sheet-tap,
 .phone.nav.hide-sheet .sheet-details {
@@ -627,10 +598,10 @@ button.handle::before {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 16px 20px;
-  min-height: 124px;
-  max-height: 40dvh;
-  overflow: auto;
+  padding: 12px 20px;
+  min-height: 96px;
+  /* Never scroll or collapse the card. Two lines of instruction, then the street truncates. */
+  overflow: hidden;
 }
 .instr-arrow { flex: 0 0 72px; width: 72px; height: 72px; }
 .instr-arrow svg { width: 72px; height: 72px; display: block; }
@@ -639,19 +610,40 @@ button.handle::before {
 .instr-main {
   font-size: 1.875rem;
   font-weight: 800;
-  line-height: 1.1;
+  line-height: 1.15;
   letter-spacing: -0.02em;
   margin-top: 4px;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
+}
+.instr-main:has(.instr-street) {
+  display: flex;
+  flex-direction: column;
+}
+.instr-lead,
+.instr-street {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Message states (no route, arrived): two lines, then ellipsis on the message itself. */
+.instr-card.msg .instr-main {
+  display: -webkit-box !important;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
 }
+.instr-dist { white-space: nowrap; }
 .instr-card.msg .instr-main { font-size: 1.625rem; }
 .instr-sub { display: flex; gap: 6px; align-items: flex-start; margin-top: 6px; font-size: 1rem; color: #d7e3ee; }
-.route-map { flex: 1 1 auto; position: relative; min-height: 0; background: #efe6cf; }
+.route-map {
+  flex: 1 1 auto;
+  position: relative;
+  min-height: 60dvh;
+  background: #efe6cf;
+  margin-left: 0;
+  margin-right: 0;
+}
 .route-map .evac-map { position: absolute; inset: 0; }
 .route-map-buttons {
   position: absolute;
@@ -684,8 +676,8 @@ button.handle::before {
 .route-credit .map-osm-attr {
   display: inline-flex;
   align-items: center;
-  min-height: 48px;
-  padding: 0 8px;
+  min-height: 24px;
+  padding: 2px 6px;
   background: rgba(255, 255, 255, 0.9);
   color: #0b2c4b;
   font-size: 12px;
@@ -696,9 +688,10 @@ button.handle::before {
 .route-guide-line {
   flex: 0 0 auto;
   margin: 0;
-  padding: 4px 16px;
+  padding: 4px 12px;
   text-align: center;
-  font-size: 0.8125rem;
+  font-size: 13px;
+  line-height: 1.25;
   font-weight: 600;
   color: #3a5570;
   background: #f5f4f2;
@@ -730,7 +723,7 @@ button.handle::before {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font-size: 1.25rem;
+  font-size: 20px;
   font-weight: 750;
 }
 .route-safe-action {
@@ -743,7 +736,7 @@ button.handle::before {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  font-size: 1.5rem;
+  font-size: 24px;
   font-weight: 800;
   text-decoration: none;
   box-shadow: 0 4px 0 #1a3020;
