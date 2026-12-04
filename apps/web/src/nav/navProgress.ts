@@ -1,3 +1,4 @@
+import { readUnitsPreference, resolveUnits, type DistanceUnits } from "./units";
 import type { LngLat } from "@evacup/core";
 import type { RouteStep } from "../adapter/types";
 import { fillCopy, navCopy } from "./navCopy";
@@ -55,22 +56,45 @@ export class PlaceholderNavProgress implements NavProgressProvider {
 
 export const navProgress: NavProgressProvider = new PlaceholderNavProgress();
 
-export function formatDistance(meters: number): string {
-  if (!Number.isFinite(meters) || meters < 0) return "";
-  if (meters >= 1000) {
-    const km = meters / 1000;
-    const n = km >= 10 ? Math.round(km) : Math.round(km * 10) / 10;
-    return `${n} km`;
+
+export type { DistanceUnits };
+
+const FEET_PER_METER = 3.280839895;
+const METERS_PER_MILE = 1609.344;
+
+function trimNumber(n: number): string {
+  return String(Math.round(n * 10) / 10);
+}
+
+/**
+ * Short maneuver distance. Imperial: feet rounded to 10 ft under 1000 ft, then miles
+ * to one decimal ("400 ft", "0.3 mi"). Metric: metres / km as before.
+ */
+export function formatDistance(meters: number, units: DistanceUnits = resolveUnits(readUnitsPreference())): string {
+  if (!Number.isFinite(meters) || meters <= 0) return "";
+  if (units === "metric") {
+    if (meters >= 1000) {
+      const km = meters / 1000;
+      const n = km >= 10 ? Math.round(km) : Math.round(km * 10) / 10;
+      return `${n} km`;
+    }
+    const n = meters >= 100 ? Math.round(meters / 10) * 10 : Math.round(meters);
+    return `${n} m`;
   }
-  const n = meters >= 100 ? Math.round(meters / 10) * 10 : Math.round(meters);
-  return `${n} m`;
+  const feet = meters * FEET_PER_METER;
+  if (feet < 1000) {
+    const n = Math.max(10, Math.round(feet / 10) * 10);
+    return `${n} ft`;
+  }
+  const mi = meters / METERS_PER_MILE;
+  return `${mi >= 10 ? Math.round(mi) : trimNumber(mi)} mi`;
 }
 
 function streetOf(step: RouteStep | undefined): string {
   return (step?.edgeName ?? "").trim();
 }
 
-function maneuverPhrase(step: RouteStep | undefined): string {
+export function maneuverPhrase(step: RouteStep | undefined): string {
   const street = streetOf(step);
   switch (step?.maneuver) {
     case "turn-left":
@@ -81,6 +105,8 @@ function maneuverPhrase(step: RouteStep | undefined): string {
       return street ? fillCopy(navCopy.continueOnStreet, { street }) : (step?.instruction ?? "").replace(/\.$/, "");
     case "arrive":
       return "";
+    case "u-turn":
+      return (step?.instruction ?? "").replace(/\.$/, "").trim();
     default: {
       const text = (step?.instruction ?? "").replace(/\.$/, "").trim();
       return text;

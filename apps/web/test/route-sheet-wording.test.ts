@@ -26,13 +26,13 @@ function route(partial: Partial<RouteView>): RouteView {
 describe("route sheet wording", () => {
   it("uses mile for exactly 1 and miles otherwise", () => {
     const one = navPhoneScreen(route({ walkMiles: 1, driveMiles: 1 }), { frame: false, mockPill: false });
-    expect(one).toContain("1 mile.");
-    expect(one).toContain("for 1 mile.");
+    expect(one).toContain("1 mi");
+    expect(one).toContain("for 1 mi.");
     expect(one).not.toContain("1 miles");
 
     const many = navPhoneScreen(route({ walkMiles: 0.6, driveMiles: 1.1 }), { frame: false, mockPill: false });
-    expect(many).toContain("0.6 miles.");
-    expect(many).toContain("for 1.1 miles.");
+    expect(many).toContain("0.6 mi");
+    expect(many).toContain("for 1.1 mi.");
   });
 
   it("does not show the synthetic sample note when the loaded pack has none", () => {
@@ -40,11 +40,11 @@ describe("route sheet wording", () => {
     expect(html).not.toMatch(/synthetic sample pack/i);
   });
 
-  it("shows the pack synthetic note when the loaded pack provides one", () => {
+  it("never shows the synthetic sample note on the route view, even if the pack has one", () => {
     const html = navPhoneScreen(
       route({ notes: ["1 mile.", "Synthetic sample pack, not an official map."] }),
       { frame: false, mockPill: false },
     );
-    expect(html).toContain("Synthetic sample pack, not an official map.");
+    expect(html).not.toContain("Synthetic sample pack, not an official map.");
   });
 });

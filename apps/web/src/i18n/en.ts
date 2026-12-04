@@ -99,6 +99,7 @@ export const en = {
   collapseSheet: "Collapse route details",
   expandSheet: "Show route details",
   mapsSavedOffline: "Maps saved for offline use",
+  mapsSaveFailed: "Maps could not be saved for offline use. Try again. Follow official instructions.",
   mapsCheckFailed: "The maps for your area could not be checked, so they cannot be used. Follow official instructions.",
   aboutPackDetails: "Map pack details",
   pointMapCredit: "© OpenStreetMap contributors",

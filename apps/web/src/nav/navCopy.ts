@@ -25,7 +25,22 @@ export const navCopy = {
   compassNorth: "North up",
   compassHeading: "Heading up",
   recenter: "Recenter",
+  /** Athena defaults (2026-12-04): these labels are fine. */
+  more: "More",
+  close: "Close",
+  destination: "Destination",
+  ifYouDrive: "If you drive",
+  compass: "Compass",
+  /**
+   * Lawyer 2026-12-04 12:34 PT: the full disclaimer may live only in More if it is
+   * shown on a start card every time navigation starts. Designer's flow has no start
+   * card and GO NOW opens the route directly, so this exact line stays on the default view.
+   */
+  defaultViewGuideLine: "Guide only. Roads may be blocked. Follow official instructions.",
 } as const;
+
+/** Flip to false only if a start card is added that shows the full disclaimer every time. */
+export const SHOW_DEFAULT_VIEW_GUIDE_LINE = true;
 
 export function fillCopy(template: string, vars: Record<string, string>): string {
   return template.replace(/\{([^}]+)\}/g, (_, key: string) => vars[key] ?? `{${key}}`);

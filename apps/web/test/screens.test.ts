@@ -41,10 +41,10 @@ describe("screens", () => {
     document.body.appendChild(root);
     root.innerHTML = navPhoneScreen(await a.getRoute("go-now"), plain, { mapAttribution: osmMark });
     bindInteractions(root, { core: a, render: async () => {} });
-    const sheet = root.querySelector("#nav-sheet")!;
-    expect(sheet.classList.contains("open")).toBe(false);
-    (sheet.querySelector("[data-sheet-toggle]") as HTMLButtonElement).click();
-    expect(sheet.classList.contains("open")).toBe(true);
+    const sheet = root.querySelector<HTMLElement>("#nav-sheet")!;
+    expect(sheet.hidden).toBe(true);
+    (root.querySelector("[data-more-open]") as HTMLButtonElement).click();
+    expect(sheet.hidden).toBe(false);
   });
 
   it("nav screens credit OpenStreetMap and use usesTrail copy", async () => {

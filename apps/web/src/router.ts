@@ -13,6 +13,7 @@ export type RouteName =
   | "no-data"
   | "credits"
   | "about"
+  | "settings"
   | "flood"
   | "distant"
   | "not-found";

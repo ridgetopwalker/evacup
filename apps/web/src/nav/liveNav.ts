@@ -1,5 +1,4 @@
 import type { MapHandle } from "../ui/map";
-import { navCopy } from "./navCopy";
 
 const VOICE_KEY = "evacup.nav.voice.v1";
 
@@ -35,6 +34,7 @@ export function localVoices(): SpeechSynthesisVoice[] {
 
 export interface LiveNavSession {
   destroy: () => void;
+  releaseWakeLock: () => void;
 }
 
 /**
@@ -45,7 +45,10 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   let headingUp = false;
   let deviceHeading: number | null = null;
   let gpsCourse: number | null = null;
-  let follow = true;
+  // Do not auto-follow until a live position exists; GO NOW fits the whole route.
+  let follow = false;
+  let destroyed = false;
+  let lastPos: [number, number] | null = null;
   let wake: WakeLockSentinel | null = null;
   let geoId: number | null = null;
   const cleanups: Array<() => void> = [];
@@ -54,24 +57,23 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   const prompt = root.querySelector<HTMLElement>("[data-compass-prompt]");
   const recenter = root.querySelector<HTMLButtonElement>("[data-recenter]");
   const voiceBtn = root.querySelector<HTMLButtonElement>("[data-voice-toggle]");
+  const voiceRow = root.querySelector<HTMLElement>("[data-voice-row]");
+
+  if (compassBtn && typeof DeviceOrientationEvent === "undefined") compassBtn.hidden = true;
+  if (recenter) recenter.hidden = true;
 
   const applyBearing = () => {
     if (!headingUp) {
       handle.setBearing?.(0);
       handle.setPitch?.(0);
-      if (compassBtn) {
-        compassBtn.textContent = navCopy.compassHeading;
-        compassBtn.setAttribute("aria-pressed", "false");
-      }
+      compassBtn?.setAttribute("aria-pressed", "false");
       return;
     }
     const bearing = deviceHeading ?? gpsCourse ?? 0;
     handle.setBearing?.(bearing);
-    handle.setPitch?.(30);
-    if (compassBtn) {
-      compassBtn.textContent = navCopy.compassNorth;
-      compassBtn.setAttribute("aria-pressed", "true");
-    }
+    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    handle.setPitch?.(reduced ? 0 : 30);
+    compassBtn?.setAttribute("aria-pressed", "true");
   };
 
   const onOrientation = (event: Event) => {
@@ -83,10 +85,10 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
 
   const onCompass = async () => {
     if (!headingUp) {
-      if (prompt) prompt.hidden = false;
       const allowed = await requestOrientationPermission();
-      if (prompt) prompt.hidden = true;
+      if (destroyed) return;
       if (!allowed) {
+        if (prompt) prompt.hidden = false;
         headingUp = false;
         applyBearing();
         return;
@@ -102,9 +104,35 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   compassBtn?.addEventListener("click", onCompass);
   cleanups.push(() => compassBtn?.removeEventListener("click", onCompass));
 
+  const mapEl = root.querySelector<HTMLElement>("[data-map]");
+  let panStart: { x: number; y: number } | null = null;
+  const onPanDown = (e: PointerEvent) => {
+    panStart = { x: e.clientX, y: e.clientY };
+  };
+  const onPanMove = (e: PointerEvent) => {
+    if (!panStart) return;
+    if (Math.hypot(e.clientX - panStart.x, e.clientY - panStart.y) > 12) {
+      follow = false;
+      if (recenter) recenter.hidden = false;
+    }
+  };
+  const onPanUp = () => {
+    panStart = null;
+  };
+  mapEl?.addEventListener("pointerdown", onPanDown);
+  mapEl?.addEventListener("pointermove", onPanMove);
+  mapEl?.addEventListener("pointerup", onPanUp);
+  cleanups.push(() => {
+    mapEl?.removeEventListener("pointerdown", onPanDown);
+    mapEl?.removeEventListener("pointermove", onPanMove);
+    mapEl?.removeEventListener("pointerup", onPanUp);
+  });
+
   const onRecenter = () => {
     follow = true;
-    if (routeStart) handle.easeToCenter?.(routeStart);
+    if (recenter) recenter.hidden = true;
+    const target = lastPos ?? routeStart;
+    if (target) handle.easeToCenter?.(target);
   };
   recenter?.addEventListener("click", onRecenter);
   cleanups.push(() => recenter?.removeEventListener("click", onRecenter));
@@ -116,7 +144,8 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
           gpsCourse = pos.coords.heading;
           if (headingUp && deviceHeading == null) applyBearing();
         }
-        if (follow) handle.easeToCenter?.([pos.coords.longitude, pos.coords.latitude]);
+        lastPos = [pos.coords.longitude, pos.coords.latitude];
+        if (follow) handle.easeToCenter?.(lastPos);
       },
       () => undefined,
       { enableHighAccuracy: true, maximumAge: 2000 },
@@ -127,6 +156,10 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
     void navigator.wakeLock
       .request("screen")
       .then((lock) => {
+        if (destroyed) {
+          void lock.release().catch(() => undefined);
+          return;
+        }
         wake = lock;
       })
       .catch(() => undefined);
@@ -137,10 +170,17 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
     if (!voiceBtn) return;
     if (!voices.length) {
       voiceBtn.hidden = true;
+      if (voiceRow) voiceRow.hidden = true;
       return;
     }
     voiceBtn.hidden = false;
-    const on = localStorage.getItem(VOICE_KEY) === "1";
+    if (voiceRow) voiceRow.hidden = false;
+    let on = false;
+    try {
+      on = localStorage.getItem(VOICE_KEY) === "1";
+    } catch {
+      on = false;
+    }
     voiceBtn.setAttribute("aria-pressed", on ? "true" : "false");
   };
   if (typeof speechSynthesis !== "undefined") {
@@ -150,16 +190,28 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   const onVoice = () => {
     const voices = localVoices();
     if (!voices.length) return;
-    const next = localStorage.getItem(VOICE_KEY) !== "1";
-    localStorage.setItem(VOICE_KEY, next ? "1" : "0");
+    let next = true;
+    try {
+      next = localStorage.getItem(VOICE_KEY) !== "1";
+      localStorage.setItem(VOICE_KEY, next ? "1" : "0");
+    } catch {
+      next = voiceBtn?.getAttribute("aria-pressed") !== "true";
+    }
     voiceBtn?.setAttribute("aria-pressed", next ? "true" : "false");
   };
   voiceBtn?.addEventListener("click", onVoice);
   cleanups.push(() => voiceBtn?.removeEventListener("click", onVoice));
   refreshVoice();
 
+  const releaseWakeLock = () => {
+    void wake?.release().catch(() => undefined);
+    wake = null;
+  };
+
   return {
+    releaseWakeLock,
     destroy: () => {
+      destroyed = true;
       for (const fn of cleanups) fn();
       window.removeEventListener("deviceorientation", onOrientation);
       if (geoId != null && typeof navigator !== "undefined") navigator.geolocation.clearWatch(geoId);

@@ -507,9 +507,11 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           start,
           end: start,
           geometry: [start],
+          noRoute: true,
         };
       }
       const target = pack.safePoints.find((p) => p.id === walk.targetSafePointId);
+      const destinationStatus = target ? await zoneStatusAt(target.coordinates) : "unknown";
       const next = walk.steps.find((s) => s.maneuver !== "start") ?? walk.steps[0];
       const driveOk = drive.status === "ok" ? drive : null;
       const usesTrail = walk.steps.some((s) => /trail|footpath/i.test(s.edgeName ?? "") || /trail|footpath/i.test(s.instruction));
@@ -542,6 +544,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         start: walk.coordinates[0] ?? pack.defaultLocation,
         end: walk.coordinates[walk.coordinates.length - 1] ?? pack.defaultLocation,
         geometry: [...walk.coordinates],
+        noRoute: false,
+        destinationInHazardZone: destinationStatus === "inside",
       };
     },
 

@@ -182,6 +182,10 @@ export interface RouteView {
   geometry: LngLat[];
   /** Optional foot-trail segment (dashed). */
   trailGeometry?: LngLat[];
+  /** True when the core router returned no walking route. */
+  noRoute?: boolean;
+  /** Zone status of the destination point, from core zone classification. */
+  destinationInHazardZone?: boolean;
 }
 
 export interface EvacPoint {

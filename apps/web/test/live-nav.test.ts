@@ -29,15 +29,17 @@ const route: RouteView = {
 };
 
 describe("lawyer navigation copy", () => {
-  it("keeps Lawyer-cleared copy in the copy file and off the held route layout", () => {
+  it("keeps Lawyer-cleared copy and puts it in the Designer More sheet", () => {
     expect(navCopy.directionsDisclaimer).toBe(
       "Directions are a guide only. Roads, bridges and paths may be blocked or damaged. Watch where you go, and follow official instructions and road closures.",
     );
     expect(navCopy.drivingAddon).toBe("If you're driving, mount your phone or have a passenger use it.");
     const html = navPhoneScreen(route, { frame: false, mockPill: false });
-    expect(html).not.toContain("data-compass-toggle");
-    expect(html).not.toContain("data-step-list");
-    expect(html).not.toContain(navCopy.directionsDisclaimer);
+    expect(html).toContain("data-compass-toggle");
+    expect(html).toContain('aria-label="Compass"');
+    expect(html).toContain("data-step-list");
+    expect(html).toContain(navCopy.directionsDisclaimer);
+    expect(html).not.toContain("data-map-only");
   });
 
   it("does not call a route, ETA, or destination safe in nav copy", () => {
@@ -46,12 +48,13 @@ describe("lawyer navigation copy", () => {
     expect(blob).not.toContain("time to safety");
     const html = navPhoneScreen(route, { frame: false, mockPill: false }).toLowerCase();
     // Existing I'm safe control is pre-existing product copy, reported separately.
-    const withoutExisting = html.replace(/i(?:'|&#39;)m safe/g, "");
+    const withoutExisting = html.replace(/class="[^"]*"/g, "").replace(/i(?:'|&#39;)m safe/g, "");
     expect(withoutExisting).not.toMatch(/reached safety|time to safety|safe route/);
   });
 
   it("formats the next-turn banner with distance and street", () => {
-    expect(maneuverBannerText(route.nextStep, 80)).toBe("In 80 m, turn left onto Broadway");
+    expect(maneuverBannerText(route.nextStep, 80)).toBe("In 260 ft, turn left onto Broadway");
+    expect(maneuverBannerText(route.nextStep, 80, {})).toContain("ft");
   });
 });
 

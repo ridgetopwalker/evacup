@@ -40,7 +40,7 @@ function adapter(store = memoryStore()) {
 }
 
 describe("route screen collapse", () => {
-  it("has a Map only toggle, collapse handles, and a next-turn chip for map-only mode", async () => {
+  it("drops Map only and uses one More sheet on the Designer route view", async () => {
     const route = await adapter().getRoute("go-now");
     const html = navPhoneScreen(route, plain, {
       mapAttribution: "© OpenStreetMap",
@@ -54,13 +54,13 @@ describe("route screen collapse", () => {
         alerts: [],
       },
     });
-    expect(html).toContain("data-map-only");
-    expect(html).toContain("Map only");
-    expect(html).toContain("data-collapse-turn");
-    expect(html).toContain("data-collapse-weather");
-    expect(html).toContain("data-collapse-sheet");
-    expect(html).toContain("data-next-turn-chip");
-    expect(html).toContain(route.nextStep.instruction);
+    expect(html).not.toContain("data-map-only");
+    expect(html).not.toContain("Map only");
+    expect(html).not.toContain("data-collapse-turn");
+    expect(html).not.toContain("data-next-turn-chip");
+    expect(html).toContain("data-more-open");
+    expect(html).toContain(" More</button>");
+    expect(html).toContain(route.nextStep.instruction.replace(/.$/, ""));
     expect(html).toContain("I'm safe");
     expect(html).toContain("OpenStreetMap");
   });

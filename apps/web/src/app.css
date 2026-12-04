@@ -610,3 +610,249 @@ button.handle::before {
   min-height: 48px;
 }
 
+
+/* ---------- Designer route view (route-view-ui-plan, 2026-12-04) ---------- */
+.phone.route-view {
+  display: flex;
+  flex-direction: column;
+  background: #f5f4f2;
+  position: relative;
+  overflow: hidden;
+}
+.route-view .practice-bar { flex: 0 0 auto; }
+.instr-card {
+  flex: 0 0 auto;
+  background: #0b2c4b;
+  color: #f5f4f2;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 20px;
+  min-height: 124px;
+  max-height: 40dvh;
+  overflow: auto;
+}
+.instr-arrow { flex: 0 0 72px; width: 72px; height: 72px; }
+.instr-arrow svg { width: 72px; height: 72px; display: block; }
+.instr-txt { flex: 1; min-width: 0; }
+.instr-dist { font-size: 1.375rem; font-weight: 700; line-height: 1.1; color: #f5c518; }
+.instr-main {
+  font-size: 1.875rem;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.instr-card.msg .instr-main { font-size: 1.625rem; }
+.instr-sub { display: flex; gap: 6px; align-items: flex-start; margin-top: 6px; font-size: 1rem; color: #d7e3ee; }
+.route-map { flex: 1 1 auto; position: relative; min-height: 0; background: #efe6cf; }
+.route-map .evac-map { position: absolute; inset: 0; }
+.route-map-buttons {
+  position: absolute;
+  right: 12px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 3;
+}
+.route-view .mapbtn {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #0b2c4b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 0 rgba(11, 44, 75, 0.35);
+  padding: 0;
+}
+.route-view .mapbtn[hidden] { display: none; }
+.route-credit {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  z-index: 3;
+}
+.route-credit .map-osm-attr {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.9);
+  color: #0b2c4b;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 4px;
+  text-decoration: none;
+}
+.route-guide-line {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 4px 16px;
+  text-align: center;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #3a5570;
+  background: #f5f4f2;
+}
+.route-bar {
+  flex: 0 0 auto;
+  background: #f5f4f2;
+  border-top: 2px solid #0b2c4b;
+  padding: 6px 16px max(12px, env(safe-area-inset-bottom, 0px));
+  position: relative;
+  z-index: 5;
+}
+.route-bar .handle {
+  width: 40px;
+  height: 5px;
+  border-radius: 3px;
+  background: #8fa3ae;
+  margin: 0 auto 6px;
+}
+.route-bar .bar-row { display: flex; gap: 12px; align-items: stretch; }
+.more-btn {
+  flex: 0 0 124px;
+  min-height: 64px;
+  border-radius: 16px;
+  border: 2px solid #0b2c4b;
+  background: #ffffff;
+  color: #0b2c4b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 1.25rem;
+  font-weight: 750;
+}
+.route-safe-action {
+  flex: 1;
+  min-height: 64px;
+  border-radius: 16px;
+  background: #2c5034;
+  color: #f5f4f2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 1.5rem;
+  font-weight: 800;
+  text-decoration: none;
+  box-shadow: 0 4px 0 #1a3020;
+}
+.more-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: 44%;
+  background: #ffffff;
+  border-top: 3px solid #0b2c4b;
+  border-radius: 20px 20px 0 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 -6px 18px rgba(11, 44, 75, 0.18);
+}
+.more-sheet[hidden] { display: none; }
+.route-view.more-open > .route-bar { display: none; }
+.route-view.more-open > .route-guide-line { display: none; }
+.sheet-head {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  min-height: 60px;
+  padding: 12px 16px 8px 20px;
+}
+.sheet-grab {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%);
+  width: 40px;
+  height: 5px;
+  border-radius: 3px;
+  background: #8fa3ae;
+}
+.close {
+  min-height: 48px;
+  min-width: 72px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 2px solid #0b2c4b;
+  background: #fff;
+  color: #0b2c4b;
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+.sheet-body { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 20px 12px; }
+.more-sheet .sec { padding: 4px 0 12px; }
+.more-sheet .k { font-size: 0.875rem; font-weight: 700; color: #3a5570; text-transform: uppercase; letter-spacing: 0.06em; }
+.more-sheet .v { font-size: 1.1875rem; font-weight: 700; margin-top: 2px; }
+.more-sheet .s { font-size: 1rem; color: #3a5570; margin-top: 2px; line-height: 1.35; }
+.more-sheet .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+  border-top: 1px solid #c9d4dc;
+  font-size: 1.1875rem;
+  font-weight: 700;
+  list-style: none;
+  cursor: pointer;
+}
+.more-sheet summary.row::-webkit-details-marker { display: none; }
+.more-sheet .row .r { display: flex; align-items: center; gap: 6px; color: #3a5570; font-size: 1rem; font-weight: 600; }
+.more-sheet .row .r .chev { width: 22px; height: 22px; }
+.more-sheet ol.steps { list-style: none; margin: 6px 0 0; padding: 0; }
+.more-sheet ol.steps li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 48px;
+  font-size: 1.125rem;
+  font-weight: 600;
+  border-bottom: 1px dashed #e1e6ea;
+}
+.more-sheet ol.steps li svg { width: 28px; height: 28px; flex: 0 0 28px; }
+.more-sheet ol.steps li .d { margin-left: auto; color: #3a5570; font-size: 1rem; font-weight: 600; white-space: nowrap; }
+.more-sheet .fine, .more-sheet .about-link { font-size: 0.875rem; color: #3a5570; line-height: 1.35; }
+.more-sheet .fine { padding: 12px 0; border-top: 1px solid #c9d4dc; margin: 0; }
+.more-sheet .about-link { display: inline-flex; align-items: center; min-height: 48px; color: #11426d; font-weight: 700; }
+.more-sheet .layer-list { list-style: none; padding: 0; margin: 0; }
+.more-sheet .layer-row { display: flex; justify-content: space-between; align-items: center; min-height: 48px; }
+.more-sheet .fade {
+  position: sticky;
+  bottom: 0;
+  display: block;
+  height: 28px;
+  margin-top: -28px;
+  background: linear-gradient(rgba(255, 255, 255, 0), #fff);
+  pointer-events: none;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .more-sheet { transition: none; }
+}
+.route-view[data-route-state="arrived"] .route-map-buttons { display: none; }
+.maps-save-error {
+  color: #0b2c4b;
+  font-weight: 700;
+  margin: 8px 4px 0;
+}

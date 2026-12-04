@@ -12,7 +12,11 @@ import { navDesktopScreen, navPhoneScreen } from "./screens/nav";
 import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./screens/other";
 import type { FrameOpts } from "./screens/shell";
 import { mountAreaMap, mountMap, mountPointMiniMap } from "./ui/map";
+import { bindLiveNav, type LiveNavSession } from "./nav/liveNav";
+import { bindMoreSheet } from "./nav/moreSheet";
 import { aboutScreen } from "./screens/credits";
+import { settingsScreen } from "./screens/settings";
+import { writeUnitsPreference, type UnitsPreference } from "./nav/units";
 import { testBuildBannerHtml } from "./ui/testBanner";
 
 const DESKTOP_MIN_WIDTH = 900;
@@ -40,6 +44,16 @@ function setOpen(el: Element, open: boolean) {
 
 /** Row expand, sheet, settings toggle, and add-point form. Exported for tests. */
 export function bindInteractions(root: HTMLElement, opts: BindOpts): void {
+  root.querySelectorAll<HTMLInputElement>("[data-units-option]").forEach((input) => {
+    input.addEventListener("change", () => {
+      if (!input.checked) return;
+      const value = input.value;
+      if (value === "automatic" || value === "imperial" || value === "metric") {
+        writeUnitsPreference(value as UnitsPreference);
+      }
+    });
+  });
+
   const { core, render } = opts;
   root.querySelectorAll<HTMLButtonElement>("[data-layer-toggle]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -64,6 +78,7 @@ export function bindInteractions(root: HTMLElement, opts: BindOpts): void {
       void opts.onDownloadMaps?.();
     });
   });
+  if (root.querySelector(".route-view #nav-sheet.more-sheet")) bindMoreSheet(root);
   root.querySelectorAll<HTMLElement>("[data-sheet-toggle]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const sheet = btn.closest(".sheet-slim");
@@ -174,16 +189,9 @@ function writeNavChrome(store: KeyValueStore, chrome: NavChrome): void {
 function applyNavChrome(root: HTMLElement, chrome: NavChrome, resize?: () => void): void {
   const nav = root.querySelector<HTMLElement>(".phone.nav, .desktop");
   if (!nav) return;
-  const mapOnly = chrome.hideTurn && chrome.hideWeather && chrome.hideSheet;
-  nav.classList.toggle("hide-turn", chrome.hideTurn);
-  nav.classList.toggle("hide-weather", chrome.hideWeather);
-  nav.classList.toggle("hide-sheet", chrome.hideSheet);
-  nav.classList.toggle("map-only", mapOnly);
-  const toggle = nav.querySelector<HTMLButtonElement>("[data-map-only]");
-  if (toggle) {
-    toggle.setAttribute("aria-pressed", String(mapOnly));
-    toggle.setAttribute("aria-label", mapOnly ? t("mapOnlyOn") : t("mapOnlyOff"));
-  }
+  // Designer route view and desktop have no restore control for the old collapse
+  // flags. Ignore persisted evacup.nav.chrome.v1 so stale state cannot strand the user.
+  nav.classList.remove("hide-turn", "hide-weather", "hide-sheet", "map-only");
   const turnBtn = nav.querySelector<HTMLButtonElement>("[data-collapse-turn]");
   if (turnBtn) {
     turnBtn.setAttribute("aria-expanded", String(!chrome.hideTurn));
@@ -259,7 +267,11 @@ async function mountExpandedPointMap(acc: HTMLElement, core: EvacCoreAdapter, mi
     try {
       const layers = await core.getMapLayers();
       const areaHandle = await mountAreaMap(area, layers);
-      miniMapDisposers.push(() => areaHandle.destroy());
+      if (!area.isConnected) {
+        areaHandle.destroy();
+      } else {
+        miniMapDisposers.push(() => areaHandle.destroy());
+      }
     } finally {
       delete area.dataset.mapLoading;
     }
@@ -273,7 +285,11 @@ async function mountExpandedPointMap(acc: HTMLElement, core: EvacCoreAdapter, mi
   try {
     const layers = await core.getMapLayers();
     const pointHandle = await mountPointMiniMap(el, [lng, lat], layers);
-    miniMapDisposers.push(() => pointHandle.destroy());
+    if (!el.isConnected) {
+      pointHandle.destroy();
+    } else {
+      miniMapDisposers.push(() => pointHandle.destroy());
+    }
   } finally {
     delete el.dataset.mapLoading;
   }
@@ -283,6 +299,7 @@ async function mountExpandedPointMap(acc: HTMLElement, core: EvacCoreAdapter, mi
 export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { desktopMinWidth?: number }): AppHandle {
   const desktopMin = opts?.desktopMinWidth ?? DESKTOP_MIN_WIDTH;
   let unmountMap: (() => void) | null = null;
+  let liveNav: LiveNavSession | null = null;
   const miniMapDisposers: Array<() => void> = [];
   let setMapVisibility: ((v: LayerVisibility) => void) | null = null;
   let renderSeq = 0;
@@ -294,6 +311,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       unmountMap();
       unmountMap = null;
     }
+    liveNav?.destroy();
+    liveNav = null;
     while (miniMapDisposers.length) {
       miniMapDisposers.pop()?.();
     }
@@ -371,6 +390,9 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       case "credits":
         html = aboutScreen(frame, aboutBackHref(route), await core.getMapPack());
         break;
+      case "settings":
+        html = settingsScreen(frame, route.from === "nav" ? "#/nav" : "#/home");
+        break;
       default:
         if (seq !== renderSeq) return;
         location.replace("#/home");
@@ -390,15 +412,19 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
           await saveOfflineMaps(core);
           await render();
         } catch {
-          const note = root.querySelector<HTMLElement>("[data-download-maps]");
-          if (note) note.setAttribute("data-download-error", "1");
-          const host = root.querySelector<HTMLElement>(".acc-maps") ?? root;
-          if (!host.querySelector("[data-maps-save-error]")) {
+          const clicked = root.querySelector<HTMLElement>("[data-download-maps]");
+          const nudge = clicked?.closest<HTMLElement>(".area-map-nudge");
+          const row = root.querySelector<HTMLElement>(".acc-maps");
+          const host = nudge ?? row?.parentElement ?? root;
+          if (!root.querySelector("[data-maps-save-error]")) {
             const p = document.createElement("p");
-            p.className = "fineprint";
+            p.className = "fineprint maps-save-error";
             p.setAttribute("data-maps-save-error", "1");
-            p.textContent = "Maps could not be saved for offline use. Try again. Follow official instructions.";
-            host.appendChild(p);
+            p.setAttribute("role", "status");
+            p.textContent = t("mapsSaveFailed");
+            if (nudge) nudge.appendChild(p);
+            else if (row) row.insertAdjacentElement("afterend", p);
+            else host.appendChild(p);
           }
         }
       },
@@ -410,6 +436,9 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       unmountMap = handle.destroy;
       setMapVisibility = handle.setVisibility;
       bindNavChrome(root, browserStore(), () => handle.resize?.());
+      if (root.querySelector(".route-view")) {
+        liveNav = bindLiveNav(root, handle, routeView.start);
+      }
       if (seq !== renderSeq) {
         clearMap();
         return;
@@ -422,7 +451,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       document.body.classList.add("has-test-banner");
       root.innerHTML =
         testBuildBannerHtml() +
-        `<div class="phone"><div class="body"><h1 class="h-status">${t("mapsCheckFailed")}</h1></div></div>`;
+        `<div class="phone route-view" data-route-state="maps-check-failed"><section class="instr-card msg"><div class="instr-txt"><div class="instr-main">${t("mapsCheckFailed")}</div></div></section><div class="map-wrap route-map"></div><div class="route-bar"><div class="bar-row"><a class="btn safe route-safe-action" href="#/home">${t("imSafe")}</a></div></div></div>`;
       document.title = "Maps unavailable · EvacUp";
     }
   }
