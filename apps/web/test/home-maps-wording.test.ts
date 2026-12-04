@@ -96,7 +96,8 @@ describe.skipIf(!existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.
     const points = await core.listPoints();
     const located = points.find((p) => p.location);
     expect(located?.location).toBeTruthy();
-    expect(located?.detail).toMatch(/^Official assembly area \(/);
+    expect(located?.detail).toMatch(/^Official assembly area\./);
+    expect(located?.detail).not.toMatch(/assembly-area/);
     expect(located?.detail).toContain("From DOGAMI tsunami evacuation maps.");
     expect(located?.detail).not.toMatch(/synthetic sample pack/i);
     const html = pointsScreen(points, plain);

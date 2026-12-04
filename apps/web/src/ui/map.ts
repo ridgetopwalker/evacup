@@ -21,7 +21,34 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
 /** MapLibre layer ids grouped by UI layer toggle. */
 export const MAPLIBRE_LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
-  base: ["base-background", "base-roads"],
+  base: [
+    "base-background",
+    "earth",
+    "landcover",
+    "landuse-green",
+    "landuse-beach",
+    "landuse-tint",
+    "water",
+    "water-lines",
+    "buildings",
+    "roads-path-casing",
+    "roads-path",
+    "roads-minor-casing",
+    "roads-minor",
+    "roads-medium-casing",
+    "roads-medium",
+    "roads-major-casing",
+    "roads-major",
+    "roads-highway-casing",
+    "roads-highway",
+    "boundaries",
+    "water-labels",
+    "road-labels",
+    "road-refs",
+    "place-labels",
+    "poi-key",
+    "poi-key-dot",
+  ],
   topo: ["topo-hillshade", "topo-contours", "topo-contour-labels"],
   zones: ["zones-fill", "zones-line"],
   "safe-points": ["safe-points-dot"],
@@ -51,6 +78,220 @@ function glyphsUrlForPack(pmtilesUrl: string | undefined): string | undefined {
   return `${abs.href}glyphs/{fontstack}/{range}.pbf`;
 }
 
+
+const TEXT = ["coalesce", ["get", "name:en"], ["get", "name"]] as unknown as string;
+
+function basemapLayers() {
+  const font = [LABEL_FONT];
+  return [
+    { id: "base-background", type: "background" as const, paint: { "background-color": "#eef2e6" } },
+    {
+      id: "earth",
+      type: "fill" as const,
+      source: "basemap",
+      "source-layer": "earth",
+      paint: { "fill-color": "#eef2e6" },
+    },
+    {
+      id: "landcover",
+      type: "fill" as const,
+      source: "basemap",
+      "source-layer": "landcover",
+      paint: {
+        "fill-color": ["match", ["get", "kind"], "grassland", "#d5e6c8", "farmland", "#e3ead0", "scrub", "#dce4c4", "forest", "#c5d9b4", "wood", "#c5d9b4", "#d7e4c6"],
+        "fill-opacity": 0.85,
+      },
+    },
+    {
+      id: "landuse-green",
+      type: "fill" as const,
+      source: "basemap",
+      "source-layer": "landuse",
+      filter: ["in", "kind", "park", "forest", "wood", "nature_reserve", "protected_area", "grass", "golf_course", "cemetery", "national_park"],
+      paint: { "fill-color": "#c5d9b4", "fill-opacity": 0.9 },
+    },
+    {
+      id: "landuse-beach",
+      type: "fill" as const,
+      source: "basemap",
+      "source-layer": "landuse",
+      filter: ["in", "kind", "beach", "sand"],
+      paint: { "fill-color": "#efe6c8" },
+    },
+    {
+      id: "landuse-tint",
+      type: "fill" as const,
+      source: "basemap",
+      "source-layer": "landuse",
+      filter: ["in", "kind", "residential", "commercial", "industrial", "school", "hospital", "retail"],
+      paint: {
+        "fill-color": ["match", ["get", "kind"], "industrial", "#e6e2da", "school", "#efe8d2", "hospital", "#efe4e0", "#ebe6dc"],
+        "fill-opacity": 0.55,
+      },
+    },
+    {
+      id: "water",
+      type: "fill" as const,
+      source: "basemap",
+      "source-layer": "water",
+      filter: ["==", "$type", "Polygon"],
+      paint: { "fill-color": "#8fbfd0" },
+    },
+    {
+      id: "water-lines",
+      type: "line" as const,
+      source: "basemap",
+      "source-layer": "water",
+      filter: ["==", "$type", "LineString"],
+      paint: { "line-color": "#8fbfd0", "line-width": ["interpolate", ["linear"], ["zoom"], 9, 0.6, 15, 2] },
+    },
+    {
+      id: "buildings",
+      type: "fill" as const,
+      source: "basemap",
+      "source-layer": "buildings",
+      minzoom: 14,
+      paint: { "fill-color": "#e4e0d8", "fill-outline-color": "#d5d0c6", "fill-opacity": 0.85 },
+    },
+    roadPair("roads-path", ["==", "kind", "path"], "#f7f4ee", "#e4ddd0", [12, 0.4, 16, 1.6], true),
+    roadPair("roads-minor", ["==", "kind", "minor_road"], "#ffffff", "#e3ddd2", [11, 0.6, 16, 4]),
+    roadPair("roads-medium", ["==", "kind", "medium_road"], "#ffffff", "#ddd4c6", [10, 0.8, 16, 5.5]),
+    roadPair("roads-major", ["==", "kind", "major_road"], "#fffdf8", "#d9cbb8", [8, 1, 16, 7]),
+    roadPair("roads-highway", ["==", "kind", "highway"], "#fffaf2", "#d2c0a8", [6, 1.2, 16, 8]),
+    {
+      id: "boundaries",
+      type: "line" as const,
+      source: "basemap",
+      "source-layer": "boundaries",
+      paint: { "line-color": "#b7c0b4", "line-width": 0.6, "line-dasharray": [3, 2] },
+    },
+    {
+      id: "water-labels",
+      type: "symbol" as const,
+      source: "basemap",
+      "source-layer": "water",
+      filter: ["has", "name"],
+      layout: {
+        "text-field": TEXT,
+        "text-font": font,
+        "text-size": 12,
+      },
+      paint: { "text-color": "#2f6f86", "text-halo-color": "#e7f3f7", "text-halo-width": 1.2 },
+    },
+    {
+      id: "road-labels",
+      type: "symbol" as const,
+      source: "basemap",
+      "source-layer": "roads",
+      minzoom: 12,
+      filter: ["has", "name"],
+      layout: {
+        "symbol-placement": "line" as const,
+        "text-field": TEXT,
+        "text-font": font,
+        "text-size": 11,
+        "text-max-angle": 30,
+      },
+      paint: { "text-color": "#3d4c58", "text-halo-color": "#ffffff", "text-halo-width": 1.3 },
+    },
+    {
+      id: "road-refs",
+      type: "symbol" as const,
+      source: "basemap",
+      "source-layer": "roads",
+      minzoom: 11,
+      filter: ["has", "ref"],
+      layout: {
+        "symbol-placement": "line" as const,
+        "text-field": ["get", "ref"] as unknown as string,
+        "text-font": font,
+        "text-size": 10,
+      },
+      paint: { "text-color": "#5c4a32", "text-halo-color": "#ffffff", "text-halo-width": 1.2 },
+    },
+    {
+      id: "place-labels",
+      type: "symbol" as const,
+      source: "basemap",
+      "source-layer": "places",
+      filter: ["has", "name"],
+      layout: {
+        "text-field": TEXT,
+        "text-font": font,
+        "text-size": ["match", ["get", "kind"], "locality", 15, "neighbourhood", 12, "macrohood", 12, 11],
+      },
+      paint: { "text-color": "#243848", "text-halo-color": "#ffffff", "text-halo-width": 1.4 },
+    },
+    {
+      id: "poi-key",
+      type: "symbol" as const,
+      source: "basemap",
+      "source-layer": "pois",
+      minzoom: 13,
+      filter: ["in", "kind", "school", "hospital", "fire_station", "police", "shelter"],
+      layout: {
+        "text-field": TEXT,
+        "text-font": font,
+        "text-size": 11,
+        "text-offset": [0, 0.8],
+        "text-anchor": "top" as const,
+      },
+      paint: { "text-color": "#3a4a3a", "text-halo-color": "#ffffff", "text-halo-width": 1.2 },
+    },
+    {
+      id: "poi-key-dot",
+      type: "circle" as const,
+      source: "basemap",
+      "source-layer": "pois",
+      minzoom: 13,
+      filter: ["in", "kind", "school", "hospital", "fire_station", "police", "shelter"],
+      paint: {
+        "circle-radius": 3.5,
+        "circle-color": "#5d7260",
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 1,
+      },
+    },
+  ];
+}
+
+function roadPair(
+  id: string,
+  kindFilter: unknown[],
+  color: string,
+  casing: string,
+  width: [number, number, number, number],
+  dashed = false,
+) {
+  const [z0, w0, z1, w1] = width;
+  const lineWidth = ["interpolate", ["linear"], ["zoom"], z0, w0, z1, w1];
+  const casingWidth = ["interpolate", ["linear"], ["zoom"], z0, w0 + 1.2, z1, w1 + 2.2];
+  return [
+    {
+      id: `${id}-casing`,
+      type: "line" as const,
+      source: "basemap",
+      "source-layer": "roads",
+      filter: kindFilter,
+      paint: { "line-color": casing, "line-width": casingWidth },
+      layout: { "line-cap": "round" as const, "line-join": "round" as const },
+    },
+    {
+      id,
+      type: "line" as const,
+      source: "basemap",
+      "source-layer": "roads",
+      filter: kindFilter,
+      paint: {
+        "line-color": color,
+        "line-width": lineWidth,
+        ...(dashed ? { "line-dasharray": [2, 1.5] } : {}),
+      },
+      layout: { "line-cap": "round" as const, "line-join": "round" as const },
+    },
+  ];
+}
+
 export function offlineBaseStyle(bounds: Bounds, pmtilesUrl?: string) {
   const glyphs = glyphsUrlForPack(pmtilesUrl);
   return {
@@ -63,55 +304,7 @@ export function offlineBaseStyle(bounds: Bounds, pmtilesUrl?: string) {
         attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
       },
     },
-    layers: [
-      { id: "base-background", type: "background" as const, paint: { "background-color": "#eef2e6" } },
-      {
-        id: "base-roads",
-        type: "line" as const,
-        source: "basemap",
-        "source-layer": "roads",
-        paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 12, 2, 16, 7] as unknown as number },
-        layout: { "line-cap": "round" as const, "line-join": "round" as const },
-      },
-      {
-        id: "road-labels",
-        type: "symbol" as const,
-        source: "basemap",
-        "source-layer": "roads",
-        minzoom: 12,
-        filter: ["has", "name"] as ["has", "name"],
-        layout: {
-          "symbol-placement": "line" as const,
-          "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]] as unknown as string,
-          "text-font": [LABEL_FONT],
-          "text-size": 12,
-          "text-max-angle": 30,
-        },
-        paint: {
-          "text-color": "#1d3348",
-          "text-halo-color": "#ffffff",
-          "text-halo-width": 1.4,
-        },
-      },
-      {
-        id: "place-labels",
-        type: "symbol" as const,
-        source: "basemap",
-        "source-layer": "places",
-        minzoom: 10,
-        filter: ["has", "name"] as ["has", "name"],
-        layout: {
-          "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]] as unknown as string,
-          "text-font": [LABEL_FONT],
-          "text-size": 13,
-        },
-        paint: {
-          "text-color": "#0b2c4b",
-          "text-halo-color": "#ffffff",
-          "text-halo-width": 1.5,
-        },
-      },
-    ],
+    layers: basemapLayers().flat() as import("maplibre-gl").LayerSpecification[],
     // Keep the initial view inside the pack; fitBounds on load frames the route.
     center: [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2] as [number, number],
   };
