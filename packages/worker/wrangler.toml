@@ -4,6 +4,9 @@ main = "src/index.ts"
 compatibility_date = "2026-12-03"
 workers_dev = false
 
+[vars]
+ALERT_REGIONS = "bundled" # Opt in to the bundled example region for local replay.
+
 [observability]
 enabled = false
 

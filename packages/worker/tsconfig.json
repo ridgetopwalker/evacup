@@ -5,6 +5,7 @@
     "types": ["@cloudflare/workers-types"],
     "rootDir": "src",
     "outDir": "dist",
+    "resolveJsonModule": true,
     "noEmitOnError": true
   },
   "include": ["src/**/*.ts"]

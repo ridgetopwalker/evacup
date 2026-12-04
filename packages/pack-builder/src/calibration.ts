@@ -75,6 +75,7 @@ export interface WalkTimeCalibrationInput {
   readonly graph: RoutingGraph;
   readonly safePoints: readonly SafePoint[];
   readonly zones: ZoneSet;
+  /** The optional manifest license is accepted for compatibility. Credits use per-source attribution. */
   readonly pack?: PackIdentity & Pick<PackManifest, "license" | "attribution">;
   readonly design: CalibrationDesign;
   readonly reference: CalibrationReference;
@@ -94,8 +95,8 @@ export interface WalkTimeCalibrationReport {
   readonly seed: number;
   readonly starts: readonly CalibrationStart[];
   readonly flatSpeedsMps: typeof flatSpeedsMps;
-  readonly reference: Pick<CalibrationReference, "source" | "version">;
-  readonly oracle?: Pick<CalibrationOracle, "engine" | "version" | "synthetic">;
+  readonly reference: Pick<CalibrationReference, "source" | "version" | "name">;
+  readonly oracle?: Pick<CalibrationOracle, "engine" | "version" | "synthetic" | "name">;
   readonly scenarios: readonly ScenarioReport[];
   readonly recommendation: string;
 }
@@ -125,7 +126,7 @@ function indexComparisons(
 
 function localZone(zones: ZoneSet): AreaGeometry {
   const polygons = zones.zones.flatMap((zone) => {
-    if (zone.hazard !== "tsunami" || zone.tsunamiSource !== "local") return [];
+    if (zone.hazard !== "tsunami" || zone.tsunamiSource !== "local" || zone.outsideHazard) return [];
     return zone.geometry.type === "Polygon" ? [zone.geometry.coordinates] : zone.geometry.coordinates;
   });
   if (polygons.length === 0) throw new Error("The pack has no Local tsunami evacuation zone");
@@ -227,10 +228,18 @@ function summarize(rows: readonly CalibrationRow[], source: "reference" | "oracl
   };
 }
 
+export function referenceName(reference: WalkTimeCalibrationReport["reference"]): string {
+  return reference.name ?? {
+    synthetic: "Synthetic reference", "dogami-o-15-02": "DOGAMI O-15-02", regional: "Regional reference",
+  }[reference.source];
+}
+
 function recommend(scenarios: readonly ScenarioReport[], reference: CalibrationReference, oracle?: CalibrationOracle): string {
   const retain = "Retain 1.12 m/s and the current grade factor.";
   if (reference.source === "synthetic" || !oracle || oracle.synthetic) {
-    return retain + " Evaluate the model with local DOGAMI O-15-02 data and an independent Seaside oracle run.";
+    const dataset = reference.name || reference.source !== "synthetic" ? referenceName(reference) : "an official regional dataset";
+    const oracleName = oracle ? "an independent " + (oracle.name ?? oracle.engine) + " run" : "an independent regional oracle run";
+    return retain + ` Evaluate the model with ${dataset} and ${oracleName}.`;
   }
   const summaries = (source: "reference" | "oracle") => scenarios.flatMap((scenario) => {
     const summary = scenario[source]?.summary;
@@ -317,8 +326,8 @@ export function calibrateWalkTime(input: WalkTimeCalibrationInput): WalkTimeCali
     dogami: dogamiSourceNotice(input),
     pack: pack && { packId: pack.packId, builtAt: pack.builtAt, packVersion: pack.packVersion },
     seed: design.seed, starts, flatSpeedsMps: { ...flatSpeedsMps },
-    reference: { source: reference.source, version: reference.version },
-    oracle: oracle && { engine: oracle.engine, version: oracle.version, synthetic: oracle.synthetic },
+    reference: { source: reference.source, version: reference.version, name: reference.name },
+    oracle: oracle && { engine: oracle.engine, version: oracle.version, synthetic: oracle.synthetic, name: oracle.name },
     scenarios, recommendation: recommend(scenarios, reference, oracle),
   };
 }

@@ -5,7 +5,9 @@ import type {
 } from "../types.js";
 import { isAreaGeometry, isLngLat } from "../validation.js";
 
-export const SEASIDE_PACK_BUDGET_BYTES = 25_000_000;
+export const PACK_BUDGET_BYTES = 25_000_000;
+/** @deprecated Use PACK_BUDGET_BYTES. */
+export const SEASIDE_PACK_BUDGET_BYTES = PACK_BUDGET_BYTES;
 export const SAFETY_GEOMETRY_TOLERANCE_M = 2;
 
 function checkConservation(layer: SafetyInventoryLayer, failures: SafetyInvariantFailure[]): void {
@@ -200,7 +202,7 @@ function checkBudget({ pack, trimmedPack }: SafetyInvariantInput, failures: Safe
       }
     }
   }
-  if (bytes > SEASIDE_PACK_BUDGET_BYTES) {
+  if (bytes > PACK_BUDGET_BYTES) {
     failures.push({ code: "budget-exceeded", message: "Pack exceeds the 25 MB download budget" });
   }
 }

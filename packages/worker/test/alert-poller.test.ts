@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import deployedWorker, { createWorker, snapshotKey } from "../src/index.js";
 import type { AlertFeedFetch, AlertPollerOptions, WorkerBindings } from "../src/index.js";
+import seaside from "@evacup/core/regions/seaside-or.json" with { type: "json" };
+import type { AlertRegionConfig } from "../src/index.js";
 import { MemoryKv, MemoryR2 } from "./fakes.js";
 
 function fixture(name: string): string {
@@ -9,6 +11,12 @@ function fixture(name: string): string {
 }
 
 const [warning, advisory, watch, update, cancel, exercise, test] = JSON.parse(fixture("nws-seaside.geojson")).features;
+const seasideRegion: AlertRegionConfig = {
+  ...seaside, bounds: [seaside.bounds[0], seaside.bounds[1], seaside.bounds[2], seaside.bounds[3]],
+};
+const harbor: AlertRegionConfig = JSON.parse(readFileSync(
+  new URL("../../../fixtures/regions/synthetic-harbor-ca.json", import.meta.url), "utf8",
+));
 const ntwcWarning = fixture("ntwc-warning.xml");
 const ntwcCancel = fixture("ntwc-cancel.xml");
 const distantNtwc = ntwcWarning.replace("Washington coast; northern Oregon coast", "Synthetic offshore epicenter");
@@ -23,10 +31,10 @@ function scheduledAt(scheduledTime: number) {
   return { scheduledTime, cron: "*/2 * * * *", noRetry };
 }
 
-function harness(options: Pick<AlertPollerOptions, "seasideZones"> = {}) {
+function harness(options: Omit<AlertPollerOptions, "fetch"> = {}) {
   const kv = new MemoryKv();
   const r2 = new MemoryR2();
-  const env: WorkerBindings = { ALERTS_KV: kv, PACKS_R2: r2 };
+  const env: WorkerBindings = { ALERTS_KV: kv, PACKS_R2: r2, ALERT_REGIONS: "bundled" };
   let now = start;
   let features: unknown[] = [];
   let ntwc = distantNtwc;
@@ -55,7 +63,7 @@ afterEach(() => {
 });
 
 describe("T5 scheduled polling and snapshot", () => {
-  it("polls both fixed providers through the default scheduled entry point", async () => {
+  it("polls both providers for the configured region through the default scheduled entry point", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(start);
     const h = harness();
@@ -76,6 +84,82 @@ describe("T5 scheduled polling and snapshot", () => {
     ]);
     expect(noRetry).toHaveBeenCalledOnce();
     expect((await h.snapshot()).alerts).toHaveLength(2);
+  });
+
+  it("serves each regional config with its own bbox, UGC matches and coastal segments", async () => {
+    const h = harness();
+    const env = {
+      ...h.env, ALERT_REGIONS: JSON.stringify([seasideRegion, harbor]), DEFAULT_ALERT_REGION: seasideRegion.packId,
+    };
+    const polygon = {
+      ...warning,
+      geometry: { type: "Polygon", coordinates: [[
+        [-123.17, 40.95], [-123.06, 40.95], [-123.06, 41.04], [-123.17, 41.04], [-123.17, 40.95],
+      ]] },
+      properties: { ...warning.properties, id: "synthetic-ca-polygon", geocode: { UGC: ["ORZ101"] } },
+    };
+    const zone = { ...advisory, properties: {
+      ...advisory.properties, id: "synthetic-ca-ugc", areaDesc: "Fictional area", affectedZones: [], geocode: { UGC: ["CAZ101"] },
+    } };
+    h.fetch.mockImplementation(async (url) => {
+      if (url.includes("area=CA")) return Response.json({
+        type: "FeatureCollection", features: [polygon, zone, warning, advisory],
+      });
+      if (url.includes("area=OR")) return Response.json({ type: "FeatureCollection", features: [warning, polygon, zone] });
+      return new Response(ntwcWarning.replace("Washington coast; northern Oregon coast", "Beacon Harbor coastal segment"));
+    });
+    const put = vi.spyOn(h.kv, "put");
+    await h.worker.scheduled(scheduledAt(start), env);
+    const read = async (suffix = "") => (await h.worker.fetch(
+      new Request("https://local.example.invalid" + snapshotPath + suffix), env,
+    )).json();
+    expect((await read()).alerts.map(({ id }) => id)).toEqual(["synthetic-nws-warning"]);
+    expect((await read("/" + harbor.packId + "?region=" + seasideRegion.packId)).alerts.map(({ id }) => id).sort())
+      .toEqual(["synthetic-ca-polygon", "synthetic-ca-ugc", "synthetic-ntwc-warning"]);
+    expect(h.fetch.mock.calls.map(([url]) => url).sort()).toEqual([
+      "https://api.weather.gov/alerts/active?area=CA",
+      "https://api.weather.gov/alerts/active?area=OR",
+      "https://www.tsunami.gov/events/xml/PAAQCAP.xml",
+    ]);
+    expect(put).toHaveBeenCalledOnce();
+    expect(await read("/unknown")).toMatchObject({ status: "no-data", guidance: followOfficials });
+  });
+
+  it("fails closed for missing, invalid, duplicate or changed region config with a populated cache", async () => {
+    const h = harness();
+    h.setNws(warning);
+    await h.poll();
+    expect((await h.snapshot()).status).toBe("ok");
+    const get = vi.spyOn(h.kv, "get");
+    const calls = h.fetch.mock.calls.length;
+    for (const binding of [undefined, "{", [seasideRegion, seasideRegion], [{ ...seasideRegion, alertZones: [] }]]) {
+      const env = { ...h.env, ALERT_REGIONS: binding };
+      const response = await h.worker.fetch(new Request("https://local.example.invalid" + snapshotPath), env);
+      expect(await response.json()).toMatchObject({ status: "no-data", lastHeardAt: null, guidance: followOfficials });
+      await h.worker.scheduled(scheduledAt(start + 120_000), env);
+    }
+    expect(get).not.toHaveBeenCalled();
+    expect(h.fetch).toHaveBeenCalledTimes(calls);
+    const env = { ...h.env, ALERT_REGIONS: [{ ...seasideRegion, alertZones: ["ORZ222"] }] };
+    const response = await h.worker.fetch(new Request("https://local.example.invalid" + snapshotPath), env);
+    expect(await response.json()).toMatchObject({ status: "no-data", lastHeardAt: null, guidance: followOfficials });
+  });
+
+  it("handles multi-state packs and marks the NWS feed degraded when one state fails", async () => {
+    const ntwcUrl = "https://www.tsunami.gov/events/xml/PHEBCAP.xml";
+    const h = harness({ regions: [{ ...seasideRegion, nwsAreas: ["OR", "WA"], ntwcUrl }] });
+    h.setNws(warning);
+    h.fetch.mockImplementation(async (url, init) => url.includes("area=WA")
+      ? new Response(null, { status: 502 }) : h.respond(url, init));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await h.poll();
+    expect(await h.snapshot()).toMatchObject({
+      status: "ok", alerts: [{ id: "synthetic-nws-warning" }],
+      feeds: { nws: { status: "failed" }, ntwc: { status: "ok" } }, guidance: followOfficials,
+    });
+    expect(h.fetch.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.weather.gov/alerts/active?area=OR", "https://api.weather.gov/alerts/active?area=WA", ntwcUrl,
+    ]);
   });
 
   it("keeps official text verbatim and labels the source, issued time and both practice statuses", async () => {
@@ -185,7 +269,7 @@ describe("T5 scheduled polling and snapshot", () => {
   });
 
   it("accepts configured zone codes for null geometry and no longer uses the defaults when overridden", async () => {
-    const h = harness({ seasideZones: [" orz102 "] });
+    const h = harness({ alertZones: [" orz102 "] });
     h.setNws(advisory, watch, { ...test, properties: { ...test.properties, geocode: { UGC: ["ORZ102"] } } });
     await h.poll();
     expect(await h.snapshot()).toMatchObject({
@@ -337,6 +421,23 @@ describe("T5 scheduled polling and snapshot", () => {
     expect(put).toHaveBeenCalledTimes(3);
   });
 
+  it("keeps each region's heartbeat independent of writes for other regions", async () => {
+    const h = harness({ regions: [seasideRegion, harbor], defaultPackId: seasideRegion.packId });
+    const harborPath = snapshotPath + "/" + harbor.packId;
+    const harborLastHeard = async () => (await (await h.request(harborPath)).json()).feeds.nws.lastHeardAt;
+    h.setNws(warning);
+    await h.poll();
+    h.setTime(2);
+    h.setNws(advisory);
+    await h.poll();
+    expect((await h.snapshot()).feeds.nws.lastHeardAt).toBe("2026-01-02T02:04:00.000Z");
+    expect(await harborLastHeard()).toBe("2026-01-02T02:02:00.000Z");
+    h.setTime(16);
+    await h.poll();
+    expect(await harborLastHeard()).toBe("2026-01-02T02:18:00.000Z");
+    expect((await h.snapshot()).feeds.nws.lastHeardAt).toBe("2026-01-02T02:04:00.000Z");
+  });
+
   it("coalesces overlapping ticks and skips sequential replays of a stored slot", async () => {
     const h = harness();
     const put = vi.spyOn(h.kv, "put");
@@ -348,8 +449,8 @@ describe("T5 scheduled polling and snapshot", () => {
     expect(h.fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("uses at most 720 writes in a full day of changing alerts", async () => {
-    const h = harness();
+  it("uses at most 720 writes in a full day of changing alerts across regions", async () => {
+    const h = harness({ regions: [seasideRegion, harbor], defaultPackId: seasideRegion.packId });
     const put = vi.spyOn(h.kv, "put");
     for (let minutes = 0; minutes < 1440; minutes += 2) {
       h.setTime(minutes);

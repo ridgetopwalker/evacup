@@ -3,38 +3,13 @@ import type {
   HaversineDistance, LinearRing, LngLat, PointInPolygon, ZoneSet, ZoneStatus,
 } from "../types.js";
 import { isLngLat } from "../validation.js";
-
-const earthRadiusM = 6_371_008.8;
-const radians = Math.PI / 180;
-const boundaryEpsilon = 1e-10;
-
-function polygons(geometry: AreaGeometry) {
-  return geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
-}
-
-function wrapLongitude(degrees: number): number {
-  return ((degrees + 180) % 360 + 360) % 360 - 180;
-}
+import { boundaryEpsilon, earthRadiusM, polygons, radians, segmentDistance, unwrapPath, wrapLongitude } from "./path.js";
 
 /** Unwrap consecutive vertices, then place the query in the path's longitude frame. */
 function projectPath(point: LngLat, path: readonly LngLat[]): LngLat[] {
   if (path.length === 0) return [];
-  let longitude = path[0][0];
-  const vertices = path.map(([lng, lat]) => {
-    longitude += wrapLongitude(lng - longitude);
-    return [longitude, lat] as const;
-  });
   const query = path[0][0] + wrapLongitude(point[0] - path[0][0]);
-  return vertices.map(([lng, lat]) => [lng - query, lat - point[1]]);
-}
-
-function segmentDistance(x1: number, y1: number, x2: number, y2: number): number {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const squaredLength = dx * dx + dy * dy;
-  if (squaredLength === 0) return Math.hypot(x1, y1);
-  const offset = Math.max(0, Math.min(1, -(x1 * dx + y1 * dy) / squaredLength));
-  return Math.hypot(x1 + offset * dx, y1 + offset * dy);
+  return unwrapPath(path).map(([lng, lat]) => [lng - query, lat - point[1]]);
 }
 
 function locateInRing(point: LngLat, ring: LinearRing): "inside" | "outside" | "boundary" {
@@ -127,19 +102,16 @@ export function classifyTsunamiZoneLocation(
 ): ZoneStatus {
   if (!isLngLat(point) || !zoneSet) return "unknown";
   let status: ZoneStatus = "unknown";
-  for (const { hazard, tsunamiSource, outsideHazard, geometry } of zoneSet.zones) {
+  for (const { hazard, outsideHazard, geometry } of zoneSet.zones) {
     if (hazard !== "tsunami") continue;
-    if (outsideHazard && tsunamiSource !== "local") {
+    if (outsideHazard) {
       if (status === "unknown" && pointInPolygon(point, geometry)) status = "outside";
       continue;
     }
     // An evacuation polygon takes precedence over any overlapping outside-hazard polygon.
-    if (pointInPolygon(point, geometry)) return "inside";
-    if (status === "unknown") status = "outside";
-    if (status !== "near" && Number.isFinite(nearDistanceM) && nearDistanceM > 0) {
-      const distance = distanceToPolygonBoundary(point, geometry);
-      if (distance !== null && distance <= nearDistanceM) status = "near";
-    }
+    const classification = classifyZoneLocation(point, geometry, nearDistanceM);
+    if (classification === "inside") return "inside";
+    if (classification === "near" || status === "unknown") status = classification;
   }
   return status;
 }

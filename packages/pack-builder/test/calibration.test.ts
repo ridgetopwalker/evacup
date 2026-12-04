@@ -124,6 +124,23 @@ describe("walk-time calibration", () => {
       .toMatch(/^Retain 1.12/);
   });
 
+  it("uses the configured regional dataset and oracle names in advisory text", async () => {
+    const input = await uphillInput();
+    const reference = parseCalibrationReference({ ...input.reference, source: "regional", name: "Beacon Harbor evacuation study" });
+    const oracle = parseCalibrationOracle({
+      ...input.reference, engine: "valhalla", name: "Beacon Harbor walking oracle", synthetic: true,
+    });
+    const report = calibrateWalkTime({ ...input, reference, oracle });
+    expect(report.recommendation).toContain("Beacon Harbor evacuation study and an independent Beacon Harbor walking oracle run");
+    expect(formatWalkTimeCalibration(report)).toContain("Oracle Beacon Harbor walking oracle");
+  });
+
+  it("excludes an outside-hazard feature with a local tag from calibration starts", async () => {
+    const input = await uphillInput();
+    const zones = { zones: input.zones.zones.map((zone) => ({ ...zone, outsideHazard: true })) };
+    expect(() => calibrateWalkTime({ ...input, zones })).toThrow(/no Local tsunami evacuation zone/);
+  });
+
   it("reports the DOGAMI reference route terms from the pack's source attribution", async () => {
     const input = await uphillInput();
     const routes = { license: "Synthetic O-15-02 source terms", licenseUrl: "https://example.invalid/route-terms",

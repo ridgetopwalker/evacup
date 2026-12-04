@@ -2,10 +2,13 @@ import { servePack } from "./packs.js";
 import type { PackBucket } from "./packs.js";
 import { safeLog } from "./safe-log.js";
 import type { SafeLogFields } from "./safe-log.js";
-import { decodeStoredSnapshot, followOfficials, pollAlerts, snapshotView, validTime } from "./alert-snapshot.js";
+import { decodeSnapshot, followOfficials, pollAlerts, readRegionSnapshot, snapshotView, validTime } from "./alert-snapshot.js";
 import type { AlertGuidance, AlertPollerOptions, SnapshotFeedState } from "./alert-snapshot.js";
+import { loadAlertRegions } from "./alert-regions.js";
+import type { AlertRegionConfig } from "./alert-regions.js";
 import type { AlertFeed } from "./alert-feeds.js";
 
+export type { AlertRegionConfig } from "./alert-regions.js";
 export type { AlertFeed, AlertFeedFetch } from "./alert-feeds.js";
 export type { AlertGuidance, AlertPollerOptions, SnapshotAlert, SnapshotFeedState } from "./alert-snapshot.js";
 
@@ -28,6 +31,10 @@ export interface WorkerBindings {
     put(key: string, value: string): Promise<void>;
   };
   readonly PACKS_R2: PackBucket;
+  readonly ALERT_REGIONS?: string | readonly AlertRegionConfig[];
+  readonly DEFAULT_ALERT_REGION?: string;
+  readonly ALERT_ZONES?: string;
+  /** @deprecated Use ALERT_ZONES. Overrides apply only to the configured default pack. */
   readonly SEASIDE_ALERT_ZONES?: string;
 }
 
@@ -42,49 +49,39 @@ function validSnapshot(value: unknown): value is AlertSnapshot {
     && Date.parse(value.expiresAt) > Date.parse(value.lastHeardAt);
 }
 
-function decodeSnapshot(raw: string | null): unknown {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
 function json(value: unknown, status = 200): Response {
   return Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-async function getAlerts(kv: WorkerBindings["ALERTS_KV"], now: number, configured: boolean): Promise<Response> {
+async function getLegacyAlerts(kv: WorkerBindings["ALERTS_KV"], now: number): Promise<Response> {
   const stored = decodeSnapshot(await kv.get(snapshotKey));
-  const polled = decodeStoredSnapshot(stored);
-  if (polled) return json(snapshotView(polled, now));
   const snapshot = validSnapshot(stored) ? stored : null;
   if (snapshot && snapshot.alerts.length && Date.parse(snapshot.lastHeardAt) <= now
-    && Date.parse(snapshot.expiresAt) > now) {
-    if (!configured) return json(snapshot);
-    return json({
-      ...snapshot, feeds: snapshotView(null, now).feeds, guidance: followOfficials,
-    });
-  }
+    && Date.parse(snapshot.expiresAt) > now) return json(snapshot);
   const marker = await kv.get(lastHeardKey);
   const candidates = [snapshot?.lastHeardAt, marker].filter(
     (time): time is string => validTime(time) && Date.parse(time) <= now,
   );
   const lastHeardAt = candidates.sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
-  return json(configured ? snapshotView(null, now, lastHeardAt) : {
+  return json({
     status: "no-data", lastHeardAt, guidance: followOfficials,
   });
 }
 
+const snapshotPath = "/api/alerts/snapshot";
+
 function routeFor(path: string): SafeLogFields["route"] {
   if (path === "/api/health") return "health";
-  if (path === "/api/alerts/snapshot") return "snapshot";
+  if (path === snapshotPath || path.startsWith(snapshotPath + "/")) return "snapshot";
   return path.startsWith("/packs/") ? "pack" : "other";
 }
 
 export function createWorker(fetcher?: AlertFetcher, now: () => number = () => Date.now(), poller?: AlertPollerOptions) {
   const polling = new WeakSet<WorkerBindings["ALERTS_KV"]>();
+  function registry(env: WorkerBindings) {
+    return loadAlertRegions(poller?.regions ?? env.ALERT_REGIONS, poller?.defaultPackId ?? env.DEFAULT_ALERT_REGION,
+      poller?.alertZones ?? env.ALERT_ZONES?.split(",") ?? poller?.seasideZones ?? env.SEASIDE_ALERT_ZONES?.split(","));
+  }
   return {
     async fetch(request: Request, env: WorkerBindings): Promise<Response> {
       // Routing and responses are independent of the query string on every endpoint.
@@ -94,7 +91,14 @@ export function createWorker(fetcher?: AlertFetcher, now: () => number = () => D
       if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
       try {
         if (route === "health") return json({ status: "ok" });
-        if (route === "snapshot") return await getAlerts(env.ALERTS_KV, now(), poller !== undefined);
+        if (route === "snapshot") {
+          if (!poller && pathname === snapshotPath) return await getLegacyAlerts(env.ALERTS_KV, now());
+          const config = poller && registry(env);
+          const packId = pathname === snapshotPath ? config && config.defaultId : pathname.slice(snapshotPath.length + 1);
+          const region = packId && config && config.regions.get(packId);
+          const snapshot = region ? readRegionSnapshot(await env.ALERTS_KV.get(snapshotKey), region) : null;
+          return json(snapshotView(snapshot, now()));
+        }
         return await servePack(request, pathname.slice("/packs/".length), env.PACKS_R2);
       } catch {
         safeLog({ route, status: 503, error: "storage" });
@@ -112,8 +116,8 @@ export function createWorker(fetcher?: AlertFetcher, now: () => number = () => D
         if (polling.has(kv)) return;
         polling.add(kv);
         try {
-          const seasideZones = poller.seasideZones ?? env.SEASIDE_ALERT_ZONES?.split(",");
-          await pollAlerts(kv, snapshotKey, { ...poller, seasideZones }, controller.scheduledTime, now);
+          const config = registry(env);
+          if (config) await pollAlerts(kv, snapshotKey, config.regions, poller.fetch, controller.scheduledTime, now);
         } catch {
           safeLog({ route: "scheduled", error: "poll" });
         } finally {
@@ -140,8 +144,4 @@ export function createWorker(fetcher?: AlertFetcher, now: () => number = () => D
 
 export default createWorker(undefined, undefined, {
   fetch: (url, init) => fetch(url, init),
-}) satisfies ExportedHandler<{
-  ALERTS_KV: KVNamespace;
-  PACKS_R2: R2Bucket;
-  SEASIDE_ALERT_ZONES?: string;
-}>;
+});

@@ -29,12 +29,13 @@ export interface ComparisonScenario {
 }
 
 interface ComparisonInput {
+  readonly name?: string;
   readonly version: string;
   readonly scenarios: readonly ComparisonScenario[];
 }
 
 export interface CalibrationReference extends ComparisonInput {
-  readonly source: "synthetic" | "dogami-o-15-02";
+  readonly source: "synthetic" | "dogami-o-15-02" | "regional";
 }
 
 export interface CalibrationOracle extends ComparisonInput {
@@ -98,6 +99,7 @@ export function parseCalibrationDesign(value: unknown): CalibrationDesign {
 }
 
 function parseComparisons(input: Record<string, unknown>): ComparisonInput {
+  const name = input.name === undefined ? undefined : text(input.name, "comparison name").trim();
   const version = text(input.version, "comparison version");
   const scenarios = list(input.scenarios, "comparison scenarios").map((value) => {
     const scenario = record(value, "comparison scenario");
@@ -125,13 +127,13 @@ function parseComparisons(input: Record<string, unknown>): ComparisonInput {
     });
     return { id: key, timeLimitSeconds, reachableArea, samples };
   });
-  return { version, scenarios };
+  return { name, version, scenarios };
 }
 
 export function parseCalibrationReference(value: unknown): CalibrationReference {
   const input = record(value, "reference");
-  if (input.source !== "synthetic" && input.source !== "dogami-o-15-02") {
-    throw new Error("Expected reference source synthetic or dogami-o-15-02");
+  if (input.source !== "synthetic" && input.source !== "dogami-o-15-02" && input.source !== "regional") {
+    throw new Error("Expected reference source synthetic, dogami-o-15-02 or regional");
   }
   return { ...parseComparisons(input), source: input.source };
 }
