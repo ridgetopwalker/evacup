@@ -6,16 +6,33 @@ import { isLngLat, isRecord, isTimestamp } from "@evacup/core";
 import type { BBox, LngLat, PackDatasetSource, PackInputProvenance, PackLicenseMetadata } from "@evacup/core";
 import { readPmtilesMetadata } from "./pmtiles.js";
 
-export const glyphPaths = [
+export const legacyGlyphPaths = [
   "glyphs/EvacUpSans-Regular/0-255.pbf",
   "glyphs/EvacUpSans-Regular/256-511.pbf",
   "glyphs/EvacUpSans-Regular/OFL.txt",
 ] as const;
 
+export const notoGlyphPaths = [
+  "glyphs/Noto Sans Regular/0-255.pbf",
+  "glyphs/Noto Sans Regular/256-511.pbf",
+  "glyphs/Noto Sans Medium/0-255.pbf",
+  "glyphs/Noto Sans Medium/256-511.pbf",
+  "glyphs/Noto Sans Italic/0-255.pbf",
+  "glyphs/Noto Sans Italic/256-511.pbf",
+  "glyphs/OFL.txt",
+] as const;
+
+export const spritePaths = [
+  "sprites/light.json", "sprites/light.png", "sprites/light@2x.json", "sprites/light@2x.png",
+] as const;
+
+const glyphSets = [legacyGlyphPaths, notoGlyphPaths] as const;
+export const offlineAssetSets = [...glyphSets, spritePaths] as const;
+
 export const inputPaths = [
   "zones.geojson", "safe-points.geojson", "ways.geojson", "elevation.json",
   "routes.geojson", "wave-arrival.geojson", "basemap.pmtiles", "seaside-base.pmtiles", "topo.pmtiles",
-  "flood-zones.geojson", "waterways.geojson", "hillshade.pmtiles", ...glyphPaths,
+  "flood-zones.geojson", "waterways.geojson", "hillshade.pmtiles", ...legacyGlyphPaths, ...notoGlyphPaths, ...spritePaths,
 ] as const;
 export type InputPath = typeof inputPaths[number];
 type Origin = "dogami" | "osm" | "elevation" | "synthetic" | "other";
@@ -220,15 +237,21 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
   for (const path of inputPaths.slice(0, 4)) {
     if (!Object.hasOwn(sources, path)) throw new Error("Missing source metadata for " + path);
   }
-  const glyphCount = glyphPaths.filter((path) => Object.hasOwn(sources, path)).length;
-  if (glyphCount !== 0 && glyphCount !== glyphPaths.length) {
-    throw new Error("Offline glyphs require both Latin ranges and the font license");
+  for (const paths of glyphSets) {
+    const count = paths.filter((path) => Object.hasOwn(sources, path)).length;
+    if (count !== 0 && count !== paths.length) {
+      throw new Error("Offline glyphs require both Latin ranges for each stack and the font license");
+    }
+  }
+  const spriteCount = spritePaths.filter((path) => Object.hasOwn(sources, path)).length;
+  if (spriteCount !== 0 && spriteCount !== spritePaths.length) {
+    throw new Error("Offline light sprites require JSON and PNG at both 1x and 2x");
   }
   const testPoints = config.zoneTestPoints;
   if (testPoints !== undefined && (!Array.isArray(testPoints) || testPoints.length === 0 || !testPoints.every(isLngLat))) {
     throw new Error("zoneTestPoints must be a nonempty array of WGS84 positions");
   }
-  const seenIds = new Set(["pack-metadata", "esa-worldcover"]);
+  const seenIds = new Set(["pack-metadata", "esa-worldcover", "protomaps-style"]);
   const artifacts: InputArtifact[] = [];
   for (const path of inputPaths) {
     const filePath = join(directory, path);
@@ -239,12 +262,15 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     const { source, provenance, origin, dogami, layers } = readSource(sources[path], path);
     if (seenIds.has(source.id)) throw new Error("Duplicate or reserved source ID " + source.id);
     seenIds.add(source.id);
-    const format = path.startsWith("glyphs/") ? "binary" : path.endsWith(".pmtiles") ? "pmtiles" : "json";
-    if (format === "binary" && (origin !== "other" || dogami || source.license !== "OFL-1.1")) {
-      throw new Error(path + " requires an OFL-1.1 font source");
+    const glyph = path.startsWith("glyphs/");
+    const sprite = path.startsWith("sprites/");
+    const assetLicense = glyph ? "OFL-1.1" : sprite ? "MIT" : undefined;
+    if (assetLicense && (origin !== "other" || dogami || source.license !== assetLicense)) {
+      throw new Error(path + " requires an " + assetLicense + " source with origin other");
     }
+    const format = assetLicense ? "binary" : path.endsWith(".pmtiles") ? "pmtiles" : "json";
     const { data, bytes, sha256, archiveLayers, raster } = await readInput(filePath, format);
-    if (format === "binary" && bytes === 0) throw new Error("Empty offline glyph input: " + path);
+    if (assetLicense && bytes === 0) throw new Error("Empty offline asset input: " + path);
     artifacts.push({
       path, filePath, data, origin, layers, archiveLayers, raster,
       dogami: dogami || (archiveLayers?.some((layer) => dogamiLayer.test(layer)) ?? false),

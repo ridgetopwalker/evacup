@@ -106,7 +106,10 @@ describe("pack reader", () => {
     const variants = [
       { ...manifest, schemaVersion: 3 },
       { ...manifest, files: [manifest.files[0], manifest.files[0]] },
-      { ...manifest, files: [{ ...manifest.files[0], path: "../zones.json" }] },
+      ...["../zones.json", "glyphs/ Noto Sans Regular/0-255.pbf", "glyphs/Noto Sans Regular /0-255.pbf",
+        "glyphs/Noto%20Sans%20Regular/0-255.pbf"].map((path) => ({
+        ...manifest, files: [{ ...manifest.files[0], path }],
+      })),
     ];
     for (const variant of variants) {
       const pack = createPackReader(memorySource({ "manifest.json": encode(variant) }));

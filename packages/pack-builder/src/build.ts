@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { KeyObject } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -15,9 +15,12 @@ import {
   verifyZoneClassification,
 } from "./convert.js";
 import { insideBounds } from "./geometry.js";
-import { digest, fileStatus, loadInputs, openInput, parseBounds, requiredText } from "./inputs.js";
+import { digest, fileStatus, loadInputs, notoGlyphPaths, offlineAssetSets, openInput, parseBounds, requiredText, spritePaths } from "./inputs.js";
 import type { InputArtifact, InputPath } from "./inputs.js";
-import { isOdblDerivative, metadataId, metadataLicense, sourceLicense, worldCoverId, worldCoverLicense } from "./licenses.js";
+import {
+  isOdblDerivative, metadataId, metadataLicense, protomapsStyleSource, sourceLicense, thirdPartyNoticesPath,
+  worldCoverId, worldCoverLicense,
+} from "./licenses.js";
 import { signManifest } from "./signing.js";
 
 type PackOutput = PackFile & { class: PackFileClass; sourceId: string };
@@ -283,11 +286,33 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const pmtilesLayerChecks = inputs.artifacts.filter(({ path }) => path.endsWith(".pmtiles")).map(describePmtiles);
   const tileChecks = new Map<string, ReturnType<typeof describePmtiles>>(pmtilesLayerChecks.map((check) => [check.path, check]));
   const tiles = inputs.artifacts.filter(({ path }) => tileChecks.has(path));
+  const trimGroups: OutputArtifact[][] = [];
   for (const tile of tiles) {
-    outputs.push(copyOutput(tile, outputLicense(tile, tile.path), tileChecks.get(tile.path)!.landcoverDetected));
+    const output = copyOutput(tile, outputLicense(tile, tile.path), tileChecks.get(tile.path)!.landcoverDetected);
+    outputs.push(output);
+    trimGroups.push([output]);
   }
-  for (const glyph of inputs.artifacts.filter(({ path }) => path.startsWith("glyphs/"))) {
-    outputs.push(copyOutput(glyph, outputLicense(glyph, glyph.path)));
+  for (const paths of offlineAssetSets) {
+    if (!byPath.has(paths[0])) continue;
+    const group = paths.map((path) => {
+      const asset = get(path);
+      return copyOutput(asset, outputLicense(asset, path));
+    });
+    outputs.push(...group);
+    trimGroups.push(group);
+  }
+  const includeNotices = byPath.has(notoGlyphPaths[0]) || byPath.has(spritePaths[0]);
+  if (includeNotices) {
+    const content = await readFile(new URL("../../../THIRD-PARTY-NOTICES", import.meta.url));
+    outputs.push({
+      file: {
+        path: thirdPartyNoticesPath, class: "S", sourceId: metadataId,
+        license: "BSD-3-Clause AND MIT AND OFL-1.1",
+        attribution: "Third-party copyright and license notices",
+        bytes: content.length, sha256: digest(content),
+      },
+      content,
+    });
   }
   const attributionPath = "attribution.json";
   const manifestBase: PackManifest = {
@@ -317,8 +342,15 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
           : worldCoverTiles.some(({ landcoverDetected }) => landcoverDetected === null) ? null : false,
       });
     }
+    if (includeNotices) {
+      const { id, dataset, version, license, licenseUrl, attribution: credit } = protomapsStyleSource;
+      attribution.push({
+        id, files: [thirdPartyNoticesPath], license, licenseUrl, attribution: credit, upstream: dataset + " " + version,
+      });
+    }
     attribution.push({
-      id: metadataId, files: [inventoryPath, attributionPath], ...metadataLicense,
+      id: metadataId, files: [inventoryPath, attributionPath, ...(includeNotices ? [thirdPartyNoticesPath] : [])],
+      ...metadataLicense,
     });
     const credits = jsonOutput(attributionPath, metadataId, metadataLicense, { sources: attribution });
     const files = [...payload.map(({ file }) => file), credits.file];
@@ -327,6 +359,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
       sources: [
         ...included.map((input) => ({ ...input.source, ...license(input) })),
         { id: metadataId, dataset: "EvacUp pack metadata", version: "1", ...metadataLicense },
+        ...(includeNotices ? [protomapsStyleSource] : []),
         ...(worldCoverTiles.length
           ? [{ id: worldCoverId, dataset: "ESA WorldCover", version: "2020/2021", ...worldCoverLicense }] : []),
       ],
@@ -337,11 +370,6 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   let selected = outputs;
   let final = original;
   const trimmed: PackOutput[] = [];
-  const helpful = outputs.filter(({ file }) => file.class === "H");
-  const glyphs = helpful.filter(({ file }) => file.path.startsWith("glyphs/"));
-  // A font needs both ranges and its redistribution notice.
-  const trimGroups = helpful.filter((item) => !glyphs.includes(item)).map((item) => [item]);
-  if (glyphs.length) trimGroups.push(glyphs);
   const groupBytes = (group: OutputArtifact[]) => group.reduce((sum, { file }) => sum + file.bytes, 0);
   trimGroups.sort((a, b) => groupBytes(b) - groupBytes(a));
   for (const group of trimGroups) {
@@ -378,7 +406,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     await writeFile(join(temporary, "source-manifest.json"), auditJson({
       _license: metadataLicense, packId, region, bounds, config: inputs.config,
       sources: inputs.artifacts.map((input) => ({
-        ...input.source, ...license(input), status: trimmed.some(({ path }) => path === input.path) ? "trimmed: 25 MB budget" : "used",
+        ...input.source, ...license(input), status: trimmed.some(({ path }) => path === input.path) ? "trimmed: pack budget" : "used",
         layers: input.layers, archiveLayers: input.archiveLayers,
         landcoverDetected: tileChecks.get(input.path)?.landcoverDetected,
         layerListMismatch: tileChecks.get(input.path)?.layerListMismatch,

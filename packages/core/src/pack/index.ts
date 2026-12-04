@@ -20,7 +20,7 @@ function unique<T>(items: readonly T[], key: (item: T) => string): boolean {
 
 function safePath(path: unknown): path is string {
   return typeof path === "string" && path.split("/").every((part) =>
-    /^[a-zA-Z\d_][a-zA-Z\d._-]*$/.test(part));
+    /^[a-zA-Z\d_](?:[a-zA-Z\d._@ -]*[a-zA-Z\d._@-])?$/.test(part));
 }
 
 function isPackFile(value: unknown): value is PackFile {

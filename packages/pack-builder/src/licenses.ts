@@ -22,11 +22,22 @@ export const worldCoverLicense = {
   attribution: "Land cover: © ESA WorldCover project 2020/2021 / Contains modified Copernicus Sentinel data (2020/2021) processed by ESA WorldCover consortium. Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/",
 } satisfies PackLicenseMetadata;
 
+export const thirdPartyNoticesPath = "THIRD-PARTY-NOTICES";
+export const protomapsStyleSource = {
+  id: "protomaps-style",
+  dataset: "@protomaps/basemaps light style",
+  version: "5.7.2",
+  license: "BSD-3-Clause",
+  licenseUrl: "https://spdx.org/licenses/BSD-3-Clause.html",
+  attribution: "Copyright 2019-2023 Protomaps LLC, Kelso Cartography",
+};
+
 const standardLicenseUrls: ReadonlyMap<string, string> = new Map([
   ["Apache-2.0", metadataLicense.licenseUrl],
   ["CC-BY-4.0", worldCoverLicense.licenseUrl],
   ["ODbL-1.0", odblUrl],
-  ["OFL-1.1", "https://openfontlicense.org/open-font-license-official-text/"],
+  ["OFL-1.1", "https://openfontlicense.org/"],
+  ["MIT", "https://spdx.org/licenses/MIT.html"],
 ]);
 
 function dogamiAttribution({ dataset, attribution }: InputArtifact["source"]): string {

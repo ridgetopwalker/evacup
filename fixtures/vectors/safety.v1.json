@@ -173,7 +173,7 @@
           "files": [
             {
               "path": "wave-arrival.json",
-              "bytes": 24999500,
+              "bytes": 27640039,
               "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "class": "S"
             }
@@ -213,7 +213,7 @@
             },
             {
               "path": "basemap.pmtiles",
-              "bytes": 6000000,
+              "bytes": 8000000,
               "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               "class": "H"
             }
@@ -230,7 +230,7 @@
             },
             {
               "path": "basemap.pmtiles",
-              "bytes": 4999500,
+              "bytes": 7640039,
               "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
               "class": "H"
             }
@@ -270,7 +270,7 @@
             },
             {
               "path": "basemap.pmtiles",
-              "bytes": 6000000,
+              "bytes": 8000000,
               "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               "class": "H"
             }
@@ -315,7 +315,7 @@
           "files": [
             {
               "path": "wave-arrival.json",
-              "bytes": 24999501,
+              "bytes": 27640040,
               "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "class": "S"
             },
@@ -332,7 +332,7 @@
           "files": [
             {
               "path": "wave-arrival.json",
-              "bytes": 24999501,
+              "bytes": 27640040,
               "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "class": "S"
             }
@@ -366,7 +366,7 @@
           "files": [
             {
               "path": "wave-arrival.json",
-              "bytes": 24999501,
+              "bytes": 27640040,
               "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "class": "S"
             },
@@ -423,7 +423,7 @@
             },
             {
               "path": "basemap.pmtiles",
-              "bytes": 6000000,
+              "bytes": 8000000,
               "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               "class": "H"
             }
