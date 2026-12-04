@@ -647,7 +647,7 @@ html, body {
 }
 
 .acc-row,
-a.row-link {
+:is(a, button).row-link {
   display: flex;
   align-items: center;
   gap: 16px;
@@ -664,14 +664,14 @@ a.row-link {
   box-sizing: border-box;
 }
 
-a.row-link {
+:is(a, button).row-link {
   background: var(--paper);
   border: 2px solid var(--line);
   border-radius: 16px;
 }
 
 .acc-row .label,
-a.row-link .label {
+:is(a, button).row-link .label {
   flex: 1;
   min-width: 0;
   font-size: 20px;
@@ -681,7 +681,7 @@ a.row-link .label {
 }
 
 .acc-row .row-sub,
-a.row-link .row-sub {
+:is(a, button).row-link .row-sub {
   display: block;
   margin-top: 3px;
   font-size: 16px;
@@ -915,14 +915,14 @@ a.row-link .row-sub {
 
 /* ---------- v3: tall, color-coded rows ---------- */
 .acc-row .icon-bubble,
-a.row-link .icon-bubble {
+:is(a, button).row-link .icon-bubble {
   width: 56px;
   height: 56px;
   flex: 0 0 56px;
   border-radius: 14px;
 }
 .acc-row .icon-bubble svg,
-a.row-link .icon-bubble svg {
+:is(a, button).row-link .icon-bubble svg {
   width: 30px;
   height: 30px;
 }

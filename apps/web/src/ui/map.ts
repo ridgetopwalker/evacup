@@ -294,3 +294,72 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
     },
   };
 }
+
+/**
+ * Small offline map for one saved evacuation point. Uses the pack PMTiles
+ * basemap only (same protocol as the route map). No online tile server.
+ */
+export async function mountPointMiniMap(
+  container: HTMLElement,
+  location: LngLat,
+  layers?: MapLayerData,
+): Promise<MapHandle> {
+  const maplibre = await import("maplibre-gl");
+  maplibre.setWorkerUrl(workerUrl);
+  await import("maplibre-gl/dist/maplibre-gl.css");
+
+  const bounds = isPackBounds(layers?.bounds)
+    ? layers.bounds
+    : boundsFromCoordinates([location, layers?.zones, layers?.safePoints]);
+  if (!bounds) {
+    throw new Error("Map has no pack bounds or geometry to frame");
+  }
+  let baseOk = false;
+  if (layers?.pmtilesUrl) {
+    try {
+      await loadBasemapArchive(layers.pmtilesUrl);
+      baseOk = true;
+    } catch {
+      baseOk = false;
+    }
+  }
+  const style = offlineBaseStyle(bounds);
+  const map = new maplibre.Map({
+    container,
+    style: baseOk ? style : { version: 8, sources: {}, layers: [style.layers[0]] },
+    center: [location[0], location[1]],
+    zoom: 14,
+    attributionControl: false,
+    interactive: false,
+  });
+  container.dataset.basemap = baseOk ? "pmtiles" : "missing";
+
+  map.on("load", () => {
+    if (layers?.zones) {
+      map.addSource("zones", { type: "geojson", data: layers.zones as never });
+      map.addLayer({
+        id: "zones-fill",
+        type: "fill",
+        source: "zones",
+        paint: {
+          "fill-color": ["match", ["get", "tsunamiSource"], "local", "#f2b134", "distant", "#f7d98a", "#f2b134"],
+          "fill-opacity": 0.28,
+        },
+      });
+    }
+    map.addSource("point-marker", { type: "geojson", data: point(location) });
+    map.addLayer({
+      id: "point-marker-dot",
+      type: "circle",
+      source: "point-marker",
+      paint: { "circle-radius": 9, "circle-color": "#0b2c4b", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
+    });
+    map.jumpTo({ center: [location[0], location[1]], zoom: 14 });
+    container.dataset.mapReady = "1";
+  });
+
+  return {
+    destroy: () => map.remove(),
+    setVisibility: () => undefined,
+  };
+}

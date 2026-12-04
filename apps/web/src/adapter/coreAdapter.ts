@@ -19,6 +19,7 @@ import { officialSourceLabel } from "./sourceLabel";
 import { arrivalWindowInfo, DISTANT_WINDOW_MINUTES, presentDistantTsunami, presentFlashFlood } from "./floodDistant";
 import { loadPackAttribution, packSizeLabel, resolvePackCredits, type ResolvedPackCredits } from "./packCredits";
 import { centerOfBounds, packViewBounds, type PackBounds } from "./packGeo";
+import { packSizePaths } from "./packAssets";
 import { ALERT_POLLER_STUB, PACK_BUILDER_STUB, WEATHER_STUB } from "./stubs";
 import { formatPtAsOf } from "../ui/time";
 import { MOCK_DECISIONS, MOCK_PACK } from "./mockData";
@@ -53,6 +54,7 @@ function unionAreas(geoms: readonly AreaGeometry[]): AreaGeometry | undefined {
 
 const POINTS_KEY = "evacup.points.custom.v1";
 const AUTO_DL_KEY = "evacup.settings.autoDownload.v1";
+const MAPS_SAVED_KEY = "evacup.maps.saved.v1";
 
 const METERS_PER_MILE = 1609.344;
 
@@ -76,6 +78,14 @@ export interface CoreAdapterOptions {
   verifySignature?: PackSignatureVerifier;
   /** Default true so existing synthetic-sample tests keep working. */
   allowUnsigned?: boolean;
+}
+
+
+/** Directory URL/path that contains the pack's basemap file. */
+function packAssetBase(pmtilesUrl: string): string {
+  const cut = pmtilesUrl.lastIndexOf("/");
+  if (cut < 0) return "";
+  return pmtilesUrl.slice(0, cut + 1);
 }
 
 function parseAlert(xml: string): CapAlert {
@@ -398,9 +408,11 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
             {
               tone: "maps",
               icon: "download",
-              label: `${pack.name} · ${pack.sizeLabel}`,
-              sublabel: `${t("packBundled")} · ${pack.statusText}`,
-              href: "#/maps",
+              label: t("downloadMapsForMyArea"),
+              sublabel: readBoolean(store, MAPS_SAVED_KEY, false)
+                ? `${t("mapsSavedOffline")} · ${pack.sizeLabel}`
+                : undefined,
+              action: "download-maps",
             },
             { tone: "points", icon: "pin", label: t("pointsTitle"), href: "#/points" },
             { tone: "source", icon: "info", label: t("aboutTitle"), href: "#/about?from=home" },
@@ -557,6 +569,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         statusText: pack.signatureOk ? t("packVerified") : t("packUnsigned"),
         detail: pack.signatureOk ? t("packVerifiedDetail") : PACK_BUILDER_STUB,
         autoDownloadOnAlert: auto,
+        mapsSaved: readBoolean(store, MAPS_SAVED_KEY, false),
         mapAttribution: pack.credits.mapAttribution,
         credits: pack.credits.sections,
         nonAffiliation: pack.credits.nonAffiliation,
@@ -674,6 +687,21 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
 
     async getDefaultLocation() {
       return defaultLocation();
+    },
+
+    async listOfflineMapUrls() {
+      const pack = await loadPack();
+      const base = packAssetBase(opts.pmtilesUrl);
+      if (!base) return [];
+      return packSizePaths(pack.manifest).map((rel) => base + rel);
+    },
+
+    async isOfflineMapsSaved() {
+      return readBoolean(store, MAPS_SAVED_KEY, false);
+    },
+
+    async markOfflineMapsSaved() {
+      store.set(MAPS_SAVED_KEY, JSON.stringify(true));
     },
   };
 }

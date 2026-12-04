@@ -11,7 +11,7 @@ import { decisionScreen } from "./screens/decision";
 import { navDesktopScreen, navPhoneScreen } from "./screens/nav";
 import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./screens/other";
 import type { FrameOpts } from "./screens/shell";
-import { mountMap } from "./ui/map";
+import { mountMap, mountPointMiniMap } from "./ui/map";
 import { aboutScreen } from "./screens/credits";
 import { testBuildBannerHtml } from "./ui/testBanner";
 
@@ -28,6 +28,8 @@ export interface BindOpts {
   /** Called after a layer toggle changes; applies visibility to the mounted map. */
   onLayersChanged?: (visibility: LayerVisibility) => void;
   store?: KeyValueStore;
+  onAccordionOpen?: (acc: HTMLElement) => void | Promise<void>;
+  onDownloadMaps?: () => void | Promise<void>;
 }
 
 function setOpen(el: Element, open: boolean) {
@@ -50,7 +52,16 @@ export function bindInteractions(root: HTMLElement, opts: BindOpts): void {
   root.querySelectorAll<HTMLButtonElement>(".acc-row").forEach((btn) => {
     btn.addEventListener("click", () => {
       const acc = btn.closest(".acc");
-      if (acc) setOpen(acc, !acc.classList.contains("open"));
+      if (!acc) return;
+      const open = !acc.classList.contains("open");
+      setOpen(acc, open);
+      if (open) void opts.onAccordionOpen?.(acc as HTMLElement);
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-download-maps]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      void opts.onDownloadMaps?.();
     });
   });
   root.querySelectorAll<HTMLElement>("[data-sheet-toggle]").forEach((btn) => {
@@ -113,6 +124,41 @@ function titleFor(name: string): string {
   return t[name] ?? "EvacUp";
 }
 
+
+const OFFLINE_MAPS_CACHE = "evacup-offline-maps";
+
+async function saveOfflineMaps(core: EvacCoreAdapter): Promise<void> {
+  const urls = await core.listOfflineMapUrls();
+  if (typeof caches !== "undefined" && urls.length) {
+    const cache = await caches.open(OFFLINE_MAPS_CACHE);
+    await Promise.all(
+      urls.map(async (url) => {
+        const hit = await cache.match(url);
+        if (hit) return;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error("offline map file failed");
+        await cache.put(url, res);
+      }),
+    );
+  }
+  await core.markOfflineMapsSaved();
+}
+
+async function mountExpandedPointMap(acc: HTMLElement, core: EvacCoreAdapter): Promise<void> {
+  const el = acc.querySelector<HTMLElement>("[data-point-map]");
+  if (!el || el.dataset.mapReady === "1" || el.dataset.mapLoading === "1") return;
+  const lng = Number(el.dataset.lng);
+  const lat = Number(el.dataset.lat);
+  if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
+  el.dataset.mapLoading = "1";
+  try {
+    const layers = await core.getMapLayers();
+    await mountPointMiniMap(el, [lng, lat], layers);
+  } finally {
+    delete el.dataset.mapLoading;
+  }
+}
+
 /** Create the PWA app. `render` is token-cancelled so a stale route or map does not overwrite a newer one. */
 export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { desktopMinWidth?: number }): AppHandle {
   const desktopMin = opts?.desktopMinWidth ?? DESKTOP_MIN_WIDTH;
@@ -136,6 +182,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     const route = parseRoute(location.hash, location.search);
     const frame: FrameOpts = { frame: route.frame, mockPill: route.frame };
     document.body.classList.toggle("framed", route.frame);
+    try {
 
     let html = "";
     let routeView: RouteView | undefined;
@@ -213,6 +260,11 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       core,
       render,
       onLayersChanged: (v) => setMapVisibility?.(v),
+      onAccordionOpen: (acc) => mountExpandedPointMap(acc, core),
+      onDownloadMaps: async () => {
+        await saveOfflineMaps(core);
+        await render();
+      },
     });
 
     const mapEl = root.querySelector<HTMLElement>("[data-map]");
@@ -226,6 +278,14 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       }
     }
     document.title = titleFor(route.name);
+    } catch {
+      if (seq !== renderSeq) return;
+      clearMap();
+      root.innerHTML =
+        testBuildBannerHtml() +
+        `<div class="body"><h1 class="h-status">${t("mapsCheckFailed")}</h1><p class="body-text">${t("followOfficials")}</p></div>`;
+      document.title = "Maps unavailable · EvacUp";
+    }
   }
 
   const onHash = () => void render();

@@ -217,7 +217,7 @@ describe("core-backed UI adapter", () => {
     expect(detail.sourceParagraphs.join(" ")).not.toMatch(/December 3, 2026/);
   });
 
-  it("wired safe home shows the loaded pack id and size and inZoneText, not M0 mock pack copy", async () => {
+  it("wired safe home uses plain download wording, not the pack id or signature jargon", async () => {
     const a = adapter();
     const home = await a.getDecision("safe");
     const pack = await a.getMapPack();
@@ -229,21 +229,23 @@ describe("core-backed UI adapter", () => {
     expect(pack.sizeLabel).toBe(sizeLabel);
     expect(pack.statusText).toBe(t("packUnsigned"));
     const maps = home.rows.find((r) => r.tone === "maps");
-    expect(maps?.label).toBe(`${pack.name} · ${sizeLabel}`);
-    expect(maps?.sublabel).toBe(`${t("packBundled")} · ${t("packUnsigned")}`);
-    expect(maps?.label).not.toMatch(/52 MB/);
-    expect(maps?.sublabel).not.toMatch(/Oregon & Washington coast/i);
+    expect(maps?.label).toBe(t("downloadMapsForMyArea"));
+    expect(maps?.sublabel).toBeUndefined();
+    expect(maps?.action).toBe("download-maps");
     const blob = `${maps?.label ?? ""} ${maps?.sublabel ?? ""}`;
+    expect(blob).not.toMatch(/seaside-sample/);
+    expect(blob).not.toMatch(/signed pack/i);
     expect(blob).not.toMatch(/52 MB/);
     expect(blob).not.toMatch(/Oregon & Washington coast/i);
     const zone = home.rows.find((r) => r.tone === "zone");
     expect(zone?.sublabel).toBe(home.inZoneText);
     expect(home.inZoneText).toBe(t("inZone"));
     const html = decisionScreen(home, { frame: false, mockPill: false });
-    expect(html).toContain("seaside-sample");
-    expect(html).toContain(sizeLabel);
-    expect(html).toContain("Bundled with the app");
-    expect(html).toContain("Unsigned synthetic sample");
+    expect(html).toContain("Download maps for my area");
+    expect(html).not.toContain("seaside-sample");
+    expect(html).not.toContain("Bundled with the app");
+    expect(html).not.toContain("Unsigned synthetic sample");
+    expect(html).not.toMatch(/signed pack/i);
     expect(html).toContain("In the tsunami zone");
     expect(html).not.toContain("52 MB");
     expect(html).not.toMatch(/Oregon &amp; Washington coast|Oregon & Washington coast/);

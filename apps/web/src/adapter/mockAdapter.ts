@@ -138,6 +138,18 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
       return MOCK_ROUTE.start ?? centerOfBounds(MOCK_BOUNDS);
     },
 
+    async listOfflineMapUrls() {
+      return [];
+    },
+
+    async isOfflineMapsSaved() {
+      return false;
+    },
+
+    async markOfflineMapsSaved() {
+      /* mock has no pack files to save */
+    },
+
     async getAlertDetail(scenario: ScenarioId = "go-now"): Promise<AlertDetailView> {
       const key = scenario === "flash-flood" || scenario === "distant" ? "go-now" : scenario;
       const d = MOCK_DECISIONS[key] ?? MOCK_DECISIONS["go-now"];

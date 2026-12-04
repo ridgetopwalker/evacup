@@ -86,6 +86,12 @@ export const en = {
   packVerified: "Signed pack verified",
   packVerifiedDetail: "Ed25519 signature verified with the bundled trusted key.",
   packBundled: "Bundled with the app",
+  downloadMapsForMyArea: "Download maps for my area",
+  mapsSavedOffline: "Maps saved for offline use",
+  mapsCheckFailed: "The maps for your area could not be checked, so they cannot be used. Follow official instructions.",
+  aboutPackDetails: "Map pack details",
+  pointMapCredit: "© OpenStreetMap contributors",
+  pointNoLocation: "No map location is saved for this point.",
   mapAriaPrefix: "Map showing the walking route to ",
   // Presentation copy moved from adapter/mockData.ts (decision rows, sources, points).
   copyNationalWeatherServiceNationalTsunamiWarning: "National Weather Service, National Tsunami Warning Center.",

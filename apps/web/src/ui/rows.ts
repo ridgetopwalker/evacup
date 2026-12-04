@@ -25,6 +25,9 @@ export function rowHtml(row: DecisionRow): string {
     row.sublabel ? `<span class="row-sub">${esc(row.sublabel)}</span>` : ""
   }</span>`;
   const bubble = `<div class="icon-bubble">${icon(row.icon)}</div>`;
+  if (row.action === "download-maps") {
+    return `<button class="row-link acc-${tone}" type="button" data-download-maps>${bubble}${label}${icon("chevron")}</button>`;
+  }
   const href = safeHref(row.href);
   if (href) {
     return `<a class="row-link acc-${tone}" href="${esc(href)}">${bubble}${label}${icon("chevron")}</a>`;

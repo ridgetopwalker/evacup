@@ -130,6 +130,8 @@ export interface DecisionRow {
   checklist?: ChecklistItem[];
   /** When set, the row is a link to another screen instead of an accordion. */
   href?: string;
+  /** Home maps card: a button that saves the bundled maps for offline use. */
+  action?: "download-maps";
 }
 
 export type IconName =
@@ -193,6 +195,8 @@ export interface MapPackStatus {
   statusText: string;
   detail: string;
   autoDownloadOnAlert: boolean;
+  /** True after the user saved the maps for offline use on this device. */
+  mapsSaved?: boolean;
   /** Short on-map attribution mark from the pack (e.g. "© OpenStreetMap"). */
   mapAttribution: string;
   credits: PackCreditSection[];
@@ -263,6 +267,12 @@ export interface EvacCoreAdapter {
   getMapLayers(): Promise<MapLayerData>;
   /** Pack-center stand-in until live device GPS is wired; also used when a screen has no user location. */
   getDefaultLocation(): Promise<LngLat>;
+  /** Same-origin pack files to store for offline maps. Empty when unknown. */
+  listOfflineMapUrls(): Promise<string[]>;
+  /** True after the user saved maps for offline use on this device. */
+  isOfflineMapsSaved(): Promise<boolean>;
+  /** Record that maps for this area are saved on this device. */
+  markOfflineMapsSaved(): Promise<void>;
 }
 
 /** Official alert text, verbatim from the parsed CAP alert (never paraphrased). */

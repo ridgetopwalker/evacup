@@ -468,3 +468,15 @@ body.has-test-banner #app > .phone,
 body.has-test-banner #app > .desktop {
   height: 100%;
 }
+
+.point-mini-map {
+  height: 180px;
+  margin-top: 10px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #eef2e6;
+}
+.point-map-credit {
+  margin-top: 6px;
+  font-size: 12px;
+}

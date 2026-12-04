@@ -76,17 +76,24 @@ export function practiceScreen(frame: FrameOpts): string {
   });
 }
 
+function pointMapHtml(p: EvacPoint): string {
+  if (!p.location) {
+    return `<p class="fineprint">${esc(t("pointNoLocation"))}</p>`;
+  }
+  const [lng, lat] = p.location;
+  return `<div class="point-mini-map" data-point-map data-lng="${esc(String(lng))}" data-lat="${esc(String(lat))}" role="img" aria-label="${esc(p.name)}"></div><p class="map-credit point-map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a></p>`;
+}
+
+function pointRowHtml(p: EvacPoint): string {
+  const tone = p.inZone ? "zone" : "points";
+  const bubble = `<div class="icon-bubble">${icon(p.inZone ? "warning" : "pin")}</div>`;
+  return `<div class="acc acc-${tone}"><button class="acc-row" type="button" aria-expanded="false">${bubble}<span class="label">${esc(p.name)}</span>${icon(
+    "chevron",
+  )}</button><div class="acc-panel"><p>${esc(p.detail)}</p>${pointMapHtml(p)}</div></div>`;
+}
+
 export function pointsScreen(points: EvacPoint[], frame: FrameOpts, _flags?: CreditFlags): string {
-  const rows = points
-    .map((p) =>
-      rowHtml({
-        tone: p.inZone ? "zone" : "points",
-        icon: p.inZone ? "warning" : "pin",
-        label: p.name,
-        paragraphs: [p.detail],
-      }),
-    )
-    .join("");
+  const rows = points.map(pointRowHtml).join("");
   return phoneShell({
     frame,
     top: backHeader("#/home", frame),
@@ -108,9 +115,8 @@ export function mapsScreen(pack: MapPackStatus, frame: FrameOpts, flags?: Credit
       {
         tone: "maps",
         icon: "download",
-        label: `${pack.name}`,
-        sublabel: `${pack.sizeLabel} · ${pack.statusText}`,
-        paragraphs: [pack.detail],
+        label: t("downloadMapsForMyArea"),
+        sublabel: pack.mapsSaved ? `${t("mapsSavedOffline")} · ${pack.sizeLabel}` : undefined,
       },
     )}${rowHtml({ tone: "source", icon: "info", label: t("aboutTitle"), href: aboutHref("maps", flags) })}</div><div class="spacer"></div></div>`,
   });

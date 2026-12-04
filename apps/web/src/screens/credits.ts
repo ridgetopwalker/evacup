@@ -32,13 +32,20 @@ export function aboutScreen(frame: FrameOpts, backHref = "#/home", pack?: MapPac
       : "";
   const aboutParas = [pack?.nonAffiliation || t("creditsAbout"), pack?.contact || t("creditsContact")];
   const synthetic = pack?.syntheticNote || (pack ? undefined : t("creditsSyntheticNote"));
+  const packDetails = pack
+    ? section(t("aboutPackDetails"), [
+        pack.name,
+        pack.statusText,
+        pack.detail,
+      ].filter((line) => Boolean(line)))
+    : "";
   return phoneShell({
     frame,
     top: backHeader(backHref, frame),
     body: `<div class="body credits-body"><h1 class="h-status page-title-tight">${esc(t("aboutTitle"))}</h1>${packSections}${section(
       t("creditsAboutHeading"),
       aboutParas,
-    )}${synthetic ? `<p class="fineprint" data-synthetic-note>${esc(synthetic)}</p>` : ""}<div class="spacer"></div></div>`,
+    )}${packDetails}${synthetic ? `<p class="fineprint" data-synthetic-note>${esc(synthetic)}</p>` : ""}<div class="spacer"></div></div>`,
   });
 }
 
