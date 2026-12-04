@@ -890,30 +890,39 @@ button.handle::before {
 }
 .danger-zone-toggle {
   position: absolute;
-  top: 10px;
-  left: 10px;
+  top: 6px;
+  left: 6px;
   z-index: 4;
-  min-height: 48px;
-  min-width: 48px;
-  padding: 0 14px;
-  border-radius: 24px;
-  border: 2px solid #0b2c4b;
-  background: #ffffff;
-  color: #0b2c4b;
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 700;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  box-shadow: 0 1px 3px rgba(11, 44, 75, 0.25);
+  color: #0b2c4b;
 }
-.danger-zone-toggle[aria-pressed="true"] {
-  background: #0b2c4b;
-  color: #ffffff;
+.danger-zone-toggle .dz-face {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(11, 44, 75, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.danger-zone-toggle[aria-pressed="true"] .dz-face {
+  color: #b7791f;
+}
+.danger-zone-toggle:focus-visible .dz-face {
+  outline: 3px solid #0b9ac6;
+  outline-offset: 2px;
 }
 .danger-zone-toggle.compact {
-  top: 8px;
-  right: 8px;
   left: auto;
-  font-size: 0.8125rem;
-  padding: 0 12px;
+  right: 4px;
+  top: 4px;
 }

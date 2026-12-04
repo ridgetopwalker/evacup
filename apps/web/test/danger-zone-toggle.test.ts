@@ -11,6 +11,8 @@ import {
   saveDangerZoneShown,
 } from "../src/map/dangerZone";
 import { en } from "../src/i18n/en";
+import { EYE_ICON, EYE_SLASH_ICON, dangerZoneToggleInner, syncDangerZoneToggles } from "../src/ui/dangerZoneToggle";
+import { saveDangerZoneShown as saveShown } from "../src/map/dangerZone";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = (f: string) => readFileSync(path.resolve(here, "../src", f), "utf8");
@@ -66,8 +68,37 @@ describe("danger zone overlay toggle (Sean 1:34 PM PT)", () => {
 
   it("corner toggle exists on route maps and the Home/point mini-maps with aria-pressed", () => {
     const nav = src("screens/nav.ts");
-    expect(nav.match(/data-danger-zone-toggle aria-pressed="false"/g)?.length).toBe(2);
+    expect(nav.match(/data-danger-zone-toggle aria-pressed="false" aria-label=/g)?.length).toBe(2);
     expect(src("ui/rows.ts")).toContain("danger-zone-toggle compact");
     expect(src("screens/other.ts")).toContain("danger-zone-toggle compact");
+  });
+
+  it("is a small round eye icon button: eye when hidden, eye-slash when shown, label via aria-label and title", () => {
+    expect(dangerZoneToggleInner(false)).toContain(EYE_ICON);
+    expect(dangerZoneToggleInner(true)).toContain(EYE_SLASH_ICON);
+    expect(EYE_ICON).toContain("<svg");
+    expect(EYE_SLASH_ICON).toContain("<line");
+    document.body.innerHTML = '<button data-danger-zone-toggle aria-pressed="false"></button>';
+    saveShown(false);
+    syncDangerZoneToggles(document);
+    const btn = document.querySelector("button")!;
+    expect(btn.getAttribute("aria-label")).toBe("Show danger zone");
+    expect(btn.getAttribute("title")).toBe("Show danger zone");
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(btn.querySelector(".dz-face svg circle")).toBeTruthy();
+    expect(btn.querySelector(".dz-face svg line")).toBeNull();
+    expect(btn.textContent?.trim()).toBe("");
+    saveShown(true);
+    syncDangerZoneToggles(document);
+    expect(btn.getAttribute("aria-label")).toBe("Hide danger zone");
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    expect(btn.querySelector(".dz-face svg line")).toBeTruthy();
+    saveShown(false);
+  });
+
+  it("has a 48px touch target with a 36px visual face", () => {
+    const css = src("app.css");
+    expect(css).toMatch(/\.danger-zone-toggle \{[^}]*width: 48px;[^}]*height: 48px;/);
+    expect(css).toMatch(/\.danger-zone-toggle \.dz-face \{[^}]*width: 36px;[^}]*height: 36px;/);
   });
 });

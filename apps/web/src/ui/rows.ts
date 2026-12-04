@@ -1,3 +1,4 @@
+import { dangerZoneToggleInner } from "./dangerZoneToggle";
 import { t } from "../i18n/en";
 import type { DecisionRow, RowTone } from "../adapter/types";
 import { ROW_TONES } from "../adapter/types";
@@ -25,7 +26,7 @@ function areaMapHtml(row: DecisionRow): string {
     )}</button></div>`;
   }
   if (row.areaMap === "map") {
-    return `<div class="zone-toggle-host"><div class="area-mini-map" data-area-map role="img" aria-label="${esc(row.label)}"></div><button type="button" class="danger-zone-toggle compact" data-danger-zone-toggle aria-pressed="false"></button></div><p class="point-map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">${esc(t("pointMapCredit").replace(/^©\s*/, ""))}</a></p><p class="fineprint">${esc(
+    return `<div class="zone-toggle-host"><div class="area-mini-map" data-area-map role="img" aria-label="${esc(row.label)}"></div><button type="button" class="danger-zone-toggle compact" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button></div><p class="point-map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">${esc(t("pointMapCredit").replace(/^©\s*/, ""))}</a></p><p class="fineprint">${esc(
       t("primaryEvacPointsNote"),
     )}</p>`;
   }
