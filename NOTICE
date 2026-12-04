@@ -11,3 +11,22 @@ Synthetic fixtures do not represent official hazards, roads, or safe places.
 Development dependencies and planned data source credits are listed in
 docs/DATA-LICENSES.md. Retain the applicable third-party license notices when
 redistributing those components.
+
+Data in EvacUp offline packs
+----------------------------
+EvacUp source code is licensed under Apache-2.0. Data files in offline packs are
+licensed separately, per source:
+
+- OpenStreetMap-derived files (basemap PMTiles, routing graph): (c) OpenStreetMap
+  contributors, Open Database License (ODbL) 1.0.
+  https://www.openstreetmap.org/copyright
+  https://opendatacommons.org/licenses/odbl/1-0/
+- ESA WorldCover land cover (if included in basemap tiles): (c) ESA WorldCover
+  project 2020/2021 / Contains modified Copernicus Sentinel data (2020/2021)
+  processed by ESA WorldCover consortium. CC BY 4.0.
+- USGS 3DEP and NOAA coastal DEM elevation: U.S. public domain. Credit requested.
+- Oregon DOGAMI tsunami evacuation data: redistribution under review; not for
+  public release until cleared.
+- NWS / NTWC alerts and forecasts: U.S. public domain; not stored in packs.
+
+See docs/DATA-LICENSES.md for details.

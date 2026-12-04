@@ -120,6 +120,8 @@ export type CapParseResult =
   | { readonly ok: false; readonly errors: readonly CapParseError[] };
 
 export interface CapXmlParseOptions {
+  /** Keep the decoded headline, description and instruction, including surrounding whitespace. */
+  readonly preserveOfficialText?: boolean;
   /** Maximum UTF-16 code units before XML normalization. Defaults to 1,048,576. */
   readonly maxInputChars?: number;
   /** Maximum total elements, including the root and self-closing elements. Defaults to 50,000. */
@@ -129,6 +131,8 @@ export interface CapXmlParseOptions {
 }
 
 export interface NwsAlertCollectionParseOptions {
+  /** Keep headline, description and instruction exactly as supplied. */
+  readonly preserveOfficialText?: boolean;
   /** Maximum features accepted in a single collection. Defaults to 1,000. */
   readonly maxFeatures?: number;
 }
@@ -165,6 +169,14 @@ export interface DataFreshness {
   readonly pack: FreshnessStatus;
 }
 
+export interface FloodPackData {
+  readonly bounds?: BBox;
+  /** Supply flood-zone coverage for these bounds, which may contain zero mapped hazard polygons. */
+  readonly zones?: ZoneSet;
+  readonly graph?: Pick<RoutingGraph, "nodes">;
+  readonly waterways?: WaterwayCollection;
+}
+
 export interface Situation {
   readonly hazard: HazardType;
   readonly location?: LngLat;
@@ -180,6 +192,10 @@ export interface Situation {
   readonly mode?: EvaluationMode;
   readonly tsunamiSource?: TsunamiSource;
   readonly timeWindowMinutes?: number;
+  /** Evidence from an offline pack for evaluating a flash-flood warning with GPS. */
+  readonly floodPack?: FloodPackData;
+  /** Answer to "Are you in a low-lying area or near a creek or river?" when GPS is unavailable. */
+  readonly lowLyingAnswer?: "yes" | "no";
 }
 
 export type DecisionAction = "GO" | "GO_NOW" | "STAY" | "NO_DATA";
@@ -189,6 +205,7 @@ export interface Decision {
   readonly action: DecisionAction;
   /** Null when there is no travel or shelter recommendation. */
   readonly mode: DecisionMode | null;
+  /** Reported window for a matching timed evacuation rule, including a GO_NOW warning. */
   readonly timeWindowMinutes?: number;
   readonly reasons: readonly string[];
   readonly firstActions?: readonly string[];
@@ -219,6 +236,8 @@ export interface RuleConditions {
   readonly mode?: EvaluationMode;
   readonly tsunamiSource?: TsunamiSource;
   readonly hasTimeWindow?: boolean;
+  /** Matches the pack assessment or the fallback for a flash-flood warning. */
+  readonly lowLying?: boolean;
   /** All supplied alert conditions must match the same info block on one eligible alert. */
   readonly alert?: RuleAlertConditions;
 }
@@ -230,6 +249,8 @@ export interface RuleRow {
   readonly conditions: RuleConditions;
   readonly decision: RuleDecision;
   readonly citationId: string;
+  /** Additional guidance citations, after the primary citationId. */
+  readonly citationIds?: readonly string[];
 }
 
 export interface RulesTable {
@@ -242,19 +263,54 @@ export type EvaluateRules = (table: RulesTable, situation: Situation) => Decisio
 
 // Offline packs
 
-export interface PackDatasetSource {
+export interface PackLicenseMetadata {
+  readonly license: string;
+  readonly attribution: string;
+  readonly licenseUrl?: string;
+  readonly offer?: string;
+  readonly databaseType?: "Derivative Database";
+  readonly disclaimer?: string;
+}
+
+export interface PackInputProvenance {
+  readonly inputPath: string;
+  readonly pinnedUrl: string;
+  readonly archivePath: string;
+  readonly sha256: string;
+  readonly bytes: number;
+  /** Digest and size of the upstream archive when distinct from the prepared input. */
+  readonly archiveSha256?: string;
+  readonly archiveBytes?: number;
+}
+
+export interface PackDatasetSource extends PackLicenseMetadata {
   readonly id: string;
   readonly dataset: string;
   readonly version: string;
-  readonly license: string;
-  readonly attribution: string;
+  /** Schema v2. ISO 8601 timestamp with an offset or Z. */
+  readonly retrievedAt?: string;
+  readonly input?: PackInputProvenance;
 }
 
-export interface PackFile {
+export type PackFileClass = "S" | "H";
+
+export interface PackFile extends Partial<PackLicenseMetadata> {
   readonly path: string;
   /** SHA-256 digest encoded as hexadecimal. */
   readonly sha256: string;
   readonly bytes: number;
+  /** Schema v2. S is safety-critical, H is helpful. */
+  readonly class?: PackFileClass;
+  readonly sourceId?: string;
+  /** Null means no layer list was available. */
+  readonly landcoverDetected?: boolean | null;
+}
+
+export interface PackAttributionSource extends PackLicenseMetadata {
+  readonly id: string;
+  readonly files: readonly string[];
+  readonly upstream?: string;
+  readonly landcoverDetected?: boolean | null;
 }
 
 export interface PackSignature {
@@ -272,8 +328,96 @@ export interface PackManifest {
   readonly builtAt: string;
   readonly sources: readonly PackDatasetSource[];
   readonly files: readonly PackFile[];
+  /** Schema v2. Path of the class-S inventory entry in files. */
+  readonly safetyInventory?: string;
+  readonly packVersion?: string;
+  readonly bounds?: readonly [west: number, south: number, east: number, north: number];
+  readonly distribution?: "public" | "local-only";
+  readonly license?: string;
+  readonly attribution?: readonly PackAttributionSource[];
   readonly signature: PackSignature;
 }
+
+export interface SafetyInventoryExclusion {
+  readonly featureId: string;
+  readonly reason: string;
+}
+
+export interface SafetyInventorySafePoint {
+  readonly featureId: string;
+  readonly safePointId: string;
+  /** True only with an official source record confirming that the VES is built. */
+  readonly builtVes?: boolean;
+  readonly unreachableReason?: string;
+}
+
+export interface SafetyInventoryLayer {
+  /** ID of the class-S layer in the pack's source metadata. */
+  readonly sourceId: string;
+  readonly dataset: string;
+  readonly version: string;
+  /** Stable source feature IDs after selecting features intersecting the pack area. */
+  readonly inputFeatureIds: readonly string[];
+  /** Stable source feature IDs represented in the output, counted once per source feature. */
+  readonly outputFeatureIds: readonly string[];
+  readonly exclusions: readonly SafetyInventoryExclusion[];
+  /** Source IDs of retained polygon and line features that require geometry comparisons. */
+  readonly geometryFeatureIds?: readonly string[];
+  readonly officialSafePoints?: readonly SafetyInventorySafePoint[];
+}
+
+export interface SafetyInventory {
+  readonly layers: readonly SafetyInventoryLayer[];
+}
+
+export type LineGeometry = { readonly type: "LineString"; readonly coordinates: readonly LngLat[] }
+  | { readonly type: "MultiLineString"; readonly coordinates: readonly (readonly LngLat[])[] };
+
+export type SafetyGeometry = AreaGeometry | LineGeometry;
+
+export interface SafetyGeometryCheck {
+  readonly sourceId: string;
+  readonly featureId: string;
+  /** Source geometry clipped to the pack area before simplification. */
+  readonly source: SafetyGeometry;
+  /** Final geometry for the same source feature, or null when missing. */
+  readonly output: SafetyGeometry | null;
+}
+
+export interface SafetyPackSize {
+  readonly files: readonly (PackFile & { readonly class: PackFileClass })[];
+  readonly manifestBytes: number;
+}
+
+export interface SafetyInvariantInput {
+  readonly inventory: SafetyInventory;
+  /** One comparison for each retained class-S polygon or line. */
+  readonly geometryChecks: readonly SafetyGeometryCheck[];
+  readonly zoneTestPoints: readonly LngLat[];
+  readonly safePoints: readonly SafePoint[];
+  readonly graph: RoutingGraph;
+  /** Nodes inside the evacuation area from which connectivity is checked. */
+  readonly evacuationStartNodeIds: readonly string[];
+  readonly pack: SafetyPackSize;
+  readonly trimmedPack?: SafetyPackSize;
+}
+
+export type SafetyInvariantFailureCode =
+  | "conservation" | "geometry-fidelity" | "zone-classification"
+  | "safe-point-reachability" | "unbuilt-ves"
+  | "budget-input" | "budget-exceeded" | "safety-file-changed";
+
+export interface SafetyInvariantFailure {
+  readonly code: SafetyInvariantFailureCode;
+  readonly message: string;
+  readonly sourceId?: string;
+  readonly featureId?: string;
+  readonly path?: string;
+}
+
+export type SafetyInvariantResult =
+  | { readonly ok: true; readonly failures: readonly [] }
+  | { readonly ok: false; readonly failures: readonly SafetyInvariantFailure[] };
 
 export interface Zone {
   readonly id: string;
@@ -281,10 +425,24 @@ export interface Zone {
   readonly geometry: AreaGeometry;
   readonly sourceId: string;
   readonly tsunamiSource?: Exclude<TsunamiSource, "unknown">;
+  /** The official source identified this area as outside its hazard area. */
+  readonly outsideHazard?: boolean;
 }
 
 export interface ZoneSet {
   readonly zones: readonly Zone[];
+  readonly _license?: PackLicenseMetadata;
+}
+
+export interface WaterwayCollection {
+  readonly type: "FeatureCollection";
+  readonly features: readonly {
+    readonly type: "Feature";
+    readonly id?: string | number;
+    readonly geometry: LineGeometry;
+    readonly properties: Readonly<Record<string, unknown>> | null;
+  }[];
+  readonly _license?: PackLicenseMetadata;
 }
 
 export type SafePointKind = "assembly-area" | "route-high-end" | "ves" | "computed-boundary-node";
@@ -309,6 +467,8 @@ export interface RoutingNode {
 
 /** A directed edge. The reverse direction requires its own edge. */
 export interface RoutingEdge {
+  /** Source way identifier for builder-generated graphs. */
+  readonly wayId?: string;
   readonly id: string;
   readonly from: string;
   readonly to: string;
@@ -323,6 +483,7 @@ export interface RoutingEdge {
 export interface RoutingGraph {
   readonly nodes: readonly RoutingNode[];
   readonly edges: readonly RoutingEdge[];
+  readonly _license?: PackLicenseMetadata;
 }
 
 export interface PackSource {
@@ -343,6 +504,20 @@ export type PackVerificationResult =
 /** Verifies the signed manifest payload with the trusted key identified by the signature. */
 export type PackSignatureVerifier = (payload: Uint8Array, signature: PackSignature) => Promise<boolean>;
 
+export interface TrustedPackKey {
+  readonly keyId: string;
+  readonly algorithm: "Ed25519";
+  readonly publicKeySpkiBase64: string;
+  readonly createdAt: string;
+  readonly purpose: string;
+}
+
+export interface PackRollbackStore {
+  getMinimumBuiltAt(packId: string): Promise<string | undefined>;
+  /** Atomically compare timestamps for this pack ID, persist their maximum, and return false if builtAt is older. */
+  acceptBuiltAt(packId: string, builtAt: string): Promise<boolean>;
+}
+
 export interface PackReaderOptions {
   /** When supplied, manifest reads and data loaders require a valid signature. */
   readonly verifySignature?: PackSignatureVerifier;
@@ -350,6 +525,8 @@ export interface PackReaderOptions {
   readonly allowUnsigned?: boolean;
   /** Optional trusted lower bound for this pack's build timestamp. */
   readonly minimumBuiltAt?: string;
+  /** Persist the floor after signature and whole-pack file verification. */
+  readonly rollbackStore?: PackRollbackStore;
 }
 
 export interface PackReader {
@@ -361,6 +538,8 @@ export interface PackReader {
   loadZones(): Promise<ZoneSet>;
   loadSafePoints(): Promise<readonly SafePoint[]>;
   loadGraph(): Promise<RoutingGraph>;
+  /** Available on readers returned by createPackReader. Absent flood layers are omitted. */
+  loadFloodPack?(): Promise<FloodPackData>;
 }
 
 export type CreatePackReader = (source: PackSource, options?: PackReaderOptions) => PackReader;

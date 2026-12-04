@@ -1,0 +1,472 @@
+import { createHash, generateKeyPairSync } from "node:crypto";
+import { copyFile, cp, mkdtemp, readFile, readdir, rm, truncate, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createEd25519Verifier, createPackReader, loadTrustedPackKeys, SEASIDE_PACK_BUDGET_BYTES } from "@evacup/core";
+import type { PackManifest, PackRollbackStore, PackSource, TrustedPackKey } from "@evacup/core";
+import { buildPack, SEASIDE_BOUNDS } from "../src/index.js";
+
+const fixture = fileURLToPath(new URL("../../../fixtures/pack-builder/", import.meta.url));
+const pmtilesFixture = join(fixture, "pmtiles-metadata");
+const builtAt = "2026-12-03T00:00:00Z";
+const later = "2026-12-04T00:00:00Z";
+let directory: string;
+let inputDir: string;
+let outDir: string;
+
+async function json(path: string) {
+  return JSON.parse(await readFile(path, "utf8"));
+}
+
+async function editInput(path: string, update: (data: any) => void) {
+  const full = join(inputDir, path);
+  const data = await json(full);
+  update(data);
+  await writeFile(full, JSON.stringify(data));
+}
+
+function source(path: string, replaceManifest?: PackManifest): PackSource {
+  return {
+    async getBytes(file) {
+      if (file === "manifest.json" && replaceManifest) return new TextEncoder().encode(JSON.stringify(replaceManifest));
+      return readFile(join(path, file));
+    },
+    async getRange(file, start, end) {
+      return (await this.getBytes(file)).slice(start, end);
+    },
+  };
+}
+
+function ephemeralSigner(keyId = "synthetic-test-signer") {
+  const keys = generateKeyPairSync("ed25519");
+  const entry: TrustedPackKey = {
+    keyId, algorithm: "Ed25519", publicKeySpkiBase64: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+    createdAt: builtAt, purpose: "Synthetic test pack only",
+  };
+  return { entry, signing: { keyId, loadKey: () => keys.privateKey } };
+}
+
+function memoryRollbackStore(storage: Map<string, string>): PackRollbackStore {
+  return {
+    async getMinimumBuiltAt(packId) {
+      return storage.get(packId);
+    },
+    async acceptBuiltAt(packId, candidate) {
+      const current = storage.get(packId);
+      if (current && Date.parse(current) > Date.parse(candidate)) return false;
+      storage.set(packId, candidate);
+      return true;
+    },
+  };
+}
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), "evacup-pack-test-"));
+  inputDir = join(directory, "input");
+  outDir = join(directory, "pack");
+  await cp(fixture, inputDir, { recursive: true });
+});
+
+afterEach(async () => {
+  await rm(directory, { recursive: true, force: true });
+});
+
+describe("synthetic pack builds", () => {
+  it("clips and converts all safety layers, audits all source IDs, and measures all download bytes", async () => {
+    const { manifest, report, auditDir } = await buildPack({ inputDir, outDir, builtAt });
+    expect(manifest).toMatchObject({ schemaVersion: 2, distribution: "public", bounds: SEASIDE_BOUNDS, builtAt });
+    expect(report).toMatchObject({
+      counts: { zones: 3, safePoints: 2, graphNodes: 7, graphEdges: 10 },
+      invariants: { ok: true }, budget: { ok: true, limitBytes: SEASIDE_PACK_BUDGET_BYTES },
+    });
+    expect(await readdir(outDir)).toEqual([...manifest.files.map(({ path }) => path), "manifest.json"].sort());
+    const reader = createPackReader(source(outDir));
+    await expect(reader.verifyFiles(await reader.readManifest())).resolves.toEqual({ ok: true });
+    const graph = await reader.loadGraph();
+    expect(graph.nodes.find(({ coordinates }) => coordinates[0] === SEASIDE_BOUNDS[0])).toBeDefined();
+    expect(graph.nodes.every(({ elevationM }) => Number.isFinite(elevationM))).toBe(true);
+    expect(graph.nodes.find(({ id }) => id === "osm-node:shore")?.elevationM).toBeCloseTo(8.4);
+    expect(graph.edges.filter(({ flags }) => flags.includes("bridge")).map(({ wayId }) => wayId))
+      .toEqual(["creek-bridge", "creek-bridge", "hill-stairs", "hill-stairs"]);
+    expect(graph.edges.find(({ id }) => id === "east-drive/0/0/r")?.modes).toEqual(["walk"]);
+    const zones = await reader.loadZones();
+    expect(zones.zones.find(({ id }) => id === "local-synthetic")?.geometry.coordinates[0])
+      .toContainEqual([SEASIDE_BOUNDS[0], 45.97]);
+    expect(zones.zones.some(({ outsideHazard }) => outsideHazard)).toBe(true);
+    await expect(reader.loadSafePoints()).resolves.toMatchObject([{ id: "assembly-east" }, { id: "assembly-island" }]);
+    const inventory = await json(join(outDir, "safety-inventory.json"));
+    expect(inventory.layers.find(({ sourceId }: { sourceId: string }) => sourceId === "synthetic-assembly"))
+      .toMatchObject({ officialSafePoints: [
+        { safePointId: "assembly-east" },
+        { safePointId: "assembly-island", unreachableReason: expect.stringMatching(/No open directed/) },
+        { safePointId: "planned-ves", unreachableReason: expect.stringMatching(/official confirmation/) },
+      ] });
+    const audit = await json(join(auditDir, "source-manifest.json"));
+    expect(audit.sources[0].features).toContainEqual({ id: "outside-bbox-synthetic", intersects: false, status: "outside bbox" });
+    expect(audit.sources[2].features).toContainEqual({
+      id: "excluded-walkway", intersects: true, status: "No supported walk or drive access in the source tags",
+    });
+    const zoneBytes = await readFile(join(inputDir, "zones.geojson"));
+    expect(manifest.sources[0]).toMatchObject({
+      retrievedAt: builtAt,
+      input: { bytes: zoneBytes.length, sha256: createHash("sha256").update(zoneBytes).digest("hex"),
+        archivePath: "fixtures/pack-builder/zones.geojson", pinnedUrl: expect.stringContaining("/2026-12-03/") },
+    });
+    expect(report.budget.totalBytes).toBe((await readFile(join(outDir, "manifest.json"))).length
+      + manifest.files.reduce((bytes, file) => bytes + file.bytes, 0));
+    expect(await readFile(join(outDir, "seaside-base.pmtiles"))).toEqual(await readFile(join(inputDir, "seaside-base.pmtiles")));
+  });
+
+  it("uses a configurable bbox and can compare file metadata to a prior build", async () => {
+    const { manifest } = await buildPack({ inputDir, outDir, builtAt });
+    const bounds = [-123.98, 45.96, -123.885, 46.02] as const;
+    const next = await buildPack({ inputDir, outDir: join(directory, "next"), bounds, builtAt: later, previousManifest: manifest });
+    expect(next.manifest.bounds).toEqual(bounds);
+    expect(next.report.counts.safePoints).toBe(1);
+    expect(next.report.previousBuild?.changed).toContainEqual(expect.objectContaining({ path: "safe-points.json" }));
+  });
+
+  it("marks derivative databases and applies WorldCover attribution from the declared layers", async () => {
+    const { manifest, report } = await buildPack({ inputDir, outDir, builtAt });
+    const attribution = await json(join(outDir, "attribution.json"));
+    for (const entries of [manifest.files, report.files]) {
+      for (const path of ["graph.json", "seaside-base.pmtiles"]) {
+        expect(entries.find((entry) => entry.path === path)).toMatchObject({
+          license: "ODbL-1.0", licenseUrl: "https://opendatacommons.org/licenses/odbl/1-0/",
+          databaseType: "Derivative Database", offer: expect.stringContaining("<packVersion> at <release URL>"),
+        });
+      }
+    }
+    for (const entries of [attribution.sources, manifest.attribution, report.attribution]) {
+      expect(entries).toContainEqual(expect.objectContaining({
+        id: "esa-worldcover", landcoverDetected: true, license: "CC-BY-4.0",
+        attribution: expect.stringContaining("Contains modified Copernicus Sentinel data (2020/2021)"),
+      }));
+      expect(entries).toContainEqual(expect.objectContaining({ id: "synthetic-topo", landcoverDetected: false }));
+    }
+    expect((await json(join(outDir, "graph.json")))._license).toMatchObject({ license: "ODbL-1.0" });
+    for (const path of ["zones.json", "safe-points.json", "safety-inventory.json", "attribution.json"]) {
+      expect((await json(join(outDir, path)))._license).toMatchObject({ licenseUrl: expect.stringMatching(/^https:/) });
+    }
+  });
+
+  it.each([[undefined, null, true], [[], false, false]] as const)(
+    "records layer metadata %j and credits WorldCover only when it may be present",
+    async (layers, detected, credited) => {
+      await editInput("sources.json", (data) => { data.inputs["seaside-base.pmtiles"].layers = layers; });
+      const { manifest } = await buildPack({ inputDir, outDir, builtAt });
+      expect(manifest.files.find(({ path }) => path === "seaside-base.pmtiles")?.landcoverDetected).toBe(detected);
+      expect(manifest.attribution?.some(({ id }) => id === "esa-worldcover")).toBe(credited);
+    },
+  );
+
+  it.each([
+    [undefined, false],
+    [["roads"], false],
+    [["roads", "landcover"], true],
+    [["water"], true],
+  ] as const)("uses the roads-only archive for detection with declared layers %j", async (layers, mismatch) => {
+    const path = "seaside-base.pmtiles";
+    await copyFile(join(pmtilesFixture, "seaside-sample-basemap-roads-only.pmtiles"), join(inputDir, path));
+    await editInput("sources.json", (data) => { data.inputs[path].layers = layers; });
+    const { manifest, report, auditDir } = await buildPack({ inputDir, outDir, builtAt });
+    expect(manifest.files.find((file) => file.path === path)?.landcoverDetected).toBe(false);
+    expect(report.pmtilesLayerChecks).toContainEqual({
+      path, archiveLayers: ["roads"], declaredLayers: layers, layerListMismatch: mismatch, landcoverDetected: false,
+    });
+    const audit = await json(join(auditDir, "source-manifest.json"));
+    expect(audit.sources.find(({ id }: { id: string }) => id === "synthetic-basemap")).toMatchObject({
+      archiveLayers: ["roads"], layerListMismatch: mismatch, landcoverDetected: false,
+    });
+    const attribution = await json(join(outDir, "attribution.json"));
+    for (const entries of [manifest.attribution, report.attribution, attribution.sources]) {
+      expect(entries.some(({ id }: { id: string }) => id === "esa-worldcover")).toBe(mismatch);
+    }
+  });
+
+  it("reads the staged Protomaps gzip metadata from a relocated archive range", async () => {
+    const path = "seaside-base.pmtiles";
+    const header = await readFile(join(pmtilesFixture, "protomaps-20261203-header16k.bin"));
+    const metadata = await readFile(join(pmtilesFixture, "meta.bin"));
+    expect(header.readBigUInt64LE(24)).toBe(139762263402n);
+    expect(header.readBigUInt64LE(32)).toBe(BigInt(metadata.byteLength));
+    header.writeBigUInt64LE(BigInt(header.byteLength), 24);
+    const archive = Buffer.concat([header, metadata]);
+    await writeFile(join(inputDir, path), archive);
+    await editInput("sources.json", (data) => { data.inputs[path].layers = ["roads"]; });
+    const { manifest, report } = await buildPack({ inputDir, outDir, builtAt });
+    expect(manifest.files.find((file) => file.path === path)?.landcoverDetected).toBe(true);
+    expect(manifest.attribution).toContainEqual(expect.objectContaining({
+      id: "esa-worldcover", landcoverDetected: true, license: "CC-BY-4.0",
+    }));
+    expect(report.pmtilesLayerChecks).toContainEqual(expect.objectContaining({
+      path, archiveLayers: expect.arrayContaining(["roads", "landcover"]), declaredLayers: ["roads"],
+      layerListMismatch: true, landcoverDetected: true,
+    }));
+    expect(await readFile(join(outDir, path))).toEqual(archive);
+  });
+
+  it("falls back to declared layers when the PMTiles metadata range is unavailable", async () => {
+    const path = "seaside-base.pmtiles";
+    await copyFile(join(pmtilesFixture, "protomaps-20261203-header16k.bin"), join(inputDir, path));
+    const { manifest, report } = await buildPack({ inputDir, outDir, builtAt });
+    expect(manifest.files.find((file) => file.path === path)?.landcoverDetected).toBe(true);
+    expect(report.pmtilesLayerChecks).toContainEqual({
+      path, declaredLayers: ["roads", "water", "landcover"], archiveLayers: undefined,
+      layerListMismatch: false, landcoverDetected: true,
+    });
+  });
+
+  it("keeps flood zones and waterways in separate verified class-S files", async () => {
+    await editInput("sources.json", (data) => {
+      for (const path of ["flood-zones.geojson", "waterways.geojson"]) {
+        data.inputs[path] = {
+          ...data.inputs["zones.geojson"], id: path, dataset: "SYNTHETIC " + path,
+          pinnedUrl: "https://example.invalid/20261203/" + path,
+        };
+      }
+    });
+    await copyFile(join(inputDir, "zones.geojson"), join(inputDir, "flood-zones.geojson"));
+    await editInput("flood-zones.geojson", (data) => {
+      data.features = [{ ...data.features[0], id: "synthetic-flood", properties: {} }];
+    });
+    const waterways = {
+      type: "FeatureCollection", features: [{
+        type: "Feature", id: "synthetic-creek", properties: null,
+        geometry: { type: "LineString", coordinates: [[-124, 45.99], [-123.90, 45.99]] },
+      }],
+    };
+    await writeFile(join(inputDir, "waterways.geojson"), JSON.stringify(waterways));
+    const { manifest, report } = await buildPack({ inputDir, outDir, builtAt });
+    expect(report.invariants.ok).toBe(true);
+    for (const [path, sourceId] of [["flood-zones.json", "flood-zones.geojson"], ["waterways.geojson", "waterways.geojson"]]) {
+      expect(manifest.files.find((file) => file.path === path)).toMatchObject({ class: "S", sourceId });
+    }
+    const reader = createPackReader(source(outDir));
+    expect((await reader.loadZones()).zones.every(({ hazard }) => hazard !== "flood")).toBe(true);
+    const flood = await reader.loadFloodPack();
+    expect(flood.bounds).toEqual(SEASIDE_BOUNDS);
+    expect(flood.zones?.zones).toMatchObject([{ id: "synthetic-flood", hazard: "flood" }]);
+    expect(flood.waterways?.features).toMatchObject([{
+      id: "synthetic-creek", geometry: { coordinates: [[SEASIDE_BOUNDS[0], 45.99], [-123.90, 45.99]] },
+    }]);
+    expect(flood.graph?.nodes.length).toBeGreaterThan(1);
+    await writeFile(join(outDir, "waterways.geojson"), "{}");
+    await expect(reader.loadFloodPack()).rejects.toThrow(/waterways.geojson.*size-mismatch/);
+  });
+
+  it("isolates held DOGAMI data in a local-only build and excludes it from the public pack", async () => {
+    await editInput("sources.json", (data) => {
+      const zones = data.inputs["zones.geojson"];
+      zones.origin = "dogami";
+      data.inputs["safe-points.geojson"].dataset = "SYNTHETIC Oregon Department of Geology and Mineral Industries";
+      for (const path of ["routes.geojson", "wave-arrival.geojson"]) {
+        data.inputs[path] = { ...zones, id: path, pinnedUrl: "https://example.invalid/20261203/" + path };
+      }
+    });
+    const overlay = async (path: string, geometry: object, properties: object) =>
+      writeFile(join(inputDir, path), JSON.stringify({ type: "FeatureCollection", features: [
+        { type: "Feature", id: path + "-synthetic", geometry, properties },
+      ] }));
+    await overlay("routes.geojson", { type: "LineString", coordinates: [[-124, 45.99], [-123.9, 45.99]] },
+      { scenario: "bridges-intact" });
+    await overlay("wave-arrival.geojson", { type: "Point", coordinates: [-123.95, 45.99] }, { minutes: 21 });
+
+    const pub = await buildPack({ inputDir, outDir, builtAt });
+    expect(pub.report.excluded).toHaveLength(4);
+    expect(pub.report.excluded.every(({ reason }) => reason === "excluded: DOGAMI licence HOLD")).toBe(true);
+    for (const file of await readdir(outDir)) {
+      const bytes = await readFile(join(outDir, file), "utf8");
+      expect(bytes).not.toMatch(/DOGAMI|local-synthetic|assembly-east|routes.geojson-synthetic/);
+    }
+    await expect(createPackReader(source(outDir)).loadSafePoints()).resolves.toEqual([]);
+    const audit = await json(join(pub.auditDir, "source-manifest.json"));
+    expect(audit.sources[0].features[0]).toMatchObject({ id: "local-synthetic", status: "excluded: DOGAMI licence HOLD" });
+
+    const local = await buildPack({ inputDir, outDir: join(directory, "local"), builtAt, distribution: "local" });
+    expect(local.manifest).toMatchObject({ distribution: "local-only", license: "HOLD: pending DOGAMI written confirmation" });
+    expect(local.report).toMatchObject({ counts: { zones: 3, safePoints: 2, routes: 1, waveArrival: 1 }, excluded: [] });
+    const attribution = await json(join(local.outDir, "attribution.json"));
+    expect(attribution.sources[0]).toMatchObject({
+      attribution: expect.stringContaining("OTGC-1.0 (2022)"),
+      disclaimer: expect.stringMatching(/legal, engineering, surveying.*private property.*not affiliated with or endorsed by DOGAMI/),
+    });
+    expect(await readFile(join(local.outDir, "safe-points.json"), "utf8")).not.toContain("nodeId");
+    expect(await readFile(join(local.outDir, "graph.json"), "utf8")).not.toMatch(/DOGAMI|assembly-east/);
+  });
+
+  it.each([
+    ["ways.geojson", { tags: { highway: "path", dogamiAssemblyId: "join" } }, /DOGAMI cross-reference/],
+    ["zones.geojson", { osmWayId: 123 }, /OSM cross-reference/],
+    ["safe-points.geojson", { kind: "assembly-area", nodeId: "123" }, /OSM cross-reference/],
+  ])("fails %s with stored references across DOGAMI and OSM", async (path, properties, error) => {
+    if (path !== "ways.geojson") await editInput("sources.json", (config) => { config.inputs[path].origin = "dogami"; });
+    await editInput(path, (data) => { data.features[0].properties = properties; });
+    await expect(buildPack({ inputDir, outDir, distribution: "local" })).rejects.toThrow(error);
+    await expect(readdir(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("fails an undeclared DOGAMI feature that would enter a public pack", async () => {
+    await editInput("zones.geojson", (data) => { data.features[0].properties.source = "DOGAMI"; });
+    await expect(buildPack({ inputDir, outDir })).rejects.toThrow(/DOGAMI data found without/);
+  });
+
+  it("excludes an opaque basemap with declared DOGAMI layers and rejects it for a local OSM pack", async () => {
+    await editInput("sources.json", (data) => { data.inputs["seaside-base.pmtiles"].layers.push("dogami-tsunami"); });
+    const built = await buildPack({ inputDir, outDir, builtAt });
+    expect(built.report.excluded).toContainEqual(expect.objectContaining({ path: "seaside-base.pmtiles" }));
+    expect(built.manifest.files.some(({ path }) => path === "seaside-base.pmtiles")).toBe(false);
+    await expect(buildPack({ inputDir, outDir: join(directory, "local"), distribution: "local" }))
+      .rejects.toThrow(/DOGAMI data cannot be stored in an OSM derivative database/);
+  });
+
+  it.each([
+    ["ways.geojson", "https://download.geofabrik.de/north-america/us/oregon-latest.osm.pbf"],
+    ["seaside-base.pmtiles", "https://build.protomaps.com/latest.pmtiles"],
+    ["seaside-base.pmtiles", "https://build.protomaps.com/oregon.pmtiles"],
+  ])("rejects undated or mutable URLs for %s", async (path, pinnedUrl) => {
+    await editInput("sources.json", (data) => { data.inputs[path].pinnedUrl = pinnedUrl; });
+    await expect(buildPack({ inputDir, outDir })).rejects.toThrow(/requires a pinned source URL/);
+  });
+
+  it("records dates and separately hashes prepared inputs and pinned upstream archives", async () => {
+    await editInput("sources.json", (data) => {
+      data.inputs["seaside-base.pmtiles"].pinnedUrl = "https://build.protomaps.com/20261203.pmtiles";
+      Object.assign(data.inputs["ways.geojson"], {
+        pinnedUrl: "https://download.geofabrik.de/north-america/us/oregon-261203.osm.pbf",
+        archivePath: "archives/oregon-261203.osm.pbf", archiveSha256: "a".repeat(64), archiveBytes: 500_123,
+      });
+    });
+    const { manifest } = await buildPack({ inputDir, outDir, builtAt });
+    expect(manifest.sources.find(({ id }) => id === "synthetic-ways")?.input).toMatchObject({
+      archivePath: "archives/oregon-261203.osm.pbf", archiveSha256: "a".repeat(64), archiveBytes: 500_123,
+    });
+    expect(manifest.sources.find(({ id }) => id === "synthetic-basemap")?.input?.pinnedUrl)
+      .toBe("https://build.protomaps.com/20261203.pmtiles");
+  });
+
+  it("rejects missing elevation rather than dropping a safety edge", async () => {
+    await editInput("elevation.json", (data) => { data.rows = data.rows.map((row: number[]) => row.map(() => null)); });
+    await expect(buildPack({ inputDir, outDir })).rejects.toThrow(/Missing elevation at a routing node/);
+  });
+
+  it("trims H files first without changing the class-S artifacts", async () => {
+    const original = await buildPack({ inputDir, outDir, builtAt });
+    await truncate(join(inputDir, "topo.pmtiles"), SEASIDE_PACK_BUDGET_BYTES);
+    const trimmed = await buildPack({ inputDir, outDir: join(directory, "trimmed"), builtAt });
+    expect(trimmed.report.trimmed).toMatchObject([{ path: "topo.pmtiles", class: "H" }]);
+    expect(trimmed.report.budget.originalBytes).toBeGreaterThan(SEASIDE_PACK_BUDGET_BYTES);
+    expect(trimmed.report.budget.ok).toBe(true);
+    expect(trimmed.manifest.files.filter(({ class: kind }) => kind === "S"))
+      .toEqual(original.manifest.files.filter(({ class: kind }) => kind === "S"));
+  });
+
+  it("fails with an audit report when mandatory files exceed the budget", async () => {
+    await editInput("safe-points.geojson", (data) => { data.features[0].properties.name = "n".repeat(SEASIDE_PACK_BUDGET_BYTES); });
+    await expect(buildPack({ inputDir, outDir })).rejects.toThrow(/budget-exceeded/);
+    await expect(readdir(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await json(join(outDir + ".audit", "build-report.json"))).toMatchObject({
+      budget: { ok: false }, invariants: { ok: false, failures: [{ code: "budget-exceeded" }] },
+    });
+  });
+});
+
+describe("build-side signing and device trust", () => {
+  it("imports the operator's bundled public key and verifies a pack signed with a separately trusted ephemeral key", async () => {
+    const bundled = await loadTrustedPackKeys();
+    expect(bundled.get("evacup-pack-b77d1125a099")).toMatchObject({ type: "public", usages: ["verify"] });
+    const { entry, signing } = ephemeralSigner();
+    const unsigned = await buildPack({ inputDir, outDir, builtAt });
+    const signed = await buildPack({ inputDir, outDir: join(directory, "signed"), builtAt, signing });
+    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
+    const reader = createPackReader(source(signed.outDir), { verifySignature });
+    const manifest = await reader.readManifest();
+    expect(manifest).toEqual(signed.manifest);
+    expect(manifest.signature).toMatchObject({ algorithm: "Ed25519", keyId: entry.keyId });
+    expect(await reader.verifyFiles(manifest)).toEqual({ ok: true });
+    expect(signed.report.budget.manifestBytes).toBe((await readFile(join(signed.outDir, "manifest.json"))).byteLength);
+    for (const { path } of unsigned.manifest.files) {
+      expect(await readFile(join(signed.outDir, path))).toEqual(await readFile(join(unsigned.outDir, path)));
+    }
+    await expect(createPackReader(source(unsigned.outDir), { verifySignature }).readManifest())
+      .rejects.toMatchObject({ reason: "unsigned" });
+  });
+
+  it("rejects a wrong key, tampered content and unsigned changes to v2 provenance and distribution", async () => {
+    const { entry, signing } = ephemeralSigner();
+    const signed = await buildPack({ inputDir, outDir, builtAt, signing });
+    const wrongKey = ephemeralSigner(entry.keyId).entry;
+    const wrong = createEd25519Verifier(await loadTrustedPackKeys([wrongKey]));
+    await expect(createPackReader(source(outDir), { verifySignature: wrong }).readManifest())
+      .rejects.toMatchObject({ reason: "invalid" });
+    expect(await readFile(join(outDir, "seaside-base.pmtiles"))).toEqual(await readFile(join(inputDir, "seaside-base.pmtiles")));
+    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
+    const { manifest } = signed;
+    for (const changed of [
+      { ...manifest, distribution: "local-only" as const },
+      { ...manifest, files: manifest.files.map((file) => ({ ...file, license: "CC0" })) },
+      { ...manifest, sources: manifest.sources.map((entry) => !entry.input ? entry : {
+        ...entry, input: { ...entry.input, pinnedUrl: "https://example.invalid/2025-01-01" },
+      }) },
+    ]) {
+      await expect(createPackReader(source(outDir, changed), { verifySignature }).readManifest())
+        .rejects.toMatchObject({ reason: "invalid" });
+    }
+    const graph = await readFile(join(outDir, "graph.json"));
+    graph[2] ^= 1;
+    await writeFile(join(outDir, "graph.json"), graph);
+    const reader = createPackReader(source(outDir), { verifySignature });
+    await expect(reader.loadGraph()).rejects.toThrow(/hash-mismatch/);
+    expect(await readFile(join(outDir, "graph.json"))).toEqual(graph);
+  });
+
+  it("persists the last verified build and rejects older packs with a new reader and adapter", async () => {
+    const { entry, signing } = ephemeralSigner();
+    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
+    const old = await buildPack({ inputDir, outDir, builtAt, signing });
+    const newer = await buildPack({ inputDir, outDir: join(directory, "newer"), builtAt: later, signing });
+    const disk = new Map<string, string>();
+    const reader = createPackReader(source(newer.outDir), { verifySignature, rollbackStore: memoryRollbackStore(disk) });
+    await expect(reader.readManifest()).resolves.toMatchObject({ builtAt: later });
+    expect(disk.get("seaside-or")).toBe(later);
+    const restarted = createPackReader(source(old.outDir), { verifySignature, rollbackStore: memoryRollbackStore(disk) });
+    await expect(restarted.readManifest()).rejects.toThrow(/predates the trusted minimum/);
+    await expect(restarted.verifySignature(old.manifest)).resolves.toBe(false);
+  });
+
+  it("never raises the persisted floor for an unsigned, forged or damaged pack", async () => {
+    const { entry, signing } = ephemeralSigner();
+    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
+    const unsigned = await buildPack({ inputDir, outDir, builtAt: later });
+    const signed = await buildPack({ inputDir, outDir: join(directory, "signed"), builtAt: later, signing });
+    const disk = new Map<string, string>([["seaside-or", builtAt]]);
+    const options = { verifySignature, rollbackStore: memoryRollbackStore(disk), allowUnsigned: true };
+    await expect(createPackReader(source(unsigned.outDir), options).readManifest()).resolves.toMatchObject({ builtAt: later });
+    const forged = { ...signed.manifest, region: "FORGED" };
+    await expect(createPackReader(source(signed.outDir, forged), options).readManifest()).rejects.toMatchObject({ reason: "invalid" });
+    await writeFile(join(signed.outDir, "topo.pmtiles"), "bad");
+    await expect(createPackReader(source(signed.outDir), options).readManifest()).rejects.toThrow(/size-mismatch/);
+    expect(disk.get("seaside-or")).toBe(builtAt);
+  });
+
+  it("rejects a pack if a concurrent acceptance advanced the floor after its initial check", async () => {
+    const { entry, signing } = ephemeralSigner();
+    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
+    const old = await buildPack({ inputDir, outDir, builtAt, signing });
+    const newer = await buildPack({ inputDir, outDir: join(directory, "newer"), builtAt: later, signing });
+    const disk = new Map<string, string>();
+    const rollbackStore = memoryRollbackStore(disk);
+    const readOld = source(old.outDir);
+    const readBytes = readOld.getBytes;
+    readOld.getBytes = async (path) => {
+      if (path === "zones.json") {
+        await createPackReader(source(newer.outDir), { verifySignature, rollbackStore }).readManifest();
+      }
+      return readBytes(path);
+    };
+    await expect(createPackReader(readOld, { verifySignature, rollbackStore }).readManifest()).rejects.toThrow(/trusted minimum/);
+    expect(disk.get("seaside-or")).toBe(later);
+  });
+});

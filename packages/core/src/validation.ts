@@ -1,4 +1,4 @@
-import type { AreaGeometry, LinearRing, LngLat } from "./types.js";
+import type { AreaGeometry, LineGeometry, LinearRing, LngLat } from "./types.js";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -30,6 +30,14 @@ export function isAreaGeometry(value: unknown): value is AreaGeometry {
   if (value.type === "Polygon") return isPolygonCoordinates(value.coordinates);
   return value.type === "MultiPolygon" && Array.isArray(value.coordinates)
     && value.coordinates.length > 0 && value.coordinates.every(isPolygonCoordinates);
+}
+
+export function isLineGeometry(value: unknown): value is LineGeometry {
+  const isLine = (line: unknown): boolean => Array.isArray(line) && line.length >= 2 && line.every(isLngLat);
+  if (!isRecord(value)) return false;
+  if (value.type === "LineString") return isLine(value.coordinates);
+  return value.type === "MultiLineString" && Array.isArray(value.coordinates)
+    && value.coordinates.length > 0 && value.coordinates.every(isLine);
 }
 
 export function isTimestamp(value: unknown): value is string {

@@ -2,12 +2,20 @@ import { servePack } from "./packs.js";
 import type { PackBucket } from "./packs.js";
 import { safeLog } from "./safe-log.js";
 import type { SafeLogFields } from "./safe-log.js";
+import { decodeStoredSnapshot, followOfficials, pollAlerts, snapshotView, validTime } from "./alert-snapshot.js";
+import type { AlertGuidance, AlertPollerOptions, SnapshotFeedState } from "./alert-snapshot.js";
+import type { AlertFeed } from "./alert-feeds.js";
+
+export type { AlertFeed, AlertFeedFetch } from "./alert-feeds.js";
+export type { AlertGuidance, AlertPollerOptions, SnapshotAlert, SnapshotFeedState } from "./alert-snapshot.js";
 
 export interface AlertSnapshot {
   readonly status: "ok";
   readonly lastHeardAt: string;
   readonly expiresAt: string;
   readonly alerts: readonly unknown[];
+  readonly feeds?: Readonly<Record<AlertFeed, SnapshotFeedState>>;
+  readonly guidance?: AlertGuidance;
 }
 
 export interface AlertFetcher {
@@ -20,18 +28,11 @@ export interface WorkerBindings {
     put(key: string, value: string): Promise<void>;
   };
   readonly PACKS_R2: PackBucket;
+  readonly SEASIDE_ALERT_ZONES?: string;
 }
 
 export const snapshotKey = "alerts:snapshot";
 export const lastHeardKey = "alerts:last-heard-at";
-
-function validTime(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value);
-  if (!match || !Number.isFinite(Date.parse(value))) return false;
-  const date = new Date(value.slice(0, 10) + "T00:00:00Z");
-  return date.getUTCMonth() + 1 === Number(match[2]) && date.getUTCDate() === Number(match[3]);
-}
 
 function validSnapshot(value: unknown): value is AlertSnapshot {
   if (typeof value !== "object" || value === null) return false;
@@ -41,11 +42,10 @@ function validSnapshot(value: unknown): value is AlertSnapshot {
     && Date.parse(value.expiresAt) > Date.parse(value.lastHeardAt);
 }
 
-function decodeSnapshot(raw: string | null): AlertSnapshot | null {
+function decodeSnapshot(raw: string | null): unknown {
   if (!raw) return null;
   try {
-    const value: unknown = JSON.parse(raw);
-    return validSnapshot(value) ? value : null;
+    return JSON.parse(raw);
   } catch {
     return null;
   }
@@ -55,16 +55,26 @@ function json(value: unknown, status = 200): Response {
   return Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-async function getAlerts(kv: WorkerBindings["ALERTS_KV"], now: number): Promise<Response> {
-  const snapshot = decodeSnapshot(await kv.get(snapshotKey));
+async function getAlerts(kv: WorkerBindings["ALERTS_KV"], now: number, configured: boolean): Promise<Response> {
+  const stored = decodeSnapshot(await kv.get(snapshotKey));
+  const polled = decodeStoredSnapshot(stored);
+  if (polled) return json(snapshotView(polled, now));
+  const snapshot = validSnapshot(stored) ? stored : null;
   if (snapshot && snapshot.alerts.length && Date.parse(snapshot.lastHeardAt) <= now
-    && Date.parse(snapshot.expiresAt) > now) return json(snapshot);
+    && Date.parse(snapshot.expiresAt) > now) {
+    if (!configured) return json(snapshot);
+    return json({
+      ...snapshot, feeds: snapshotView(null, now).feeds, guidance: followOfficials,
+    });
+  }
   const marker = await kv.get(lastHeardKey);
   const candidates = [snapshot?.lastHeardAt, marker].filter(
     (time): time is string => validTime(time) && Date.parse(time) <= now,
   );
   const lastHeardAt = candidates.sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
-  return json({ status: "no-data", lastHeardAt });
+  return json(configured ? snapshotView(null, now, lastHeardAt) : {
+    status: "no-data", lastHeardAt, guidance: followOfficials,
+  });
 }
 
 function routeFor(path: string): SafeLogFields["route"] {
@@ -73,26 +83,44 @@ function routeFor(path: string): SafeLogFields["route"] {
   return path.startsWith("/packs/") ? "pack" : "other";
 }
 
-export function createWorker(fetcher?: AlertFetcher, now: () => number = Date.now) {
+export function createWorker(fetcher?: AlertFetcher, now: () => number = () => Date.now(), poller?: AlertPollerOptions) {
+  const polling = new WeakSet<WorkerBindings["ALERTS_KV"]>();
   return {
     async fetch(request: Request, env: WorkerBindings): Promise<Response> {
+      // Routing and responses are independent of the query string on every endpoint.
       const { pathname } = new URL(request.url);
       const route = routeFor(pathname);
       if (route === "other") return new Response(null, { status: 404 });
       if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
       try {
         if (route === "health") return json({ status: "ok" });
-        if (route === "snapshot") return await getAlerts(env.ALERTS_KV, now());
+        if (route === "snapshot") return await getAlerts(env.ALERTS_KV, now(), poller !== undefined);
         return await servePack(request, pathname.slice("/packs/".length), env.PACKS_R2);
       } catch {
         safeLog({ route, status: 503, error: "storage" });
-        if (route === "snapshot") return json({ status: "no-data", lastHeardAt: null }, 503);
+        if (route === "snapshot") return json(poller ? snapshotView(null, now()) : {
+          status: "no-data", lastHeardAt: null, guidance: followOfficials,
+        }, 503);
         return new Response(null, { status: 503, headers: { "Cache-Control": "no-store" } });
       }
     },
 
-    async scheduled(_controller: ScheduledController, env: WorkerBindings): Promise<void> {
-      // M0 has no upstream adapter. Future NWS/NTWC polling must run no more often than every 30 s.
+    async scheduled(controller: ScheduledController, env: WorkerBindings): Promise<void> {
+      if (poller) {
+        const kv = env.ALERTS_KV;
+        controller.noRetry();
+        if (polling.has(kv)) return;
+        polling.add(kv);
+        try {
+          const seasideZones = poller.seasideZones ?? env.SEASIDE_ALERT_ZONES?.split(",");
+          await pollAlerts(kv, snapshotKey, { ...poller, seasideZones }, controller.scheduledTime, now);
+        } catch {
+          safeLog({ route: "scheduled", error: "poll" });
+        } finally {
+          polling.delete(kv);
+        }
+        return;
+      }
       if (!fetcher) return;
       try {
         const snapshot = await fetcher.fetchSnapshot();
@@ -110,7 +138,10 @@ export function createWorker(fetcher?: AlertFetcher, now: () => number = Date.no
   } satisfies ExportedHandler<WorkerBindings>;
 }
 
-export default createWorker() satisfies ExportedHandler<{
+export default createWorker(undefined, undefined, {
+  fetch: (url, init) => fetch(url, init),
+}) satisfies ExportedHandler<{
   ALERTS_KV: KVNamespace;
   PACKS_R2: R2Bucket;
+  SEASIDE_ALERT_ZONES?: string;
 }>;
