@@ -1,0 +1,22 @@
+{
+  "engine": "valhalla",
+  "version": "Invented oracle file for local tests",
+  "synthetic": true,
+  "scenarios": [
+    {
+      "id": "bridges-intact",
+      "samples": [
+        { "startId": "west-river", "reachable": true, "etaSeconds": 260, "distanceM": 310 },
+        { "startId": "west-block", "reachable": false }
+      ]
+    },
+    {
+      "id": "bridges-out",
+      "timeLimitSeconds": 430,
+      "samples": [
+        { "startId": "west-river", "etaSeconds": 410 },
+        { "startId": "north-west", "etaSeconds": 430, "distanceM": 520 }
+      ]
+    }
+  ]
+}

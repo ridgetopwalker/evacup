@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { isRecord } from "@evacup/core";
 import type { PackManifest } from "@evacup/core";
 import { buildPack } from "./build.js";
+import { calibrationUsage, runCalibration } from "./calibration-cli.js";
 import { parseBounds } from "./inputs.js";
 import { loadSigningKey } from "./signing.js";
 
@@ -10,6 +11,7 @@ const usage = [
   "Usage: node packages/pack-builder/dist/cli.js build --input <dir> --out <dir>",
   "       [--bbox=west,south,east,north] [--distribution public|local]",
   "       [--previous-manifest <path>] [--sign --key-file <path> --key-id <id>]",
+  calibrationUsage,
 ].join("\n");
 
 async function previousManifest(path: string): Promise<Pick<PackManifest, "files">> {
@@ -30,6 +32,7 @@ async function main(args: string[]): Promise<void> {
     console.log(usage);
     return;
   }
+  if (args[0] === "calibrate") return runCalibration(args.slice(1));
   if (args[0] !== "build") throw new Error(usage);
   const values = (() => {
     try {
