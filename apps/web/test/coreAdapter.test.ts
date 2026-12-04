@@ -116,4 +116,47 @@ describe("core-backed UI adapter", () => {
     const d = await adapter().getAlertDetail("go-now");
     expect(d.sourceParagraphs.join(" ")).toMatch(/STUB: alert poller/);
   });
+
+  it("no-data and safe alert detail never show GO NOW or warning copy", async () => {
+    const a = adapter();
+    const stale = await a.getAlertDetail("no-data");
+    expect(stale.headingLevel).toBe("no-data");
+    expect(stale.feedStale).toBe(true);
+    expect(stale.officialAlert).toBeUndefined();
+    const staleBlob = `${stale.heading} ${stale.why.join(" ")} ${stale.sourceParagraphs.join(" ")}`;
+    expect(staleBlob).not.toMatch(/GO NOW/i);
+    expect(staleBlob).not.toMatch(/tsunami warning is in effect/i);
+    expect(staleBlob).not.toMatch(/leave immediately/i);
+    expect(stale.why.join(" ")).toMatch(/not an all-clear/i);
+
+    const home = await a.getAlertDetail("safe");
+    expect(home.headingLevel).toBe("safe");
+    expect(home.feedStale).toBeFalsy();
+    const homeBlob = `${home.heading} ${home.why.join(" ")} ${home.sourceParagraphs.join(" ")}`;
+    expect(homeBlob).not.toMatch(/GO NOW/i);
+    expect(homeBlob).not.toMatch(/tsunami warning is in effect/i);
+    expect(homeBlob).not.toMatch(/leave immediately/i);
+  });
+
+  it("listPoints marks inZone only when classifyZoneLocation is inside, not near", async () => {
+    const pts = await adapter().listPoints();
+    const official = pts.filter((p) => p.kind === "official");
+    expect(official.length).toBeGreaterThan(0);
+    expect(official.every((p) => p.inZone === false)).toBe(true);
+  });
+
+  it("decision and alert copy use the wired route, pack and CAP time, not M0 mockup text", async () => {
+    const a = adapter();
+    const route = await a.getRoute("go-now");
+    const goNow = await a.getDecision("go-now");
+    const blob = `${goNow.subline ?? ""} ${goNow.rows.flatMap((r) => r.paragraphs ?? []).join(" ")} ${goNow.source.issuedText}`;
+    expect(blob).toContain(route.destinationName);
+    expect(blob).toContain(String(route.walkMiles));
+    expect(blob).toMatch(/7:04 PM PT, Jan 1, 2026/);
+    expect(blob).not.toMatch(/Seaside Heights/);
+    expect(blob).not.toMatch(/December 3, 2026/);
+    const detail = await a.getAlertDetail("go-now");
+    expect(detail.sourceParagraphs.join(" ")).toMatch(/7:04 PM PT, Jan 1, 2026/);
+    expect(detail.sourceParagraphs.join(" ")).not.toMatch(/December 3, 2026/);
+  });
 });

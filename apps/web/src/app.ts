@@ -4,7 +4,7 @@ import { loadLayerVisibility, toggleLayer } from "./map/layerPrefs";
 import type { LayerVisibility, MapLayerId } from "./map/layers";
 import { syncLayerToggles } from "./ui/mapOverlays";
 import { browserStore, type KeyValueStore } from "./adapter/storage";
-import { parseRoute } from "./router";
+import { creditsBackHref, parseRoute } from "./router";
 import { decisionScreen } from "./screens/decision";
 import { navDesktopScreen, navPhoneScreen } from "./screens/nav";
 import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./screens/other";
@@ -168,7 +168,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         html = mapsScreen(await core.getMapPack(), frame);
         break;
       case "credits":
-        html = creditsScreen(frame);
+        html = creditsScreen(frame, creditsBackHref(route));
         break;
       default:
         if (seq !== renderSeq) return;

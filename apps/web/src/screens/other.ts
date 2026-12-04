@@ -1,16 +1,23 @@
 import { t } from "../i18n/en";
 import type { AlertDetailView, EvacPoint, MapPackStatus, OfficialAlertText } from "../adapter/types";
 import { dogamiShortHtml } from "./credits";
+import { creditsHref } from "../router";
+import { formatPtHm } from "../ui/time";
 import { esc, safeHref } from "../ui/html";
 import { icon } from "../ui/icons";
 import { rowHtml } from "../ui/rows";
 import { backHeader, phoneShell, type FrameOpts } from "./shell";
 
+function lastHeardHtml(iso: string | undefined): string {
+  const text = iso ? `${t("lastHeard")}${formatPtHm(iso)}` : t("lastUpdateUnknown");
+  return `<p class="last-heard" data-last-heard>${esc(text)}</p>`;
+}
+
 function staleHtml(detail: AlertDetailView): string {
   if (!detail.feedStale) return "";
-  return `<div class="stale-feed" role="status" data-stale-feed><p>${esc(t("alertFeedStale"))}</p><p>${esc(
-    t("followLocalOfficials"),
-  )}</p></div>`;
+  return `<div class="stale-feed" role="status" data-stale-feed><p>${esc(t("alertFeedStale"))}</p>${lastHeardHtml(
+    detail.lastHeardAt,
+  )}<p>${esc(t("followLocalOfficials"))}</p></div>`;
 }
 
 /** Official alert text, word for word, with its source and "as of" time. */
@@ -106,7 +113,7 @@ export function mapsScreen(pack: MapPackStatus, frame: FrameOpts): string {
         sublabel: `${pack.sizeLabel} · ${pack.statusText}`,
         paragraphs: [pack.detail],
       },
-    )}${rowHtml({ tone: "source", icon: "info", label: t("creditsTitle"), href: "#/credits" })}</div><div class="spacer"></div></div>`,
+    )}${rowHtml({ tone: "source", icon: "info", label: t("creditsTitle"), href: creditsHref("maps") })}</div><div class="spacer"></div></div>`,
   });
 }
 

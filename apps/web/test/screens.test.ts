@@ -173,6 +173,25 @@ describe("screens", () => {
     expect(decisionScreen(d, frame)).toContain('class="status"');
     expect(decisionScreen(d, plain)).not.toContain('class="status"');
   });
+
+  it("mock fallback no-data and safe alert detail never show GO NOW or warning copy", async () => {
+    const a = createMockAdapter(memoryStore());
+    const stale = await a.getAlertDetail("no-data");
+    expect(stale.feedStale).toBe(true);
+    expect(stale.headingLevel).toBe("no-data");
+    const staleBlob = `${stale.heading} ${stale.why.join(" ")} ${stale.sourceParagraphs.join(" ")}`;
+    expect(staleBlob).not.toMatch(/GO NOW/i);
+    expect(staleBlob).not.toMatch(/tsunami warning is in effect/i);
+    expect(alertDetailScreen(stale, plain)).not.toContain('class="now-on-light"');
+    expect(alertDetailScreen(stale, plain)).toContain("Last update time unknown");
+
+    const home = await a.getAlertDetail("safe");
+    expect(home.headingLevel).toBe("safe");
+    expect(home.feedStale).toBeFalsy();
+    const homeBlob = `${home.heading} ${home.why.join(" ")} ${home.sourceParagraphs.join(" ")}`;
+    expect(homeBlob).not.toMatch(/GO NOW/i);
+    expect(homeBlob).not.toMatch(/tsunami warning is in effect/i);
+  });
 });
 
 describe("safeHref", () => {

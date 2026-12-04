@@ -87,7 +87,7 @@ h1 {
   box-shadow: inset 0 0 0 2px #6d8a8b;
 }
 .toggle.off::after {
-  left: 3px;
+  left: 4px;
 }
 
 /* Add a point form (browser-only) */
@@ -210,11 +210,16 @@ h1 {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
   font-size: 14px;
   max-width: 240px;
+  max-height: min(36vh, 280px);
+  overflow: auto;
 }
 .layer-panel summary {
   cursor: pointer;
   font-weight: 700;
   padding: 8px 12px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
   list-style-position: inside;
 }
 .layer-list {
@@ -227,7 +232,7 @@ h1 {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 40px;
+  min-height: 44px;
   border-top: 1px solid #e1e7ea;
 }
 .layer-row .toggle {
@@ -321,7 +326,7 @@ h1 {
 }
 .credits-urls span {
   word-break: break-all;
-  text-decoration: underline;
+  text-decoration: none;
 }
 
 /* Short DOGAMI disclaimer on assembly-area and route screens */
@@ -419,6 +424,8 @@ h1 {
   }
   .layer-panel {
     left: calc(var(--side, 20px) + 10px);
+    max-width: min(240px, calc(100% - (var(--side, 20px) * 2) - 20px));
+    max-height: 32vh;
   }
 }
 /* Guidance label must stay legible on the dark GO NOW screen. */

@@ -7,11 +7,12 @@ import { memoryPackSource } from "../src/adapter/packSource";
 import { memoryStore } from "../src/adapter/storage";
 import type { GeoJsonFeatureCollection } from "../src/adapter/types";
 import { creditsScreen, dogamiShortHtml } from "../src/screens/credits";
+import { officialSourceLabel } from "../src/adapter/sourceLabel";
 import { alertDetailScreen, pointsScreen } from "../src/screens/other";
 import { decisionScreen } from "../src/screens/decision";
 import { navDesktopScreen, navPhoneScreen } from "../src/screens/nav";
 import { mapCreditHtml } from "../src/ui/mapOverlays";
-import { formatPtAsOf } from "../src/ui/time";
+import { formatPtAsOf, formatPtHm } from "../src/ui/time";
 import { parseRoute } from "../src/router";
 import { DEFAULT_LAYER_VISIBILITY } from "../src/map/layers";
 
@@ -75,7 +76,7 @@ describe("map corner and DOGAMI short disclaimer", () => {
   it("map credit shows © OpenStreetMap contributors and links to in-app credits", () => {
     const c = mapCreditHtml();
     expect(c).toContain("© OpenStreetMap contributors");
-    expect(c).toContain('href="#/credits"');
+    expect(c).toContain('href="#/credits?from=nav"');
   });
   it("route screens (phone and desktop) carry the short DOGAMI disclaimer", async () => {
     const r = await adapter().getRoute("go-now");
@@ -121,9 +122,14 @@ describe("official alert text and EvacUp guidance", () => {
     expect(d.officialAlert).toBeUndefined();
     const html = alertDetailScreen(d, plain);
     expect(html).toContain("Follow local officials.");
+    expect(html).toContain("Last update time unknown");
+    expect(html).toContain("data-last-heard");
     expect(html).not.toContain('class="now-on-light"');
+    expect(html).not.toMatch(/tsunami warning is in effect/i);
+    expect(d.why.join(" ")).not.toMatch(/GO NOW/i);
     const nd = decisionScreen(await adapter().getDecision("no-data"), plain);
     expect(nd).toContain("Follow local officials.");
+    expect(nd).toContain("Last update time unknown");
     expect(nd).not.toContain("You&#39;re safe");
   });
   it("decision screens with EvacUp advice carry the EvacUp guidance label", async () => {
@@ -134,5 +140,18 @@ describe("official alert text and EvacUp guidance", () => {
   it("formats PT times", () => {
     expect(formatPtAsOf("2026-07-01T19:00:00Z")).toBe("12:00 PM PT, Jul 1, 2026");
     expect(formatPtAsOf("nope")).toBe("nope");
+    expect(formatPtHm("2026-01-02T03:04:05Z")).toBe("7:04 PM PT");
+  });
+  it("credits Back returns to the caller", () => {
+    expect(creditsScreen(plain, "#/nav?scenario=go-now")).toContain('href="#/nav?scenario=go-now"');
+    expect(creditsScreen(plain)).toContain('href="#/maps"');
+  });
+  it("derives the official source label from sender or senderName, with a generic fallback", () => {
+    expect(officialSourceLabel({ sender: "ntwc-fixture@example.invalid" })).toBe("National Tsunami Warning Center alert:");
+    expect(officialSourceLabel({ sender: "ops@weather.gov" })).toBe("National Weather Service alert:");
+    expect(officialSourceLabel({ sender: "unknown@example.invalid" })).toBe("Official alert:");
+    expect(officialSourceLabel({ sender: "County OEM" })).toBe("County OEM alert:");
+    expect(officialSourceLabel({ sender: "x@y.z", senderName: "State warning point" })).toBe("State warning point alert:");
+    expect(officialSourceLabel({ sender: "" })).toBe("Official alert:");
   });
 });

@@ -175,6 +175,24 @@ export const en = {
   followLocalOfficials: "Follow local officials.",
   alertFeedStale: "The alert feed is stale or unavailable. This is not an all-clear.",
   practiceAlert: "PRACTICE alert (Exercise/Test)",
+  officialAlertGeneric: "Official alert:",
+  officialNwsAlert: "National Weather Service alert:",
+  issuedPrefix: "Issued ",
+  hazardPrefix: "Hazard: ",
+  lastHeard: "Last heard ",
+  lastUpdateUnknown: "Last update time unknown",
+  nearestHighGroundIs: "Nearest high ground is ",
+  leaveNowFamily: "Take family and friends with you and leave now.",
+  leaveTogetherFamily: "Gather family, friends, and pets now, then leave together.",
+  dontPack: "Do not take time to pack.",
+  withFamilyFriends: "With family & friends",
+  about: "about",
+  alertDetailNoDataWhy:
+    "EvacUp has no stay-or-go advice until a fresh official alert is available.",
+  alertDetailSafeWhy:
+    "There is no active official alert in the current feed. This is the home state when the feed is fresh and no warning or advisory applies.",
+  alertDetailSafeSource: "No active official alert. The feed is fresh.",
+  alertDetailGoWhy: "A tsunami warning is in effect. Official guidance is to go to high ground within the time window shown.",
 } as const;
 
 export type StringKey = keyof typeof en;

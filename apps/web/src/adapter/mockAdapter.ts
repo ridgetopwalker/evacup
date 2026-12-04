@@ -1,4 +1,5 @@
 import type { AlertDetailView, EvacCoreAdapter, EvacPoint, MapPackStatus, ScenarioId } from "./types";
+import { t } from "../i18n/en";
 import { ALERT_DETAIL, MOCK_DECISIONS, MOCK_PACK, MOCK_POINTS, MOCK_ROUTE } from "./mockData";
 import { browserStore, readBoolean, readJson, type KeyValueStore } from "./storage";
 
@@ -87,15 +88,38 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
     },
     async getAlertDetail(scenario: ScenarioId = "go-now"): Promise<AlertDetailView> {
       const d = MOCK_DECISIONS[scenario] ?? MOCK_DECISIONS["go-now"];
+      const links = { officialUrl: d.source.officialUrl, officialLabel: d.source.officialLabel };
+      if (scenario === "no-data" || d.level === "no-data") {
+        return {
+          headingLevel: "no-data",
+          heading: d.headline,
+          why: d.rows.find((r) => r.tone === "why")?.paragraphs?.slice() ?? [
+            t("alertFeedStale"),
+            t("followLocalOfficials"),
+          ],
+          sourceParagraphs: [t("lastUpdateUnknown")],
+          ...links,
+          feedStale: true,
+        };
+      }
+      if (scenario === "safe" || d.level === "safe") {
+        return {
+          headingLevel: "safe",
+          heading: d.headline,
+          why: [t("alertDetailSafeWhy")],
+          sourceParagraphs: [t("alertDetailSafeSource")],
+          ...links,
+          feedStale: false,
+        };
+      }
       const level = d.level === "go" || d.level === "stay" ? d.level : "go-now";
-      if (scenario === "go-now" || scenario === "safe" || scenario === "no-data") {
+      if (scenario === "go-now") {
         return {
           headingLevel: "go-now",
           heading: ALERT_DETAIL.heading,
           why: [...ALERT_DETAIL.why],
           sourceParagraphs: [...ALERT_DETAIL.source],
-          officialUrl: d.source.officialUrl,
-          officialLabel: d.source.officialLabel,
+          ...links,
         };
       }
       return {
@@ -103,8 +127,7 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
         heading: level === "go" ? "GO to high ground" : level === "stay" ? "STAY" : ALERT_DETAIL.heading,
         why: d.rows.find((r) => r.tone === "why")?.paragraphs?.slice() ?? [...ALERT_DETAIL.why],
         sourceParagraphs: [d.source.agency, d.source.issuedText, d.source.hazardText],
-        officialUrl: d.source.officialUrl,
-        officialLabel: d.source.officialLabel,
+        ...links,
       };
     },
   };

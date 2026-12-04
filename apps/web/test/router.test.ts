@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRoute } from "../src/router";
+import { creditsBackHref, creditsHref, parseRoute } from "../src/router";
 
 describe("parseRoute", () => {
   it("defaults to home", () => {
@@ -26,5 +26,13 @@ describe("parseRoute", () => {
     const r = parseRoute("#/no-data");
     expect(r.name).toBe("no-data");
     expect(r.scenario).toBe("no-data");
+  });
+  it("credits Back returns to the caller, or maps when from is missing or unknown", () => {
+    expect(creditsHref("nav")).toBe("#/credits?from=nav");
+    expect(creditsBackHref(parseRoute("#/credits?from=nav"))).toBe("#/nav?scenario=go-now");
+    expect(creditsBackHref(parseRoute("#/credits?from=points"))).toBe("#/points");
+    expect(creditsBackHref(parseRoute("#/credits?from=maps"))).toBe("#/maps");
+    expect(creditsBackHref(parseRoute("#/credits"))).toBe("#/maps");
+    expect(creditsBackHref(parseRoute("#/credits?from=javascript:alert(1)"))).toBe("#/maps");
   });
 });

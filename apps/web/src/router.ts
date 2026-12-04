@@ -20,6 +20,8 @@ export interface ParsedRoute {
   practice: boolean;
   frame: boolean;
   desktop: boolean;
+  /** Screen the credits Back button should return to. */
+  from?: RouteName;
 }
 
 const NAMES: RouteName[] = [
@@ -59,5 +61,50 @@ export function parseRoute(hash: string, search = ""): ParsedRoute {
     practice: q.get("practice") === "1",
     frame: q.get("frame") === "1",
     desktop: q.get("desktop") === "1",
+    from: asFrom(q.get("from")),
   };
+}
+
+const CREDITS_FROM: RouteName[] = [
+  "home",
+  "go",
+  "go-now",
+  "nav",
+  "stay",
+  "alert",
+  "practice",
+  "points",
+  "maps",
+  "no-data",
+];
+
+function asFrom(value: string | null): RouteName | undefined {
+  return CREDITS_FROM.includes(value as RouteName) ? (value as RouteName) : undefined;
+}
+
+function queryFromRoute(route: Pick<ParsedRoute, "practice" | "frame" | "desktop" | "scenario">, includeScenario: boolean): string {
+  const q = new URLSearchParams();
+  if (includeScenario && route.scenario) q.set("scenario", route.scenario);
+  if (route.practice) q.set("practice", "1");
+  if (route.frame) q.set("frame", "1");
+  if (route.desktop) q.set("desktop", "1");
+  const s = q.toString();
+  return s ? `?${s}` : "";
+}
+
+/** Credits screen Back target. Unknown or missing `from` returns to Offline maps. */
+export function creditsBackHref(route: ParsedRoute): string {
+  const from = route.from ?? "maps";
+  const includeScenario = from === "nav" || from === "alert" || from === "go" || from === "go-now" || from === "stay";
+  return `#/${from}${queryFromRoute(route, includeScenario)}`;
+}
+
+/** In-app credits link that records the caller screen so Back can return there. */
+export function creditsHref(from: RouteName, extras?: { practice?: boolean; scenario?: ScenarioId; desktop?: boolean }): string {
+  const q = new URLSearchParams();
+  q.set("from", from);
+  if (extras?.scenario) q.set("scenario", extras.scenario);
+  if (extras?.practice) q.set("practice", "1");
+  if (extras?.desktop) q.set("desktop", "1");
+  return `#/credits?${q.toString()}`;
 }

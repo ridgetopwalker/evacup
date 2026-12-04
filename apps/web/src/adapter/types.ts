@@ -73,6 +73,8 @@ export interface DecisionView {
   inZoneText: string;
   rows: DecisionRow[];
   source: AlertSource;
+  /** ISO time of the last successful T5 poll, when known. */
+  lastHeardAt?: string;
 }
 
 export const ROW_TONES = [
@@ -228,6 +230,8 @@ export interface AlertDetailView {
   officialAlert?: OfficialAlertText;
   /** True when the alert feed is stale or failed: show "follow local officials", never an all-clear. */
   feedStale?: boolean;
+  /** ISO time of the last successful T5 poll, when known. Absent while T5 is stubbed. */
+  lastHeardAt?: string;
   /** Presentation level used to style the heading (e.g. red NOW). */
   headingLevel: DecisionLevel;
   heading: string;

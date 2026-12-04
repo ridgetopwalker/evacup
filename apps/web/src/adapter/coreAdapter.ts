@@ -13,9 +13,10 @@ import {
   type Zone,
   type ZoneStatus,
 } from "@evacup/core";
+import { officialSourceLabel } from "./sourceLabel";
 import { ALERT_POLLER_STUB, PACK_BUILDER_STUB, WEATHER_STUB } from "./stubs";
 import { formatPtAsOf } from "../ui/time";
-import { ALERT_DETAIL, MOCK_DECISIONS, MOCK_PACK } from "./mockData";
+import { MOCK_DECISIONS, MOCK_PACK } from "./mockData";
 import { browserStore, readBoolean, readJson, type KeyValueStore } from "./storage";
 import { parseCustomPoints } from "./mockAdapter";
 import type {
@@ -203,7 +204,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     const info = alert.info.find((i) => !i.language || i.language.toLowerCase().startsWith("en")) ?? alert.info[0];
     if (!info) return undefined;
     const text: OfficialAlertText = {
-      sourceLabel: t("officialNtwcAlert"),
+      sourceLabel: officialSourceLabel(alert),
       asOfText: `${t("asOf")} ${formatPtAsOf(alert.sent)}`,
       practice: alert.status === "Exercise" || alert.status === "Test",
     };
@@ -211,6 +212,35 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     if (info.description !== undefined) text.description = info.description;
     if (info.instruction !== undefined) text.instruction = info.instruction;
     return text;
+  }
+
+
+  function formatMiles(n: number): string {
+    return `${n} ${n === 1 ? t("mile") : t("miles")}`;
+  }
+
+  function issuedTextFor(alert: CapAlert | undefined): string {
+    return alert ? `${t("issuedPrefix")}${formatPtAsOf(alert.sent)}.` : t("lastUpdateUnknown");
+  }
+
+  function hazardTextFor(alert: CapAlert | undefined): string {
+    const event = alert?.info.find((i) => !i.language || i.language.toLowerCase().startsWith("en"))?.event ?? alert?.info[0]?.event;
+    return event ? `${t("hazardPrefix")}${event} · ${t("placeSeaside")}.` : "";
+  }
+
+  function nearestHighGround(dest: string, walkMiles: number): string {
+    return `${t("nearestHighGroundIs")}${dest}, ${formatMiles(walkMiles)}.`;
+  }
+
+  function sourceFromAlert(alert: CapAlert | undefined) {
+    const label = alert ? officialSourceLabel(alert) : t("officialAlertGeneric");
+    return {
+      agency: label.replace(/:$/, "."),
+      issuedText: issuedTextFor(alert),
+      hazardText: hazardTextFor(alert),
+      officialUrl: "https://www.tsunami.gov/",
+      officialLabel: t("copyViewOfficialAlertOnTsunamiGov"),
+    };
   }
 
   function presentLevel(scenario: ScenarioId, actionLevel: DecisionLevel, freshnessAlerts: string): DecisionLevel {
@@ -230,7 +260,9 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const level = presentLevel(scenario, actionLevel, situation.dataFreshness.alerts);
       const templateKey: ScenarioId = level === "safe" ? "safe" : level;
       const template = MOCK_DECISIONS[templateKey] ?? MOCK_DECISIONS[scenario];
-      const inZone = zoneStatus === "inside" || zoneStatus === "near";
+      const inZone = zoneStatus === "inside";
+      const route = await this.getRoute(scenario);
+      const alert = alertsFor(scenario, practice)[0];
       const view: DecisionView = {
         ...structuredClone(template),
         level,
@@ -239,10 +271,33 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         inZone,
         inZoneText: inZone ? t("inZone") : t("outsideZone"),
         placeName: t("placeSeaside"),
+        source: { ...template.source, ...sourceFromAlert(alert) },
       };
       if (coreDecision.action === "GO" && coreDecision.timeWindowMinutes) {
         view.windowText = `${t("leaveWithinPrefix")}${Math.round(coreDecision.timeWindowMinutes / 60)} ${t("hr")} · ${t("placeSeaside")}`;
       }
+      if (level === "go-now") {
+        view.subline = `${t("withFamilyFriends")} · ${t("about")} ${route.walkMinutes} ${t("min")} · ${t("placeSeaside")}`;
+      }
+      const destLine = nearestHighGround(route.destinationName, route.walkMiles);
+      view.rows = view.rows.map((row) => {
+        if (row.tone === "people") {
+          const lead = level === "go-now" ? t("leaveNowFamily") : t("leaveTogetherFamily");
+          const para =
+            level === "go-now" ? `${lead} ${destLine} ${t("dontPack")}` : `${lead} ${destLine}`;
+          return { ...row, paragraphs: [para] };
+        }
+        if (row.tone === "why") {
+          const first = row.paragraphs?.[0];
+          const sourceLine = `${view.source.agency} ${view.source.issuedText}`.trim();
+          const paras: string[] = [];
+          if (first && !/Seaside Heights|0\.6 mile|December 3, 2026/i.test(first)) paras.push(first);
+          else if (level === "go" || level === "go-now") paras.push(t("alertDetailGoWhy"));
+          paras.push(sourceLine);
+          return { ...row, paragraphs: paras };
+        }
+        return row;
+      });
       return view;
     },
 
@@ -304,7 +359,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           id: p.id,
           name: p.name ?? p.id,
           kind: "official",
-          inZone: status === "inside" || status === "near",
+          inZone: status === "inside",
           detail: `${t("officialSafePoint")} (${p.kind}) ${t("fromSamplePack")}.`,
           location: p.coordinates,
         });
@@ -347,31 +402,47 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     async getAlertDetail(scenario: ScenarioId = "go-now", callOpts?: { practice?: boolean }): Promise<AlertDetailView> {
       const practice = Boolean(callOpts?.practice);
       const decision = await this.getDecision(scenario, { practice });
-      const level = decision.level === "go" || decision.level === "stay" ? decision.level : "go-now";
       const officialAlert = officialTextFor(scenario, practice);
-      const feedStale = scenario === "no-data";
-      const base =
-        scenario === "go-now" || scenario === "safe" || scenario === "no-data"
-          ? {
-              headingLevel: "go-now" as const,
-              heading: ALERT_DETAIL.heading,
-              why: [...ALERT_DETAIL.why],
-              sourceParagraphs: [...ALERT_DETAIL.source, ALERT_POLLER_STUB],
-            }
-          : {
-              headingLevel: level,
-              heading: level === "go" ? t("goToHighGround") : level === "stay" ? t("stay") : ALERT_DETAIL.heading,
-              why: decision.rows.find((r) => r.tone === "why")?.paragraphs?.slice() ?? [...ALERT_DETAIL.why],
-              sourceParagraphs: [decision.source.agency, decision.source.issuedText, decision.source.hazardText, ALERT_POLLER_STUB],
-            };
-      const detail: AlertDetailView = {
-        headingLevel: base.headingLevel as DecisionLevel,
-        heading: base.heading,
-        why: base.why,
-        sourceParagraphs: base.sourceParagraphs,
+      const links = {
         officialUrl: decision.source.officialUrl,
         officialLabel: decision.source.officialLabel,
-        feedStale,
+      };
+      if (scenario === "no-data" || decision.level === "no-data") {
+        return {
+          headingLevel: "no-data",
+          heading: t("copyWeDonTHaveEnoughData"),
+          why: [t("alertFeedStale"), t("followLocalOfficials"), t("alertDetailNoDataWhy")],
+          sourceParagraphs: [t("lastUpdateUnknown"), ALERT_POLLER_STUB],
+          ...links,
+          feedStale: true,
+        };
+      }
+      if (scenario === "safe" || decision.level === "safe") {
+        return {
+          headingLevel: "safe",
+          heading: decision.headline,
+          why: [t("alertDetailSafeWhy")],
+          sourceParagraphs: [t("alertDetailSafeSource"), ALERT_POLLER_STUB],
+          ...links,
+          feedStale: false,
+        };
+      }
+      const heading =
+        decision.level === "go"
+          ? t("goToHighGround")
+          : decision.level === "stay"
+            ? t("stay")
+            : t("copyGoNowToHighGround");
+      const why =
+        decision.rows.find((r) => r.tone === "why")?.paragraphs?.slice() ??
+        (decision.level === "go" || decision.level === "go-now" ? [t("alertDetailGoWhy"), decision.source.issuedText] : []);
+      const detail: AlertDetailView = {
+        headingLevel: decision.level,
+        heading,
+        why,
+        sourceParagraphs: [decision.source.agency, decision.source.issuedText, decision.source.hazardText, ALERT_POLLER_STUB],
+        ...links,
+        feedStale: false,
       };
       if (officialAlert) detail.officialAlert = officialAlert;
       return detail;

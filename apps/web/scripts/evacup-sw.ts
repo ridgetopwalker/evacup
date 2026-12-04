@@ -19,7 +19,7 @@ export function listDistAssets(outDir: string): string[] {
   return out;
 }
 
-/** Relative shell URLs for same-origin assets. Skips sw.js and source maps. Never includes OSM tiles. */
+/** Relative shell URLs for same-origin assets. Skips sw.js and source maps. Same-origin only. */
 export function toShell(outDir: string, files: string[]): string[] {
   const rel = files
     .filter((f) => {

@@ -50,7 +50,7 @@ describe("layer policy (plan §4.2 must-keep)", () => {
   it("map credit shows ODbL OSM attribution plus USGS and DOGAMI", () => {
     const html = mapCreditHtml();
     // Map corner links to the in-app credits screen (works offline); the copyright/ODbL URLs are written out there.
-    expect(html).toContain('href="#/credits"');
+    expect(html).toContain('href="#/credits?from=nav"');
     expect(html).toContain("USGS 3DEP");
     expect(html).toContain("DOGAMI");
   });

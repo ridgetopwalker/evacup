@@ -1,4 +1,5 @@
 import type { WeatherView } from "../adapter/types";
+import { creditsHref } from "../router";
 import { MAP_LAYERS, layerDef, type LayerVisibility } from "../map/layers";
 import { t } from "../i18n/en";
 import { esc } from "./html";
@@ -58,8 +59,8 @@ export function weatherStripHtml(w: WeatherView): string {
  * Tapping it opens the in-app credits screen, which works offline and writes out the ODbL URL.
  * USGS 3DEP and DOGAMI short credits follow; full text is on the credits screen.
  */
-export function mapCreditHtml(): string {
-  return `<div class="map-credit" data-map-credit><a href="#/credits">${esc(t("osmCredit"))}</a> · ${esc(
+export function mapCreditHtml(from: "nav" = "nav"): string {
+  return `<div class="map-credit" data-map-credit><a href="${esc(creditsHref(from))}">${esc(t("osmCredit"))}</a> · ${esc(
     t("topoCredit"),
   )} · ${esc(t("dogamiCredit"))}<br /><span class="map-credit-note">${esc(t("syntheticPackNote"))}</span></div>`;
 }

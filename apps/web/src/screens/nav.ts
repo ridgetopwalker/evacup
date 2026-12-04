@@ -34,7 +34,7 @@ const OLD_CREDIT =
 function withMapOverlays(html: string, opts: NavScreenOpts): string {
   const overlays =
     (opts.layers ? layerToggleHtml(opts.layers) : "") + (opts.weather ? weatherStripHtml(opts.weather) : "");
-  return html.replace(OLD_CREDIT, () => overlays + `<div class="map-legal">${mapCreditHtml()}${dogamiShortHtml()}</div>`);
+  return html.replace(OLD_CREDIT, () => overlays + `<div class="map-legal">${mapCreditHtml("nav")}${dogamiShortHtml("", "#/credits?from=nav")}</div>`);
 }
 
 /** Phone navigation: map first, next turn, 12 min walk control + I'm safe. */
