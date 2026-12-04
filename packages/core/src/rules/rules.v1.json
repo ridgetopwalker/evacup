@@ -219,7 +219,6 @@
       "id": "tsunami-warning-unknown-zone",
       "conditions": {
         "hazard": "tsunami",
-        "zoneStatus": "unknown",
         "alert": {
           "event": "Tsunami Warning"
         }

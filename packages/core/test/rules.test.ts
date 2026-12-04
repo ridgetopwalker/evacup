@@ -110,6 +110,30 @@ describe("rule properties", () => {
     }
   });
 
+  it("requires flood-zone coverage alongside complete waterways and terrain data", async () => {
+    const tsunamiZones = await samplePack().loadZones();
+    const situation: Situation = {
+      ...base, hazard: "flood", location: [0, 0], alerts: [{
+        ...warning, info: [{ ...warning.info[0], event: "Flash Flood Warning" }],
+      }],
+    };
+    const floodPack = {
+      bounds: [-0.02, -0.02, 0.02, 0.02],
+      waterways: { type: "FeatureCollection", features: [] },
+      graph: { nodes: [
+        { id: "near", coordinates: [0, 0], elevationM: 12 },
+        { id: "farther", coordinates: [0.002, 0], elevationM: 15 },
+      ], edges: [] },
+    } as const;
+    expect(evaluateRules(rulesV1, { ...situation, floodPack: { ...floodPack, zones: tsunamiZones } }))
+      .toMatchObject({ action: "GO_NOW", avoidWater: true, reasons: [
+        "A flash flood warning applies here.",
+        "Pack data is insufficient to assess your location. Treat it as low-lying.",
+      ] });
+    expect(evaluateRules(rulesV1, { ...situation, floodPack: { ...floodPack, zones: { zones: [] } } }))
+      .toMatchObject({ action: "STAY", mode: "shelter" });
+  });
+
   it("fences off Exercise and Test alerts from live evaluation", () => {
     for (const type of ["exercise", "test"]) {
       const alert = fixtureAlert(type);

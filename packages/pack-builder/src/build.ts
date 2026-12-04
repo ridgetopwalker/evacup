@@ -216,8 +216,6 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const held = (input: InputArtifact) => excludedIds.has(input.source.id);
   const active = inputs.artifacts.filter((input) => !held(input));
   const activeSources = new Map(active.map((input) => [input.source.id, input]));
-  const licenses = new Map(inputs.artifacts.map((input) => [input.path, sourceLicense(input, elevation)]));
-  const license = (path: InputPath) => licenses.get(path)!;
   const zonesInput = get("zones.geojson");
   const pointsInput = get("safe-points.geojson");
   const zones = convertZones(zonesInput, bounds, held(zonesInput));
@@ -250,11 +248,17 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const packInventory = { layers: inventory.layers.filter(({ sourceId }) => !excludedIds.has(sourceId)) };
 
   // Required loader entries always exist. Held optional inputs contribute neither records nor metadata.
-  const fileForSource = new Map<string, string>();
+  const sourceOutputs = new Map<string, { path: string; license: PackLicenseMetadata }>();
+  function outputLicense(input: InputArtifact, path: string) {
+    const license = sourceLicense(input, elevation, path);
+    sourceOutputs.set(input.source.id, { path, license });
+    return license;
+  }
+  const license = (input: InputArtifact) => sourceOutputs.get(input.source.id)?.license
+    ?? sourceLicense(input, elevation, input === elevation ? "graph.json" : undefined);
   function outputFor(input: InputArtifact, path: string, data: object) {
     if (held(input)) return jsonOutput(path, metadataId, metadataLicense, data);
-    fileForSource.set(input.source.id, path);
-    return jsonOutput(path, input.source.id, license(input.path), data);
+    return jsonOutput(path, input.source.id, outputLicense(input, path), data);
   }
   const inventoryPath = "safety-inventory.json";
   const outputs: OutputArtifact[] = [
@@ -276,15 +280,14 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const tileChecks = new Map(pmtilesLayerChecks.map((check) => [check.path, check]));
   const tiles = active.filter(({ path }) => tileChecks.has(path));
   for (const tile of tiles) {
-    outputs.push(pmtilesOutput(tile, license(tile.path), tileChecks.get(tile.path)!.landcoverDetected));
-    fileForSource.set(tile.source.id, tile.path);
+    outputs.push(pmtilesOutput(tile, outputLicense(tile, tile.path), tileChecks.get(tile.path)!.landcoverDetected));
   }
   const worldCoverTiles = tiles.map(({ path }) => tileChecks.get(path)!)
     .filter(({ landcoverDetected, layerListMismatch }) => landcoverDetected !== false || layerListMismatch);
   const attribution: PackAttributionSource[] = active.map((input) => ({
     id: input.source.id,
-    files: fileForSource.has(input.source.id) ? [fileForSource.get(input.source.id)!] : ["graph.json (node elevations)"],
-    ...license(input.path), upstream: input.source.dataset + " " + input.source.version,
+    files: [sourceOutputs.get(input.source.id)?.path ?? "graph.json (node elevations)"],
+    ...license(input), upstream: input.source.dataset + " " + input.source.version,
     landcoverDetected: tileChecks.get(input.path)?.landcoverDetected,
   }));
   if (worldCoverTiles.length) {
@@ -312,7 +315,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     packVersion: inputs.packVersion ?? builtAt, bounds, distribution,
     license: distribution === "local-only" ? dogamiHold : undefined,
     sources: [
-      ...active.map((input) => ({ ...input.source, ...license(input.path) })),
+      ...active.map((input) => ({ ...input.source, ...license(input) })),
       { id: metadataId, dataset: "EvacUp pack metadata", version: "1", ...metadataLicense },
       ...(worldCoverTiles.length ? [{ id: worldCoverId, dataset: "ESA WorldCover", version: "2020/2021", ...worldCoverLicense }] : []),
     ],
@@ -361,7 +364,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     await writeFile(join(temporary, "source-manifest.json"), auditJson({
       _license: metadataLicense, bounds, config: inputs.config,
       sources: inputs.artifacts.map((input) => ({
-        ...input.source, ...license(input.path), status: held(input) ? holdExclusion
+        ...input.source, ...license(input), status: held(input) ? holdExclusion
           : trimmed.some(({ path }) => path === input.path) ? "trimmed: 25 MB budget" : "used",
         layers: input.layers, archiveLayers: input.archiveLayers,
         landcoverDetected: tileChecks.get(input.path)?.landcoverDetected,

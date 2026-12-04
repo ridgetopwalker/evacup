@@ -58,7 +58,8 @@ function assessLocation(point: LngLat, pack: FloodPackData): Assessment | undefi
   if (relief !== undefined && relief >= elevationDifferenceM) {
     return { lowLying: true, reason: "Pack elevation indicates higher ground nearby." };
   }
-  if (zones && waterways && relief !== undefined && bounds && hasLocalCoverage(point, bounds)) {
+  const hasFloodCoverage = zones?.zones.every(({ hazard }) => hazard === "flood");
+  if (hasFloodCoverage && waterways && relief !== undefined && bounds && hasLocalCoverage(point, bounds)) {
     return { lowLying: false, reason: "Pack data did not identify a low-lying area at your location." };
   }
   return undefined;

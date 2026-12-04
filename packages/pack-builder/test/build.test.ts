@@ -135,7 +135,7 @@ describe("synthetic pack builds", () => {
       for (const path of ["graph.json", "seaside-base.pmtiles"]) {
         expect(entries.find((entry) => entry.path === path)).toMatchObject({
           license: "ODbL-1.0", licenseUrl: "https://opendatacommons.org/licenses/odbl/1-0/",
-          databaseType: "Derivative Database", offer: expect.stringContaining("<packVersion> at <release URL>"),
+          databaseType: "Derivative Database", offer: expect.stringContaining("`" + path + "`"),
         });
       }
     }
@@ -255,6 +255,38 @@ describe("synthetic pack builds", () => {
     expect(flood.graph?.nodes.length).toBeGreaterThan(1);
     await writeFile(join(outDir, "waterways.geojson"), "{}");
     await expect(reader.loadFloodPack()).rejects.toThrow(/waterways.geojson.*size-mismatch/);
+  });
+
+  it("carries an ODbL standalone offer and attribution for OSM waterways", async () => {
+    const path = "waterways.geojson";
+    const sourceId = "synthetic-osm-waterways";
+    await editInput("sources.json", (data) => {
+      data.inputs[path] = {
+        ...data.inputs["ways.geojson"], id: sourceId, origin: "osm", dataset: "SYNTHETIC OSM waterways",
+        license: "ODbL-1.0", pinnedUrl: "https://example.invalid/20261203/" + path,
+      };
+    });
+    await writeFile(join(inputDir, path), JSON.stringify({
+      type: "FeatureCollection", features: [{
+        type: "Feature", id: "synthetic-creek", properties: null,
+        geometry: { type: "LineString", coordinates: [[-123.95, 45.99], [-123.90, 45.99]] },
+      }],
+    }));
+    const { manifest, report } = await buildPack({ inputDir, outDir, builtAt });
+    const file = manifest.files.find((file) => file.path === path);
+    const notice = {
+      license: "ODbL-1.0", licenseUrl: "https://opendatacommons.org/licenses/odbl/1-0/",
+      databaseType: "Derivative Database", attribution: expect.stringContaining("© OpenStreetMap contributors"),
+      offer: expect.stringMatching(/`waterways\.geojson`.*build scripts and source-input details.*<packVersion> at <release URL>/),
+    };
+    expect(file).toMatchObject({ ...notice, class: "S", sourceId });
+    expect(file?.offer).not.toContain("`seaside-base.pmtiles`");
+    expect(manifest.sources.find(({ id }) => id === sourceId)).toMatchObject(notice);
+    expect((await json(join(outDir, path)))._license).toMatchObject(notice);
+    const attribution = await json(join(outDir, "attribution.json"));
+    for (const entries of [manifest.attribution, report.attribution, attribution.sources]) {
+      expect(entries).toContainEqual(expect.objectContaining({ id: sourceId, files: [path], ...notice }));
+    }
   });
 
   it("isolates held DOGAMI data in a local-only build and excludes it from the public pack", async () => {

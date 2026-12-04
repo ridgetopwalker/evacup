@@ -49,10 +49,9 @@ function matchesNtwcSegment(area: string): boolean {
 }
 
 export function filterAlertArea(alert: CapAlert, feed: AlertFeed, zones: ReadonlySet<string>): CapAlert {
-  const hasPolygon = alert.info.some((info) => info.areas.some((area) => area.polygons.length > 0));
   return {
     ...alert,
-    info: alert.info.filter((info) => info.areas.some((area) => hasPolygon
+    info: alert.info.filter((info) => info.areas.some((area) => area.polygons.length > 0
       ? area.polygons.some(intersectsSeaside)
       : area.geocodes.some((code) => zones.has(code.value.toUpperCase()))
         || (feed === "ntwc" && matchesNtwcSegment(area.areaDesc)))),

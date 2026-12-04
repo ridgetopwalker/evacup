@@ -467,7 +467,7 @@
       }
     },
     {
-      "id": "flash-flood-warning",
+      "id": "flash-flood-warning-no-gps-unanswered",
       "input": {
         "hazard": "flood",
         "zoneStatus": "unknown",
@@ -2236,6 +2236,80 @@
         },
         "tsunamiSource": "distant",
         "timeWindowMinutes": 45
+      },
+      "expected": {
+        "action": "NO_DATA",
+        "mode": null,
+        "reasons": [
+          "Available information does not establish a recommendation. Follow official instructions."
+        ],
+        "matchedRuleId": "tsunami-warning-unknown-zone",
+        "citationIds": [
+          "ready-alerts",
+          "ready-tsunami"
+        ]
+      }
+    },
+    {
+      "id": "tsunami-warning-near-zone-with-distant-advisory",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "near",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-advisory",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Advisory",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000001"
+          },
+          {
+            "id": "synthetic-rule-warning",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "tsunamiSource": "distant"
       },
       "expected": {
         "action": "NO_DATA",
