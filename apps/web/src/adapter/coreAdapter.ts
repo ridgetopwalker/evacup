@@ -536,8 +536,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         driveMiles: driveOk ? miles(driveOk.distanceM) : 0,
         usesTrail,
         notes: [
-          `${miles(walk.distanceM)} ${t("mile")}. ${t("drivingIs")} ${driveOk ? minutes(driveOk.etaSeconds) : 0} ${t("min")} for ${driveOk ? miles(driveOk.distanceM) : 0} ${t("miles")}.`,
-          t("syntheticPackNote"),
+          `${formatMiles(miles(walk.distanceM))}. ${t("drivingIs")} ${driveOk ? minutes(driveOk.etaSeconds) : 0} ${t("min")} for ${formatMiles(driveOk ? miles(driveOk.distanceM) : 0)}.`,
+          pack.credits.syntheticNote ?? "",
         ],
         start: walk.coordinates[0] ?? pack.defaultLocation,
         end: walk.coordinates[walk.coordinates.length - 1] ?? pack.defaultLocation,

@@ -610,39 +610,3 @@ button.handle::before {
   min-height: 48px;
 }
 
-.nav-map-controls {
-  position: absolute;
-  right: 10px;
-  top: 10px;
-  z-index: 4;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.nav-control,
-.voice-toggle {
-  min-height: 44px;
-  padding: 8px 12px;
-  border-radius: 12px;
-  border: 2px solid #0b2c4b;
-  background: #ffffff;
-  color: #0b2c4b;
-  font-weight: 700;
-}
-.nav-compass-prompt {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  top: 64px;
-  z-index: 4;
-  background: rgba(255, 255, 255, 0.95);
-  padding: 8px;
-  border-radius: 8px;
-}
-.step-list {
-  margin-top: 8px;
-}
-.step-list summary {
-  min-height: 44px;
-  font-weight: 700;
-}

@@ -29,12 +29,15 @@ const route: RouteView = {
 };
 
 describe("lawyer navigation copy", () => {
-  it("uses the cleared disclaimer and driving line", () => {
+  it("keeps Lawyer-cleared copy in the copy file and off the held route layout", () => {
+    expect(navCopy.directionsDisclaimer).toBe(
+      "Directions are a guide only. Roads, bridges and paths may be blocked or damaged. Watch where you go, and follow official instructions and road closures.",
+    );
+    expect(navCopy.drivingAddon).toBe("If you're driving, mount your phone or have a passenger use it.");
     const html = navPhoneScreen(route, { frame: false, mockPill: false });
-    expect(html).toContain(navCopy.directionsDisclaimer);
-    expect(html).toContain("If you&#39;re driving, mount your phone or have a passenger use it.");
-    expect(html).toContain(navCopy.allSteps);
-    expect(html).toContain('data-compass-toggle');
+    expect(html).not.toContain("data-compass-toggle");
+    expect(html).not.toContain("data-step-list");
+    expect(html).not.toContain(navCopy.directionsDisclaimer);
   });
 
   it("does not call a route, ETA, or destination safe in nav copy", () => {

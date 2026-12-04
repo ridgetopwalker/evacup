@@ -12,7 +12,6 @@ import { navDesktopScreen, navPhoneScreen } from "./screens/nav";
 import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./screens/other";
 import type { FrameOpts } from "./screens/shell";
 import { mountAreaMap, mountMap, mountPointMiniMap } from "./ui/map";
-import { bindLiveNav, type LiveNavSession } from "./nav/liveNav";
 import { aboutScreen } from "./screens/credits";
 import { testBuildBannerHtml } from "./ui/testBanner";
 
@@ -284,7 +283,6 @@ async function mountExpandedPointMap(acc: HTMLElement, core: EvacCoreAdapter, mi
 export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { desktopMinWidth?: number }): AppHandle {
   const desktopMin = opts?.desktopMinWidth ?? DESKTOP_MIN_WIDTH;
   let unmountMap: (() => void) | null = null;
-  let liveNav: LiveNavSession | null = null;
   const miniMapDisposers: Array<() => void> = [];
   let setMapVisibility: ((v: LayerVisibility) => void) | null = null;
   let renderSeq = 0;
@@ -299,8 +297,6 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     while (miniMapDisposers.length) {
       miniMapDisposers.pop()?.();
     }
-    liveNav?.destroy();
-    liveNav = null;
     setMapVisibility = null;
   }
 
@@ -414,7 +410,6 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       unmountMap = handle.destroy;
       setMapVisibility = handle.setVisibility;
       bindNavChrome(root, browserStore(), () => handle.resize?.());
-      liveNav = bindLiveNav(root, handle, routeView.start);
       if (seq !== renderSeq) {
         clearMap();
         return;
