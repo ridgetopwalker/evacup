@@ -1,13 +1,24 @@
-// Headless screenshots of each app screen next to the matching approved mockup.
-// Usage: node scripts/screenshots.mjs <appBaseUrl> <outDir>
+// Headless screenshots of each app screen, optionally next to the matching approved mockup.
+// Usage: node scripts/screenshots.mjs <appBaseUrl> [outDir]
+// Env:
+//   EVACUP_SCREENSHOT_DIR  output directory (default: ./screenshots, or argv[3])
+//   EVACUP_MOCKUP_DIR      approved mockup HTML directory; if unset, mockup shots
+//                          and side-by-side comparison are skipped
 import { chromium } from "playwright";
 import { readFileSync, mkdirSync } from "fs";
-import { join } from "path";
+import { join, resolve } from "path";
+import { pathToFileURL } from "url";
 
-const appBase = process.argv[2] ?? "http://localhost:4179/";
-const outDir = process.argv[3] ?? "screenshots";
-const mockDir = process.env.EVACUP_MOCKUP_DIR;
+const appBase = process.argv[2] ?? "http://127.0.0.1:4179/";
+const outDir = resolve(process.env.EVACUP_SCREENSHOT_DIR ?? process.argv[3] ?? "screenshots");
+const mockDirRaw = (process.env.EVACUP_MOCKUP_DIR ?? "").trim();
+const mockDir = mockDirRaw ? resolve(mockDirRaw) : null;
 mkdirSync(outDir, { recursive: true });
+if (mockDir) {
+  console.log("mockup comparison enabled:", mockDir);
+} else {
+  console.log("EVACUP_MOCKUP_DIR unset; skipping mockup shots and side-by-side comparison");
+}
 
 const screens = [
   { id: "01-home", mock: "01-home.html", app: "#/home", w: 390, h: 844 },
@@ -42,7 +53,9 @@ async function shot(url, w, h, path, waitMap) {
 for (const s of screens) {
   const appUrl = `${appBase}?frame=1${s.app}`;
   const isMap = s.id.includes("nav");
-  await shot(`file://${join(mockDir, s.mock)}`, s.w, s.h, join(outDir, `${s.id}-mockup.png`), false);
+  if (mockDir) {
+    await shot(pathToFileURL(join(mockDir, s.mock)).href, s.w, s.h, join(outDir, `${s.id}-mockup.png`), false);
+  }
   await shot(appUrl, s.w, s.h, join(outDir, `${s.id}-app.png`), isMap);
   console.log("shot", s.id);
 }
@@ -87,17 +100,22 @@ for (const s of screens) {
 }
 
 // Side-by-side composites (mockup | app) rendered in an HTML page.
-const comp = await browser.newPage({ deviceScaleFactor: 1 });
-for (const s of screens) {
-  const m = readFileSync(join(outDir, `${s.id}-mockup.png`)).toString("base64");
-  const a = readFileSync(join(outDir, `${s.id}-app.png`)).toString("base64");
-  await comp.setViewportSize({ width: s.w * 2 + 60, height: s.h + 70 });
-  await comp.setContent(`<body style="margin:0;background:#e8eef2;font-family:Inter,sans-serif;color:#0b2c4b">
+if (mockDir) {
+  const comp = await browser.newPage({ deviceScaleFactor: 1 });
+  for (const s of screens) {
+    const m = readFileSync(join(outDir, `${s.id}-mockup.png`)).toString("base64");
+    const a = readFileSync(join(outDir, `${s.id}-app.png`)).toString("base64");
+    await comp.setViewportSize({ width: s.w * 2 + 60, height: s.h + 70 });
+    await comp.setContent(`<body style="margin:0;background:#e8eef2;font-family:Inter,sans-serif;color:#0b2c4b">
     <div style="display:flex;gap:20px;padding:10px 20px 20px">
       <div><div style="font:700 20px sans-serif;padding:6px 0">Mockup · ${s.id}</div><img src="data:image/png;base64,${m}" width="${s.w}" height="${s.h}"></div>
       <div><div style="font:700 20px sans-serif;padding:6px 0">App (feature/m0-ui) · ${s.id}</div><img src="data:image/png;base64,${a}" width="${s.w}" height="${s.h}"></div>
     </div></body>`);
-  await comp.screenshot({ path: join(outDir, `${s.id}-side-by-side.png`), fullPage: true });
+    await comp.screenshot({ path: join(outDir, `${s.id}-side-by-side.png`), fullPage: true });
+  }
+  await comp.close();
+} else {
+  console.log("skipped side-by-side composites");
 }
 await browser.close();
 console.log("done");

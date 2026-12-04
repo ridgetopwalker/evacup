@@ -16,6 +16,31 @@ npm test -w @evacup/web
 npm run build -w @evacup/web
 ```
 
+## Screenshots and visual checks
+
+`scripts/offline-check.mjs`, `scripts/measure-buttons.mjs`, and `scripts/screenshots.mjs`
+use the `playwright` devDependency (system Chrome via `channel: "chrome"`). Point them
+at a running preview, for example:
+
+```bash
+npx vite preview --host 127.0.0.1 --port 4179 --strictPort
+node scripts/offline-check.mjs http://127.0.0.1:4179/
+node scripts/measure-buttons.mjs http://127.0.0.1:4179/
+```
+
+Screenshot output and mockup comparison are not hardcoded to a machine. Set:
+
+- `EVACUP_SCREENSHOT_DIR` — output directory. Defaults to `./screenshots` relative
+  to the current working directory, or pass it as the second argument.
+- `EVACUP_MOCKUP_DIR` — directory of approved mockup HTML files. If unset, the
+  script still captures app screenshots and skips mockup shots and side-by-side
+  comparison.
+
+```bash
+EVACUP_SCREENSHOT_DIR=./screenshots EVACUP_MOCKUP_DIR=/path/to/mockups \
+  node scripts/screenshots.mjs http://127.0.0.1:4179/
+```
+
 Screens (hash routes): `#/home`, `#/go`, `#/go-now`, `#/nav`, `#/stay`, `#/alert`,
 `#/practice`, `#/points`, `#/maps`, `#/no-data`.
 Flags: `?frame=1` draws the mockup phone frame (status bar + home indicator) and the
