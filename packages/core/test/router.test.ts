@@ -200,5 +200,9 @@ describe("router", () => {
       .toMatchObject({ status: "unreachable", reason: "off-graph" });
     expect(router.reroute(previous, { ...fix, lat: 0.1 }, walk))
       .toMatchObject({ status: "unreachable", reason: "off-graph" });
+    expect(router.reroute(previous, { ...fix, lon: NaN }, walk))
+      .toEqual({ status: "unreachable", reason: "invalid-position" });
+    expect(router.reroute({ ...previous, targetSafePointId: "missing" }, fix, walk))
+      .toMatchObject({ status: "unreachable", reason: "no-route" });
   });
 });

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 17 17">
+  <title>Hospital</title>
+  <rect x="1" y="1" width="15" height="15" rx="2" fill="#365d81"/>
+  <path d="M4.5 4h2.25v3.25h3.5V4h2.25v9h-2.25V9.5h-3.5V13H4.5Z" fill="#fff"/>
+</svg>

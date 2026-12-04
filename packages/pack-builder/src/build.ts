@@ -18,8 +18,8 @@ import { insideBounds } from "./geometry.js";
 import { digest, fileStatus, loadInputs, notoGlyphPaths, offlineAssetSets, openInput, parseBounds, requiredText, spritePaths } from "./inputs.js";
 import type { InputArtifact, InputPath } from "./inputs.js";
 import {
-  isOdblDerivative, metadataId, metadataLicense, protomapsStyleSource, sourceLicense, thirdPartyNoticesPath,
-  worldCoverId, worldCoverLicense,
+  isOdblDerivative, metadataId, metadataLicense, protomapsStyleCredit, sourceLicense, thirdPartyNoticesPath,
+  thirdPartyNoticesSource, worldCoverId, worldCoverLicense,
 } from "./licenses.js";
 import { signManifest } from "./signing.js";
 
@@ -301,14 +301,27 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     outputs.push(...group);
     trimGroups.push(group);
   }
-  const includeNotices = byPath.has(notoGlyphPaths[0]) || byPath.has(spritePaths[0]);
+  const includeSprites = byPath.has(spritePaths[0]);
+  const styleSource = inputs.protomapsStyleVersion
+    ? { ...protomapsStyleCredit, version: inputs.protomapsStyleVersion }
+    : undefined;
+  const includeNotices = byPath.has(notoGlyphPaths[0]) || includeSprites || styleSource !== undefined;
   if (includeNotices) {
     const content = await readFile(new URL("../../../THIRD-PARTY-NOTICES", import.meta.url));
+    const { id: sourceId, license, attribution } = thirdPartyNoticesSource;
     outputs.push({
       file: {
-        path: thirdPartyNoticesPath, class: "S", sourceId: metadataId,
-        license: "BSD-3-Clause AND MIT AND OFL-1.1",
-        attribution: "Third-party copyright and license notices",
+        path: thirdPartyNoticesPath, class: "S", sourceId, license, attribution,
+        bytes: content.length, sha256: digest(content),
+      },
+      content,
+    });
+  }
+  if (includeSprites) {
+    const content = await readFile(new URL("../../../LICENSE", import.meta.url));
+    outputs.push({
+      file: {
+        path: "LICENSE", class: "S", sourceId: metadataId, ...metadataLicense,
         bytes: content.length, sha256: digest(content),
       },
       content,
@@ -343,13 +356,16 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
       });
     }
     if (includeNotices) {
-      const { id, dataset, version, license, licenseUrl, attribution: credit } = protomapsStyleSource;
-      attribution.push({
-        id, files: [thirdPartyNoticesPath], license, licenseUrl, attribution: credit, upstream: dataset + " " + version,
-      });
+      const { id, license, attribution: credit } = thirdPartyNoticesSource;
+      attribution.push({ id, files: [thirdPartyNoticesPath], license, attribution: credit });
+    }
+    if (styleSource) {
+      const { id, dataset, version, license, licenseUrl, attribution: credit } = styleSource;
+      // The style is a separately credited dependency. It has no file in the pack.
+      attribution.push({ id, files: [], license, licenseUrl, attribution: credit, upstream: dataset + " " + version });
     }
     attribution.push({
-      id: metadataId, files: [inventoryPath, attributionPath, ...(includeNotices ? [thirdPartyNoticesPath] : [])],
+      id: metadataId, files: [inventoryPath, attributionPath, ...(includeSprites ? ["LICENSE"] : [])],
       ...metadataLicense,
     });
     const credits = jsonOutput(attributionPath, metadataId, metadataLicense, { sources: attribution });
@@ -359,7 +375,8 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
       sources: [
         ...included.map((input) => ({ ...input.source, ...license(input) })),
         { id: metadataId, dataset: "EvacUp pack metadata", version: "1", ...metadataLicense },
-        ...(includeNotices ? [protomapsStyleSource] : []),
+        ...(includeNotices ? [thirdPartyNoticesSource] : []),
+        ...(styleSource ? [styleSource] : []),
         ...(worldCoverTiles.length
           ? [{ id: worldCoverId, dataset: "ESA WorldCover", version: "2020/2021", ...worldCoverLicense }] : []),
       ],

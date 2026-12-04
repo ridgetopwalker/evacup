@@ -138,15 +138,21 @@ describe("synthetic pack builds", () => {
     ];
     const sprites = ["sprites/light.json", "sprites/light.png", "sprites/light@2x.json", "sprites/light@2x.png"];
     const sources = await json(join(inputDir, "sources.json"));
+    sources.protomapsStyleVersion = "9.8.7";
     const notices = await readFile(new URL("../../../THIRD-PARTY-NOTICES", import.meta.url));
-    for (const [paths, license] of [[glyphs, "OFL-1.1"], [sprites, "MIT"]] as const) {
+    for (const [paths, license] of [[glyphs, "OFL-1.1"], [sprites, "MIT AND Apache-2.0"]] as const) {
       for (const path of paths) {
         sources.inputs[path] = {
           ...sources.inputs["topo.pmtiles"], id: path, origin: "other", license,
           attribution: "Synthetic map asset fixture", layers: undefined, licenseUrl: undefined,
         };
         await mkdir(dirname(join(inputDir, path)), { recursive: true });
-        await writeFile(join(inputDir, path), path.endsWith(".json") ? "{}" : "asset fixture");
+        if (path.startsWith("sprites/")) {
+          const asset = new URL("../assets/" + path, import.meta.url);
+          await copyFile(asset, join(inputDir, path));
+        } else {
+          await writeFile(join(inputDir, path), "asset fixture");
+        }
       }
     }
     const sourcesPath = join(inputDir, "sources.json");
@@ -161,14 +167,50 @@ describe("synthetic pack builds", () => {
       && licenseUrl === "https://openfontlicense.org/")).toBe(true);
     const spriteFiles = manifest.files.filter(({ path }) => path.startsWith("sprites/"));
     expect(spriteFiles.map(({ path }) => path)).toEqual(sprites);
-    expect(spriteFiles.every(({ license, licenseUrl }) => license === "MIT"
-      && licenseUrl === "https://spdx.org/licenses/MIT.html")).toBe(true);
-    expect(await readFile(join(outDir, "THIRD-PARTY-NOTICES"))).toEqual(notices);
+    expect(spriteFiles.every(({ license }) => license === "MIT AND Apache-2.0")).toBe(true);
+    for (const [path, pixelRatio] of [[sprites[0], 1], [sprites[2], 2]] as const) {
+      const index = await json(join(outDir, path));
+      for (const [offset, width] of [19, 24, 33, 38, 45].entries()) {
+        const length = offset + 1;
+        expect(index[`US:S-${length}char`]).toMatchObject({
+          pixelRatio, width: width * pixelRatio, height: 18 * pixelRatio,
+          content: [4, 3, width - 4, 15].map((coordinate) => coordinate * pixelRatio),
+        });
+        expect(index[`US:I-${length}char`]).toMatchObject({ pixelRatio });
+        expect(index[`generic_shield-${length}char`]).toMatchObject({ pixelRatio });
+      }
+      expect(index.school).toMatchObject({ pixelRatio, width: 19 * pixelRatio, height: 19 * pixelRatio });
+      for (const id of ["hospital", "fire", "police"]) {
+        expect(index[id]).toMatchObject({ pixelRatio, width: 17 * pixelRatio, height: 17 * pixelRatio });
+      }
+    }
+    const noticePath = "THIRD-PARTY-NOTICES";
+    expect(await readFile(join(outDir, noticePath))).toEqual(notices);
+    expect(notices.toString()).toMatch(/white "H" on a muted blue square\. Never use a red cross/);
+    expect(notices.toString()).toMatch(/\n$/);
+    expect(await readFile(join(outDir, "LICENSE"))).toEqual(await readFile(new URL("../../../LICENSE", import.meta.url)));
+    const noticeLicense = "Apache-2.0 AND BSD-3-Clause AND MIT AND ODbL-1.0 AND OFL-1.1";
+    expect(manifest.files).toContainEqual(expect.objectContaining({
+      path: noticePath, sourceId: "third-party-notices", license: noticeLicense,
+    }));
+    expect(manifest.attribution?.filter(({ files }) => files.includes(noticePath))).toEqual([
+      expect.objectContaining({ id: "third-party-notices", license: noticeLicense, files: [noticePath] }),
+    ]);
+    expect(manifest.sources).toContainEqual(expect.objectContaining({
+      id: "protomaps-style", license: "BSD-3-Clause", version: "9.8.7",
+    }));
     expect(manifest.attribution).toContainEqual(expect.objectContaining({
-      id: "protomaps-style", license: "BSD-3-Clause", files: ["THIRD-PARTY-NOTICES"],
+      id: "protomaps-style", license: "BSD-3-Clause", files: [], upstream: "@protomaps/basemaps light style 9.8.7",
     }));
 
     const incomplete = join(directory, "incomplete");
+    await editInput(sprites[2], (data) => { delete data.hospital; });
+    await expect(buildPack({ inputDir, outDir: incomplete })).rejects.toThrow(/light@2x.json requires a valid hospital entry/);
+    await copyFile(new URL("../assets/" + sprites[2], import.meta.url), join(inputDir, sprites[2]));
+    await editInput("sources.json", (data) => { data.inputs[sprites[0]].license = "MIT"; });
+    await expect(buildPack({ inputDir, outDir: incomplete })).rejects.toThrow(/requires an MIT AND Apache-2.0 source/);
+    await writeFile(sourcesPath, JSON.stringify(sources));
+
     await editInput("sources.json", (data) => { delete data.inputs["glyphs/OFL.txt"]; });
     await expect(buildPack({ inputDir, outDir: incomplete })).rejects.toThrow(/both Latin ranges.*font license/);
     await editInput("sources.json", (data) => {

@@ -25,6 +25,11 @@ export const notoGlyphPaths = [
 export const spritePaths = [
   "sprites/light.json", "sprites/light.png", "sprites/light@2x.json", "sprites/light@2x.png",
 ] as const;
+export const lightSpriteLicense = "MIT AND Apache-2.0";
+const requiredSpriteIds = [
+  "school", "hospital", "fire", "police",
+  "US:S-1char", "US:S-2char", "US:S-3char", "US:S-4char", "US:S-5char",
+] as const;
 
 const glyphSets = [legacyGlyphPaths, notoGlyphPaths] as const;
 export const offlineAssetSets = [...glyphSets, spritePaths] as const;
@@ -56,6 +61,7 @@ export interface BuildInputs {
   packVersion?: string;
   region?: string;
   releaseUrl?: string;
+  protomapsStyleVersion?: string;
   config: { path: string; bytes: number; sha256: string };
 }
 
@@ -223,6 +229,18 @@ function readSource(entry: unknown, path: InputPath) {
   };
 }
 
+function validateSpriteIndex(data: unknown, path: InputPath, pixelRatio: number) {
+  if (!isRecord(data)) throw new Error(path + " must be a sprite index object");
+  for (const id of requiredSpriteIds) {
+    const icon = Object.hasOwn(data, id) ? data[id] : undefined;
+    if (!isRecord(icon) || icon.pixelRatio !== pixelRatio
+      || ![icon.x, icon.y].every((value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
+      || ![icon.width, icon.height].every((value) => typeof value === "number" && Number.isSafeInteger(value) && value > 0)) {
+      throw new Error(path + " requires a valid " + id + " entry at " + pixelRatio + "x");
+    }
+  }
+}
+
 export async function loadInputs(directory: string): Promise<BuildInputs> {
   const { data: config, bytes, sha256 } = await readInput(join(directory, "sources.json"));
   if (!isRecord(config) || !isRecord(config.inputs)) throw new Error("sources.json must have an inputs object");
@@ -251,7 +269,10 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
   if (testPoints !== undefined && (!Array.isArray(testPoints) || testPoints.length === 0 || !testPoints.every(isLngLat))) {
     throw new Error("zoneTestPoints must be a nonempty array of WGS84 positions");
   }
-  const seenIds = new Set(["pack-metadata", "esa-worldcover", "protomaps-style"]);
+  const styleVersion = config.protomapsStyleVersion !== undefined || spriteCount !== 0
+    ? requiredText(config.protomapsStyleVersion, "protomapsStyleVersion in sources.json")
+    : undefined;
+  const seenIds = new Set(["pack-metadata", "esa-worldcover", "protomaps-style", "third-party-notices"]);
   const artifacts: InputArtifact[] = [];
   for (const path of inputPaths) {
     const filePath = join(directory, path);
@@ -264,13 +285,14 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     seenIds.add(source.id);
     const glyph = path.startsWith("glyphs/");
     const sprite = path.startsWith("sprites/");
-    const assetLicense = glyph ? "OFL-1.1" : sprite ? "MIT" : undefined;
+    const assetLicense = glyph ? "OFL-1.1" : sprite ? lightSpriteLicense : undefined;
     if (assetLicense && (origin !== "other" || dogami || source.license !== assetLicense)) {
       throw new Error(path + " requires an " + assetLicense + " source with origin other");
     }
-    const format = assetLicense ? "binary" : path.endsWith(".pmtiles") ? "pmtiles" : "json";
+    const format = path.endsWith(".pmtiles") ? "pmtiles" : assetLicense && !path.endsWith(".json") ? "binary" : "json";
     const { data, bytes, sha256, archiveLayers, raster } = await readInput(filePath, format);
     if (assetLicense && bytes === 0) throw new Error("Empty offline asset input: " + path);
+    if (sprite && format === "json") validateSpriteIndex(data, path, path === "sprites/light@2x.json" ? 2 : 1);
     artifacts.push({
       path, filePath, data, origin, layers, archiveLayers, raster,
       dogami: dogami || (archiveLayers?.some((layer) => dogamiLayer.test(layer)) ?? false),
@@ -288,6 +310,7 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     packVersion: config.packVersion === undefined ? undefined : requiredText(config.packVersion, "packVersion"),
     region: config.region === undefined ? undefined : requiredText(config.region, "region"),
     releaseUrl: config.releaseUrl,
+    protomapsStyleVersion: styleVersion,
   };
 }
 

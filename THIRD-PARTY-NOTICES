@@ -1,7 +1,7 @@
 EvacUp third-party notices
 
-Seaside vector basemap (ODbL-1.0)
---------------------------------
+Vector basemap (ODbL-1.0)
+------------------------
 Map data © OpenStreetMap contributors.
 https://www.openstreetmap.org/copyright
 https://opendatacommons.org/licenses/odbl/1-0/
@@ -46,6 +46,16 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+EvacUp original sprite artwork (Apache-2.0)
+--------------------------------------------
+Copyright 2026 RidgetopWalker. Original EvacUp artwork: US:S-1char,
+US:S-2char, US:S-3char, US:S-4char, US:S-5char, hospital, fire, police.
+These icons are licensed under Apache-2.0. See LICENSE.
+The tangrams/icons MIT notice covers the upstream icons only. The merged
+light sprite JSON and PNG files are labeled MIT AND Apache-2.0.
+The hospital icon is a white "H" on a muted blue square. Never use a red cross
+or a red-cross-like emblem for this icon (18 U.S.C. 706).
 
 MapLibre glyph fonts (OFL-1.1)
 -----------------------------

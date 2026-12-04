@@ -11,10 +11,11 @@ function measureRoute(route: Extract<RouteResult, { status: "ok" }>) {
 
   let vertex = 0;
   let atM = 0;
-  const maneuvers = steps.map((step) => {
+  const maneuvers = steps.map((step, stepIndex) => {
     // Older routes can be read by matching maneuver coordinates in travel order.
+    const firstMatch = stepIndex > 0 && steps[stepIndex - 1].distanceM > 0 ? vertex + 1 : vertex;
     const index = step.coordinateIndex ?? coordinates.findIndex(([lng, lat], index) =>
-      index >= vertex && lng === step.coordinates[0] && lat === step.coordinates[1]);
+      index >= firstMatch && lng === step.coordinates[0] && lat === step.coordinates[1]);
     if (!Number.isInteger(index) || index < vertex || index >= coordinates.length) {
       throw new RangeError("Maneuver does not match ordered route coordinates");
     }
@@ -61,6 +62,7 @@ export function createRouteProgressTracker(
   let lastAlongM = 0;
   let offRoute = false;
   let arrived = false;
+  let nearDestinationFixes = 0;
 
   return {
     update(fix: NavigationFix) {
@@ -100,7 +102,11 @@ export function createRouteProgressTracker(
       }
 
       lastAlongM = Math.max(0, Math.min(route.distanceM, nearest.alongM));
-      arrived ||= route.distanceM - lastAlongM <= arrivalRadiusM && destinationDistanceM + accuracyM <= arrivalRadiusM;
+      const onFinalApproach = route.distanceM - lastAlongM <= arrivalRadiusM;
+      const nearDestination = onFinalApproach && destinationDistanceM <= arrivalRadiusM / 2
+        && accuracyM <= arrivalRadiusM * 2;
+      nearDestinationFixes = nearDestination ? nearDestinationFixes + 1 : 0;
+      arrived ||= (onFinalApproach && destinationDistanceM + accuracyM <= arrivalRadiusM) || nearDestinationFixes >= 3;
       const alongRouteDistanceM = arrived ? route.distanceM : lastAlongM;
       const distanceRemainingM = route.distanceM - alongRouteDistanceM;
       const next = maneuvers.findIndex(({ atM }) => atM - alongRouteDistanceM > 1e-6);
