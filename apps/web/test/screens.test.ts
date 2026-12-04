@@ -93,13 +93,13 @@ describe("screens", () => {
   it("no-data is reachable from the router and renders the decision screen", async () => {
     const d = await a.getDecision("no-data");
     expect(d.level).toBe("no-data");
-    expect(decisionScreen(d, plain)).toContain("We don&#39;t have enough data");
+    expect(decisionScreen(d, plain)).toContain("The alert feed is stale or unavailable. This is not an all-clear.");
     const root = document.createElement("div");
     document.body.appendChild(root);
     const app = createApp(root, a);
     history.replaceState(null, "", "#/no-data");
     await app.render();
-    expect(root.textContent).toContain("We don't have enough data");
+    expect(root.textContent).toContain("The alert feed is stale or unavailable. This is not an all-clear.");
     app.destroy();
   });
 

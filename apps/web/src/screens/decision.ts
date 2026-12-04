@@ -60,7 +60,7 @@ export function decisionScreen(d: DecisionView, frame: FrameOpts): string {
         top: brandHeader(frame),
         body: `<div class="body">${practice}<div class="status-line"><div class="mark-sm">${icon("check")}</div><div><h1 class="h-status">${escBr(
           d.headline,
-        )}</h1></div></div>${rowsHtml(d.rows)}<div class="spacer"></div></div>`,
+        )}</h1><p class="home-subline" data-earthquake-warning>${esc(t("earthquakeWarningSubline"))}</p></div></div>${rowsHtml(d.rows)}<div class="spacer"></div></div>`,
         bottom: `<a class="btn primary" href="#/practice">${t("practice")}</a>`,
       });
     case "go":
@@ -93,8 +93,8 @@ export function decisionScreen(d: DecisionView, frame: FrameOpts): string {
         frame,
         top: brandHeader(frame),
         body: `<div class="body">${practice}<div class="status-line"><div><h1 class="h-status h-status-nodata">${escBr(
-          d.headline,
-        )}</h1></div></div><div class="stale-feed" role="status" data-stale-feed><p>${esc(t("alertFeedStale"))}</p><p class="last-heard" data-last-heard>${esc(
+          t("alertFeedStale"),
+        )}</h1><p class="home-subline" data-earthquake-warning>${esc(t("earthquakeWarningSubline"))}</p></div></div><div class="stale-feed" role="status" data-stale-feed><p class="last-heard" data-last-heard>${esc(
           d.lastHeardAt ? `${t("lastHeard")}${formatPtHm(d.lastHeardAt)}` : t("lastUpdateUnknown"),
         )}</p><p>${esc(t("followLocalOfficials"))}</p></div>${guidanceLabel()}${rowsHtml(d.rows)}<div class="spacer"></div></div>`,
         bottom: `<a class="btn primary" href="#/practice">${t("practice")}</a>`,

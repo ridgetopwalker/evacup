@@ -21,7 +21,11 @@ export const MAP_LAYERS: readonly MapLayerDef[] = [
   { id: "base", relevance: "S", locked: true, label: t("layerBase") },
   { id: "topo", relevance: "H", locked: false, label: t("layerTopo") },
   { id: "zones", relevance: "S", locked: true, label: t("layerZones") },
-  { id: "safe-points", relevance: "S", locked: true, label: t("layerSafePoints") },
+  // Lawyer 2026-12-04 1:14 PM PT: label is "Evacuation points" and this layer may hold
+// ONLY official assembly areas. Custom points are not built yet. When they are, split
+// this into "Assembly areas" and "My points". A custom point must never sit under an
+// "evacuation" label.
+    { id: "safe-points", relevance: "S", locked: true, label: t("layerSafePoints") },
   { id: "route", relevance: "S", locked: true, label: t("layerRoute") },
 ];
 

@@ -21,12 +21,20 @@ function urlsHtml(urls: string[] | undefined): string {
   return `<p class="body-text credits-urls">${urls.map((u) => `<span>${esc(u)}</span>`).join(" · ")}</p>`;
 }
 
+
+/** Show a DOGAMI disclaimer as DOGAMI's own words. The disclaimer text itself is unchanged. */
+function dogamiFineprint(fineprint: string | undefined): string {
+  if (!fineprint) return "";
+  const quoted = /dogami/i.test(fineprint) ? `DOGAMI: "${fineprint}"` : fineprint;
+  return `<p class="fineprint" data-dogami-disclaimer>${esc(quoted)}</p>`;
+}
+
 export function aboutScreen(frame: FrameOpts, backHref = "#/home", pack?: MapPackStatus): string {
   const packSections =
     pack?.credits?.length
       ? pack.credits
           .map((s) =>
-            section(s.heading, s.paragraphs, urlsHtml(s.urls) + (s.fineprint ? `<p class="fineprint">${esc(s.fineprint)}</p>` : "")),
+            section(s.heading, s.paragraphs, urlsHtml(s.urls) + dogamiFineprint(s.fineprint)),
           )
           .join("")
       : "";

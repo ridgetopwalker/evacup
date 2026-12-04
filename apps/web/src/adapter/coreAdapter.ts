@@ -86,8 +86,9 @@ export interface CoreAdapterOptions {
 /** Directory URL/path that contains the pack's basemap file. */
 function officialPointDetail(kind: string, credits: Pick<ResolvedPackCredits, "syntheticNote">): string {
   const base = `${t("officialSafePoint")} (${kind})`;
-  if (credits.syntheticNote) return `${base} ${t("fromSamplePack")}.`;
-  return `${base}.`;
+  const source = t("dogamiSourceLine");
+  if (credits.syntheticNote) return `${base}. ${source} ${t("fromSamplePack")}.`;
+  return `${base}. ${source}`;
 }
 
 function packAssetBase(pmtilesUrl: string): string {
