@@ -7,6 +7,7 @@ import { navCopy, fillCopy, SHOW_DEFAULT_VIEW_GUIDE_LINE } from "../nav/navCopy"
 import { formatDistance, maneuverBannerText, maneuverPhrase, navProgress, streetOf, type NavProgressProvider } from "../nav/navProgress";
 import { readUnitsPreference, resolveUnits } from "../nav/units";
 import { type CreditFlags } from "../router";
+import { scenarioQuery as scenarioQueryLocal } from "../tabs/shellChrome";
 import type { ScenarioId } from "../adapter/types";
 import { asset, esc } from "../ui/html";
 import { t } from "../i18n/en";
@@ -31,7 +32,26 @@ function detailsText(r: RouteView): { a: string; b: string } {
   };
 }
 
+export type NavViewMode = "map" | "directions";
+
+export interface NavToast {
+  kind: "changed" | "failed" | "finding";
+  text: string;
+  /** Hazard line added to the "changed" toast for a hazard-zone point. */
+  hazard?: string;
+}
+
 export interface NavScreenOpts {
+  /** Map | Directions view (this trip). Directions needs steps. */
+  view?: NavViewMode;
+  /** Mid-trip change toast. */
+  toast?: NavToast;
+  /** Change destination (feature flag on): Change button in the Directions view. */
+  canChange?: boolean;
+  /** Hazard line for the destination row (inZone true points only), kept for the whole trip. */
+  destinationHazardLine?: string;
+  /** Tag text under the destination name for user-added points. */
+  destinationTag?: string;
   /** Start card visible (every navigation start, until Got it or 50 m along the route). */
   startCard?: boolean;
   /** Href of the Details screen. */
@@ -115,12 +135,16 @@ export interface InstructionCard {
 }
 
 /** Instruction card content from the route and the nav-progress seam. */
-export function instructionCardFor(r: RouteView, provider: NavProgressProvider = navProgress): InstructionCard {
+export function instructionCardFor(
+  r: RouteView,
+  provider: NavProgressProvider = navProgress,
+  live?: import("../nav/navProgress").NavProgress,
+): InstructionCard {
   if (r.noRoute) {
     return { state: "no-route", icon: "pin", distance: "", text: navCopy.noRoute, spoken: navCopy.noRoute, hazardNote: "" };
   }
   const steps = r.steps?.length ? r.steps : [r.nextStep];
-  const progress = provider.getProgress({ steps, routeGeometry: r.geometry });
+  const progress = live ?? provider.getProgress({ steps, routeGeometry: r.geometry });
   const step = steps[progress.currentStepIndex] ?? r.nextStep;
   if (progress.offRoute) {
     return { state: "off-route", icon: "detour", distance: "", text: navCopy.offRouteFinding, spoken: navCopy.offRouteFinding, hazardNote: "" };
@@ -182,14 +206,87 @@ export function stepRowsHtml(r: RouteView): string {
     .join("");
 }
 
-export function layersSectionHtml(visibility?: LayerVisibility): string {
-  const rows = MAP_LAYERS.map((layer) => {
+/** Directions view rows: the steps after the current one (finished steps leave the list). */
+export function directionRowsHtml(r: RouteView, currentIndex = -1): string {
+  const all = r.steps ?? [];
+  const idx = currentIndex >= 0 ? currentIndex : Math.max(0, all.findIndex((s) => s.maneuver && s.maneuver !== "start"));
+  const rest = all.slice(idx + 1).filter((s) => s.maneuver !== "start");
+  return rest
+    .map((s) => {
+      const kind: ManeuverKind =
+        s.maneuver === "turn-left" || s.maneuver === "turn-right" || s.maneuver === "u-turn" || s.maneuver === "arrive"
+          ? s.maneuver
+          : "continue";
+      const phrase = s.maneuver === "arrive" ? `Arrive at ${r.destinationName}` : maneuverPhrase(s) || s.instruction.replace(/\.$/, "");
+      const dist = s.maneuver === "arrive" ? "" : formatDistance(s.distanceM ?? 0);
+      return `<li class="dir-step${kind === "arrive" ? " is-arrive" : ""}"><span class="dir-ico">${maneuverIcon(kind, kind === "arrive" ? "#ffffff" : "#0b2c4b")}</span><span class="dir-text">${esc(
+        phrase,
+      )}</span>${dist ? `<span class="dir-dist">${esc(dist)}</span>` : ""}</li>`;
+    })
+    .join("");
+}
+
+/** True when the route has steps to list (the Map | Directions control is hidden otherwise). */
+export function routeHasSteps(r: RouteView): boolean {
+  return !r.noRoute && (r.steps ?? []).some((s) => s.maneuver && s.maneuver !== "start");
+}
+
+function directionsViewHtml(r: RouteView, opts: NavScreenOpts, detailsHref: string): string {
+  const walk = r.walkMinutes > 0 ? `${esc(t("walk"))} ${esc(String(r.walkMinutes))} min · ${esc(formatMilesLabelLocal(r.walkMiles))}` : "";
+  const change = opts.canChange
+    ? `<a class="dir-change" data-dest-change href="#/choose${esc(
+        scenarioQueryLocal(opts.scenario ?? "safe", Boolean(opts.practice), { from: "nav" }),
+      )}" aria-label="${esc(`${tabsCopy.change}. ${tabsCopy.changeDestination}`)}">${esc(tabsCopy.change)}</a>`
+    : "";
+  void detailsHref;
+  return `<section class="dir-view" data-dir-view aria-label="${esc(tabsCopy.viewDirections)}"><div class="dir-dest" data-dir-dest><span class="dir-dest-ico" aria-hidden="true">${icon(
+    "pin",
+    26,
+  )}</span><div class="dir-dest-text"><div class="dir-dest-name" data-dir-dest-name>${t("toPrefix")}${esc(r.destinationName)}</div>${
+    walk ? `<div class="dir-dest-sub">${walk}</div>` : ""
+  }${opts.destinationTag ? `<div class="dir-dest-tag" data-tag-custom>${esc(opts.destinationTag)}</div>` : ""}${
+    opts.destinationHazardLine
+      ? `<div class="dir-dest-hazard" data-dest-hazard>${icon("warning", 18)}<span>${esc(opts.destinationHazardLine)}</span></div>`
+      : ""
+  }</div>${change}</div><h2 class="dir-next">${esc(tabsCopy.nextSteps)}</h2><ol class="dir-steps" data-dir-steps>${directionRowsHtml(r)}</ol></section>`;
+}
+
+function viewSwitchHtml(view: NavViewMode): string {
+  const map = `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
+  const list = `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
+  const seg = (id: NavViewMode, label: string, ico: string) =>
+    `<button type="button" role="tab" class="view-seg${view === id ? " selected" : ""}" data-nav-view-tab="${id}" aria-selected="${view === id}">${ico}<span>${esc(label)}</span></button>`;
+  return `<div class="view-switch" role="tablist" aria-label="${esc(tabsCopy.viewAria)}" data-view-switch>${seg("map", tabsCopy.viewMap, map)}${seg(
+    "directions",
+    tabsCopy.viewDirections,
+    list,
+  )}</div><div class="sr-only" role="status" aria-live="polite" data-view-live></div>`;
+}
+
+function toastHtml(toast: NavToast | undefined): string {
+  if (!toast) return "";
+  return `<div class="nav-toast" data-nav-toast data-toast-kind="${toast.kind}" role="status" aria-live="polite"><div class="nav-toast-text"><span data-toast-main>${esc(
+    toast.text,
+  )}</span>${toast.hazard ? ` <span data-toast-hazard>${esc(toast.hazard)}</span>` : ""}</div>${
+    toast.kind === "finding"
+      ? ""
+      : `<button type="button" class="nav-toast-x" data-toast-dismiss aria-label="${esc("Dismiss")}"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button>`
+  }</div>`;
+}
+
+/** Layer switch rows (no preview map). Used by the Layers page and by Details. */
+export function layerRowsHtml(visibility?: LayerVisibility): string {
+  return MAP_LAYERS.map((layer) => {
     const on = layer.locked ? true : (visibility?.[layer.id] ?? true);
     if (layer.locked) {
       return `<li class="layer-row locked" data-layer="${layer.id}" data-locked="1"><span class="layer-name">${esc(layer.label)}</span><span class="layer-lock">${esc(t("layerLocked"))}</span></li>`;
     }
     return `<li class="layer-row" data-layer="${layer.id}"><span class="layer-name">${esc(layer.label)}</span><button class="toggle${on ? "" : " off"}" type="button" role="switch" aria-checked="${on}" aria-label="${esc(layer.label)}" data-layer-toggle="${layer.id}"></button></li>`;
   }).join("");
+}
+
+export function layersSectionHtml(visibility?: LayerVisibility): string {
+  const rows = layerRowsHtml(visibility);
   return `<details class="more-disclosure" data-more-layers><summary class="row"><span>${esc(t("layers"))}</span><span class="r">${icon("chevron")}</span></summary><ul class="layer-list">${rows}</ul><p class="fine">${esc(t("layerSafetyNote"))}</p></details>`;
 }
 
@@ -214,6 +311,8 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
   const detailsHref = opts.detailsHref ?? "#/details";
   const safe = `<button type="button" class="btn safe route-safe-action" data-arrived>${CHECK(26)} ${t("imSafe")}</button>`;
   const startCard = Boolean(opts.startCard) && !arrived;
+  const hasSteps = routeHasSteps(r);
+  const view: NavViewMode = hasSteps && opts.view === "directions" ? "directions" : "map";
   const noRoute = card.state === "no-route";
   const collapsed = opts.noRouteCollapsed ?? isNoRouteCollapsed();
   const alertActive = Boolean(opts.alertActive);
@@ -231,7 +330,7 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
           : `<a class="more-btn details-btn" data-details-link href="${esc(detailsHref)}">${esc(tabsCopy.details)}</a>`
       }${safe}</div></div>`;
 
-  return `<div class="phone nav route-view" id="stage" data-route-state="${card.state}" data-start-card-open="${startCard ? "1" : "0"}" data-no-route-collapsed="${
+  return `<div class="phone nav route-view" id="stage" data-route-state="${card.state}" data-nav-view="${view}" data-start-card-open="${startCard ? "1" : "0"}" data-no-route-collapsed="${
     noRoute && collapsed ? "1" : "0"
   }" data-outside-area="0">${status}${practice}${demoAllowed ? demoLineHtml(demoOn) : ""}<div class="instr-slot" data-instr-slot><a class="instr-card${card.state === "navigating" ? "" : " msg"}" data-instr-card data-details-link href="${esc(detailsHref)}" aria-label="${esc(card.spoken || card.text)}. ${esc(tabsCopy.details)}"><div class="instr-arrow" aria-hidden="true">${maneuverIcon(card.icon)}</div><div class="instr-txt">${
     card.distance ? `<div class="instr-dist" data-instr-distance>${esc(card.distance)}</div>` : ""
@@ -243,7 +342,7 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
     card.hazardNote ? `<div class="instr-sub">${icon("warning", 18)}<span>${esc(card.hazardNote)}</span></div>` : ""
   }</div><div class="sr-only" aria-live="polite" data-nav-live>${esc(card.spoken)}</div></a>${
     noRoute ? noRouteDismissHtml() : ""
-  }</div><div class="map-wrap route-map">${noRoute ? noRouteChipHtml(collapsed, alertActive) : ""}${outsideAreaNoticeHtml(r.placeName, demoAllowed)}<div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml()}<div class="route-map-buttons"><button type="button" class="mapbtn" data-recenter hidden aria-label="${esc(navCopy.recenter)}">${icon("pin")}</button><button type="button" class="mapbtn" data-compass-toggle aria-pressed="false" aria-label="${esc(navCopy.compass)}">${COMPASS_ICON}</button></div><div class="map-legal route-credit">${mapCreditHtml("nav", flags, t("osmCredit"))}</div></div>${guideLine}${bottomSlot}${indicator}</div>`;
+  }</div><div class="map-wrap route-map">${hasSteps ? viewSwitchHtml(view) : ""}${noRoute ? noRouteChipHtml(collapsed, alertActive) : ""}${outsideAreaNoticeHtml(r.placeName, demoAllowed)}<div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml()}<div class="route-map-buttons"><button type="button" class="mapbtn" data-recenter hidden aria-label="${esc(navCopy.recenter)}">${icon("pin")}</button><button type="button" class="mapbtn" data-compass-toggle aria-pressed="false" aria-label="${esc(navCopy.compass)}">${COMPASS_ICON}</button></div><div class="map-legal route-credit">${mapCreditHtml("nav", flags, t("osmCredit"))}</div>${hasSteps ? directionsViewHtml(r, opts, detailsHref) : ""}${toastHtml(opts.toast)}</div>${guideLine}${bottomSlot}${indicator}</div>`;
 }
 
 /** Desktop navigation (1280x800 mockup): next turn + 12 min in the top bar; Route details row on the map. */

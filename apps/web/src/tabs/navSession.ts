@@ -5,9 +5,12 @@
  * - startCard: the start card shows at every navigation start and closes on
  *   "Got it" or after 50 m along the route. Never on a timer.
  */
+import { clearChosen } from "./destination";
+
 const ACTIVE_KEY = "evacup.nav.active.v1";
 const START_CARD_KEY = "evacup.nav.startCard.v1";
 const ALONG_BASE_KEY = "evacup.nav.alongBase.v1";
+const NAV_VIEW_KEY = "evacup.nav.view.v1";
 
 export const START_CARD_CLOSE_M = 50;
 
@@ -42,6 +45,7 @@ export function isNavActive(): boolean {
 
 /** Call when the user starts directions (GO NOW bar during a Warning, or the start screen button). */
 export function startNavSession(): void {
+  set(NAV_VIEW_KEY, null);
   set(ACTIVE_KEY, "1");
   set(START_CARD_KEY, "open");
   set(ALONG_BASE_KEY, null);
@@ -51,6 +55,19 @@ export function endNavSession(): void {
   set(ACTIVE_KEY, null);
   set(START_CARD_KEY, null);
   set(ALONG_BASE_KEY, null);
+  // The view and a chosen destination last for this trip only.
+  set(NAV_VIEW_KEY, null);
+  clearChosen();
+}
+
+export type NavView = "map" | "directions";
+
+/** Map | Directions choice for this trip. A new trip starts in Map view. */
+export function getNavView(): NavView {
+  return get(NAV_VIEW_KEY) === "directions" ? "directions" : "map";
+}
+export function setNavView(v: NavView): void {
+  set(NAV_VIEW_KEY, v === "directions" ? "directions" : null);
 }
 
 /** A nav screen opened without a recorded start (deep link, reload after the tab closed) still shows the start card once. */

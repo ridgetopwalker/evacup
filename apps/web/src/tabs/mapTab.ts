@@ -4,20 +4,45 @@ import type { ScenarioId } from "../adapter/types";
 import { dangerZoneLegendHtml, dangerZoneToggleInner } from "../ui/dangerZoneToggle";
 import { phoneShell, type FrameOpts } from "../screens/shell";
 import type { AlertState } from "./alertState";
-import { goNowBarHtml, tabBarHtml } from "./shellChrome";
+import { chromeBarsHtml, scenarioQuery } from "./shellChrome";
 import { withTabChrome } from "./homeTabs";
+import { tabsCopy } from "./tabsCopy";
 
 const COMPASS_ICON = `<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 L16 13 L12 11 L8 13 Z" fill="#c1121f"/><path d="M12 22 L8 11 L12 13 L16 11 Z" fill="#0b2c4b"/></svg>`;
+const BACK_ICON = `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-/** Map tab: area map with the danger-zone eye toggle, legend, compass and the OSM credit. */
-export function mapTabScreen(frame: FrameOpts, o: { scenario: ScenarioId; practice: boolean; alert: AlertState }): string {
+export type MapReturnTo = "home" | "points";
+
+export interface MapTabOpts {
+  scenario: ScenarioId;
+  practice: boolean;
+  alert: AlertState;
+  /** Where the Back chip returns. Absent on the Map tab: no Back chip. */
+  returnTo?: MapReturnTo;
+  /** Pre-rendered point card (when opened from a Points row). */
+  cardHtml?: string;
+}
+
+/**
+ * The one full-screen Map (spec v3 section 5). Chrome: banner, map, Warning bar (Warning only), tab bar.
+ * Controls: Back chip top-left (only with returnTo), eye top-right, compass bottom-right (under the eye
+ * while a card is open), credit bottom-left. No header, no sub-screen maps.
+ */
+export function mapTabScreen(frame: FrameOpts, o: MapTabOpts): string {
+  const back = o.returnTo
+    ? `<a class="map-back-chip" data-map-back="${o.returnTo}" href="#/${o.returnTo}${esc(scenarioQuery(o.scenario, o.practice))}" aria-label="${esc(
+        o.returnTo === "points" ? tabsCopy.backToPoints : tabsCopy.backToHome,
+      )}">${BACK_ICON}<span>${esc(tabsCopy.backChipLabel)}</span></a>`
+    : "";
   const html = phoneShell({
     frame,
-    body: `<div class="map-wrap tab-map"><div class="evac-map" data-area-map role="region" aria-label="Map"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(
+    body: `<div class="map-wrap tab-map" data-card-open="${o.cardHtml ? "1" : "0"}"><div class="evac-map" data-map-screen role="region" aria-label="${esc(
+      tabsCopy.mapAria,
+    )}"></div>${back}<button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(
       t("showDangerZone"),
-    )}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml()}<div class="route-map-buttons"><button type="button" class="mapbtn" data-map-compass aria-pressed="false" aria-label="Compass">${COMPASS_ICON}</button></div><div class="map-legal route-credit"><a class="map-osm-attr" data-map-credit href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">${esc(
+    )}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml()}<div class="route-map-buttons"><button type="button" class="mapbtn" data-map-compass aria-pressed="false" aria-label="Compass">${COMPASS_ICON}</button></div><div class="map-legal route-credit"><a class="map-osm-attr" data-map-credit href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"><span class="credit-text">${esc(
       t("osmCredit"),
-    )}</a></div></div>`,
+    )}</span></a></div>${o.cardHtml ?? ""}</div>`,
   });
-  return withTabChrome(html, goNowBarHtml(o.alert, o.scenario, o.practice) + tabBarHtml("map", o.scenario, o.practice));
+  return withTabChrome(html, chromeBarsHtml("map", o.alert, o.scenario, o.practice));
 }

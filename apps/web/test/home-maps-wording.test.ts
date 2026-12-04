@@ -83,7 +83,7 @@ describe.skipIf(!existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.
 });
 
 describe.skipIf(!existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public/packs/seaside-or")))("evacuation point expansion map", () => {
-  it("expanded point markup includes an offline mini-map container and OSM credit", async () => {
+  it("point rows link to the full-screen Map focused on the point", async () => {
     const keys = await loadTrustedPackKeys();
     const core = createCoreAdapter({
       pack: memoryPackSource(filesFrom(packDir)),
@@ -102,9 +102,10 @@ describe.skipIf(!existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.
     expect(located?.detail).not.toMatch(/synthetic sample pack/i);
     const html = pointsScreen(points, plain);
     expect(html).not.toMatch(/synthetic sample pack/i);
-    expect(html).toContain("data-point-map");
-    expect(html).toContain(`data-lng="${located!.location![0]}"`);
-    expect(html).toContain("OpenStreetMap contributors");
+    // Spec v3: Points rows are links to the one full-screen Map. No mini map, no embedded credit.
+    expect(html).not.toContain("data-point-map");
+    expect(html).not.toContain("point-mini-map");
+    expect(html).toContain(`href="#/map?focus=${located!.id}&amp;from=points"`);
     expect(html).not.toMatch(/tile\.openstreetmap\.org/);
   });
 });

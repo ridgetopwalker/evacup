@@ -44,6 +44,7 @@ export const MOCK_DECISIONS: Record<Exclude<ScenarioId, "flash-flood" | "distant
         paragraphs: [
           t("copyYouAreInsideTheTsunamiEvacuation"),
         ],
+        href: "#/map?from=home",
       },
       {
         tone: "maps",
@@ -215,6 +216,7 @@ export const MOCK_POINTS: EvacPoint[] = [
     name: MOCK_DEST_AREA,
     kind: "official",
     inZone: false,
+    location: [-123.92, 45.99],
     detail:
       t("copyOfficialHighGround06Mile"),
   },
@@ -223,6 +225,7 @@ export const MOCK_POINTS: EvacPoint[] = [
     name: "Friend's house on Wahanna Road",
     kind: "custom",
     inZone: false,
+    location: [-123.93, 45.98],
     detail: t("copyYourPointOutsideTheTsunamiZone"),
   },
   {
@@ -230,6 +233,7 @@ export const MOCK_POINTS: EvacPoint[] = [
     name: "Avenue U parking lot",
     kind: "custom",
     inZone: true,
+    location: [-123.94, 45.97],
     detail:
       t("copy10MileSouthNearThe"),
   },

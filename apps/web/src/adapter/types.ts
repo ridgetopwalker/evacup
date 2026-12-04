@@ -132,11 +132,6 @@ export interface DecisionRow {
   href?: string;
   /** Home maps card: a button that saves the bundled maps for offline use. */
   action?: "download-maps";
-  /**
-   * Home area card expansion.
-   * "map" after maps are saved on this device; "nudge" shows the download action instead of a blank map.
-   */
-  areaMap?: "map" | "nudge";
 }
 
 export type IconName =
@@ -190,6 +185,10 @@ export interface RouteView {
   noRoute?: boolean;
   /** Zone status of the destination point, from core zone classification. */
   destinationInHazardZone?: boolean;
+  /** Id of the destination point (official pack id or custom id). */
+  destinationId?: string;
+  /** True when the destination is a user-added point (not official data). */
+  destinationCustom?: boolean;
 }
 
 export interface EvacPoint {
@@ -289,8 +288,16 @@ export interface EvacCoreAdapter {
   /** Current decision for a scenario. Uses @evacup/core evaluateRules when wired. */
   getDecision(scenario: ScenarioId, opts?: GetDecisionOpts): Promise<DecisionView>;
   getRoute(scenario: ScenarioId): Promise<RouteView>;
+  /**
+   * Route to one chosen point (official or custom) by id, from `start` (default: the pack default
+   * location). Built on core `createRouter` with that point as the only destination; core is not changed.
+   * A failure resolves to a `noRoute` view and leaves the active route untouched.
+   */
+  getRouteTo(pointId: string, start?: LngLat): Promise<RouteView>;
+  /** The nearest official assembly area (the default destination). No effect on the active route. */
+  getNearestPoint(): Promise<EvacPoint | undefined>;
   listPoints(): Promise<EvacPoint[]>;
-  addCustomPoint(input: { name: string }): Promise<EvacPoint>;
+  addCustomPoint(input: { name: string; location?: LngLat }): Promise<EvacPoint>;
   getMapPack(): Promise<MapPackStatus>;
   /** Full licence and notice texts from the loaded pack, for About > Open-source licences. */
   getLicenceTexts(): Promise<LicenceDoc[]>;

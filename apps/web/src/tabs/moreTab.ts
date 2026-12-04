@@ -10,7 +10,7 @@ import {
   unitsLabel,
   type UnitsPreference,
 } from "../nav/units";
-import { goNowBarHtml, scenarioQuery, tabBarHtml } from "./shellChrome";
+import { chromeBarsHtml, scenarioQuery } from "./shellChrome";
 import { withTabChrome } from "./homeTabs";
 import { tabsCopy } from "./tabsCopy";
 import { licenceCopy } from "../screens/licences";
@@ -70,5 +70,5 @@ export function moreTabScreen(
       href: `#/licences${scenarioQuery(o.scenario, o.practice, { from: "more" })}`,
     })}</div><div class="spacer"></div></div>`,
   });
-  return withTabChrome(html, goNowBarHtml(o.alert, o.scenario, o.practice) + tabBarHtml("more", o.scenario, o.practice));
+  return withTabChrome(html, chromeBarsHtml("more", o.alert, o.scenario, o.practice));
 }

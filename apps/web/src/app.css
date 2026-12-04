@@ -470,22 +470,6 @@ body.has-test-banner #app > .desktop {
   height: 100%;
 }
 
-.point-mini-map {
-  height: 180px;
-  margin-top: 10px;
-  border-radius: 12px;
-  overflow: hidden;
-  background: #eef2e6;
-}
-.point-map-credit {
-  position: static;
-  right: auto;
-  bottom: auto;
-  background: transparent;
-  padding: 0;
-  margin-top: 6px;
-  font-size: 12px;
-}
 
 .header-nav {
   display: flex;
@@ -567,19 +551,6 @@ button.handle::before {
   padding-bottom: 6px;
 }
 
-.area-mini-map {
-  width: 100%;
-  height: 220px;
-  margin-top: 10px;
-  border-radius: 12px;
-  overflow: hidden;
-  background: #eef2e6;
-}
-.area-map-nudge { margin-top: 10px; }
-.area-map-nudge .btn {
-  margin-top: 8px;
-  min-height: 48px;
-}
 
 
 /* ---------- Designer route view (route-view-ui-plan, 2026-12-04) ---------- */
@@ -1041,7 +1012,7 @@ body.framed #app > .phone {
 }
 .gonow-ico { display: flex; flex: 0 0 auto; }
 .gonow-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.gonow-main { font-size: min(1.625rem, 30px); font-weight: 850; letter-spacing: -0.03em; line-height: 1.05; }
+.gonow-main { font-size: min(1.5rem, 24px); font-weight: 850; letter-spacing: -0.03em; line-height: 1.05; }
 .gonow-sub { font-size: min(0.9375rem, 17px); font-weight: 600; color: #d7e3ee; line-height: 1.2; }
 .gonow-chev { display: flex; color: #d7e3ee; }
 
@@ -1285,8 +1256,8 @@ a.instr-card { text-decoration: none; color: #f5f4f2; }
 /* Details hidden at >=150% text (root font >= 24px on a 390dp phone). */
 /* >=150% text: the app sets html[data-text-scale="large"] from the computed root font size. */
 html[data-text-scale="large"] .route-bar .details-btn { display: none; }
-html[data-text-scale="large"] .gonow-sub { display: none; }
-html[data-text-scale="large"] .gonow-bar { min-height: 64px; }
+html[data-text-scale="large"] .gonow-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+html[data-text-scale="large"] .gonow-bar { min-height: 64px; max-height: 86px; }
 
 /* Compact layout on small phones (height <= 780px). */
 @media (max-height: 780px) {
@@ -1467,3 +1438,280 @@ html[data-text-scale="large"] .route-view[data-outside-area="1"] .route-bar .det
 }
 .map-style-line { margin: 4px 0 0; }
 .licences-link { display: inline-flex; align-items: center; min-height: 48px; font-weight: 800; color: #0b2c4b; text-decoration: underline; }
+
+/* ======================================================================
+   Spec v3: five-item tab bar with the GO NOW centre block.
+   ====================================================================== */
+.tab-bar { grid-template-columns: 1fr 1fr 1.45fr 1fr 1fr; align-items: stretch; }
+.tab { font-size: min(0.8125rem, 18px); min-width: 0; }
+.tab-pill { width: 56px; height: 32px; }
+.tab-label { font-size: min(0.8125rem, 18px); line-height: 1.15; display: block; white-space: nowrap; overflow: hidden; text-overflow: clip; -webkit-line-clamp: unset; }
+.tab-gonow {
+  background: #0b2c4b;
+  color: #f5f4f2;
+  border-radius: 14px 14px 0 0;
+  margin: 4px 3px 0;
+  min-height: 64px;
+  border-bottom: 3px solid #06182b;
+  font-weight: 900;
+  gap: 2px;
+}
+.tab-gonow.active, .tab-gonow:focus-visible { color: #f5f4f2; }
+.tab-gonow-ico { display: flex; align-items: center; justify-content: center; height: 32px; color: #f5f4f2; }
+.tab-gonow-label { text-transform: uppercase; font-weight: 900; letter-spacing: -0.01em; font-size: min(0.875rem, 18px); }
+.tab-gonow .now { color: #ff8a73; }
+.tab-gonow:focus-visible { outline: 3px solid #f5b02a; outline-offset: 2px; }
+/* Icon-only fallback when a label does not fit (active tab and GO NOW keep labels). */
+.tab-bar[data-tab-labels="active-only"] .tab:not(.active):not(.tab-gonow) .tab-label {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+.tab-bar[data-tab-labels="active-only"] .tab:not(.active):not(.tab-gonow) { min-height: 64px; justify-content: center; }
+
+/* ======================================================================
+   Spec v3: one full-screen Map. Eye top-right; Back chip top-left; compass bottom-right.
+   ====================================================================== */
+.danger-zone-toggle { left: auto; right: 6px; top: 6px; }
+.zone-legend { left: 10px; top: 64px; }
+.route-view .zone-legend { top: auto; bottom: 36px; }
+.map-chip { left: 10px; max-width: calc(100% - 76px); }
+.map-notice { left: 10px; right: 66px; }
+.map-back-chip {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 48px;
+  padding: 0 16px 0 10px;
+  border-radius: 24px;
+  border: 2px solid #0b2c4b;
+  background: #ffffff;
+  color: #0b2c4b;
+  font-size: min(0.9375rem, 18px);
+  font-weight: 800;
+  text-decoration: none;
+  box-shadow: 0 2px 0 rgba(11, 44, 75, 0.35);
+}
+.map-back-chip:focus-visible { outline: 3px solid #0b9ac6; outline-offset: 2px; }
+.tab-map .evac-map { position: absolute; inset: 0; }
+.tab-map .route-map-buttons { right: 10px; bottom: 44px; }
+.tab-map[data-card-open="1"] .route-map-buttons { top: 60px; bottom: auto; }
+.tab-map .mapbtn {
+  width: 48px; height: 48px; border-radius: 50%; background: #ffffff; border: 2px solid #0b2c4b;
+  display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 0 rgba(11, 44, 75, 0.35); padding: 0;
+}
+.tab-map .route-credit { left: 0; bottom: 0; }
+.tab-map .route-credit .map-osm-attr {
+  min-height: 48px; padding: 0 10px 6px; background: transparent; align-items: flex-end; border-radius: 0;
+}
+.credit-text { background: rgba(255, 255, 255, 0.92); padding: 2px 6px; border-radius: 4px; color: #0b2c4b; font-size: 12px; font-weight: 600; }
+
+/* Compact point card over the Map. */
+.map-point-card { bottom: 40px; }
+.poi-card-title .point-card-name {
+  display: block;
+  font-size: min(1.3125rem, 28px);
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.point-card-name:focus { outline: none; }
+.point-card-name:focus-visible { outline: 3px solid #0b9ac6; outline-offset: 2px; }
+.point-card-detail, .point-card-distance { margin: 0 10px 0 0; font-size: min(0.9375rem, 18px); line-height: 1.3; color: #1f2f3c; }
+.point-card-distance { font-weight: 700; }
+.point-card-hazard { display: flex; align-items: center; gap: 6px; }
+html[data-text-scale="large"] .point-card-source { display: none; }
+@media (max-height: 780px) { .point-card-source { display: none; } }
+/* Small phone + Warning (Lawyer 3:32 PM): assembly and custom cards drop the detail line (it stays in the
+   accessible name); the hazard line stays. POI cards never hide their disclaimer: it shrinks. */
+@media (max-height: 780px) { .map-point-card[data-warning="1"] .point-card-detail { display: none; } }
+html[data-text-scale="large"] .map-point-card[data-warning="1"] .point-card-detail { display: none; }
+@media (max-height: 780px) { .poi-card:not(.map-point-card) .poi-card-source { font-size: 13px; line-height: 1.25; margin-top: 2px; } }
+.risk-dialog { max-height: calc(100% - 32px); display: flex; flex-direction: column; }
+.risk-dialog .risk-scroll { overflow-y: auto; min-height: 0; }
+.risk-step { margin: 0 0 4px; font-size: min(0.9375rem, 18px); font-weight: 700; color: #3d4c58; }
+.risk-check { display: flex; gap: 12px; align-items: flex-start; margin: 14px 0 4px; font-size: min(1.0625rem, 20px); line-height: 1.3; color: #0b1f33; }
+.risk-check input { width: 28px; height: 28px; flex: none; margin: 0; accent-color: #0b2c4b; }
+.risk-next[aria-disabled="true"] { opacity: 0.5; }
+
+/* Points list rows. */
+.point-row { min-height: 72px; }
+.point-row .label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.point-row-name { font-weight: 800; }
+.point-row .row-sub { display: block; font-size: min(0.9375rem, 18px); font-weight: 600; }
+.point-row-distance { font-weight: 800 !important; }
+.layers-page { list-style: none; margin: 8px 0 0; padding: 0; }
+
+/* ======================================================================
+   Spec v4: Map | Directions switch, Directions view, destination UI.
+   ====================================================================== */
+.route-map { position: relative; }
+.view-switch {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 6;
+  display: inline-flex;
+  min-height: 48px;
+  border: 2px solid #0b2c4b;
+  border-radius: 24px;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 2px 0 rgba(11, 44, 75, 0.35);
+}
+.view-switch[hidden] { display: none; }
+.view-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  background: #ffffff;
+  color: #0b2c4b;
+  font-size: min(1.0625rem, 18px);
+  font-weight: 600;
+  cursor: pointer;
+}
+.view-seg.selected { background: #0b2c4b; color: #ffffff; font-weight: 800; }
+.view-seg:focus-visible { outline: 3px solid #0b9ac6; outline-offset: -4px; }
+@media (max-height: 780px) { .view-seg { font-size: 16px; } }
+
+/* Directions view: the map stays mounted but hidden; the list sits under the control row. */
+.dir-view {
+  display: none;
+  position: absolute;
+  inset: 68px 0 0 0;
+  z-index: 5;
+  overflow-y: auto;
+  background: #f5f4f2;
+  padding: 0 12px 16px;
+  -webkit-overflow-scrolling: touch;
+}
+.route-view[data-nav-view="directions"] .dir-view { display: block; }
+.route-view[data-nav-view="directions"] .map-wrap { background: #f5f4f2; }
+.route-view[data-nav-view="directions"] .evac-map,
+.route-view[data-nav-view="directions"] .danger-zone-toggle,
+.route-view[data-nav-view="directions"] .zone-legend,
+.route-view[data-nav-view="directions"] .route-map-buttons,
+.route-view[data-nav-view="directions"] .route-credit,
+.route-view[data-nav-view="directions"] .map-chip,
+.route-view[data-nav-view="directions"] .map-notice { visibility: hidden; pointer-events: none; }
+.route-view[data-nav-view="directions"] .view-switch { position: absolute; }
+.route-view[data-route-state="off-route"] .dir-steps,
+.route-view[data-finding="1"] .dir-steps,
+.route-view[data-finding="1"] .evac-map { opacity: 0.45; }
+.dir-dest { display: flex; align-items: center; gap: 10px; padding: 10px 0 12px; }
+.dir-dest-ico { color: #0b2c4b; display: flex; flex: 0 0 auto; }
+.dir-dest-text { flex: 1 1 auto; min-width: 0; }
+.dir-dest-name { font-size: min(1.25rem, 24px); font-weight: 800; color: #0b2c4b; line-height: 1.2; overflow-wrap: anywhere; }
+.dir-dest-sub { font-size: min(0.9375rem, 18px); font-weight: 600; color: #3d4c58; }
+.dir-dest-tag, .details-dest-tag { font-size: min(0.9375rem, 18px); font-weight: 800; color: #0b2c4b; }
+.dir-dest-hazard, .details-dest-hazard { display: flex; align-items: flex-start; gap: 6px; font-size: min(0.9375rem, 18px); font-weight: 800; color: #7a4e00; margin-top: 2px; }
+.dir-change, .details-change, .dest-change {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 18px;
+  border: 2px solid #0b2c4b;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #0b2c4b;
+  font-size: min(1.0625rem, 18px);
+  font-weight: 800;
+  text-decoration: none;
+  flex: 0 0 auto;
+}
+.details-change { min-height: 56px; margin-top: 10px; width: 100%; }
+.dir-next { margin: 4px 0 6px; font-size: min(0.9375rem, 18px); font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: #3d4c58; }
+.dir-steps { list-style: none; margin: 0; padding: 0; }
+.dir-step { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0; border-bottom: 1px solid #d5dde3; }
+.dir-ico { flex: 0 0 40px; width: 40px; height: 40px; border-radius: 50%; background: #e3edf5; display: flex; align-items: center; justify-content: center; }
+.dir-ico svg { width: 26px; height: 26px; }
+.dir-step.is-arrive .dir-ico { background: #0b2c4b; }
+.dir-text { flex: 1 1 auto; min-width: 0; font-size: min(1.125rem, 26px); font-weight: 700; color: #0b2c4b; line-height: 1.2; overflow-wrap: anywhere; }
+.dir-dist { flex: 0 0 auto; font-size: min(1rem, 22px); font-weight: 700; color: #3d4c58; }
+html[data-text-scale="large"] .dir-ico { flex-basis: 44px; width: 44px; height: 44px; }
+@media (max-height: 780px) {
+  .dir-ico { flex-basis: 40px; width: 40px; height: 40px; }
+  html[data-text-scale="large"] .dir-text { font-size: 24px; }
+  html[data-text-scale="large"] .dir-dist { font-size: 20px; }
+}
+
+/* Toast (5 s, dismissible) at the bottom of the map or list area. */
+.nav-toast {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 40px;
+  z-index: 7;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 4px 10px 14px;
+  border-radius: 14px;
+  border: 2px solid #0b2c4b;
+  background: #ffffff;
+  color: #0b2c4b;
+  font-size: min(0.9375rem, 18px);
+  font-weight: 700;
+  line-height: 1.25;
+  box-shadow: 0 4px 14px rgba(11, 44, 75, 0.25);
+}
+.nav-toast-text { flex: 1 1 auto; min-width: 0; align-self: center; }
+.nav-toast [data-toast-hazard] { display: block; margin-top: 4px; color: #7a4e00; font-weight: 800; }
+.nav-toast-x { flex: 0 0 48px; width: 48px; height: 48px; border: 0; background: transparent; color: #0b2c4b; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.nav-toast[data-toast-kind="finding"] { padding-right: 14px; }
+
+/* Destination tags. Text pills: never colour alone. */
+.dest-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.dest-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border: 2px solid #0b2c4b; border-radius: 14px; background: #ffffff; color: #0b2c4b; font-size: min(0.875rem, 18px); font-weight: 800; line-height: 1.25; }
+.dest-tag-hazard { border-color: #7a4e00; color: #7a4e00; }
+.dest-tag-custom { border-style: dashed; }
+
+/* GO NOW start screen: destination block. */
+.start-dest { display: flex; align-items: center; gap: 12px; margin: 12px 0 4px; padding: 12px 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.1); border: 2px solid #d7e3ee; color: #f5f4f2; }
+.start-dest-text { flex: 1 1 auto; min-width: 0; }
+.start-dest-kicker { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: #d7e3ee; }
+.start-dest-name { margin: 2px 0; font-size: min(1.25rem, 24px); font-weight: 800; line-height: 1.2; overflow-wrap: anywhere; }
+.start-dest-sub { margin: 0; font-size: min(0.9375rem, 18px); font-weight: 600; color: #d7e3ee; line-height: 1.25; }
+.start-dest .dest-tag { color: #0b2c4b; }
+.start-dest .dest-change { border-color: #f5f4f2; background: transparent; color: #f5f4f2; }
+
+/* Chooser. */
+.chooser-title { font-size: min(1.375rem, 26px); }
+.chooser-hint { margin: 4px 0 12px; font-size: min(0.9375rem, 18px); font-weight: 600; color: #3d4c58; line-height: 1.3; }
+.chooser-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.chooser-row { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 84px; padding: 10px 12px; border: 2px solid #c9d4dc; border-radius: 14px; background: #ffffff; color: #0b2c4b; text-align: left; cursor: pointer; font: inherit; }
+.chooser-row.is-current { border-color: #0b2c4b; }
+.chooser-row:focus-visible { outline: 3px solid #0b9ac6; outline-offset: 2px; }
+.chooser-row .label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.chooser-row .point-row-name { font-size: min(1.125rem, 24px); font-weight: 800; overflow-wrap: anywhere; }
+
+/* Point card: Go here. */
+.point-go {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: calc(100% - 10px);
+  min-height: 56px;
+  margin: 8px 10px 4px 0;
+  border: 0;
+  border-radius: 14px;
+  background: #0b2c4b;
+  color: #ffffff;
+  font-size: min(1.25rem, 24px);
+  font-weight: 900;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #06182b;
+}
+.point-go:focus-visible { outline: 3px solid #f5b02a; outline-offset: 2px; }
+.point-card-custom { margin: 2px 10px 0 0; font-size: min(0.9375rem, 18px); font-weight: 800; color: #0b2c4b; }
+@media (max-height: 780px) { .point-go { min-height: 52px; } }
+.map-point-card { bottom: 40px; }

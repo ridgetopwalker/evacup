@@ -511,7 +511,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
               label: place,
               sublabel: inZoneText,
               paragraphs: [t("copyYouAreInsideTheTsunamiEvacuation")],
-              areaMap: readBoolean(store, MAPS_SAVED_KEY, false) ? "map" : "nudge",
+              href: "#/map?from=home",
             },
             {
               tone: "maps",
@@ -620,6 +620,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const usesTrail = walk.steps.some((s) => /trail|footpath/i.test(s.edgeName ?? "") || /trail|footpath/i.test(s.instruction));
       return {
         destinationName: target?.name ?? t("highGround"),
+        destinationId: target?.id,
+        destinationCustom: false,
         placeName: place,
         nextStep: {
           instruction: next?.instruction ?? t("continueToHighGround"),
@@ -654,6 +656,95 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       };
     },
 
+    async getRouteTo(pointId: string, startAt?: LngLat): Promise<RouteView> {
+      const pack = await loadPack();
+      const place = pack.credits.regionName;
+      const official = pack.safePoints.find((p) => p.id === pointId && p.kind !== "ves");
+      const custom = official ? undefined : parseCustomPoints(readJson(store, POINTS_KEY)).find((p) => p.id === pointId && p.location);
+      const target: SafePoint | undefined = official
+        ? official
+        : custom?.location
+          ? { id: custom.id, coordinates: custom.location, kind: "assembly-area", sourceId: "custom", name: custom.name }
+          : undefined;
+      const fail = (): RouteView => ({
+        destinationName: target?.name ?? t("highGround"),
+        destinationId: pointId,
+        destinationCustom: Boolean(custom),
+        placeName: place,
+        nextStep: { instruction: t("followOfficials") },
+        walkMinutes: 0,
+        walkMiles: 0,
+        driveMinutes: 0,
+        driveMiles: 0,
+        usesTrail: false,
+        notes: [t("noRoute")],
+        start: startAt ?? pack.defaultLocation,
+        end: startAt ?? pack.defaultLocation,
+        geometry: [startAt ?? pack.defaultLocation],
+        noRoute: true,
+      });
+      if (!target) return fail();
+      const geometry = zoneGeometryUnion(pack.zones);
+      // Core `createRouter` takes any list of destinations: one point here. Core is unchanged.
+      const router = createRouter(pack.graph, [target], geometry ? { hazardZone: geometry } : {});
+      const start = startAt ?? pack.defaultLocation;
+      const walk = router.route({ start, mode: "walk" });
+      if (walk.status !== "ok") return fail();
+      const drive = router.route({ start, mode: "drive" });
+      // Only a successful route replaces the active router and walk route (reroute keeps the session).
+      lastRouter = router;
+      lastWalkRoute = walk;
+      const status = await zoneStatusAt(target.coordinates);
+      const next = walk.steps.find((s) => s.maneuver !== "start") ?? walk.steps[0];
+      const driveOk = drive.status === "ok" ? drive : null;
+      return {
+        destinationName: target.name ?? t("highGround"),
+        destinationId: target.id,
+        destinationCustom: Boolean(custom),
+        placeName: place,
+        nextStep: {
+          instruction: next?.instruction ?? t("continueToHighGround"),
+          maneuver: next?.maneuver,
+          distanceM: next?.distanceM,
+          edgeName: next?.edgeName,
+          coordinates: next?.coordinates,
+        },
+        steps: walk.steps.map((s) => ({
+          instruction: s.instruction,
+          maneuver: s.maneuver,
+          distanceM: s.distanceM,
+          edgeName: s.name ?? s.edgeName ?? s.ref,
+          name: s.name,
+          ref: s.ref,
+          coordinates: s.coordinates,
+        })),
+        walkMinutes: minutes(walk.etaSeconds),
+        walkMiles: miles(walk.distanceM),
+        driveMinutes: driveOk ? minutes(driveOk.etaSeconds) : 0,
+        driveMiles: driveOk ? miles(driveOk.distanceM) : 0,
+        usesTrail: walk.steps.some((s) => /trail|footpath/i.test(s.edgeName ?? "") || /trail|footpath/i.test(s.instruction)),
+        notes: [""],
+        start: walk.coordinates[0] ?? start,
+        end: walk.coordinates[walk.coordinates.length - 1] ?? target.coordinates,
+        geometry: [...walk.coordinates],
+        noRoute: false,
+        destinationInHazardZone: status === "inside",
+      };
+    },
+
+    async getNearestPoint(): Promise<EvacPoint | undefined> {
+      const pack = await loadPack();
+      const destinations = pack.safePoints.filter((p) => p.kind !== "ves");
+      const geometry = zoneGeometryUnion(pack.zones);
+      const walk = createRouter(pack.graph, destinations, geometry ? { hazardZone: geometry } : {}).route({
+        start: pack.defaultLocation,
+        mode: "walk",
+      });
+      if (walk.status !== "ok") return undefined;
+      const all = await this.listPoints();
+      return all.find((p) => p.id === walk.targetSafePointId);
+    },
+
     async listPoints(): Promise<EvacPoint[]> {
       const pack = await loadPack();
       const official: EvacPoint[] = [];
@@ -673,14 +764,16 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       return [...official, ...custom];
     },
 
-    async addCustomPoint({ name }) {
+    async addCustomPoint({ name, location }) {
       const clean = name.trim().slice(0, 80);
       const point: EvacPoint = {
         id: `custom-${Date.now().toString(36)}`,
         name: clean,
         kind: "custom",
-        inZone: false,
+        // Zone status from the pack for a located point; unknown stays false and shows no tag.
+        inZone: location ? (await zoneStatusAt(location)) === "inside" : false,
         detail: t("customPointDetail"),
+        ...(location ? { location } : {}),
       };
       const custom = parseCustomPoints(readJson(store, POINTS_KEY));
       custom.push(point);

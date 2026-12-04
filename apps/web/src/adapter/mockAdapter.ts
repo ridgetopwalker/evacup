@@ -26,6 +26,10 @@ export function parseCustomPoints(raw: unknown): EvacPoint[] {
       inZone: p.inZone,
       detail: p.detail,
     };
+    const loc = p.location;
+    if (Array.isArray(loc) && loc.length === 2 && loc.every((n) => typeof n === "number" && Number.isFinite(n))) {
+      point.location = [loc[0] as number, loc[1] as number];
+    }
     out.push(point);
   }
   return out;
@@ -88,11 +92,21 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
     async getRoute(_scenario?: ScenarioId) {
       return structuredClone(MOCK_ROUTE);
     },
+    async getRouteTo(pointId: string) {
+      const pts = [...MOCK_POINTS, ...parseCustomPoints(readJson(store, POINTS_KEY))];
+      const p = pts.find((x) => x.id === pointId);
+      const base = structuredClone(MOCK_ROUTE);
+      if (!p) return { ...base, noRoute: true };
+      return { ...base, destinationName: p.name, destinationId: p.id, destinationCustom: p.kind === "custom", destinationInHazardZone: p.inZone };
+    },
+    async getNearestPoint() {
+      return structuredClone(MOCK_POINTS.find((p) => p.kind === "official" && p.location));
+    },
     async listPoints() {
       const custom = parseCustomPoints(readJson(store, POINTS_KEY));
       return [...structuredClone(MOCK_POINTS), ...custom];
     },
-    async addCustomPoint({ name }) {
+    async addCustomPoint({ name, location }) {
       const clean = name.trim().slice(0, 80);
       const point: EvacPoint = {
         id: `custom-${Date.now().toString(36)}`,
@@ -100,6 +114,7 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
         kind: "custom",
         inZone: false,
         detail: "Your point. Stored only on this device.",
+        ...(location ? { location } : {}),
       };
       const custom = parseCustomPoints(readJson(store, POINTS_KEY));
       custom.push(point);

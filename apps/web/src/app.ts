@@ -1,5 +1,5 @@
 import { t } from "./i18n/en";
-import type { EvacCoreAdapter, MapLayerData, RouteView, ScenarioId, WeatherView } from "./adapter/types";
+import type { EvacCoreAdapter, EvacPoint, MapLayerData, RouteView, ScenarioId, WeatherView } from "./adapter/types";
 import { GPS_FLOOD_FIXTURE_LOCATION, GPS_FLOOD_ZONE_PACK, GPS_NOT_LOW_LYING_PACK } from "./adapter/floodFixtures";
 import { toLowLyingAnswer } from "./adapter/floodDistant";
 import { loadLayerVisibility, toggleLayer } from "./map/layerPrefs";
@@ -11,15 +11,34 @@ import { decisionScreen } from "./screens/decision";
 import { navDesktopScreen, navPhoneScreen } from "./screens/nav";
 import { licencesScreen } from "./screens/licences";
 import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./screens/other";
-import type { FrameOpts } from "./screens/shell";
-import { mountAreaMap, mountMap, mountPointMiniMap } from "./ui/map";
+import { phoneShell, type FrameOpts } from "./screens/shell";
+import { esc } from "./ui/html";
+import { mountMap, type MapHandle } from "./ui/map";
+import { pointCardHtml } from "./map/pointCard";
+import { bindNavToast, bindNavViewSwitch, updateNavCard } from "./nav/navDom";
+import {
+  chooseDestinationEnabled,
+  choosablePoints,
+  clearChosen,
+  getChosenId,
+  getPendingChange,
+  setChosenId,
+  setDestToast,
+  setPendingChange,
+  takeDestToast,
+} from "./tabs/destination";
+import { chooserScreen, confirmPick, type ChooserRow } from "./tabs/destinationUi";
+import { fillTemplate, tabsCopy } from "./tabs/tabsCopy";
+import { getNavView } from "./tabs/navSession";
+import type { NavToast } from "./screens/nav";
+import { distanceDirectionText, readFixIfGranted, sortNearestFirst, type DeviceFix } from "./tabs/pointsFix";
 import { bindDangerZoneToggles, registerDangerZoneMap, syncDangerZoneToggles, unregisterDangerZoneMap } from "./ui/dangerZoneToggle";
 import { bindLiveNav, type LiveNavSession } from "./nav/liveNav";
 import { getLastWalkRoute, noRouteView, rerouteWalk, routeViewFromCore } from "./adapter/coreAdapter";
-import { CoreNavProgress, setNavProgressProvider } from "./nav/navProgress";
+import { CoreNavProgress, navProgress, setNavProgressProvider } from "./nav/navProgress";
 import { aboutScreen } from "./screens/credits";
 import { settingsScreen } from "./screens/settings";
-import { instructionCardFor, stepRowsHtml } from "./screens/nav";
+import { layerRowsHtml } from "./screens/nav";
 import { writeUnitsPreference, type UnitsPreference } from "./nav/units";
 import { homeTabScreen, withTabChrome } from "./tabs/homeTabs";
 import { mapTabScreen } from "./tabs/mapTab";
@@ -30,7 +49,7 @@ import type { AlertState } from "./tabs/alertState";
 import { allowHideTestNotice, bannerVisible, loadShowTestNotice } from "./tabs/testNotice";
 import { arrivalApplies, clearArrival, loadArrival } from "./tabs/arrival";
 import { ensureNavSession, isStartCardOpen, startNavSession } from "./tabs/navSession";
-import { goNowBarHtml, officialAlertBannerHtml, scenarioQuery, tabBarHtml, testBannerFlowHtml } from "./tabs/shellChrome";
+import { chromeBarsHtml, fitTabLabels, officialAlertBannerHtml, scenarioQuery, testBannerFlowHtml } from "./tabs/shellChrome";
 import { backHeaderHtml, bindTabsInteractions, loadAlertState, maybeCloseStartCardByDistance, previousTabHref, type ChromeSpec } from "./tabs/appTabs";
 import { bindNavNoticeControls, isOutsidePackBounds, isDemoLocation, reconcileDemoLocation, reexpandNoRoute, setDemoLocation, setNoRouteCollapsed, syncNoRouteControls, updateOutsideNotice } from "./nav/navNotices";
 import { isOfficialAlert } from "./tabs/alertState";
@@ -130,7 +149,9 @@ export function bindInteractions(root: HTMLElement, opts: BindOpts): void {
       const input = form.querySelector<HTMLInputElement>("input");
       const name = input?.value.trim() ?? "";
       if (!name) return;
-      await core.addCustomPoint({ name });
+      // A saved point keeps the device location (on this device only) so it can be a destination.
+      const here = await readFixIfGranted(1500);
+      await core.addCustomPoint({ name, ...(here ? { location: [here.lon, here.lat] as [number, number] } : {}) });
       await render();
     });
   }
@@ -150,6 +171,7 @@ function titleFor(name: string): string {
     "no-data": "Not enough data · EvacUp",
     about: "About · EvacUp",
     licences: "Open-source licences · EvacUp",
+    layers: "Layers · EvacUp",
     credits: "About · EvacUp",
     flood: "Flash-flood warning · EvacUp",
     distant: "Distant tsunami warning · EvacUp",
@@ -188,57 +210,11 @@ function clearLegacyNavChrome(): void {
   }
 }
 
-async function mountExpandedPointMap(acc: HTMLElement, core: EvacCoreAdapter, miniMapDisposers: Array<() => void>): Promise<void> {
-  const area = acc.querySelector<HTMLElement>("[data-area-map]");
-  if (area && area.dataset.mapReady !== "1" && area.dataset.mapLoading !== "1") {
-    area.dataset.mapLoading = "1";
-    try {
-      const layers = await core.getMapLayers();
-      const areaHandle = await mountAreaMap(area, layers);
-      registerDangerZoneMap(areaHandle);
-      if (!area.isConnected) {
-        unregisterDangerZoneMap(areaHandle);
-        areaHandle.destroy();
-      } else {
-        miniMapDisposers.push(() => {
-          unregisterDangerZoneMap(areaHandle);
-          areaHandle.destroy();
-        });
-      }
-    } finally {
-      delete area.dataset.mapLoading;
-    }
-  }
-  const el = acc.querySelector<HTMLElement>("[data-point-map]");
-  if (!el || el.dataset.mapReady === "1" || el.dataset.mapLoading === "1") return;
-  const lng = Number(el.dataset.lng);
-  const lat = Number(el.dataset.lat);
-  if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
-  el.dataset.mapLoading = "1";
-  try {
-    const layers = await core.getMapLayers();
-    const pointHandle = await mountPointMiniMap(el, [lng, lat], layers);
-    registerDangerZoneMap(pointHandle);
-    if (!el.isConnected) {
-      unregisterDangerZoneMap(pointHandle);
-      pointHandle.destroy();
-    } else {
-      miniMapDisposers.push(() => {
-        unregisterDangerZoneMap(pointHandle);
-        pointHandle.destroy();
-      });
-    }
-  } finally {
-    delete el.dataset.mapLoading;
-  }
-}
-
 /** Create the PWA app. `render` is token-cancelled so a stale route or map does not overwrite a newer one. */
 export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { desktopMinWidth?: number }): AppHandle {
   const desktopMin = opts?.desktopMinWidth ?? DESKTOP_MIN_WIDTH;
   let unmountMap: (() => void) | null = null;
   let liveNav: LiveNavSession | null = null;
-  const miniMapDisposers: Array<() => void> = [];
   let setMapVisibility: ((v: LayerVisibility) => void) | null = null;
   let renderSeq = 0;
   let lastDesktop = typeof window !== "undefined" && window.innerWidth >= desktopMin;
@@ -253,10 +229,91 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     }
     liveNav?.destroy();
     liveNav = null;
-    while (miniMapDisposers.length) {
-      miniMapDisposers.pop()?.();
-    }
     setMapVisibility = null;
+  }
+
+  /** The one Map screen: area view, evacuation points, optional focus and the point card. */
+  async function mountMapScreen(
+    el: HTMLElement,
+    points: EvacPoint[],
+    fix: DeviceFix | null,
+    focus: EvacPoint | undefined,
+    layers: MapLayerData,
+    ctx: { warning: boolean; alertActive: boolean; nearestId?: string; scenario: ScenarioId; practice: boolean },
+  ): Promise<void> {
+    const host = el.closest<HTMLElement>(".tab-map") ?? el.parentElement!;
+    const custom = points.filter((p) => p.kind === "custom" && p.location);
+    let handle: MapHandle | undefined;
+    const closeCard = () => {
+      host.querySelectorAll("[data-map-point-card],[data-poi-card]").forEach((c) => c.remove());
+      host.dataset.cardOpen = "0";
+    };
+    const showCard = (p: EvacPoint, moveFocus: boolean) => {
+      closeCard();
+      host.insertAdjacentHTML("beforeend", pointCardHtml(p, distanceDirectionText(fix, p.location), { canGo: chooseDestinationEnabled(), warning: ctx.warning }));
+      host.dataset.cardOpen = "1";
+      const card = host.querySelector<HTMLElement>("[data-map-point-card]");
+      card?.querySelector("[data-point-card-close]")?.addEventListener("click", closeCard);
+      if (moveFocus) card?.querySelector<HTMLElement>("[data-point-name]")?.focus({ preventScroll: true });
+    };
+    // Go here = the GO NOW tab with this destination. No Warning: the start screen (never one-tap nav).
+    // Warning: straight to the nav start card. A hazard-zone point in a Warning needs a confirm first.
+    host.addEventListener("click", (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-point-go]");
+      if (!btn || !chooseDestinationEnabled()) return;
+      const p = points.find((x) => x.id === btn.dataset.pointGoId);
+      if (!p) return;
+      confirmPick(root, p, { alertActive: ctx.alertActive, nearestId: ctx.nearestId, currentId: getChosenId() ?? ctx.nearestId }, () => {
+        setChosenId(p.id);
+        location.hash = ctx.warning
+          ? `#/nav${scenarioQuery(ctx.scenario, ctx.practice, { start: "1" })}`
+          : `#/start${scenarioQuery(ctx.scenario, ctx.practice)}`;
+      });
+    });
+    handle = await mountMap(el, undefined, {
+      layers,
+      visibility: loadLayerVisibility(),
+      customPoints: {
+        type: "FeatureCollection",
+        features: custom.map((p) => ({
+          type: "Feature" as const,
+          properties: { id: p.id, name: p.name },
+          geometry: { type: "Point" as const, coordinates: [p.location![0], p.location![1]] },
+        })),
+      },
+      onPointTap: (id) => {
+        const p = points.find((x) => x.id === id);
+        if (!p) return;
+        showCard(p, true);
+        if (p.location) handle?.focusPoint?.(p.location, p.name);
+      },
+    });
+    registerDangerZoneMap(handle);
+    unmountMap = () => {
+      unregisterDangerZoneMap(handle!);
+      handle!.destroy();
+    };
+    host.querySelector<HTMLElement>("[data-map-compass]")?.addEventListener("click", () => handle?.setBearing?.(0));
+    if (focus?.location) {
+      handle.focusPoint?.(focus.location, focus.name);
+      host.querySelector("[data-point-card-close]")?.addEventListener("click", closeCard);
+      host.querySelector<HTMLElement>("[data-point-name]")?.focus({ preventScroll: true });
+    }
+  }
+
+  /**
+   * The route for this trip: the chosen destination when there is one (this trip only), else the
+   * nearest official assembly area. A chosen point that cannot be routed is dropped.
+   */
+  async function resolveRoute(scenario: ScenarioId): Promise<RouteView> {
+    let rv = await core.getRoute(scenario);
+    const chosen = getChosenId();
+    if (chosen && chosen !== rv.destinationId) {
+      const alt = await core.getRouteTo(chosen);
+      if (alt.noRoute) clearChosen();
+      else rv = alt;
+    }
+    return rv;
   }
 
   async function render(): Promise<void> {
@@ -273,6 +330,11 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     let routeView: RouteView | undefined;
     let layerData: MapLayerData | undefined;
     let weather: WeatherView | undefined;
+    let mapPoints: EvacPoint[] = [];
+    let mapFix: DeviceFix | null = null;
+    let mapFocus: EvacPoint | undefined;
+    let finding: EvacPoint | undefined;
+    let chooser: { points: EvacPoint[]; from: "start" | "nav" | "details"; alertActive: boolean; nearestId: string | undefined; activeId: string | undefined; scenario: ScenarioId; practice: boolean } | undefined;
     const practice = route.practice;
     // Demo location is Practice only: leaving Practice turns it off.
     reconcileDemoLocation(practice, false);
@@ -298,7 +360,17 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       case "map": {
         alert = await loadAlertState(core, route.scenario, practice);
         layerData = await core.getMapLayers();
-        html = mapTabScreen(frame, { scenario: route.scenario, practice, alert });
+        mapPoints = await core.listPoints();
+        mapFix = await readFixIfGranted(1500);
+        const focused = route.focus ? mapPoints.find((p) => p.id === route.focus) : undefined;
+        mapFocus = focused;
+        html = mapTabScreen(frame, {
+          scenario: route.scenario,
+          practice,
+          alert,
+          returnTo: route.from === "points" || route.from === "home" ? route.from : undefined,
+          cardHtml: focused ? pointCardHtml(focused, distanceDirectionText(mapFix, focused.location), { canGo: chooseDestinationEnabled(), warning: alert.kind === "warning" }) : "",
+        });
         chrome = { kind: "tab", tab: "map", scenario: route.scenario };
         break;
       }
@@ -321,20 +393,40 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
           location.replace(`#/home${scenarioQuery(route.scenario, practice)}`);
           return;
         }
+        const canChange = chooseDestinationEnabled();
+        let destination: Parameters<typeof goNowStartScreen>[1]["destination"];
+        const startFix = await readFixIfGranted(1500);
+        const allPoints = await core.listPoints();
+        const chosenPoint = canChange ? allPoints.find((p) => p.id === getChosenId() && p.location) : undefined;
+        if (canChange && getChosenId() && !chosenPoint) clearChosen();
+        const nearest = chosenPoint ?? (await core.getNearestPoint());
+        if (nearest) {
+          destination = {
+            point: nearest,
+            chosen: Boolean(chosenPoint),
+            distanceText: distanceDirectionText(startFix, nearest.location),
+            canChange,
+          };
+        }
         html = goNowStartScreen(frame, {
           alert,
           scenario: route.scenario,
           practice,
           backHref: previousTabHref(route.scenario, practice),
+          destination,
         });
         chrome = { kind: "takeover", startScreen: true };
         break;
       }
       case "details": {
         alert = await loadAlertState(core, route.scenario, practice);
-        routeView = await core.getRoute(route.scenario);
+        routeView = await resolveRoute(route.scenario);
         weather = await core.getWeather();
+        const detailsChosen = getChosenId() === routeView.destinationId;
         html = detailsScreen(routeView, frame, {
+          canChange: chooseDestinationEnabled(),
+          destinationTag: routeView.destinationCustom ? tabsCopy.tagCustom : undefined,
+          destinationHazardLine: detailsChosen && routeView.destinationInHazardZone ? tabsCopy.toastHazard : undefined,
           scenario: route.scenario,
           practice,
           layers: loadLayerVisibility(),
@@ -368,7 +460,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         html = decisionScreen(await core.getDecision("distant", { practice }), frame);
         break;
       case "nav": {
-        routeView = await core.getRoute(route.scenario);
+        routeView = await resolveRoute(route.scenario);
         setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
         layerData = await core.getMapLayers();
         weather = await core.getWeather();
@@ -386,7 +478,24 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
           const cleaned = location.hash.replace(/([?&])start=1(&|$)/, (_m, a: string, b: string) => (b ? a : "")).replace(/[?&]$/, "");
           history.replaceState(history.state, "", cleaned || "#/nav");
         } else ensureNavSession();
+        // Mid-trip change (from the chooser): show "Finding a way to …" while the new route is computed.
+        const pendingId = chooseDestinationEnabled() ? getPendingChange() : null;
+        const pendingPoint = pendingId ? (await core.listPoints()).find((p) => p.id === pendingId) : undefined;
+        if (pendingId && !pendingPoint) setPendingChange(null);
+        finding = pendingPoint;
+        const stored = takeDestToast();
+        const navToast: NavToast | undefined = pendingPoint
+          ? { kind: "finding", text: fillTemplate(tabsCopy.finding, { "point name": pendingPoint.name }) }
+          : stored
+            ? { kind: stored.kind, text: stored.text, hazard: stored.hazard }
+            : undefined;
+        const chosenNow = getChosenId() === routeView.destinationId;
         const navOpts = {
+          view: getNavView(),
+          toast: navToast,
+          canChange: chooseDestinationEnabled(),
+          destinationTag: routeView.destinationCustom ? tabsCopy.tagCustom : undefined,
+          destinationHazardLine: chosenNow && routeView.destinationInHazardZone ? tabsCopy.toastHazard : undefined,
           practice,
           scenario: route.scenario,
           desktop: route.desktop,
@@ -406,7 +515,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         alert = await loadAlertState(core, route.scenario, practice);
         html = withTabChrome(
           alertDetailScreen(await core.getAlertDetail(route.scenario, { practice }), frame, previousTabHref(route.scenario, practice)),
-          goNowBarHtml(alert, route.scenario, practice) + tabBarHtml(null, route.scenario, practice),
+          chromeBarsHtml(null, alert, route.scenario, practice),
         );
         break;
       case "practice": {
@@ -414,22 +523,30 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         const back = previousTabHref(route.scenario, false);
         html = withTabChrome(
           practiceScreen(frame).replace('<div class="tape" aria-hidden="true"></div>', backHeaderHtml(back)),
-          goNowBarHtml(alert, route.scenario, false) + tabBarHtml("home", route.scenario, false),
+          chromeBarsHtml("home", alert, route.scenario, false),
         );
         break;
       }
       case "points":
         alert = await loadAlertState(core, route.scenario, practice);
+        const listed = await core.listPoints();
+        const listFix = await readFixIfGranted(1500);
+        const ordered = sortNearestFirst(listed, listFix);
+        const distances: Record<string, string> = {};
+        for (const p of ordered) {
+          const text = distanceDirectionText(listFix, p.location);
+          if (text) distances[p.id] = text;
+        }
         html = withTabChrome(
-          pointsScreen(await core.listPoints(), frame, { practice, scenario: route.scenario, desktop: route.desktop }, { tab: true }),
-          goNowBarHtml(alert, route.scenario, practice) + tabBarHtml("points", route.scenario, practice),
+          pointsScreen(ordered, frame, { practice, scenario: route.scenario, desktop: route.desktop }, { tab: true, distances }),
+          chromeBarsHtml("points", alert, route.scenario, practice),
         );
         break;
       case "maps":
         alert = await loadAlertState(core, route.scenario, practice);
         html = withTabChrome(
           mapsScreen(await core.getMapPack(), frame, { practice, scenario: route.scenario, desktop: route.desktop }, `#/more${scenarioQuery(route.scenario, practice)}`),
-          goNowBarHtml(alert, route.scenario, practice) + tabBarHtml("more", route.scenario, practice),
+          chromeBarsHtml("more", alert, route.scenario, practice),
         );
         break;
       case "about":
@@ -442,14 +559,55 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
             await core.getMapPack(),
             `#/licences${scenarioQuery(route.scenario, practice, route.from === "more" ? { from: "more" } : {})}`,
           ),
-          goNowBarHtml(alert, route.scenario, practice) + tabBarHtml(route.from === "more" ? "more" : null, route.scenario, practice),
+          chromeBarsHtml(route.from === "more" ? "more" : null, alert, route.scenario, practice),
         );
         break;
       case "licences":
         alert = await loadAlertState(core, route.scenario, practice);
         html = withTabChrome(
-          licencesScreen(frame, `#/about${scenarioQuery(route.scenario, practice, route.from === "more" ? { from: "more" } : {})}`, await core.getLicenceTexts()),
-          goNowBarHtml(alert, route.scenario, practice) + tabBarHtml("more", route.scenario, practice),
+          licencesScreen(
+            frame,
+            route.from === "more" ? `#/more${scenarioQuery(route.scenario, practice)}` : `#/about${scenarioQuery(route.scenario, practice)}`,
+            await core.getLicenceTexts(),
+          ),
+          chromeBarsHtml("more", alert, route.scenario, practice),
+        );
+        break;
+      case "choose": {
+        if (!chooseDestinationEnabled()) {
+          location.replace(`#/home${scenarioQuery(route.scenario, practice)}`);
+          return;
+        }
+        alert = await loadAlertState(core, route.scenario, practice);
+        const from = route.from === "nav" || route.from === "details" ? route.from : "start";
+        const all = choosablePoints(await core.listPoints());
+        const chooserFix = await readFixIfGranted(1500);
+        const nearestPoint = await core.getNearestPoint();
+        const activeId = from === "start" ? (getChosenId() ?? nearestPoint?.id) : (await resolveRoute(route.scenario)).destinationId;
+        const ordered = sortNearestFirst(all, chooserFix);
+        const rows: ChooserRow[] = ordered.map((p) => ({
+          point: p,
+          distanceText: distanceDirectionText(chooserFix, p.location),
+          current: p.id === activeId,
+          nearest: p.id === nearestPoint?.id,
+        }));
+        const back = from === "start" ? "#/start" : from === "details" ? "#/details" : "#/nav";
+        html = chooserScreen(frame, { rows, backHref: `${back}${scenarioQuery(route.scenario, practice)}`, scenario: route.scenario, practice });
+        chrome = { kind: "takeover" };
+        chooser = { points: all, from, alertActive: isOfficialAlert(alert.kind), nearestId: nearestPoint?.id, activeId, scenario: route.scenario, practice };
+        break;
+      }
+      case "layers":
+        alert = await loadAlertState(core, route.scenario, practice);
+        html = withTabChrome(
+          phoneShell({
+            frame,
+            top: backHeaderHtml(`#/more${scenarioQuery(route.scenario, practice)}`),
+            body: `<div class="body"><h1 class="h-status page-title-tight">${esc(t("layers"))}</h1><ul class="layer-list layers-page" data-layers-page>${layerRowsHtml(
+              loadLayerVisibility(),
+            )}</ul><p class="fine">${esc(t("layerSafetyNote"))}</p><div class="spacer"></div></div>`,
+          }),
+          chromeBarsHtml("more", alert, route.scenario, practice),
         );
         break;
       case "settings":
@@ -471,13 +629,13 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     const officialBanner = officialAlertBannerHtml(alertState, route.scenario, practice, { compact: route.name === "nav" || route.name === "details" });
     root.innerHTML = testBannerFlowHtml(showBanner) + officialBanner + html;
     document.body.classList.toggle("has-test-banner", showBanner);
+    fitTabLabels(root);
     tabsCleanup?.();
     tabsCleanup = bindTabsInteractions(root, { render, routeName: route.name, scenario: route.scenario, practice, alert: alertState, routeView, releaseWakeLock: () => liveNav?.releaseWakeLock() });
     bindInteractions(root, {
       core,
       render,
       onLayersChanged: (v) => setMapVisibility?.(v),
-      onAccordionOpen: (acc) => mountExpandedPointMap(acc, core, miniMapDisposers),
       onDownloadMaps: async () => {
         try {
           await saveOfflineMaps(core);
@@ -501,17 +659,38 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       },
     });
 
-    const tabMap = root.querySelector<HTMLElement>(".tab-map [data-area-map]");
-    if (tabMap) {
+    if (chooser) {
+      const c = chooser;
+      root.querySelectorAll<HTMLElement>("[data-choose-id]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const p = c.points.find((x) => x.id === btn.dataset.chooseId);
+          if (!p) return;
+          confirmPick(root, p, { alertActive: c.alertActive, nearestId: c.nearestId, currentId: c.activeId }, () => {
+            if (c.from === "start") {
+              setChosenId(p.id);
+              location.hash = `#/start${scenarioQuery(c.scenario, c.practice)}`;
+            } else {
+              // During the trip: pick reroutes at once, no stop and no restart. Same point = just go back.
+              if (p.id !== c.activeId) setPendingChange(p.id);
+              location.hash = `#/nav${scenarioQuery(c.scenario, c.practice)}`;
+            }
+          });
+        });
+      });
+      root.querySelector<HTMLElement>(`[data-choose-id="${c.activeId ?? ""}"]`)?.focus?.();
+    }
+    const screenMapEl = root.querySelector<HTMLElement>("[data-map-screen]");
+    if (screenMapEl) {
       try {
-        const tabHandle = await mountAreaMap(tabMap, layerData ?? (await core.getMapLayers()));
-        registerDangerZoneMap(tabHandle);
-        miniMapDisposers.push(() => {
-          unregisterDangerZoneMap(tabHandle);
-          tabHandle.destroy();
+        await mountMapScreen(screenMapEl, mapPoints, mapFix, mapFocus, layerData ?? (await core.getMapLayers()), {
+          warning: alert.kind === "warning",
+          alertActive: isOfficialAlert(alert.kind),
+          nearestId: (await core.getNearestPoint())?.id,
+          scenario: route.scenario,
+          practice,
         });
       } catch {
-        /* map unavailable: the tab still shows GO NOW and the tab bar */
+        /* map unavailable: the screen still shows the tab bar */
       }
     }
     const mapEl = root.querySelector<HTMLElement>("[data-map]");
@@ -528,6 +707,40 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       if (root.querySelector(".route-view")) {
         liveNav = bindLiveNav(root, handle, routeView.start);
         const view = root.querySelector<HTMLElement>(".route-view");
+        const unbindSwitch = bindNavViewSwitch(root, () => handle.resize?.());
+        const unbindToast = bindNavToast(root);
+        const prevUnmount = unmountMap;
+        unmountMap = () => {
+          unbindSwitch();
+          unbindToast();
+          prevUnmount?.();
+        };
+        if (finding) {
+          const target = finding;
+          view?.setAttribute("data-finding", "1");
+          const main = root.querySelector<HTMLElement>("[data-instr-text]");
+          if (main) main.textContent = fillTemplate(tabsCopy.finding, { "point name": target.name });
+          const currentName = routeView.destinationName;
+          const mySeq = seq;
+          setTimeout(async () => {
+            if (mySeq !== renderSeq || destroyed) return;
+            const fix = await readFixIfGranted(1500);
+            const next = await core.getRouteTo(target.id, fix ? [fix.lon, fix.lat] : undefined);
+            if (mySeq !== renderSeq || destroyed) return;
+            setPendingChange(null);
+            if (next.noRoute) {
+              setDestToast({ kind: "failed", text: fillTemplate(tabsCopy.toastFailed, { "point name": target.name, "current point name": currentName }) });
+            } else {
+              setChosenId(target.id);
+              setDestToast({
+                kind: "changed",
+                text: fillTemplate(tabsCopy.toastChanged, { "point name": target.name }),
+                ...(target.inZone === true ? { hazard: tabsCopy.toastHazard } : {}),
+              });
+            }
+            void render();
+          }, 0);
+        }
         let rerouteBusy = false;
         const onReroute = (event: Event) => {
           if (rerouteBusy || !routeView) return;
@@ -548,29 +761,9 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
               handle.setRouteGeometry?.(routeView.geometry);
               setNavProgressProvider(new CoreNavProgress(result));
             }
-            const card = instructionCardFor(routeView);
-            const main = root.querySelector<HTMLElement>("[data-instr-text]");
-            if (main) {
-              main.replaceChildren();
-              if (card.street) {
-                const lead = document.createElement("span");
-                lead.className = "instr-lead";
-                lead.textContent = card.lead ?? "";
-                const street = document.createElement("span");
-                street.className = "instr-street";
-                street.dataset.instrStreet = "";
-                street.textContent = card.street;
-                main.append(lead, street);
-              } else {
-                main.textContent = card.text;
-              }
-            }
-            const dist = root.querySelector<HTMLElement>("[data-instr-distance]");
-            if (dist) dist.textContent = card.distance;
-            view?.setAttribute("data-route-state", card.state);
-            syncNoRouteControls(root, card.state === "no-route", isOfficialAlert(alert.kind));
-            const steps = root.querySelector<HTMLElement>("ol.steps");
-            if (steps) steps.innerHTML = routeView.noRoute ? "" : stepRowsHtml(routeView);
+            const wasOff = view?.getAttribute("data-route-state") === "off-route";
+            updateNavCard(root, routeView, undefined, { announceNewRoute: wasOff && !routeView.noRoute, scrollTop: true });
+            syncNoRouteControls(root, routeView.noRoute === true, isOfficialAlert(alert.kind));
           } finally {
             rerouteBusy = false;
           }
@@ -580,6 +773,15 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
           const d = (event as CustomEvent<{ lat: number; lon: number; accuracyM: number }>).detail;
           if (!d || !view) return;
           maybeCloseStartCardByDistance(root, d.lat, d.lon, d.accuracyM, () => void render());
+          if (routeView && !routeView.noRoute) {
+            const live = navProgress.getProgress({
+              steps: routeView.steps?.length ? routeView.steps : [routeView.nextStep],
+              routeGeometry: routeView.geometry,
+              position: [d.lon, d.lat],
+              accuracyM: d.accuracyM,
+            });
+            if (!live.offRoute) updateNavCard(root, routeView, live);
+          }
           updateOutsideNotice(root, isOutsidePackBounds(d.lat, d.lon, packBounds) && !isDemoLocation());
         });
         bindNavNoticeControls(root, {
@@ -616,6 +818,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
   const syncTextScale = () => {
     const px = parseFloat(getComputedStyle(document.documentElement).fontSize || "16");
     document.documentElement.dataset.textScale = px >= 24 ? "large" : "normal";
+    fitTabLabels(root);
   };
   syncTextScale();
   window.addEventListener("resize", syncTextScale);

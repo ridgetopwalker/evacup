@@ -68,27 +68,19 @@ describe("route screen collapse", () => {
   });
 });
 
-describe("home area card", () => {
-  it("shows the download nudge before maps are saved, not a map container", async () => {
-    const home = await adapter().getDecision("safe");
-    const zone = home.rows.find((r) => r.tone === "zone");
-    expect(zone?.areaMap).toBe("nudge");
-    const html = decisionScreen(home, plain);
-    expect(html).toContain("data-area-nudge");
-    expect(html).not.toContain("data-area-map");
-    expect(html).toContain("Download maps for my area");
-  });
-
-  it("expands to an offline area map after maps are saved", async () => {
-    const core = adapter();
-    await core.markOfflineMapsSaved();
-    const home = await core.getDecision("safe");
-    const zone = home.rows.find((r) => r.tone === "zone");
-    expect(zone?.areaMap).toBe("map");
-    const html = decisionScreen(home, plain);
-    expect(html).toContain("data-area-map");
-    expect(html).toContain("official assembly areas");
-    expect(html).toContain("OpenStreetMap");
-    expect(html).not.toMatch(/Seasideside/);
+describe("home area row (spec v3)", () => {
+  it("is a link row to the full-screen Map in area view, returning to Home; no nudge, no embedded map", async () => {
+    for (const saved of [false, true]) {
+      const core = adapter();
+      if (saved) await core.markOfflineMapsSaved();
+      const home = await core.getDecision("safe");
+      const zone = home.rows.find((r) => r.tone === "zone");
+      expect(zone?.href).toBe("#/map?from=home");
+      const html = decisionScreen(home, plain);
+      expect(html).not.toContain("data-area-nudge");
+      expect(html).not.toContain("data-area-map");
+      expect(html).not.toContain("area-mini-map");
+      expect(html).toContain("Download maps for my area");
+    }
   });
 });

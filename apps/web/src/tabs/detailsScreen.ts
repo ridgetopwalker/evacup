@@ -5,7 +5,7 @@ import type { RouteView, ScenarioId, WeatherView } from "../adapter/types";
 import type { LayerVisibility } from "../map/layers";
 import { navCopy } from "../nav/navCopy";
 import { formatDistance } from "../nav/navProgress";
-import { stepRowsHtml, layersSectionHtml, weatherSectionHtml } from "../screens/nav";
+import { layersSectionHtml, weatherSectionHtml } from "../screens/nav";
 import { phoneShell, type FrameOpts } from "../screens/shell";
 import { unitsOptionsHtml } from "./moreTab";
 import { scenarioQuery } from "./shellChrome";
@@ -21,6 +21,12 @@ export interface DetailsOpts {
   weather?: WeatherView;
   alert: AlertState;
   confirmStop?: boolean;
+  /** Change destination row (feature flag on). */
+  canChange?: boolean;
+  /** "My point · Not official" for user-added points. */
+  destinationTag?: string;
+  /** Hazard line for an inZone point; stays for the whole trip. */
+  destinationHazardLine?: string;
 }
 
 function milesLabel(miles: number): string {
@@ -35,15 +41,6 @@ export function detailsScreen(r: RouteView, frame: FrameOpts, o: DetailsOpts): s
     r.noRoute || r.walkMinutes <= 0
       ? ""
       : `${esc(t("walk"))} ${esc(String(r.walkMinutes))} min · ${esc(milesLabel(r.walkMiles))}${esc(trail)}`;
-  const steps = r.steps ?? [];
-  const stepCount = steps.filter((s) => s.maneuver !== "start").length;
-  const stepsBlock = r.noRoute
-    ? `<div class="row disabled" aria-disabled="true"><span>${esc(navCopy.allSteps)}</span><span class="r">No route found</span></div>`
-    : stepCount
-      ? `<details class="more-disclosure" data-step-list><summary class="row"><span>${esc(navCopy.allSteps)}</span><span class="r">${stepCount} step${
-          stepCount === 1 ? "" : "s"
-        }${icon("chevron")}</span></summary><ol class="steps">${stepRowsHtml(r)}</ol></details>`
-      : "";
   const driveBlock =
     r.noRoute || r.driveMinutes <= 0
       ? ""
@@ -53,9 +50,20 @@ export function detailsScreen(r: RouteView, frame: FrameOpts, o: DetailsOpts): s
           navCopy.drivingAddon,
         )}</p></details>`;
   const navHref = `#/nav${scenarioQuery(o.scenario, o.practice)}`;
+  const changeBtn = o.canChange
+    ? `<a class="details-change" data-dest-change href="#/choose${esc(
+        scenarioQuery(o.scenario, o.practice, { from: "details" }),
+      )}">${esc(tabsCopy.changeDestination)}</a>`
+    : "";
   const body = `<div class="body details-body more-sheet-style"><div class="sec first"><div class="k">${esc(navCopy.destination)}</div><div class="v">${t(
     "toPrefix",
-  )}${dest}</div>${walkLine ? `<div class="s">${walkLine}</div>` : ""}</div>${stepsBlock}${driveBlock}<div class="row" data-voice-row hidden><span>${esc(
+  )}${dest}</div>${walkLine ? `<div class="s">${walkLine}</div>` : ""}${
+    o.destinationTag ? `<div class="s details-dest-tag" data-tag-custom>${esc(o.destinationTag)}</div>` : ""
+  }${
+    o.destinationHazardLine
+      ? `<div class="s details-dest-hazard" data-dest-hazard>${icon("warning", 18)}<span>${esc(o.destinationHazardLine)}</span></div>`
+      : ""
+  }${changeBtn}</div>${driveBlock}<div class="row" data-voice-row hidden><span>${esc(
     navCopy.spokenDirections,
   )}</span><button type="button" class="toggle off" role="switch" aria-checked="false" aria-label="${esc(
     navCopy.spokenDirections,

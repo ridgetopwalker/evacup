@@ -4,7 +4,7 @@ import { t } from "../i18n/en";
 import type { DecisionRow, DecisionView, ScenarioId } from "../adapter/types";
 import { PRACTICE_BANNER, rowsHtml } from "../ui/rows";
 import { brandHeader, phoneShell, type FrameOpts } from "../screens/shell";
-import { goNowBarHtml, officialAlertBannerHtml, scenarioQuery, tabBarHtml } from "./shellChrome";
+import { chromeBarsHtml, officialAlertBannerHtml, scenarioQuery, tabBarHtml } from "./shellChrome";
 import { fillTemplate, tabsCopy } from "./tabsCopy";
 import type { AlertState } from "./alertState";
 import type { ArrivalState } from "./arrival";
@@ -76,8 +76,7 @@ function arrivalBlock(arrival: ArrivalState, alert: AlertState): string {
 export function homeTabScreen(frame: FrameOpts, o: HomeTabsOpts): string {
   const practice = o.practice ? PRACTICE_BANNER : "";
   const warning = o.alert.kind === "warning";
-  const bars = (showGoNow: boolean) =>
-    (showGoNow ? goNowBarHtml(o.alert, o.scenario, o.practice) : "") + tabBarHtml("home", o.scenario, o.practice);
+  const bars = () => chromeBarsHtml("home", o.alert, o.scenario, o.practice);
 
   if (o.arrival) {
     const rows: DecisionRow[] = [{ tone: "points", icon: "pin", label: t("pointsTitle"), href: tabPointsHref(o) }];
@@ -90,7 +89,7 @@ export function homeTabScreen(frame: FrameOpts, o: HomeTabsOpts): string {
           o.alert.kind === "warning" ? officialAlertBannerHtml(o.alert, o.scenario, o.practice, { inline: true }) : ""
         }${arrivalBlock(o.arrival, o.alert)}${rowsHtml(rows)}<div class="spacer"></div></div>`,
       }),
-      bars(true),
+      bars(),
     );
   }
 
@@ -110,17 +109,19 @@ export function homeTabScreen(frame: FrameOpts, o: HomeTabsOpts): string {
         )}</p><div class="go-now-rows"><p class="guidance-label" data-guidance-label>${esc(t("evacupGuidance"))}</p>${rowsHtml(
           d.rows.filter((r) => r.tone !== "source"),
         )}</div><div class="spacer"></div></div>`,
-        bottom: `<a class="btn go" data-start-nav="1" href="${esc(navHref)}"><span class="go-main">${UP(
+        bottom: `<a class="btn go" data-reset-dest data-start-nav="1" href="${esc(navHref)}"><span class="go-main">${UP(
           32,
         )} ${t("go")} <span class="now-on-light">${t("nowWord")}</span></span><span class="sub">${esc(
           t("goNowToHighGround").trim(),
         )}</span></a>`,
       }),
-      tabBarHtml("home", o.scenario, o.practice),
+      tabBarHtml("home", o.scenario, o.practice, o.alert),
     );
   }
 
-  const rows = o.homeRows.filter((r) => r.tone !== "source" && !(r.href ?? "").startsWith("#/about"));
+  const rows = o.homeRows
+    .filter((r) => r.tone !== "source" && !(r.href ?? "").startsWith("#/about"))
+    .map((r) => withScenarioHref(r, o));
   rows.push(practiceRow(o.scenario));
   return withTabChrome(
     phoneShell({
@@ -128,8 +129,16 @@ export function homeTabScreen(frame: FrameOpts, o: HomeTabsOpts): string {
       top: brandHeader(frame),
       body: `<div class="body home-body">${practice}${statusBlock(o.alert)}${rowsHtml(rows)}<div class="spacer"></div></div>`,
     }),
-    bars(true),
+    bars(),
   );
+}
+
+/** Map and Points link rows carry the scenario and practice flags; the area row also returns to Home. */
+function withScenarioHref(r: DecisionRow, o: HomeTabsOpts): DecisionRow {
+  const m = /^#\/(map|points)(?:\?(.*))?$/.exec(r.href ?? "");
+  if (!m) return r;
+  const from = new URLSearchParams(m[2] ?? "").get("from");
+  return { ...r, href: `#/${m[1]}${scenarioQuery(o.scenario, o.practice, from ? { from } : {})}` };
 }
 
 function tabPointsHref(o: HomeTabsOpts): string {

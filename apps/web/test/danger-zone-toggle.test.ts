@@ -50,9 +50,9 @@ describe("danger zone overlay toggle (Sean 1:34 PM PT)", () => {
     expect(withOutside.state["zones-outside-fill"]).toBe("none");
   });
 
-  it("every map (route, Home area, point mini-map) adds the zone layers through one helper", () => {
+  it("the one map (route and Map screen) adds the zone layers through one helper", () => {
     const map = src("ui/map.ts");
-    expect(map.match(/addDangerZoneLayers\(map, layers\.zones\)/g)?.length).toBe(3);
+    expect(map.match(/addDangerZoneLayers\(map, layers\.zones\)/g)?.length).toBe(1);
     expect(map.match(/applyDangerZoneVisibility\(map, loadDangerZoneShown\(\)\)/g)?.length).toBe(1);
     expect(map).toContain('id: "zones-line"');
     expect(map).toContain('group === "zones" ? loadDangerZoneShown()');
@@ -70,11 +70,14 @@ describe("danger zone overlay toggle (Sean 1:34 PM PT)", () => {
     expect(`${en.showDangerZone} ${en.hideDangerZone}`).not.toMatch(/safe/i);
   });
 
-  it("corner toggle exists on route maps and the Home/point mini-maps with aria-pressed", () => {
+  it("eye toggle exists on the nav map and the Map screen only (no compact mini-map toggles), top-right", () => {
     const nav = src("screens/nav.ts");
     expect(nav.match(/data-danger-zone-toggle aria-pressed="false" aria-label=/g)?.length).toBe(2);
-    expect(src("ui/rows.ts")).toContain("danger-zone-toggle compact");
-    expect(src("screens/other.ts")).toContain("danger-zone-toggle compact");
+    expect(src("tabs/mapTab.ts")).toContain("data-danger-zone-toggle");
+    expect(src("ui/rows.ts")).not.toContain("danger-zone-toggle");
+    expect(src("screens/other.ts")).not.toContain("danger-zone-toggle");
+    const css = readFileSync(path.join(process.cwd(), "src/app.css"), "utf8");
+    expect(css).toMatch(/\.danger-zone-toggle \{ left: auto; right: 6px; top: 6px; \}/);
   });
 
   it("is a small round eye icon button: eye when hidden, eye-slash when shown, label via aria-label and title", () => {

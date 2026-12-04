@@ -1,4 +1,3 @@
-import { dangerZoneLegendHtml, dangerZoneToggleInner } from "../ui/dangerZoneToggle";
 import { t } from "../i18n/en";
 import type { AlertDetailView, EvacPoint, MapPackStatus, OfficialAlertText } from "../adapter/types";
 import { aboutHref, type CreditFlags } from "../router";
@@ -6,6 +5,7 @@ import { formatPtHm } from "../ui/time";
 import { esc, safeHref } from "../ui/html";
 import { icon } from "../ui/icons";
 import { rowHtml } from "../ui/rows";
+import { scenarioQuery } from "../tabs/shellChrome";
 import { backHeader, phoneShell, type FrameOpts } from "./shell";
 
 function lastHeardHtml(iso: string | undefined): string {
@@ -77,28 +77,32 @@ export function practiceScreen(frame: FrameOpts): string {
   });
 }
 
-function pointMapHtml(p: EvacPoint): string {
-  if (!p.location) {
-    return `<p class="fineprint">${esc(t("pointNoLocation"))}</p>`;
-  }
-  const [lng, lat] = p.location;
-  return `<div class="zone-toggle-host"><div class="point-mini-map" data-point-map data-lng="${esc(String(lng))}" data-lat="${esc(String(lat))}" role="img" aria-label="${esc(p.name)}"></div><button type="button" class="danger-zone-toggle compact" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml(true)}</div><p class="point-map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">${esc(t("pointMapCredit").replace(/^©\s*/, ""))}</a></p>`;
-}
-
-function pointRowHtml(p: EvacPoint): string {
+/** A Points row (spec v3 section 7): a link to the full-screen Map focused on the point. */
+function pointRowHtml(p: EvacPoint, distanceText: string, flags: CreditFlags | undefined): string {
   const tone = p.inZone ? "zone" : "points";
+  const href = `#/map${scenarioQuery(flags?.scenario ?? "safe", !!flags?.practice, { focus: p.id, from: "points" })}`;
   const bubble = `<div class="icon-bubble">${icon(p.inZone ? "warning" : "pin")}</div>`;
-  return `<div class="acc acc-${tone}"><button class="acc-row" type="button" aria-expanded="false">${bubble}<span class="label">${esc(p.name)}</span>${icon(
-    "chevron",
-  )}</button><div class="acc-panel"><p>${esc(p.detail)}</p>${pointMapHtml(p)}</div></div>`;
+  const lines = [
+    p.detail ? `<span class="row-sub point-row-detail">${esc(p.detail)}</span>` : "",
+    distanceText ? `<span class="row-sub point-row-distance" data-point-row-distance>${esc(distanceText)}</span>` : "",
+  ].join("");
+  return `<a class="row-link point-row acc-${tone}" data-point-row="${esc(p.id)}" href="${esc(href)}">${bubble}<span class="label"><span class="point-row-name">${esc(
+    p.name,
+  )}</span>${lines}</span>${icon("chevron")}</a>`;
 }
 
-export function pointsScreen(points: EvacPoint[], frame: FrameOpts, _flags?: CreditFlags, opts: { tab?: boolean } = {}): string {
-  const rows = points.map(pointRowHtml).join("");
+export interface PointsScreenOpts {
+  tab?: boolean;
+  /** Distance and direction per point id ("0.4 mi northeast"); present only with a location fix. */
+  distances?: Record<string, string>;
+}
+
+export function pointsScreen(points: EvacPoint[], frame: FrameOpts, flags?: CreditFlags, opts: PointsScreenOpts = {}): string {
+  const rows = points.map((p) => pointRowHtml(p, opts.distances?.[p.id] ?? "", flags)).join("");
   return phoneShell({
     frame,
     top: opts.tab ? "" : backHeader("#/home", frame),
-    body: `<div class="body"><h1 class="h-status page-title-tight">${t("pointsTitle")}</h1><div class="acc-stack">${rows}</div><form class="add-point" id="add-point-form" hidden><label for="add-point-name">${t("nameThisPoint")}</label><input id="add-point-name" name="name" maxlength="80" autocomplete="off" required /><div class="add-point-actions"><button class="btn primary" type="submit">${t("saveOnDevice")}</button><button class="btn ghost" type="button" data-cancel-add>${t("cancel")}</button></div><p class="fineprint">${t("pointsFineprint")}</p></form><div class="spacer"></div></div>`,
+    body: `<div class="body"><h1 class="h-status page-title-tight">${t("pointsTitle")}</h1><div class="acc-stack" data-points-list>${rows}</div><form class="add-point" id="add-point-form" hidden><label for="add-point-name">${t("nameThisPoint")}</label><input id="add-point-name" name="name" maxlength="80" autocomplete="off" required /><div class="add-point-actions"><button class="btn primary" type="submit">${t("saveOnDevice")}</button><button class="btn ghost" type="button" data-cancel-add>${t("cancel")}</button></div><p class="fineprint">${t("pointsFineprint")}</p></form><div class="spacer"></div></div>`,
     bottom: `<button class="btn primary" type="button" data-add-point>${icon("plus")} ${t("addPoint")}</button>`,
   });
 }

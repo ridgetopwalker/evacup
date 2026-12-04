@@ -33,14 +33,16 @@ beforeEach(() => {
 });
 
 describe("AC1/AC3 tabs and bars", () => {
-  it("shows four tabs Home, Map, Points, More with aria-current on the active tab", async () => {
+  it("shows five tabs Home, Map, GO NOW, Points, More with aria-current on the active tab, never on GO NOW", async () => {
     for (const [hash, tab] of [["#/home", "home"], ["#/map", "map"], ["#/points", "points"], ["#/more", "more"]]) {
       const { root, app } = await renderAt(hash);
       const tabs = Array.from(root.querySelectorAll<HTMLElement>(".tab-bar .tab"));
-      expect(tabs.map((t) => text(t.querySelector(".tab-label")))).toEqual(["Home", "Map", "Points", "More"]);
+      expect(tabs.map((t) => text(t.querySelector(".tab-label")))).toEqual(["Home", "Map", "GO NOW", "Points", "More"]);
       const current = tabs.filter((t) => t.getAttribute("aria-current") === "page");
       expect(current.map((t) => t.dataset.tab)).toEqual([tab]);
-      expect(root.querySelector("[data-gonow-bar]")).toBeTruthy();
+      expect(root.querySelector(".tab-gonow")?.hasAttribute("aria-current")).toBe(false);
+      // No Warning: there is no standby GO NOW bar (the centre tab replaces it).
+      expect(root.querySelector("[data-gonow-bar]")).toBeNull();
       app.destroy();
       document.body.innerHTML = "";
     }
@@ -95,12 +97,23 @@ describe("AC2 Home rows", () => {
 });
 
 describe("AC4/AC6 alert states and GO NOW bar copy (Lawyer)", () => {
-  it("standby bar uses the Lawyer no-alert wording and opens the start screen", async () => {
+  it("GO NOW tab with no Warning opens the GO NOW start screen and has no standby bar", async () => {
     const { root, app } = await renderAt("#/home");
-    const bar = root.querySelector<HTMLAnchorElement>("[data-gonow-bar]")!;
-    expect(bar.dataset.gonowBar).toBe("standby");
-    expect(text(bar.querySelector(".gonow-sub"))).toBe("Strong earthquake? Don't wait for an alert.");
-    expect(bar.getAttribute("href")).toBe("#/start");
+    expect(root.querySelector("[data-gonow-bar]")).toBeNull();
+    const tab = root.querySelector<HTMLAnchorElement>(".tab-gonow")!;
+    expect(tab.dataset.gonowTab).toBe("standby");
+    expect(tab.getAttribute("href")).toBe("#/start");
+    expect(tab.getAttribute("aria-label")).toBe("GO NOW. Opens the GO NOW screen.");
+    app.destroy();
+  });
+
+  it("GO NOW tab during an official Tsunami Warning goes straight to directions", async () => {
+    const { root, app } = await renderAt("#/map?scenario=go-now");
+    const tab = root.querySelector<HTMLAnchorElement>(".tab-gonow")!;
+    expect(tab.dataset.gonowTab).toBe("warning");
+    expect(tab.getAttribute("href")).toContain("#/nav?scenario=go-now");
+    expect(tab.getAttribute("href")).toContain("start=1");
+    expect(tab.getAttribute("aria-label")).toBe("GO NOW. Official Tsunami Warning. Go to high ground.");
     app.destroy();
   });
 
@@ -114,9 +127,10 @@ describe("AC4/AC6 alert states and GO NOW bar copy (Lawyer)", () => {
     app.destroy();
   });
 
-  it("Advisory keeps the standby bar and shows the official alert banner with issuer wording", async () => {
+  it("Advisory has no GO NOW bar, opens the start screen from the tab, and shows the official alert banner with issuer wording", async () => {
     const { root, app } = await renderAt("#/stay");
-    expect(root.querySelector<HTMLElement>("[data-gonow-bar]")!.dataset.gonowBar).toBe("standby");
+    expect(root.querySelector("[data-gonow-bar]")).toBeNull();
+    expect(root.querySelector<HTMLElement>(".tab-gonow")!.dataset.gonowTab).toBe("standby");
     expect(root.querySelector("[data-official-alert-banner]")).toBeTruthy();
     expect(root.textContent).not.toContain("No active official alert");
     app.destroy();

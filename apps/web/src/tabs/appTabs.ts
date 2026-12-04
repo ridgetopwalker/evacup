@@ -2,6 +2,7 @@ import type { EvacCoreAdapter, RouteView, ScenarioId } from "../adapter/types";
 import { backHeader, type FrameOpts } from "../screens/shell";
 import { buildAlertState, isOfficialAlert, type AlertState } from "./alertState";
 import { clearArrival, saveArrival } from "./arrival";
+import { clearChosen } from "./destination";
 import { closeStartCard, endNavSession, isNavActive, isStartCardOpen, movedPastStartCard } from "./navSession";
 import { scenarioQuery, type TabId } from "./shellChrome";
 import { loadShowTestNotice, saveShowTestNotice } from "./testNotice";
@@ -160,7 +161,7 @@ export function bindTabsInteractions(root: HTMLElement, o: TabsBindOpts): () => 
     on(btn, "click", () => {
       const pointName = o.routeView?.destinationName ?? "";
       saveArrival({
-        pointId: pointName,
+        pointId: o.routeView?.destinationId ?? pointName,
         warningId: isOfficialAlert(o.alert.kind) ? o.alert.alertId : null,
         pointName,
         inHazardZone: Boolean(o.routeView?.destinationInHazardZone),
@@ -235,6 +236,11 @@ export function bindTabsInteractions(root: HTMLElement, o: TabsBindOpts): () => 
   on(window, "popstate", onPop);
 
   if (root.querySelector("[data-stop-scrim]")) root.querySelector<HTMLButtonElement>("[data-stop-keep]")?.focus();
+
+  // Every new GO NOW (the tab, the Warning bar, the Warning takeover button) resets to the nearest point.
+  root.querySelectorAll<HTMLElement>("[data-reset-dest]").forEach((el) => {
+    on(el, "click", () => clearChosen());
+  });
 
   // Starting directions again from the Warning GO NOW bar clears the arrival state.
   root.querySelectorAll<HTMLElement>("[data-start-nav]").forEach((el) => {

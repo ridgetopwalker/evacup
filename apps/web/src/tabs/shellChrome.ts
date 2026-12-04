@@ -6,6 +6,8 @@ import { tabsCopy } from "./tabsCopy";
 import type { AlertState } from "./alertState";
 
 export type TabId = "home" | "map" | "points" | "more";
+/** Tab bar order (spec v3): Home, Map, GO NOW (centre), Points, More. */
+export type TabSlot = TabId | "gonow";
 
 const TAB_ICON: Record<TabId, string> = {
   home: `<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false"><path d="M3 11.2 12 3.5l9 7.7V21h-6v-6H9v6H3Z" fill="currentColor"/></svg>`,
@@ -35,37 +37,51 @@ export function tabHref(tab: TabId, scenario: ScenarioId, practice: boolean): st
   return `#/${tab}${scenarioQuery(scenario, practice)}`;
 }
 
-export function tabBarHtml(active: TabId | null, scenario: ScenarioId, practice: boolean): string {
-  const items = (["home", "map", "points", "more"] as TabId[])
-    .map((tab) => {
-      const on = tab === active;
-      return `<a class="tab${on ? " active" : ""}" href="${esc(tabHref(tab, scenario, practice))}" data-tab="${tab}"${
-        on ? ' aria-current="page"' : ""
-      }><span class="tab-pill">${TAB_ICON[tab]}</span><span class="tab-label">${esc(TAB_LABEL[tab])}</span></a>`;
-    })
-    .join("");
-  return `<nav class="tab-bar" aria-label="Main">${items}</nav>`;
+const UP_ARROW_TAB = `<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><path d="M12 3l8 9h-5v9H9v-9H4Z" fill="currentColor"/></svg>`;
+
+/**
+ * Five-item tab bar (spec v3). The GO NOW tab is never "active": with no Warning it opens the
+ * GO NOW start screen; during an official Tsunami Warning it starts directions at once.
+ */
+export function tabBarHtml(active: TabId | null, scenario: ScenarioId, practice: boolean, alert?: AlertState): string {
+  const warning = alert?.kind === "warning";
+  const tab = (id: TabId) => {
+    const on = id === active;
+    return `<a class="tab${on ? " active" : ""}" href="${esc(tabHref(id, scenario, practice))}" data-tab="${id}" aria-label="${esc(
+      TAB_LABEL[id],
+    )}"${on ? ' aria-current="page"' : ""}><span class="tab-pill">${TAB_ICON[id]}</span><span class="tab-label">${esc(
+      TAB_LABEL[id],
+    )}</span></a>`;
+  };
+  const goHref = warning ? `#/nav${scenarioQuery(scenario, practice, { start: "1" })}` : `#/start${scenarioQuery(scenario, practice)}`;
+  const goNow = `<a class="tab tab-gonow" data-reset-dest href="${esc(goHref)}" data-tab="gonow" data-gonow-tab="${warning ? "warning" : "standby"}"${
+    warning ? ' data-start-nav="1"' : ""
+  } aria-label="${esc(warning ? tabsCopy.tabGoNowWarningAria : tabsCopy.tabGoNowAria)}"><span class="tab-gonow-ico">${UP_ARROW_TAB}</span><span class="tab-label tab-gonow-label"><span class="go-word">GO</span> <span class="now">NOW</span></span></a>`;
+  return `<nav class="tab-bar" aria-label="Main" data-tab-count="5">${tab("home")}${tab("map")}${goNow}${tab("points")}${tab("more")}</nav>`;
 }
 
 const CHEVRON_RIGHT = `<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 /**
- * Persistent GO NOW bar (spec v2 section 3.1).
- * Warning: one tap starts directions. Otherwise: opens the GO NOW start screen.
+ * Warning bar (Lawyer L2, spec v3 section 3). It exists only during an official Tsunami Warning;
+ * with no Warning there is no GO NOW bar (the centre GO NOW tab replaces it). One tap starts directions.
  */
 export function goNowBarHtml(alert: AlertState, scenario: ScenarioId, practice: boolean): string {
-  const warning = alert.kind === "warning";
-  const href = warning ? `#/nav${scenarioQuery(scenario, practice, { start: "1" })}` : `#/start${scenarioQuery(scenario, practice)}`;
-  const sub = warning ? tabsCopy.barWarningSub : tabsCopy.barStandbySub;
-  const aria = warning ? tabsCopy.barWarningAria : tabsCopy.barStandbyAria;
-  return `<div class="gonow-bar-slot"><a class="gonow-bar" data-gonow-bar="${warning ? "warning" : "standby"}"${
-    warning ? ' data-start-nav="1"' : ""
-  } href="${esc(href)}" aria-label="${esc(aria)}"><span class="gonow-ico" aria-hidden="true">${icon(
+  if (alert.kind !== "warning") return "";
+  const href = `#/nav${scenarioQuery(scenario, practice, { start: "1" })}`;
+  return `<div class="gonow-bar-slot"><a class="gonow-bar" data-reset-dest data-gonow-bar="warning" data-start-nav="1" href="${esc(href)}" aria-label="${esc(
+    tabsCopy.barWarningAria,
+  )}"><span class="gonow-ico" aria-hidden="true">${icon(
     "up-arrow",
     30,
-  )}</span><span class="gonow-txt"><span class="gonow-main"><span class="go-word">GO</span> <span class="now">NOW</span></span><span class="gonow-sub" aria-hidden="true">${esc(
-    sub,
+  )}</span><span class="gonow-txt"><span class="gonow-main"><span class="go-word">GO</span> <span class="now">NOW</span></span><span class="gonow-sub">${esc(
+    tabsCopy.barWarningSub,
   )}</span></span><span class="gonow-chev" aria-hidden="true">${CHEVRON_RIGHT}</span></a></div>`;
+}
+
+/** Warning bar (Warning only) above the five-item tab bar. */
+export function chromeBarsHtml(active: TabId | null, alert: AlertState, scenario: ScenarioId, practice: boolean): string {
+  return goNowBarHtml(alert, scenario, practice) + tabBarHtml(active, scenario, practice, alert);
 }
 
 /** Test-build banner in layout flow at the top of the app. */
@@ -95,4 +111,16 @@ export function officialAlertBannerHtml(
   )}</span><span class="oab-txt"><strong class="oab-event">${esc(alert.eventName)}</strong>${
     opts.compact ? "" : `<span class="oab-issuer">${esc(alert.issuerLine)}</span>`
   }</span><span class="oab-chev" aria-hidden="true">${CHEVRON_RIGHT}</span></a>`;
+}
+
+/**
+ * Label fit (spec v3 section 2): if any tab label does not fit its cell, or the viewport is under
+ * 340dp, inactive tabs show icon only (their aria-label stays) and GO NOW keeps its label.
+ */
+export function fitTabLabels(root: ParentNode, viewportWidth = typeof window !== "undefined" ? window.innerWidth : 390): void {
+  const bar = root.querySelector<HTMLElement>(".tab-bar");
+  if (!bar) return;
+  bar.dataset.tabLabels = "all";
+  const overflow = [...bar.querySelectorAll<HTMLElement>(".tab-label")].some((el) => el.scrollWidth > el.clientWidth + 1);
+  bar.dataset.tabLabels = overflow || viewportWidth < 340 ? "active-only" : "all";
 }

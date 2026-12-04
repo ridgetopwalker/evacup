@@ -1,5 +1,5 @@
 import { poiInHazardZone, poiKindLabel, showPoiCard } from "../map/poiDetail";
-import type { LngLat, MapLayerData, RouteView } from "../adapter/types";
+import type { GeoJsonFeatureCollection, LngLat, MapLayerData, RouteView } from "../adapter/types";
 import { boundsFromCoordinates, isPackBounds, type PackBounds } from "../adapter/packGeo";
 import {
   BASEMAP_ARCHIVE_KEY,
@@ -55,7 +55,7 @@ export const MAPLIBRE_LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
   ],
   topo: ["topo-hillshade", "topo-contours", "topo-contour-labels"],
   zones: ["zones-outside-fill", "zones-fill", "zones-line"],
-  "safe-points": ["safe-points-dot"],
+  "safe-points": ["safe-points-dot", "custom-points-dot", "focus-ring", "focus-dot", "focus-label"],
   route: ["route-casing", "route-line", "start-dot", "end-dot"],
 };
 
@@ -465,34 +465,94 @@ function line(coords: readonly LngLat[]) {
   };
 }
 
-type PoiTapMap = {
-  on: (type: "click", layer: string, listener: (e: { features?: Array<{ properties?: Record<string, unknown> | null; geometry: { type: string; coordinates: unknown } }>; lngLat: { lng: number; lat: number } }) => void) => unknown;
-  getCanvas: () => HTMLCanvasElement;
+type TapMap = {
+  on: (type: "click", listener: (e: { point: { x: number; y: number }; lngLat: { lng: number; lat: number } }) => void) => unknown;
+  queryRenderedFeatures: (
+    geometry: [[number, number], [number, number]],
+    opts: { layers: string[] },
+  ) => Array<{ properties?: Record<string, unknown> | null; geometry: { type: string; coordinates: unknown } }>;
+  getLayer: (id: string) => unknown;
 };
 
+export interface MapTapOptions {
+  zones?: MapLayerData["zones"];
+  /** Called when an evacuation point (official or saved) is tapped. */
+  onPointTap?: (id: string) => void;
+}
+
+const POINT_TAP_LAYERS = ["safe-points-dot", "custom-points-dot"];
+const POI_TAP_LAYERS = ["poi-key", "poi-key-dot"];
+
 /**
- * Tapping a basemap POI (hospital, fire, police, school, shelter) opens a card with the
- * OpenStreetMap detail line, plus "In the hazard zone" when it sits inside the hazard area.
- * POIs are never routable: the card has no Go button and no link. On-device only.
+ * Tap handling on the one map. An evacuation point opens the point card. A basemap POI
+ * (hospital, fire, police, school, shelter) opens a card with the OpenStreetMap detail line, plus
+ * "In the hazard zone" when it sits inside the hazard area. POIs are never routable: the card has
+ * no Go button and no link. On-device only.
  */
-function attachPoiTap(map: PoiTapMap, container: HTMLElement, zones: MapLayerData["zones"] | undefined): void {
+function attachPoiTap(map: TapMap, container: HTMLElement, tap: MapTapOptions): void {
   const host = container.parentElement ?? container;
-  for (const layer of ["poi-key", "poi-key-dot"]) {
-    map.on("click", layer, (e) => {
-      const f = e.features?.[0];
-      if (!f) return;
-      const props = f.properties ?? {};
-      const name = String(props["name:en"] ?? props.name ?? "").trim();
-      const kind = typeof props.kind === "string" ? props.kind : undefined;
-      const coords = f.geometry.type === "Point" ? (f.geometry.coordinates as [number, number]) : [e.lngLat.lng, e.lngLat.lat];
-      const here: [number, number] = [coords[0], coords[1]];
-      showPoiCard(host, {
-        name: name || poiKindLabel(kind) || "Place",
-        kind,
-        inHazard: poiInHazardZone(here, zones as never),
-      });
+  map.on("click", (e) => {
+    const box = (r: number): [[number, number], [number, number]] => [
+      [e.point.x - r, e.point.y - r],
+      [e.point.x + r, e.point.y + r],
+    ];
+    const present = (ids: string[]) => ids.filter((id) => map.getLayer(id));
+    const pts = present(POINT_TAP_LAYERS);
+    if (pts.length && tap.onPointTap) {
+      const hit = map.queryRenderedFeatures(box(22), { layers: pts })[0];
+      const id = hit?.properties?.id;
+      if (typeof id === "string" || typeof id === "number") {
+        tap.onPointTap(String(id));
+        return;
+      }
+    }
+    const pois = present(POI_TAP_LAYERS);
+    if (!pois.length) return;
+    const f = map.queryRenderedFeatures(box(16), { layers: pois })[0];
+    if (!f) return;
+    const props = f.properties ?? {};
+    const name = String(props["name:en"] ?? props.name ?? "").trim();
+    const kind = typeof props.kind === "string" ? props.kind : undefined;
+    const coords = f.geometry.type === "Point" ? (f.geometry.coordinates as [number, number]) : [e.lngLat.lng, e.lngLat.lat];
+    const here: [number, number] = [coords[0], coords[1]];
+    host.querySelectorAll("[data-map-point-card]").forEach((el) => el.remove());
+    showPoiCard(host, {
+      name: name || poiKindLabel(kind) || "Place",
+      kind,
+      inHazard: poiInHazardZone(here, tap.zones as never),
     });
-  }
+  });
+}
+
+/** Focus emphasis for the Map screen: larger ring plus the name (not colour alone). */
+function addFocusLayers(map: { addSource: (id: string, s: never) => unknown; addLayer: (l: never) => unknown }): void {
+  map.addSource("focus-point", { type: "geojson", data: { type: "FeatureCollection", features: [] } } as never);
+  map.addLayer({
+    id: "focus-ring",
+    type: "circle",
+    source: "focus-point",
+    paint: { "circle-radius": 18, "circle-color": "#ffffff", "circle-opacity": 0.35, "circle-stroke-color": "#0b2c4b", "circle-stroke-width": 4 },
+  } as never);
+  map.addLayer({
+    id: "focus-dot",
+    type: "circle",
+    source: "focus-point",
+    paint: { "circle-radius": 8, "circle-color": "#0b2c4b", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
+  } as never);
+  map.addLayer({
+    id: "focus-label",
+    type: "symbol",
+    source: "focus-point",
+    layout: {
+      "text-field": ["get", "name"],
+      "text-font": FONT_MEDIUM,
+      "text-size": 14,
+      "text-offset": [0, 1.9],
+      "text-anchor": "top",
+      "text-allow-overlap": true,
+    },
+    paint: { "text-color": "#0b2c4b", "text-halo-color": "#ffffff", "text-halo-width": 2 },
+  } as never);
 }
 
 function point(c: LngLat) {
@@ -504,9 +564,9 @@ function point(c: LngLat) {
 }
 
 
-function boundsForMap(layers: MapLayerData | undefined, route: RouteView): PackBounds | undefined {
+function boundsForMap(layers: MapLayerData | undefined, route: RouteView | undefined): PackBounds | undefined {
   if (isPackBounds(layers?.bounds)) return layers.bounds;
-  const coords: unknown[] = [route.start, route.end, ...(route.geometry ?? []), ...(route.trailGeometry ?? [])];
+  const coords: unknown[] = route ? [route.start, route.end, ...(route.geometry ?? []), ...(route.trailGeometry ?? [])] : [];
   if (layers) coords.push(layers.zones, layers.safePoints, layers.contours);
   return boundsFromCoordinates(coords);
 }
@@ -514,6 +574,10 @@ function boundsForMap(layers: MapLayerData | undefined, route: RouteView): PackB
 export interface MountMapOptions {
   layers?: MapLayerData;
   visibility?: LayerVisibility;
+  /** Saved (custom) points drawn on the Map screen. */
+  customPoints?: GeoJsonFeatureCollection;
+  /** Tap on an evacuation point (official or saved). */
+  onPointTap?: (id: string) => void;
 }
 
 export interface MapHandle {
@@ -527,6 +591,10 @@ export interface MapHandle {
   setRouteGeometry?: (geometry: readonly LngLat[]) => void;
   /** Show or hide the hazard zone fill and outline (display only). */
   setDangerZoneShown?: (shown: boolean) => void;
+  /** Fly to a point and emphasise its marker (larger ring and label). Map screen only. */
+  focusPoint?: (location: LngLat, name: string) => void;
+  /** Remove the focus emphasis (the point stays drawn). */
+  clearFocus?: () => void;
 }
 
 /** Apply UI visibility to MapLibre layers. Must-keep (S) layers are forced on. */
@@ -547,7 +615,11 @@ export function applyVisibility(
   return safe;
 }
 
-export async function mountMap(container: HTMLElement, route: RouteView, opts: MountMapOptions = {}): Promise<MapHandle> {
+/**
+ * The one map. With a route it is the navigation view. Without a route it is the Map screen:
+ * area view fitted to the pack, evacuation points drawn, optional focus on one point.
+ */
+export async function mountMap(container: HTMLElement, route: RouteView | undefined, opts: MountMapOptions = {}): Promise<MapHandle> {
   const maplibre = await import("maplibre-gl");
   // MapLibre 6 ships its tile worker as a separate module; bundle it so Vite emits it as an asset.
   maplibre.setWorkerUrl(workerUrl);
@@ -585,7 +657,7 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
     container,
     style: baseOk ? style : { version: 8, sources: {}, layers: [style.layers[0]] },
     center: style.center,
-    zoom: 14.5,
+    zoom: route ? 14.5 : 12,
     attributionControl: false,
   });
   let visibility = enforceMustKeep(opts.visibility ?? DEFAULT_LAYER_VISIBILITY);
@@ -596,7 +668,7 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
   };
   map.on("movestart", onUserCamera);
   map.on("zoomstart", onUserCamera);
-  if (baseOk) attachPoiTap(map as never, container, opts.layers?.zones);
+  if (baseOk) attachPoiTap(map as never, container, { zones: opts.layers?.zones, onPointTap: opts.onPointTap });
 
   map.on("load", () => {
     const layers = opts.layers;
@@ -674,46 +746,73 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
       });
     }
 
-    map.addSource("route", { type: "geojson", data: line(route.geometry) });
-    map.addLayer({
-      id: "route-casing",
-      type: "line",
-      source: "route",
-      paint: { "line-color": "#ffffff", "line-width": 10 },
-      layout: { "line-cap": "round", "line-join": "round" },
-    });
-    map.addLayer({
-      id: "route-line",
-      type: "line",
-      source: "route",
-      paint: { "line-color": "#0b2c4b", "line-width": 6 },
-      layout: { "line-cap": "round", "line-join": "round" },
-    });
-    map.addSource("start", { type: "geojson", data: point(route.start) });
-    map.addLayer({
-      id: "start-dot",
-      type: "circle",
-      source: "start",
-      paint: { "circle-radius": 8, "circle-color": "#0b9ac6", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
-    });
-    map.addSource("end", { type: "geojson", data: point(route.end) });
-    map.addLayer({
-      id: "end-dot",
-      type: "circle",
-      source: "end",
-      paint: { "circle-radius": 10, "circle-color": "#2c5034", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
-    });
-    const all = [...route.geometry];
-    if (all.length) {
-      const lons = all.map((c) => c[0]);
-      const lats = all.map((c) => c[1]);
-      map.fitBounds(
-        [
-          [Math.min(...lons), Math.min(...lats)],
-          [Math.max(...lons), Math.max(...lats)],
-        ],
-        { padding: 60, duration: 0 },
+    if (opts.customPoints) {
+      map.addSource("custom-points", { type: "geojson", data: opts.customPoints as never });
+      map.addLayer({
+        id: "custom-points-dot",
+        type: "circle",
+        source: "custom-points",
+        paint: { "circle-radius": 7, "circle-color": "#0b2c4b", "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 },
+      });
+    }
+    if (route) {
+      map.addSource("route", { type: "geojson", data: line(route.geometry) });
+      map.addLayer({
+        id: "route-casing",
+        type: "line",
+        source: "route",
+        paint: { "line-color": "#ffffff", "line-width": 10 },
+        layout: { "line-cap": "round", "line-join": "round" },
+      });
+      map.addLayer({
+        id: "route-line",
+        type: "line",
+        source: "route",
+        paint: { "line-color": "#0b2c4b", "line-width": 6 },
+        layout: { "line-cap": "round", "line-join": "round" },
+      });
+      map.addSource("start", { type: "geojson", data: point(route.start) });
+      map.addLayer({
+        id: "start-dot",
+        type: "circle",
+        source: "start",
+        paint: { "circle-radius": 8, "circle-color": "#0b9ac6", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
+      });
+      map.addSource("end", { type: "geojson", data: point(route.end) });
+      map.addLayer({
+        id: "end-dot",
+        type: "circle",
+        source: "end",
+        paint: { "circle-radius": 10, "circle-color": "#2c5034", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
+      });
+      const all = [...route.geometry];
+      if (all.length) {
+        const lons = all.map((c) => c[0]);
+        const lats = all.map((c) => c[1]);
+        map.fitBounds(
+          [
+            [Math.min(...lons), Math.min(...lats)],
+            [Math.max(...lons), Math.max(...lats)],
+          ],
+          { padding: 60, duration: 0 },
+        );
+      }
+    } else {
+      addFocusLayers(map);
+      const box: [[number, number], [number, number]] = [
+        [bounds[0], bounds[1]],
+        [bounds[2], bounds[3]],
+      ];
+      map.resize();
+      map.fitBounds(box, { padding: 0, duration: 0 });
+      // fitBounds is contain: zoom until the pack rectangle covers the screen.
+      const sw = map.project([bounds[0], bounds[1]]);
+      const ne = map.project([bounds[2], bounds[3]]);
+      const scale = Math.max(
+        container.clientWidth / Math.max(1, Math.abs(ne.x - sw.x)),
+        container.clientHeight / Math.max(1, Math.abs(ne.y - sw.y)),
       );
+      if (scale > 1.01) map.setZoom(map.getZoom() + Math.log2(scale));
     }
     visibility = applyVisibility(map, visibility);
     container.dataset.mapReady = "1";
@@ -732,140 +831,16 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
       const source = map.getSource("route") as { setData?: (data: unknown) => void } | undefined;
       source?.setData?.(line(geometry));
     },
+    focusPoint: (location, name) => {
+      const source = map.getSource("focus-point") as { setData?: (data: unknown) => void } | undefined;
+      source?.setData?.({ type: "Feature", properties: { name }, geometry: { type: "Point", coordinates: [location[0], location[1]] } });
+      const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+      map.flyTo({ center: [location[0], location[1]], zoom: Math.max(map.getZoom(), 15.5), duration: reduce ? 0 : 600 });
+    },
+    clearFocus: () => {
+      const source = map.getSource("focus-point") as { setData?: (data: unknown) => void } | undefined;
+      source?.setData?.({ type: "FeatureCollection", features: [] });
+    },
 
-  };
-}
-
-/**
- * Small offline map for one saved evacuation point. Uses the pack PMTiles
- * basemap only (same protocol as the route map). No online tile server.
- */
-export async function mountPointMiniMap(
-  container: HTMLElement,
-  location: LngLat,
-  layers?: MapLayerData,
-): Promise<MapHandle> {
-  const maplibre = await import("maplibre-gl");
-  maplibre.setWorkerUrl(workerUrl);
-  await import("maplibre-gl/dist/maplibre-gl.css");
-
-  const bounds = isPackBounds(layers?.bounds)
-    ? layers.bounds
-    : boundsFromCoordinates([location, layers?.zones, layers?.safePoints]);
-  if (!bounds) {
-    throw new Error("Map has no pack bounds or geometry to frame");
-  }
-  let baseOk = false;
-  if (layers?.pmtilesUrl) {
-    try {
-      await loadBasemapArchive(layers.pmtilesUrl);
-      baseOk = true;
-    } catch {
-      baseOk = false;
-    }
-  }
-  const style = offlineBaseStyle(bounds, layers?.pmtilesUrl);
-  const map = new maplibre.Map({
-    container,
-    style: baseOk ? style : { version: 8, sources: {}, layers: [style.layers[0]] },
-    center: [location[0], location[1]],
-    zoom: 14,
-    attributionControl: false,
-    interactive: false,
-  });
-  container.dataset.basemap = baseOk ? "pmtiles" : "missing";
-  if (baseOk) attachPoiTap(map as never, container, layers?.zones);
-
-  map.on("load", () => {
-    if (layers?.zones) {
-      addDangerZoneLayers(map, layers.zones);
-    }
-    map.addSource("point-marker", { type: "geojson", data: point(location) });
-    map.addLayer({
-      id: "point-marker-dot",
-      type: "circle",
-      source: "point-marker",
-      paint: { "circle-radius": 9, "circle-color": "#0b2c4b", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
-    });
-    map.jumpTo({ center: [location[0], location[1]], zoom: 14 });
-    container.dataset.mapReady = "1";
-  });
-
-  return {
-    destroy: () => map.remove(),
-    setDangerZoneShown: (shown) => applyDangerZoneVisibility(map, shown),
-    setVisibility: () => undefined,
-  };
-}
-
-/**
- * Offline overview of the loaded pack area: pack PMTiles, zones, and the
- * official safe/assembly points already filtered by the adapter (no unbuilt VES).
- */
-export async function mountAreaMap(container: HTMLElement, layers?: MapLayerData): Promise<MapHandle> {
-  const maplibre = await import("maplibre-gl");
-  maplibre.setWorkerUrl(workerUrl);
-  await import("maplibre-gl/dist/maplibre-gl.css");
-
-  const bounds = isPackBounds(layers?.bounds)
-    ? layers.bounds
-    : boundsFromCoordinates([layers?.zones, layers?.safePoints]);
-  if (!bounds) {
-    throw new Error("Map has no pack bounds or geometry to frame");
-  }
-  let baseOk = false;
-  if (layers?.pmtilesUrl) {
-    try {
-      await loadBasemapArchive(layers.pmtilesUrl);
-      baseOk = true;
-    } catch {
-      baseOk = false;
-    }
-  }
-  const style = offlineBaseStyle(bounds, layers?.pmtilesUrl);
-  const map = new maplibre.Map({
-    container,
-    style: baseOk ? style : { version: 8, sources: {}, layers: [style.layers[0]] },
-    center: style.center,
-    zoom: 12,
-    attributionControl: false,
-  });
-  container.dataset.basemap = baseOk ? "pmtiles" : "missing";
-
-  map.on("load", () => {
-    if (layers?.zones) {
-      addDangerZoneLayers(map, layers.zones);
-    }
-    if (layers?.safePoints) {
-      map.addSource("safe-points", { type: "geojson", data: layers.safePoints as never });
-      map.addLayer({
-        id: "safe-points-dot",
-        type: "circle",
-        source: "safe-points",
-        paint: { "circle-radius": 7, "circle-color": "#2c5034", "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 },
-      });
-    }
-    map.resize();
-    const box: [[number, number], [number, number]] = [
-      [bounds[0], bounds[1]],
-      [bounds[2], bounds[3]],
-    ];
-    map.fitBounds(box, { padding: 0, duration: 0 });
-    // fitBounds is contain. map.getBounds() is the viewport, so compare the
-    // projected pack-bounds rectangle with the card and zoom until it covers.
-    const sw = map.project([bounds[0], bounds[1]]);
-    const ne = map.project([bounds[2], bounds[3]]);
-    const packW = Math.abs(ne.x - sw.x);
-    const packH = Math.abs(ne.y - sw.y);
-    const scale = Math.max(container.clientWidth / Math.max(1, packW), container.clientHeight / Math.max(1, packH));
-    if (scale > 1.01) map.setZoom(map.getZoom() + Math.log2(scale));
-    container.dataset.mapReady = "1";
-  });
-
-  return {
-    destroy: () => map.remove(),
-    setDangerZoneShown: (shown) => applyDangerZoneVisibility(map, shown),
-    setVisibility: () => undefined,
-    resize: () => map.resize(),
   };
 }

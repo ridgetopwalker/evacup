@@ -14,6 +14,8 @@ export type RouteName =
   | "credits"
   | "about"
   | "licences"
+  | "layers"
+  | "choose"
   | "settings"
   | "flood"
   | "distant"
@@ -39,6 +41,8 @@ export interface ParsedRoute {
   gps?: boolean;
   /** Optional synthetic GPS flood-pack fixture, for review and tests only. */
   floodDemo?: "low-lying" | "not-low-lying";
+  /** Map screen: evacuation point id to focus (opened from a Points row). */
+  focus?: string;
   /** Screenshot / review helper: show the Stop directions confirm on Details. */
   confirmStop?: boolean;
 }
@@ -57,6 +61,8 @@ const NAMES: RouteName[] = [
   "credits",
   "about",
   "licences",
+  "layers",
+  "choose",
   "settings",
   "flood",
   "distant",
@@ -100,6 +106,7 @@ export function parseRoute(hash: string, search = ""): ParsedRoute {
     gps: q.get("gps") === "1",
     floodDemo: q.get("demo") === "not-low-lying" ? "not-low-lying" : q.get("demo") === "low-lying" ? "low-lying" : undefined,
     confirmStop: q.get("confirm") === "stop",
+    focus: q.get("focus") || undefined,
   };
 }
 
@@ -111,6 +118,8 @@ function asLowLying(value: string | null): LowLyingState | undefined {
 }
 
 const CREDITS_FROM: RouteName[] = [
+  "start",
+  "details",
   "home",
   "go",
   "go-now",
