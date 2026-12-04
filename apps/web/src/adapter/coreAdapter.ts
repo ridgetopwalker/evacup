@@ -84,8 +84,10 @@ export interface CoreAdapterOptions {
 
 
 /** Directory URL/path that contains the pack's basemap file. */
-function officialPointDetail(kind: string, credits: Pick<ResolvedPackCredits, "syntheticNote">): string {
-  const base = `${t("officialSafePoint")} (${kind})`;
+function officialPointDetail(_kind: string, credits: Pick<ResolvedPackCredits, "syntheticNote">): string {
+  // Do not show the raw pack kind slug (e.g. "assembly-area"). The label is already
+  // "Official assembly area".
+  const base = t("officialSafePoint");
   const source = t("dogamiSourceLine");
   if (credits.syntheticNote) return `${base}. ${source} ${t("fromSamplePack")}.`;
   return `${base}. ${source}`;
