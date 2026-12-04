@@ -15,7 +15,21 @@ function panel(row: DecisionRow): string {
         .map((c) => `<li><span class="check"></span>${esc(c.label)}</li>`)
         .join("")}</ul>`
     : "";
-  return `<div class="acc-panel">${ps}${list}</div>`;
+  return `<div class="acc-panel">${ps}${list}${areaMapHtml(row)}</div>`;
+}
+
+function areaMapHtml(row: DecisionRow): string {
+  if (row.areaMap === "nudge") {
+    return `<div class="area-map-nudge" data-area-nudge><p>${esc(t("areaMapNeedsDownload"))}</p><button class="btn primary" type="button" data-download-maps>${esc(
+      t("downloadMapsForMyArea"),
+    )}</button></div>`;
+  }
+  if (row.areaMap === "map") {
+    return `<div class="area-mini-map" data-area-map role="img" aria-label="${esc(row.label)}"></div><p class="map-credit point-map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a></p><p class="fineprint">${esc(
+      t("primaryEvacPointsNote"),
+    )}</p>`;
+  }
+  return "";
 }
 
 /** A 128px color-coded row: accordion (button) or link row. Collapsed by default. */

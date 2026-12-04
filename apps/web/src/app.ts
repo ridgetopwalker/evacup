@@ -11,7 +11,7 @@ import { decisionScreen } from "./screens/decision";
 import { navDesktopScreen, navPhoneScreen } from "./screens/nav";
 import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./screens/other";
 import type { FrameOpts } from "./screens/shell";
-import { mountMap, mountPointMiniMap } from "./ui/map";
+import { mountAreaMap, mountMap, mountPointMiniMap } from "./ui/map";
 import { aboutScreen } from "./screens/credits";
 import { testBuildBannerHtml } from "./ui/testBanner";
 
@@ -144,7 +144,125 @@ async function saveOfflineMaps(core: EvacCoreAdapter): Promise<void> {
   await core.markOfflineMapsSaved();
 }
 
+const NAV_CHROME_KEY = "evacup.nav.chrome.v1";
+
+interface NavChrome {
+  hideTurn: boolean;
+  hideWeather: boolean;
+  hideSheet: boolean;
+}
+
+function readNavChrome(store: KeyValueStore): NavChrome {
+  try {
+    const raw = store.get(NAV_CHROME_KEY);
+    if (!raw) return { hideTurn: false, hideWeather: false, hideSheet: false };
+    const parsed = JSON.parse(raw) as Partial<NavChrome>;
+    return {
+      hideTurn: parsed.hideTurn === true,
+      hideWeather: parsed.hideWeather === true,
+      hideSheet: parsed.hideSheet === true,
+    };
+  } catch {
+    return { hideTurn: false, hideWeather: false, hideSheet: false };
+  }
+}
+
+function writeNavChrome(store: KeyValueStore, chrome: NavChrome): void {
+  store.set(NAV_CHROME_KEY, JSON.stringify(chrome));
+}
+
+function applyNavChrome(root: HTMLElement, chrome: NavChrome, resize?: () => void): void {
+  const nav = root.querySelector<HTMLElement>(".phone.nav, .desktop");
+  if (!nav) return;
+  const mapOnly = chrome.hideTurn && chrome.hideWeather && chrome.hideSheet;
+  nav.classList.toggle("hide-turn", chrome.hideTurn);
+  nav.classList.toggle("hide-weather", chrome.hideWeather);
+  nav.classList.toggle("hide-sheet", chrome.hideSheet);
+  nav.classList.toggle("map-only", mapOnly);
+  const toggle = nav.querySelector<HTMLButtonElement>("[data-map-only]");
+  if (toggle) {
+    toggle.setAttribute("aria-pressed", String(mapOnly));
+    toggle.setAttribute("aria-label", mapOnly ? t("mapOnlyOn") : t("mapOnlyOff"));
+  }
+  const turnBtn = nav.querySelector<HTMLButtonElement>("[data-collapse-turn]");
+  if (turnBtn) {
+    turnBtn.setAttribute("aria-expanded", String(!chrome.hideTurn));
+    turnBtn.setAttribute("aria-label", chrome.hideTurn ? t("expandNextTurn") : t("collapseNextTurn"));
+  }
+  const wxBtn = nav.querySelector<HTMLButtonElement>("[data-collapse-weather]");
+  if (wxBtn) {
+    wxBtn.setAttribute("aria-expanded", String(!chrome.hideWeather));
+    wxBtn.setAttribute("aria-label", chrome.hideWeather ? t("expandWeather") : t("collapseWeather"));
+  }
+  const sheetBtn = nav.querySelector<HTMLButtonElement>("[data-collapse-sheet]");
+  if (sheetBtn) {
+    sheetBtn.setAttribute("aria-expanded", String(!chrome.hideSheet));
+    sheetBtn.setAttribute("aria-label", chrome.hideSheet ? t("expandSheet") : t("collapseSheet"));
+  }
+  resize?.();
+}
+
+function bindNavChrome(root: HTMLElement, store: KeyValueStore, resize?: () => void): void {
+  let chrome = readNavChrome(store);
+  applyNavChrome(root, chrome, resize);
+
+  const save = () => {
+    writeNavChrome(store, chrome);
+    applyNavChrome(root, chrome, resize);
+  };
+
+  root.querySelector<HTMLButtonElement>("[data-map-only]")?.addEventListener("click", () => {
+    const mapOnly = chrome.hideTurn && chrome.hideWeather && chrome.hideSheet;
+    const next = !mapOnly;
+    chrome = { hideTurn: next, hideWeather: next, hideSheet: next };
+    save();
+  });
+  root.querySelector<HTMLButtonElement>("[data-collapse-turn]")?.addEventListener("click", () => {
+    chrome = { ...chrome, hideTurn: !chrome.hideTurn };
+    save();
+  });
+  root.querySelector<HTMLButtonElement>("[data-collapse-weather]")?.addEventListener("click", () => {
+    chrome = { ...chrome, hideWeather: !chrome.hideWeather };
+    save();
+  });
+  const sheetHandle = root.querySelector<HTMLButtonElement>("[data-collapse-sheet]");
+  if (sheetHandle) {
+    let startY = 0;
+    let dragged = false;
+    sheetHandle.addEventListener("pointerdown", (e) => {
+      startY = e.clientY;
+      dragged = false;
+    });
+    sheetHandle.addEventListener("pointerup", (e) => {
+      const dy = e.clientY - startY;
+      if (Math.abs(dy) > 36) {
+        dragged = true;
+        chrome = { ...chrome, hideSheet: dy > 0 };
+        save();
+      }
+    });
+    sheetHandle.addEventListener("click", () => {
+      if (dragged) {
+        dragged = false;
+        return;
+      }
+      chrome = { ...chrome, hideSheet: !chrome.hideSheet };
+      save();
+    });
+  }
+}
+
 async function mountExpandedPointMap(acc: HTMLElement, core: EvacCoreAdapter): Promise<void> {
+  const area = acc.querySelector<HTMLElement>("[data-area-map]");
+  if (area && area.dataset.mapReady !== "1" && area.dataset.mapLoading !== "1") {
+    area.dataset.mapLoading = "1";
+    try {
+      const layers = await core.getMapLayers();
+      await mountAreaMap(area, layers);
+    } finally {
+      delete area.dataset.mapLoading;
+    }
+  }
   const el = acc.querySelector<HTMLElement>("[data-point-map]");
   if (!el || el.dataset.mapReady === "1" || el.dataset.mapLoading === "1") return;
   const lng = Number(el.dataset.lng);
@@ -272,6 +390,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       const handle = await mountMap(mapEl, routeView, { layers: layerData, visibility: loadLayerVisibility() });
       unmountMap = handle.destroy;
       setMapVisibility = handle.setVisibility;
+      bindNavChrome(root, browserStore(), () => handle.resize?.());
       if (seq !== renderSeq) {
         clearMap();
         return;

@@ -132,6 +132,11 @@ export interface DecisionRow {
   href?: string;
   /** Home maps card: a button that saves the bundled maps for offline use. */
   action?: "download-maps";
+  /**
+   * Home area card expansion.
+   * "map" after maps are saved on this device; "nudge" shows the download action instead of a blank map.
+   */
+  areaMap?: "map" | "nudge";
 }
 
 export type IconName =

@@ -98,6 +98,7 @@ export interface MountMapOptions {
 export interface MapHandle {
   destroy: () => void;
   setVisibility: (visibility: LayerVisibility) => void;
+  resize?: () => void;
 }
 
 /** Apply UI visibility to MapLibre layers. Must-keep (S) layers are forced on. */
@@ -292,6 +293,7 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
     setVisibility: (next) => {
       visibility = applyVisibility(map, next);
     },
+    resize: () => map.resize(),
   };
 }
 
@@ -361,5 +363,78 @@ export async function mountPointMiniMap(
   return {
     destroy: () => map.remove(),
     setVisibility: () => undefined,
+  };
+}
+
+/**
+ * Offline overview of the loaded pack area: pack PMTiles, zones, and the
+ * official safe/assembly points already filtered by the adapter (no unbuilt VES).
+ */
+export async function mountAreaMap(container: HTMLElement, layers?: MapLayerData): Promise<MapHandle> {
+  const maplibre = await import("maplibre-gl");
+  maplibre.setWorkerUrl(workerUrl);
+  await import("maplibre-gl/dist/maplibre-gl.css");
+
+  const bounds = isPackBounds(layers?.bounds)
+    ? layers.bounds
+    : boundsFromCoordinates([layers?.zones, layers?.safePoints]);
+  if (!bounds) {
+    throw new Error("Map has no pack bounds or geometry to frame");
+  }
+  let baseOk = false;
+  if (layers?.pmtilesUrl) {
+    try {
+      await loadBasemapArchive(layers.pmtilesUrl);
+      baseOk = true;
+    } catch {
+      baseOk = false;
+    }
+  }
+  const style = offlineBaseStyle(bounds);
+  const map = new maplibre.Map({
+    container,
+    style: baseOk ? style : { version: 8, sources: {}, layers: [style.layers[0]] },
+    center: style.center,
+    zoom: 12,
+    attributionControl: false,
+  });
+  container.dataset.basemap = baseOk ? "pmtiles" : "missing";
+
+  map.on("load", () => {
+    if (layers?.zones) {
+      map.addSource("zones", { type: "geojson", data: layers.zones as never });
+      map.addLayer({
+        id: "zones-fill",
+        type: "fill",
+        source: "zones",
+        paint: {
+          "fill-color": ["match", ["get", "tsunamiSource"], "local", "#f2b134", "distant", "#f7d98a", "#f2b134"],
+          "fill-opacity": 0.28,
+        },
+      });
+    }
+    if (layers?.safePoints) {
+      map.addSource("safe-points", { type: "geojson", data: layers.safePoints as never });
+      map.addLayer({
+        id: "safe-points-dot",
+        type: "circle",
+        source: "safe-points",
+        paint: { "circle-radius": 7, "circle-color": "#2c5034", "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 },
+      });
+    }
+    map.fitBounds(
+      [
+        [bounds[0], bounds[1]],
+        [bounds[2], bounds[3]],
+      ],
+      { padding: 16, duration: 0 },
+    );
+    container.dataset.mapReady = "1";
+  });
+
+  return {
+    destroy: () => map.remove(),
+    setVisibility: () => undefined,
+    resize: () => map.resize(),
   };
 }

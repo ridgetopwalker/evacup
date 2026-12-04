@@ -48,7 +48,7 @@ export function weatherStripHtml(w: WeatherView): string {
     .join("");
   const alerts = w.alerts.map((a) => `<span class="wx-alert">${esc(a)}</span>`).join("");
   const stub = w.stub ? `<span class="wx-stub" data-stub="weather">${esc(t("weatherStub"))}</span>` : "";
-  return `<section class="wx-strip" data-weather aria-label="${esc(t("weatherTitle"))}"><div class="wx-head"><strong>${esc(
+  return `<section class="wx-strip" data-weather aria-label="${esc(t("weatherTitle"))}"><button class="nav-collapse wx-collapse" type="button" data-collapse-weather aria-expanded="true" aria-label="${esc(t("collapseWeather"))}">▾</button><div class="wx-head"><strong>${esc(
     t("weatherTitle"),
   )}</strong><span class="wx-scope">${esc(t("weatherEvacOnly"))}</span>${alerts}<span class="wx-asof">${esc(
     t("weatherAsOf"),

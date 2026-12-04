@@ -480,3 +480,127 @@ body.has-test-banner #app > .desktop {
   margin-top: 6px;
   font-size: 12px;
 }
+
+.map-only-toggle {
+  margin-left: auto;
+  min-height: 44px;
+  min-width: 88px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 2px solid #0b2c4b;
+  background: #ffffff;
+  color: #0b2c4b;
+  font: inherit;
+  font-weight: 750;
+  font-size: 15px;
+}
+.map-only-toggle[aria-pressed="true"] {
+  background: #0b2c4b;
+  color: #ffffff;
+}
+.header-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nav-collapse {
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 20px;
+  cursor: pointer;
+}
+.nav-turn {
+  display: flex;
+  align-items: center;
+}
+.nav-turn .turn { flex: 1; }
+
+button.handle {
+  width: 48px;
+  height: 28px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+button.handle::before {
+  content: "";
+  display: block;
+  width: 44px;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--navy);
+  opacity: 0.4;
+  margin: 10px auto 0;
+}
+
+.next-turn-chip {
+  position: absolute;
+  left: 10px;
+  top: 56px;
+  z-index: 5;
+  display: none;
+  max-width: min(72vw, 280px);
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(11, 44, 75, 0.92);
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+.next-turn-chip .next-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.next-turn-chip .turn {
+  display: block;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.15;
+}
+.phone.nav.hide-turn .next-turn-chip,
+.desktop.hide-turn .next-turn-chip {
+  display: block;
+}
+
+.phone.nav.hide-turn .nav-turn,
+.desktop.hide-turn .turn-block {
+  display: none;
+}
+.phone.nav.hide-weather .wx-strip,
+.desktop.hide-weather .wx-strip {
+  display: none;
+}
+/* Keep I'm safe reachable when the bottom sheet is collapsed. */
+.phone.nav.hide-sheet .sheet-bar .eta,
+.phone.nav.hide-sheet .sheet-bar .sheet-tap .chev,
+.phone.nav.hide-sheet .sheet-details {
+  display: none;
+}
+.phone.nav.hide-sheet .sheet-bar {
+  min-height: 0;
+  justify-content: flex-end;
+}
+.phone.nav.hide-sheet .sheet-slim {
+  padding-bottom: 6px;
+}
+
+.area-mini-map {
+  height: 220px;
+  margin-top: 10px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #eef2e6;
+}
+.area-map-nudge { margin-top: 10px; }
+.area-map-nudge .btn {
+  margin-top: 8px;
+  min-height: 48px;
+}

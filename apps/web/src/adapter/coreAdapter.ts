@@ -410,6 +410,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
               label: place,
               sublabel: inZoneText,
               paragraphs: [t("copyYouAreInsideTheTsunamiEvacuation")],
+              areaMap: readBoolean(store, MAPS_SAVED_KEY, false) ? "map" : "nudge",
             },
             {
               tone: "maps",
