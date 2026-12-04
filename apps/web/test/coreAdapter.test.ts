@@ -140,6 +140,7 @@ describe("core-backed UI adapter", () => {
     expect(ids).toContain("assembly");
     expect(ids).toContain("high-end");
     expect(ids).not.toContain("tower");
+    expect(pts[0]?.detail).toMatch(/from the synthetic sample pack/);
   });
 
   it("custom points stay in the local store", async () => {

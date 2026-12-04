@@ -8,6 +8,7 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
+    "build:preview": "tsc --noEmit && VITE_PACK_DIR=packs/seaside-or/ vite build",
     "preview": "vite preview",
     "test": "vitest run"
   },

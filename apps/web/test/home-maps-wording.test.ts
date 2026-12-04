@@ -90,7 +90,10 @@ describe("evacuation point expansion map", () => {
     const points = await core.listPoints();
     const located = points.find((p) => p.location);
     expect(located?.location).toBeTruthy();
+    expect(located?.detail).toMatch(/^Official safe point \(/);
+    expect(located?.detail).not.toMatch(/synthetic sample pack/i);
     const html = pointsScreen(points, plain);
+    expect(html).not.toMatch(/synthetic sample pack/i);
     expect(html).toContain("data-point-map");
     expect(html).toContain(`data-lng="${located!.location![0]}"`);
     expect(html).toContain("OpenStreetMap contributors");

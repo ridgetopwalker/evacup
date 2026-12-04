@@ -60,3 +60,28 @@ export function packSizeBytesFromManifest(
   }
   return total;
 }
+
+/**
+ * Production/preview pack directory from the build environment.
+ * Tests and a default `vite build` leave public/packs/index.json alone
+ * (the fixture pack). A preview build sets VITE_PACK_DIR so dist gets
+ * the same packs/index.json as the deployed preview.
+ */
+export function bundledDirFromEnv(env: Record<string, string | undefined> = {}): string | undefined {
+  const raw = (env.VITE_PACK_DIR ?? env.EVACUP_PACK_DIR ?? "").trim();
+  if (!raw) return undefined;
+  let dir = raw.replaceAll("\\", "/").replace(/^\.?\//, "");
+  if (!dir.startsWith("packs/")) dir = `packs/${dir}`;
+  if (!dir.endsWith("/")) dir += "/";
+  if (dir.includes("..") || dir.startsWith("/") || dir.includes("//") || dir !== `packs/${dir.slice("packs/".length)}`) {
+    throw new Error("VITE_PACK_DIR must be a packs/<id>/ path");
+  }
+  const id = dir.slice("packs/".length, -1);
+  if (!id || id.includes("/")) throw new Error("VITE_PACK_DIR must be a packs/<id>/ path");
+  return dir;
+}
+
+export function packIndexFileContents(bundledDir: string): string {
+  const dir = parseBundledPackIndex({ bundledDir }).bundledDir;
+  return `${JSON.stringify({ bundledDir: dir }, null, 2)}\n`;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findPackFile, parseBundledPackIndex } from "../src/adapter/packAssets";
+import { bundledDirFromEnv, findPackFile, packIndexFileContents, parseBundledPackIndex } from "../src/adapter/packAssets";
 import { boundsFromCoordinates, centerOfBounds, isPackBounds, packViewBounds } from "../src/adapter/packGeo";
 
 describe("findPackFile", () => {
@@ -46,5 +46,22 @@ describe("packViewBounds", () => {
     expect(derived).toEqual(bounds);
     expect(isPackBounds(derived)).toBe(true);
     expect(packViewBounds({}, [[-122.46, 37.79], [-122.44, 37.81]])).toEqual(bounds);
+  });
+});
+
+describe("bundledDirFromEnv", () => {
+  it("is unset when the env is empty so tests keep the committed fixture index", () => {
+    expect(bundledDirFromEnv({})).toBeUndefined();
+    expect(bundledDirFromEnv({ VITE_PACK_DIR: "  " })).toBeUndefined();
+  });
+
+  it("normalizes VITE_PACK_DIR to packs/<id>/", () => {
+    expect(bundledDirFromEnv({ VITE_PACK_DIR: "packs/seaside-or" })).toBe("packs/seaside-or/");
+    expect(bundledDirFromEnv({ EVACUP_PACK_DIR: "seaside-or/" })).toBe("packs/seaside-or/");
+    expect(JSON.parse(packIndexFileContents("packs/seaside-or"))).toEqual({ bundledDir: "packs/seaside-or/" });
+  });
+
+  it("rejects path traversal", () => {
+    expect(() => bundledDirFromEnv({ VITE_PACK_DIR: "packs/../secret" })).toThrow(/packs\/<id>/);
   });
 });

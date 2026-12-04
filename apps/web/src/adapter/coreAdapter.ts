@@ -82,6 +82,12 @@ export interface CoreAdapterOptions {
 
 
 /** Directory URL/path that contains the pack's basemap file. */
+function officialPointDetail(kind: string, credits: Pick<ResolvedPackCredits, "syntheticNote">): string {
+  const base = `${t("officialSafePoint")} (${kind})`;
+  if (credits.syntheticNote) return `${base} ${t("fromSamplePack")}.`;
+  return `${base}.`;
+}
+
 function packAssetBase(pmtilesUrl: string): string {
   const cut = pmtilesUrl.lastIndexOf("/");
   if (cut < 0) return "";
@@ -536,7 +542,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           name: p.name ?? p.id,
           kind: "official",
           inZone: status === "inside",
-          detail: `${t("officialSafePoint")} (${p.kind}) ${t("fromSamplePack")}.`,
+          detail: officialPointDetail(p.kind, pack.credits),
           location: p.coordinates,
         });
       }
