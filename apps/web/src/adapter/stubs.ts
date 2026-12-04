@@ -14,9 +14,3 @@ export const RELEVANCE_FILTER_STUB = "STUB: relevance filter (T2) not connected;
 
 /** STUB: T6 live NWS hourly weather snapshot is not available. The weather strip is sample data. */
 export const WEATHER_STUB = "STUB: NWS weather snapshot (T6) not connected; sample evacuation-relevant strip.";
-
-/** STUB: flash-flood low-lying input and core advice (Sol on feature/m1-core) are not wired yet. */
-export const FLASH_FLOOD_STUB = "STUB: flash-flood low-lying API not connected; using the signed rule answers (Yes / No / unknown).";
-
-/** STUB: distant-tsunami timed warning as GO_NOW with an informational arrival window is not in this worktree's core yet. */
-export const DISTANT_TSUNAMI_STUB = "STUB: distant-tsunami GO NOW / arrival-window rule not connected; showing the signed presentation.";

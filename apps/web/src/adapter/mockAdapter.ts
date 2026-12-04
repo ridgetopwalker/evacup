@@ -1,6 +1,8 @@
 import type { AlertDetailView, EvacCoreAdapter, EvacPoint, MapPackStatus, ScenarioId } from "./types";
 import { t } from "../i18n/en";
-import { distantTsunamiDecision, flashFloodDecision } from "./floodDistant";
+import { evaluateRules, rulesV1 } from "@evacup/core";
+import { DISTANT_WINDOW_MINUTES, presentDistantTsunami, presentFlashFlood } from "./floodDistant";
+import { SYNTHETIC_FLASH_FLOOD_ALERT, SYNTHETIC_TSUNAMI_WARNING_ALERT } from "./floodFixtures";
 import { ALERT_DETAIL, MOCK_DECISIONS, MOCK_PACK, MOCK_POINTS, MOCK_ROUTE } from "./mockData";
 import { browserStore, readBoolean, readJson, type KeyValueStore } from "./storage";
 
@@ -36,14 +38,47 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
   return {
     async getDecision(scenario: ScenarioId, opts) {
       if (scenario === "flash-flood") {
-        return flashFloodDecision({
-          practice: opts?.practice,
-          lowLying: opts?.lowLying,
+        const practice = Boolean(opts?.practice);
+        const hasGps = opts?.location !== undefined;
+        const alert = practice
+          ? { ...SYNTHETIC_FLASH_FLOOD_ALERT, status: "Exercise" as const, isLive: false }
+          : SYNTHETIC_FLASH_FLOOD_ALERT;
+        const coreDecision = evaluateRules(rulesV1, {
+          hazard: "flood",
+          ...(hasGps && opts?.location !== undefined ? { location: opts.location } : {}),
+          zoneStatus: "unknown",
+          officialOrderPresent: false,
+          alerts: [alert],
+          feltStrongShaking: false,
+          dataFreshness: { alerts: "fresh", pack: "fresh" },
+          mode: practice ? "simulation" : "live",
+          ...(hasGps && opts?.floodPack ? { floodPack: opts.floodPack } : {}),
+          ...(opts?.lowLyingAnswer ? { lowLyingAnswer: opts.lowLyingAnswer } : {}),
+        });
+        return presentFlashFlood(coreDecision, {
+          practice,
+          hasGps,
+          lowLyingAnswer: opts?.lowLyingAnswer,
           dismissFloodAsk: opts?.dismissFloodAsk,
         });
       }
       if (scenario === "distant") {
-        return distantTsunamiDecision({ practice: opts?.practice });
+        const practice = Boolean(opts?.practice);
+        const alert = practice
+          ? { ...SYNTHETIC_TSUNAMI_WARNING_ALERT, status: "Exercise" as const, isLive: false }
+          : SYNTHETIC_TSUNAMI_WARNING_ALERT;
+        const coreDecision = evaluateRules(rulesV1, {
+          hazard: "tsunami",
+          zoneStatus: "inside",
+          officialOrderPresent: false,
+          alerts: [alert],
+          feltStrongShaking: false,
+          dataFreshness: { alerts: "fresh", pack: "fresh" },
+          mode: practice ? "simulation" : "live",
+          tsunamiSource: "distant",
+          timeWindowMinutes: DISTANT_WINDOW_MINUTES,
+        });
+        return presentDistantTsunami(coreDecision, { practice });
       }
       const d = MOCK_DECISIONS[scenario as Exclude<ScenarioId, "flash-flood" | "distant">];
       return { ...structuredClone(d), practice: Boolean(opts?.practice) || d.practice };

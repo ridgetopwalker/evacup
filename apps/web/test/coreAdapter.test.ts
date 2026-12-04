@@ -2,12 +2,12 @@ import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { createCoreAdapter } from "../src/adapter/coreAdapter";
+import { createCoreAdapter, SAMPLE_LOCATION } from "../src/adapter/coreAdapter";
 import { memoryPackSource } from "../src/adapter/packSource";
 import { memoryStore } from "../src/adapter/storage";
 import type { GeoJsonFeatureCollection } from "../src/adapter/types";
 import { BUNDLED_PACK_SIZE_PATHS, formatPackSize } from "../src/adapter/packSize";
-import { FLASH_FLOOD_STUB, DISTANT_TSUNAMI_STUB } from "../src/adapter/stubs";
+import { GPS_FLOOD_FIXTURE_LOCATION, GPS_FLOOD_ZONE_PACK, GPS_NOT_LOW_LYING_PACK } from "../src/adapter/floodFixtures";
 import { t } from "../src/i18n/en";
 import { decisionScreen } from "../src/screens/decision";
 
@@ -34,6 +34,7 @@ function adapter(store = memoryStore()) {
       warningXml: readFileSync(path.join(pub, "alerts/warning.xml"), "utf8"),
       advisoryXml: readFileSync(path.join(pub, "alerts/advisory.xml"), "utf8"),
       exerciseXml: readFileSync(path.join(pub, "alerts/exercise.xml"), "utf8"),
+      flashFloodXml: readFileSync(path.join(pub, "alerts/flash-flood-warning.xml"), "utf8"),
     },
     contours: JSON.parse(readFileSync(path.join(pub, "seaside-sample/contours-synthetic.geojson"), "utf8")) as GeoJsonFeatureCollection,
     pmtilesUrl: "packs/seaside-sample/basemap.pmtiles",
@@ -56,8 +57,13 @@ describe("core-backed UI adapter", () => {
 
   it("maps bundled CAP fixtures through evaluateRules", async () => {
     const a = adapter();
-    expect((await a.getDecision("go")).coreDecision?.action).toBe("GO");
-    expect((await a.getDecision("go")).level).toBe("go");
+    const go = await a.getDecision("go");
+    // Distant warning + time window is GO_NOW after Sean 08:40 (no remaining GO row).
+    expect(go.coreDecision?.action).toBe("GO_NOW");
+    expect(go.level).toBe("go-now");
+    expect(go.coreDecision?.matchedRuleId).toBe("tsunami-distant-warning-timed");
+    expect(go.arrivalWindowText).toMatch(/about 1 hr/);
+    expect(go.windowText).toBeUndefined();
     expect((await a.getDecision("go-now")).coreDecision?.action).toBe("GO_NOW");
     expect((await a.getDecision("stay")).coreDecision?.action).toBe("STAY");
   });
@@ -201,40 +207,88 @@ describe("core-backed UI adapter", () => {
     expect(html).not.toMatch(/Oregon &amp; Washington coast|Oregon & Washington coast/);
   });
 
-  it("flash-flood stub: unknown or dismissed is safer GO NOW; yes/no use core-shaped advice", async () => {
+  it("no-GPS flash-flood: unanswered and dismissed default to low-lying GO NOW; yes/no follow core", async () => {
     const a = adapter();
     const unknown = await a.getDecision("flash-flood");
     expect(unknown.level).toBe("go-now");
     expect(unknown.hazard).toBe("flood");
     expect(unknown.lowLying).toBe("unknown");
     expect(unknown.floodAsk?.question).toBe("Are you in a low-lying area or near a creek or river?");
-    expect(unknown.rows.flatMap((r) => r.paragraphs ?? []).join(" ")).toContain(FLASH_FLOOD_STUB);
-    expect(unknown.coreDecision).toBeUndefined();
+    expect(unknown.coreDecision?.action).toBe("GO_NOW");
+    expect(unknown.coreDecision?.matchedRuleId).toBe("flash-flood-warning");
+    const unknownBlob = unknown.rows.flatMap((r) => r.paragraphs ?? []).join(" ");
+    expect(unknownBlob).toContain("No low-lying-area answer was supplied. Treat your location as low-lying.");
+    expect(unknownBlob).toContain("Move to higher ground now. Do not walk or drive through floodwater.");
 
     const dismissed = await a.getDecision("flash-flood", { dismissFloodAsk: true });
     expect(dismissed.level).toBe("go-now");
     expect(dismissed.floodAsk).toBeUndefined();
-    expect(dismissed.rows.flatMap((r) => r.paragraphs ?? []).join(" ")).toContain(t("floodUnknownAdvice"));
+    expect(dismissed.coreDecision?.action).toBe("GO_NOW");
+    expect(dismissed.rows.flatMap((r) => r.paragraphs ?? []).join(" ")).toContain(
+      "No low-lying-area answer was supplied. Treat your location as low-lying.",
+    );
 
-    const yes = await a.getDecision("flash-flood", { lowLying: true });
+    const yes = await a.getDecision("flash-flood", { lowLyingAnswer: "yes" });
     expect(yes.level).toBe("go-now");
     expect(yes.floodAsk).toBeUndefined();
-    expect(yes.rows.flatMap((r) => r.paragraphs ?? []).join(" ")).toContain(t("floodLowLyingAdvice"));
+    expect(yes.coreDecision?.matchedRuleId).toBe("flash-flood-warning");
+    expect(yes.rows.flatMap((r) => r.paragraphs ?? []).join(" ")).toContain(
+      "You reported being in a low-lying area or near a creek or river.",
+    );
 
-    const no = await a.getDecision("flash-flood", { lowLying: false });
+    const no = await a.getDecision("flash-flood", { lowLyingAnswer: "no" });
     expect(no.level).toBe("stay");
-    expect(no.subline).toBe("Move to higher ground or a higher floor. Avoid flood water.");
+    expect(no.coreDecision?.action).toBe("STAY");
+    expect(no.coreDecision?.matchedRuleId).toBe("flash-flood-warning-shelter");
+    expect(no.subline).toBe("Move to higher ground or a higher floor. Do not walk or drive through floodwater.");
     expect(no.floodAsk).toBeUndefined();
   });
 
-  it("distant tsunami stub is GO NOW with an informational arrival window", async () => {
+  it("GPS flash-flood: pack assessment decides low-lying vs not, and the ask is hidden", async () => {
+    const a = adapter();
+    const inZone = await a.getDecision("flash-flood", {
+      location: GPS_FLOOD_FIXTURE_LOCATION,
+      floodPack: GPS_FLOOD_ZONE_PACK,
+    });
+    expect(inZone.floodAsk).toBeUndefined();
+    expect(inZone.level).toBe("go-now");
+    expect(inZone.coreDecision?.action).toBe("GO_NOW");
+    expect(inZone.coreDecision?.matchedRuleId).toBe("flash-flood-warning");
+    expect(inZone.rows.flatMap((r) => r.paragraphs ?? []).join(" ")).toContain("Your location is inside a mapped flood zone.");
+
+    const notLow = await a.getDecision("flash-flood", {
+      location: GPS_FLOOD_FIXTURE_LOCATION,
+      floodPack: GPS_NOT_LOW_LYING_PACK,
+    });
+    expect(notLow.floodAsk).toBeUndefined();
+    expect(notLow.level).toBe("stay");
+    expect(notLow.coreDecision?.action).toBe("STAY");
+    expect(notLow.coreDecision?.matchedRuleId).toBe("flash-flood-warning-shelter");
+    expect(notLow.subline).toBe("Move to higher ground or a higher floor. Do not walk or drive through floodwater.");
+    expect(notLow.rows.flatMap((r) => r.paragraphs ?? []).join(" ")).toContain(
+      "Pack data did not identify a low-lying area at your location.",
+    );
+
+    const bundled = await a.getDecision("flash-flood", { location: SAMPLE_LOCATION });
+    expect(bundled.floodAsk).toBeUndefined();
+    expect(bundled.coreDecision?.action).toBe("GO_NOW");
+    expect(bundled.rows.flatMap((r) => r.paragraphs ?? []).join(" ")).toMatch(
+      /Pack data is insufficient to assess your location|Pack elevation indicates higher ground nearby|mapped flood zone|mapped waterway/,
+    );
+  });
+
+  it("distant tsunami warning with a time window is GO NOW, window shown as information", async () => {
     const a = adapter();
     const d = await a.getDecision("distant");
     expect(d.level).toBe("go-now");
+    expect(d.coreDecision?.action).toBe("GO_NOW");
+    expect(d.coreDecision?.matchedRuleId).toBe("tsunami-distant-warning-timed");
+    expect(d.coreDecision?.timeWindowMinutes).toBe(240);
     expect(d.arrivalWindowText).toMatch(/about 4 hours/);
     expect(d.arrivalWindowText).toMatch(/information, not a delay/i);
     expect(d.windowText).toBeUndefined();
-    expect(d.rows.flatMap((r) => r.paragraphs ?? []).join(" ")).toContain(DISTANT_TSUNAMI_STUB);
-    expect(d.coreDecision).toBeUndefined();
+    const blob = d.rows.flatMap((r) => r.paragraphs ?? []).join(" ");
+    expect(blob).toContain("A distant tsunami warning applies and an evacuation time window was supplied.");
+    expect(blob).toMatch(/reported time window is about 240 minutes/);
   });
 });

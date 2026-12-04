@@ -231,20 +231,21 @@ describe("flood, distant, and credits flags", () => {
     expect(html).toContain("EvacUp guidance");
     expect(html).toContain('class="btn go"');
     expect(html).toContain("to higher ground");
-    expect(html).toContain("STUB: flash-flood");
+    expect(html).toContain("No low-lying-area answer was supplied. Treat your location as low-lying.");
     expect(html).not.toContain(">STAY<");
   });
 
   it("flash-flood yes/no and dismissed outcomes match the signed advice", async () => {
-    const yes = decisionScreen(await a.getDecision("flash-flood", { lowLying: true }), frame);
+    const yes = decisionScreen(await a.getDecision("flash-flood", { lowLyingAnswer: "yes" }), frame);
     expect(yes).not.toContain("data-flood-ask");
     expect(yes).toContain('class="btn go"');
     expect(yes).toContain("data-guidance-label");
-    expect(yes).toContain("Go to higher ground now. You are in a low-lying area");
+    expect(yes).toContain("You reported being in a low-lying area or near a creek or river.");
+    expect(yes).toContain("Move to higher ground now. Do not walk or drive through floodwater.");
 
-    const no = decisionScreen(await a.getDecision("flash-flood", { lowLying: false }), frame);
+    const no = decisionScreen(await a.getDecision("flash-flood", { lowLyingAnswer: "no" }), frame);
     expect(no).not.toContain("data-flood-ask");
-    expect(no).toContain("Move to higher ground or a higher floor. Avoid flood water.");
+    expect(no).toContain("Move to higher ground or a higher floor. Do not walk or drive through floodwater.");
     expect(no).toContain("data-guidance-label");
     expect(no).toContain("Got it");
     expect(no).not.toContain("stay-headline");
@@ -252,7 +253,8 @@ describe("flood, distant, and credits flags", () => {
     const dismissed = decisionScreen(await a.getDecision("flash-flood", { dismissFloodAsk: true }), frame);
     expect(dismissed).not.toContain("data-flood-ask");
     expect(dismissed).toContain('class="btn go"');
-    expect(dismissed).toContain("safer advice when we do not know");
+    expect(dismissed).toContain("No low-lying-area answer was supplied. Treat your location as low-lying.");
+    expect(dismissed).toContain("Move to higher ground now. Do not walk or drive through floodwater.");
   });
 
   it("distant tsunami warning with a time window is GO NOW, window shown as information", async () => {
@@ -265,7 +267,31 @@ describe("flood, distant, and credits flags", () => {
     expect(html).not.toContain("Leave within");
     expect(html).toContain("data-guidance-label");
     expect(html).toContain("EvacUp guidance");
-    expect(html).toContain("STUB: distant-tsunami");
+    expect(html).toContain("A distant tsunami warning applies and an evacuation time window was supplied.");
+  });
+
+  it("GPS flood screens hide the ask and show core low-lying or not-low-lying advice", async () => {
+    const { GPS_FLOOD_FIXTURE_LOCATION, GPS_FLOOD_ZONE_PACK, GPS_NOT_LOW_LYING_PACK } = await import(
+      "../src/adapter/floodFixtures"
+    );
+    const low = decisionScreen(
+      await a.getDecision("flash-flood", { location: GPS_FLOOD_FIXTURE_LOCATION, floodPack: GPS_FLOOD_ZONE_PACK }),
+      frame,
+    );
+    expect(low).not.toContain("data-flood-ask");
+    expect(low).toContain('class="btn go"');
+    expect(low).toContain("Your location is inside a mapped flood zone.");
+    expect(low).toContain("data-guidance-label");
+
+    const high = decisionScreen(
+      await a.getDecision("flash-flood", { location: GPS_FLOOD_FIXTURE_LOCATION, floodPack: GPS_NOT_LOW_LYING_PACK }),
+      frame,
+    );
+    expect(high).not.toContain("data-flood-ask");
+    expect(high).toContain("Move to higher ground or a higher floor. Do not walk or drive through floodwater.");
+    expect(high).toContain("Got it");
+    expect(high).not.toContain("stay-headline");
+    expect(high).toContain("data-guidance-label");
   });
 });
 

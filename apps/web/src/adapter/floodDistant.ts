@@ -1,29 +1,42 @@
 /**
- * STUB: flash-flood and distant-tsunami presentation until Sol's core API is
- * committed and present in this worktree's @evacup/core. Do not edit or copy core.
+ * Presentation helpers for flash-flood and distant-tsunami decisions from
+ * evaluateRules. The UI does not re-implement low-lying assessment or the
+ * timed-warning action; those live in @evacup/core.
  *
- * Uncommitted shape observed on feature/m1-core (not landed as of 1f6690a):
- * - Situation.lowLyingAnswer?: "yes" | "no" (omitted = unknown; treated as low-lying)
- * - Situation.floodPack + assessLowLying() for GPS
- * - RuleConditions.lowLying?: boolean
- * - tsunami-distant-warning-timed with hasTimeWindow → GO_NOW
+ * Public core API used here:
+ * - evaluateRules(rulesV1, situation) → Decision
+ * - Situation.lowLyingAnswer?: "yes" | "no" (omitted = unanswered → low-lying)
+ * - Situation.location + Situation.floodPack for GPS assessment
+ * - Situation.timeWindowMinutes / Decision.timeWindowMinutes
  *
- * The UI input is LowLyingState (true | false | "unknown"), mapped by
- * toLowLyingAnswer(). Presentation uses the signed string table. Do not present
- * these screens as a live official feed.
+ * assessLowLying() exists in core but is not re-exported from @evacup/core;
+ * the adapter calls evaluateRules only.
+ *
+ * Bundled flash-flood CAP is a synthetic fixture, not a live official feed.
  */
-import { FLASH_FLOOD_STUB, DISTANT_TSUNAMI_STUB } from "./stubs";
+import type { Decision } from "@evacup/core";
 import { t } from "../i18n/en";
-import type { DecisionView, LowLyingState } from "./types";
+import type { DecisionView } from "./types";
+import { levelFromAction } from "./types";
 
-/** Sample distant-arrival window used only by the stub (about 4 hours). */
+/** Sample distant-arrival window for the #/distant preview (about 4 hours). */
 export const DISTANT_WINDOW_MINUTES = 240;
 
-/** Map the UI input to the likely Situation.lowLyingAnswer field. Unknown is omitted. */
-export function toLowLyingAnswer(state: LowLyingState): "yes" | "no" | undefined {
-  if (state === true) return "yes";
-  if (state === false) return "no";
+/** Map a route/UI yes-no-unknown value to Situation.lowLyingAnswer. */
+export function toLowLyingAnswer(value: true | false | "unknown" | "yes" | "no" | undefined): "yes" | "no" | undefined {
+  if (value === true || value === "yes") return "yes";
+  if (value === false || value === "no") return "no";
   return undefined;
+}
+
+/** Arrival window shown as information, never as a "leave within" delay. */
+export function arrivalWindowInfo(minutes: number | undefined): string | undefined {
+  if (minutes === undefined || !Number.isFinite(minutes) || minutes <= 0) return undefined;
+  const amount =
+    minutes >= 60 && minutes % 60 === 0
+      ? `${minutes / 60} ${minutes === 60 ? t("hr") : t("hours")}`
+      : `${Math.round(minutes)} ${t("min")}`;
+  return `${t("distantArrivalPrefix")}${amount}${t("distantArrivalSuffix")}`;
 }
 
 function floodSource(): DecisionView["source"] {
@@ -46,45 +59,46 @@ function tsunamiSource(): DecisionView["source"] {
   };
 }
 
-/** Build the flash-flood decision view from the lowLying caller input. */
-export function flashFloodDecision(opts?: {
-  practice?: boolean;
-  lowLying?: LowLyingState;
-  dismissFloodAsk?: boolean;
-}): DecisionView {
-  const lowLying: LowLyingState = opts?.lowLying ?? "unknown";
+/** Build the flash-flood screen from a core Decision. The ask is UI-only when there is no GPS. */
+export function presentFlashFlood(
+  decision: Decision,
+  opts?: {
+    practice?: boolean;
+    hasGps?: boolean;
+    lowLyingAnswer?: "yes" | "no";
+    dismissFloodAsk?: boolean;
+  },
+): DecisionView {
   const practice = Boolean(opts?.practice);
-  const ask = lowLying === "unknown" && !opts?.dismissFloodAsk;
-  const safer = lowLying === "unknown" || lowLying === true;
+  const hasGps = Boolean(opts?.hasGps);
+  const answer = opts?.lowLyingAnswer;
+  const ask = !hasGps && answer === undefined && !opts?.dismissFloodAsk;
+  const level = levelFromAction(decision.action);
+  const goNow = level === "go-now";
+  const advice = decision.firstActions?.[0];
   const q = new URLSearchParams();
   if (practice) q.set("practice", "1");
   const view: DecisionView = {
-    level: safer ? "go-now" : "stay",
+    level,
     practice,
+    coreDecision: decision,
     kicker: t("floodKicker"),
-    headline: safer ? t("goNow") : t("floodNotLowLyingHeadline"),
-    subline: safer ? t("floodGoNowSub") : t("floodNotLowLyingAdvice"),
+    headline: goNow ? t("goNow") : t("floodNotLowLyingHeadline"),
+    subline: goNow ? t("floodGoNowSub") : advice ?? t("floodNotLowLyingAdvice"),
     placeName: t("placeSeaside"),
-    inZone: safer,
-    inZoneText: safer ? t("floodLowLyingArea") : t("floodNotLowLyingArea"),
+    inZone: goNow,
+    inZoneText: goNow ? t("floodLowLyingArea") : t("floodNotLowLyingArea"),
     rows: [
       {
         tone: "why",
         icon: "info",
         label: t("why"),
-        paragraphs: [
-          safer
-            ? lowLying === true
-              ? t("floodLowLyingAdvice")
-              : t("floodUnknownAdvice")
-            : t("floodNotLowLyingAdvice"),
-          FLASH_FLOOD_STUB,
-        ],
+        paragraphs: [...decision.reasons, ...(decision.firstActions ?? [])],
       },
     ],
     source: floodSource(),
     hazard: "flood",
-    lowLying,
+    lowLying: hasGps ? (goNow ? true : false) : answer === "yes" ? true : answer === "no" ? false : "unknown",
   };
   if (ask) {
     const withFlag = (flag: string) => {
@@ -105,26 +119,29 @@ export function flashFloodDecision(opts?: {
 }
 
 /** Distant tsunami warning with a time window: GO NOW, window shown as information. */
-export function distantTsunamiDecision(opts?: { practice?: boolean; timeWindowMinutes?: number }): DecisionView {
+export function presentDistantTsunami(
+  decision: Decision,
+  opts?: { practice?: boolean },
+): DecisionView {
   const practice = Boolean(opts?.practice);
-  const minutes = opts?.timeWindowMinutes ?? DISTANT_WINDOW_MINUTES;
-  const hours = Math.max(1, Math.round(minutes / 60));
+  const advice = decision.firstActions?.[0] ?? t("distantGoNowAdvice");
   return {
     level: "go-now",
     practice,
+    coreDecision: decision,
     kicker: t("copyTsunamiWarning"),
     headline: t("goNow"),
     subline: t("floodGoNowSub"),
     placeName: t("placeSeaside"),
     inZone: true,
     inZoneText: t("inZone"),
-    arrivalWindowText: `${t("distantArrivalPrefix")}${hours} ${hours === 1 ? t("hr") : t("hours")}${t("distantArrivalSuffix")}`,
+    arrivalWindowText: arrivalWindowInfo(decision.timeWindowMinutes),
     rows: [
       {
         tone: "why",
         icon: "info",
         label: t("why"),
-        paragraphs: [t("distantGoNowAdvice"), DISTANT_TSUNAMI_STUB],
+        paragraphs: [...decision.reasons, advice],
       },
     ],
     source: tsunamiSource(),

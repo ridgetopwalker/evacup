@@ -1,4 +1,4 @@
-import type { Decision, DecisionAction, LngLat, RouteResult, SafePoint } from "@evacup/core";
+import type { Decision, DecisionAction, FloodPackData, LngLat, RouteResult, SafePoint } from "@evacup/core";
 
 /**
  * EvacUp UI adapter contract.
@@ -21,8 +21,21 @@ export type { Decision, DecisionAction, LngLat, RouteResult, SafePoint };
  */
 export type DecisionLevel = "safe" | "stay" | "go" | "go-now" | "no-data";
 
-/** Caller input for flash-flood advice. Matches the likely core Situation.lowLying field. */
+/** No-GPS answer, or unknown when the question has not been answered. */
 export type LowLyingState = true | false | "unknown";
+
+export type LowLyingAnswer = "yes" | "no";
+
+/** Options for getDecision, including flash-flood GPS / no-GPS inputs. */
+export interface GetDecisionOpts {
+  practice?: boolean;
+  /** No-GPS answer. Omitted means unanswered; core then treats the location as low-lying. */
+  lowLyingAnswer?: LowLyingAnswer;
+  dismissFloodAsk?: boolean;
+  /** When set, core assesses low-lying from floodPack (GPS path; no one-tap ask). */
+  location?: LngLat;
+  floodPack?: FloodPackData;
+}
 
 /** Maps the core's DecisionAction to the UI level. Presentation only. */
 export function levelFromAction(action: DecisionAction): DecisionLevel {
@@ -216,7 +229,7 @@ export interface MapLayerData {
 
 export interface EvacCoreAdapter {
   /** Current decision for a scenario. Uses @evacup/core evaluateRules when wired. */
-  getDecision(scenario: ScenarioId, opts?: { practice?: boolean; lowLying?: LowLyingState; dismissFloodAsk?: boolean }): Promise<DecisionView>;
+  getDecision(scenario: ScenarioId, opts?: GetDecisionOpts): Promise<DecisionView>;
   getRoute(scenario: ScenarioId): Promise<RouteView>;
   listPoints(): Promise<EvacPoint[]>;
   addCustomPoint(input: { name: string }): Promise<EvacPoint>;

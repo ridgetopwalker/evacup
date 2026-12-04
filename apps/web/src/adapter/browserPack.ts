@@ -23,10 +23,11 @@ async function json<T>(url: string): Promise<T> {
 
 export async function createBrowserCoreAdapter(): Promise<EvacCoreAdapter> {
   const packBase = new URL(asset(SAMPLE_PACK_DIR), document.baseURI).href;
-  const [warningXml, advisoryXml, exerciseXml, contours] = await Promise.all([
+  const [warningXml, advisoryXml, exerciseXml, flashFloodXml, contours] = await Promise.all([
     text(asset("packs/alerts/warning.xml")),
     text(asset("packs/alerts/advisory.xml")),
     text(asset("packs/alerts/exercise.xml")),
+    text(asset("packs/alerts/flash-flood-warning.xml")),
     json<GeoJsonFeatureCollection>(asset(SAMPLE_PACK_DIR + "contours-synthetic.geojson")),
   ]);
   const sizeBufs = await Promise.all(
@@ -38,7 +39,7 @@ export async function createBrowserCoreAdapter(): Promise<EvacCoreAdapter> {
   );
   return createCoreAdapter({
     pack: httpPackSource(packBase),
-    alerts: { warningXml, advisoryXml, exerciseXml },
+    alerts: { warningXml, advisoryXml, exerciseXml, flashFloodXml },
     contours,
     pmtilesUrl: asset(SAMPLE_PACK_DIR + "basemap.pmtiles"),
     hillshadeUrl: asset("packs/hillshade-synthetic.png"),

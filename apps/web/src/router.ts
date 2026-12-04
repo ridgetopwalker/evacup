@@ -28,6 +28,10 @@ export interface ParsedRoute {
   lowLying?: LowLyingState;
   /** True when the flood question was dismissed without a Yes/No answer. */
   dismissFloodAsk?: boolean;
+  /** True when #/flood should use a GPS location (core pack assessment). */
+  gps?: boolean;
+  /** Optional synthetic GPS flood-pack fixture, for review and tests only. */
+  floodDemo?: "low-lying" | "not-low-lying";
 }
 
 const NAMES: RouteName[] = [
@@ -72,6 +76,8 @@ export function parseRoute(hash: string, search = ""): ParsedRoute {
     from: asFrom(q.get("from")),
     lowLying: asLowLying(q.get("lowLying")),
     dismissFloodAsk: q.get("dismiss") === "1",
+    gps: q.get("gps") === "1",
+    floodDemo: q.get("demo") === "not-low-lying" ? "not-low-lying" : q.get("demo") === "low-lying" ? "low-lying" : undefined,
   };
 }
 

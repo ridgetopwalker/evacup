@@ -14,7 +14,7 @@ import {
   type ZoneStatus,
 } from "@evacup/core";
 import { officialSourceLabel } from "./sourceLabel";
-import { distantTsunamiDecision, flashFloodDecision } from "./floodDistant";
+import { arrivalWindowInfo, DISTANT_WINDOW_MINUTES, presentDistantTsunami, presentFlashFlood } from "./floodDistant";
 import { formatPackSize } from "./packSize";
 import { ALERT_POLLER_STUB, PACK_BUILDER_STUB, WEATHER_STUB } from "./stubs";
 import { formatPtAsOf } from "../ui/time";
@@ -62,6 +62,7 @@ export interface CoreAdapterOptions {
     warningXml: string;
     advisoryXml: string;
     exerciseXml: string;
+    flashFloodXml?: string;
   };
   contours: GeoJsonFeatureCollection;
   pmtilesUrl: string;
@@ -109,6 +110,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
   const warning = parseAlert(opts.alerts.warningXml);
   const advisory = parseAlert(opts.alerts.advisoryXml);
   const exercise = parseAlert(opts.alerts.exerciseXml);
+  const flashFlood = opts.alerts.flashFloodXml ? parseAlert(opts.alerts.flashFloodXml) : undefined;
 
   let loaded: Promise<{
     zones: Zone[];
@@ -258,14 +260,53 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     async getDecision(scenario: ScenarioId, callOpts) {
       const practice = Boolean(callOpts?.practice);
       if (scenario === "flash-flood") {
-        return flashFloodDecision({
+        const hasGps = callOpts?.location !== undefined;
+        const location = callOpts?.location;
+        const floodPack = hasGps ? (callOpts?.floodPack ?? await reader.loadFloodPack()) : undefined;
+        const lowLyingAnswer = callOpts?.lowLyingAnswer;
+        const floodAlert = flashFlood
+          ? practice
+            ? { ...flashFlood, status: "Exercise" as const, isLive: false }
+            : flashFlood
+          : undefined;
+        if (!floodAlert) {
+          throw new Error("Flash-flood CAP fixture is not loaded");
+        }
+        const situation = {
+          hazard: "flood" as const,
+          ...(hasGps && location !== undefined ? { location } : {}),
+          zoneStatus: "unknown" as const,
+          officialOrderPresent: false,
+          alerts: [floodAlert],
+          feltStrongShaking: false,
+          dataFreshness: { alerts: "fresh" as const, pack: "fresh" as const },
+          mode: practice ? ("simulation" as const) : ("live" as const),
+          ...(hasGps && floodPack ? { floodPack } : {}),
+          ...(lowLyingAnswer ? { lowLyingAnswer } : {}),
+        };
+        const coreDecision = evaluateRules(rulesV1, situation);
+        return presentFlashFlood(coreDecision, {
           practice,
-          lowLying: callOpts?.lowLying,
+          hasGps,
+          lowLyingAnswer,
           dismissFloodAsk: callOpts?.dismissFloodAsk,
         });
       }
       if (scenario === "distant") {
-        return distantTsunamiDecision({ practice });
+        const situation = {
+          hazard: "tsunami" as const,
+          location: SAMPLE_LOCATION,
+          zoneStatus: "inside" as const,
+          officialOrderPresent: false,
+          alerts: practice ? [exercise] : [warning],
+          feltStrongShaking: false,
+          dataFreshness: { alerts: "fresh" as const, pack: "fresh" as const },
+          mode: practice ? ("simulation" as const) : ("live" as const),
+          tsunamiSource: "distant" as const,
+          timeWindowMinutes: DISTANT_WINDOW_MINUTES,
+        };
+        const coreDecision = evaluateRules(rulesV1, situation);
+        return presentDistantTsunami(coreDecision, { practice });
       }
       const zoneStatus = await zoneStatusAt(SAMPLE_LOCATION);
       const situation = { ...situationFor(scenario, practice), zoneStatus };
@@ -327,6 +368,10 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       };
       if (coreDecision.action === "GO" && coreDecision.timeWindowMinutes) {
         view.windowText = `${t("leaveWithinPrefix")}${Math.round(coreDecision.timeWindowMinutes / 60)} ${t("hr")} · ${t("placeSeaside")}`;
+      }
+      if (coreDecision.action === "GO_NOW" && coreDecision.timeWindowMinutes) {
+        view.arrivalWindowText = arrivalWindowInfo(coreDecision.timeWindowMinutes);
+        view.hazard = "tsunami";
       }
       if (level === "go-now") {
         view.subline = `${t("withFamilyFriends")} · ${t("about")} ${route.walkMinutes} ${t("min")} · ${t("placeSeaside")}`;
