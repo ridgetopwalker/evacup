@@ -1,0 +1,14 @@
+{
+  "seed": 37,
+  "sampleCount": 3,
+  "candidates": [
+    { "id": "west-river", "coordinates": [-123.958, 45.982] },
+    { "id": "west-block", "coordinates": [-123.959, 45.982] },
+    { "id": "east-block", "coordinates": [-123.957, 45.983] },
+    { "id": "north-west", "coordinates": [-123.96, 45.985] }
+  ],
+  "scenarios": [
+    { "id": "bridges-intact", "closedEdgeIds": [] },
+    { "id": "bridges-out", "closedEdgeIds": ["bridge", "bridge-return"] }
+  ]
+}

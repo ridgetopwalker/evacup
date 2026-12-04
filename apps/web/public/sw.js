@@ -57,7 +57,7 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return; // e.g. OSM tiles: network only, never cached
+  if (url.origin !== self.location.origin) return; // cross-origin: network only, never cached
 
   if (req.mode === "navigate") {
     event.respondWith(

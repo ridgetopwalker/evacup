@@ -1,0 +1,9 @@
+[
+  {
+    "keyId": "evacup-pack-b77d1125a099",
+    "algorithm": "Ed25519",
+    "publicKeySpkiBase64": "MCowBQYDK2VwAyEAY2eqSq6uY2ixYsBUiduNRPJKEixmCs56pPQMwgIEHC0=",
+    "createdAt": "2026-12-04T15:08:38Z",
+    "purpose": "EvacUp pack manifest signing (M1 Seaside)"
+  }
+]

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>synthetic-flash-flood</identifier>
+  <sender>w-nws.webmaster@noaa.gov</sender>
+  <sent>2026-01-02T03:04:05Z</sent>
+  <status>Actual</status>
+  <msgType>Alert</msgType>
+  <scope>Public</scope>
+  <info>
+    <event>Flash Flood Warning</event>
+    <urgency>Immediate</urgency>
+    <severity>Severe</severity>
+    <certainty>Likely</certainty>
+    <category>Met</category>
+    <headline>SYNTHETIC flash flood warning</headline>
+    <description>This is a synthetic EvacUp fixture, not a live official alert.</description>
+    <instruction>Move to higher ground. Do not walk or drive through floodwater.</instruction>
+  </info>
+</alert>

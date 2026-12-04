@@ -1,5 +1,6 @@
 import table from "./rules.v1.json" with { type: "json" };
 import type { CapAlert, EvaluateRules, RuleConditions, RulesTable, Situation } from "../types.js";
+import { assessLowLying } from "./flood.js";
 
 export const rulesV1: RulesTable = table as RulesTable;
 
@@ -40,8 +41,10 @@ function matches(conditions: RuleConditions, situation: Situation, hasTimeWindow
 export const evaluateRules: EvaluateRules = (table, situation) => {
   const minutes = situation.timeWindowMinutes;
   const hasTimeWindow = minutes !== undefined && Number.isFinite(minutes) && minutes > 0;
+  let floodAssessment: ReturnType<typeof assessLowLying> | undefined;
   const row = table.rows.find(({ conditions, decision }) =>
-    (situation.hazard !== "tornado" || decision.mode !== "drive") && matches(conditions, situation, hasTimeWindow));
+    (situation.hazard !== "tornado" || decision.mode !== "drive") && matches(conditions, situation, hasTimeWindow)
+    && (conditions.lowLying === undefined || (floodAssessment ??= assessLowLying(situation)).lowLying === conditions.lowLying));
   if (!row) {
     return {
       action: "NO_DATA", mode: null, reasons: ["Follow official instructions."],
@@ -51,12 +54,19 @@ export const evaluateRules: EvaluateRules = (table, situation) => {
 
   const decision = row.decision;
   const evacuate = decision.action === "GO" || decision.action === "GO_NOW";
+  const forwardTimeWindow = evacuate && row.conditions.hasTimeWindow === true && hasTimeWindow;
   return {
     ...decision,
-    ...(decision.action === "GO" && row.conditions.hasTimeWindow === true && hasTimeWindow
-      ? { timeWindowMinutes: minutes } : {}),
+    ...(forwardTimeWindow ? {
+      timeWindowMinutes: minutes,
+      ...(decision.firstActions && {
+        firstActions: decision.firstActions.map((action) => action.replaceAll("{timeWindowMinutes}", String(minutes))),
+      }),
+    } : {}),
+    ...(row.conditions.lowLying !== undefined && floodAssessment
+      ? { reasons: [...decision.reasons, floodAssessment.reason] } : {}),
     ...(evacuate && situation.hazard === "flood" ? { avoidWater: true } : {}),
-    citationIds: [row.citationId],
+    citationIds: [...new Set([row.citationId, ...(row.citationIds ?? [])])],
     matchedRuleId: row.id,
   };
 };

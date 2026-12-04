@@ -62,9 +62,11 @@ persistent PRACTICE banner.
 
 - Nothing about users is sent to or stored on a server. Custom points and the
   auto-download setting stay in this browser's `localStorage`.
-- The map uses free OpenStreetMap raster tiles (no key, no paid service) and shows
-  "© OpenStreetMap contributors" on the map screen. Tiles are not cached by the
-  service worker.
+- The map uses a bundled offline PMTiles basemap derived from OpenStreetMap (no
+  key, no paid service) and shows a small "© OpenStreetMap" mark on the map that
+  links to the About screen. Full ODbL, USGS/NOAA, DOGAMI, and non-affiliation
+  credits live on About, not on the main, route, or alert screens. Tiles are not
+  cached by the service worker.
 - The service worker (`public/sw.js`) caches the same-origin app shell for offline
   opening only. A Vite plugin writes a build-time precache list of hashed JS/CSS
   (including the lazy MapLibre chunk). Navigation is network-first with a short

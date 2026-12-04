@@ -77,6 +77,28 @@ h1 {
   color: inherit;
 }
 
+/* Small OSM mark on the map: unobtrusive type, 44px tap target, links to About. */
+.map-osm-attr {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.88);
+  color: #0b2c4b;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  border-radius: 6px;
+}
+.map-osm-attr:focus-visible {
+  outline: 2px solid #0b2c4b;
+  outline-offset: 2px;
+}
+
 /* Toggle off state */
 .toggle.off {
   background: #8fa3ae;
@@ -87,7 +109,7 @@ h1 {
   box-shadow: inset 0 0 0 2px #6d8a8b;
 }
 .toggle.off::after {
-  left: 3px;
+  left: 4px;
 }
 
 /* Add a point form (browser-only) */
@@ -191,9 +213,232 @@ h1 {
   grid-column: 2;
   grid-row: 1;
   z-index: 1;
-  flex: 0 0 60px;
 }
 
 .desktop .practice-bar { flex: 0 0 auto; }
 .phone.nav > .practice-bar,
 .desktop > .practice-bar { margin: 0; }
+
+/* M1 layer toggles (top-left of the map) */
+.layer-panel {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  z-index: 4;
+  background: rgba(255, 255, 255, 0.94);
+  color: #0b2c4b;
+  border-radius: 10px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  font-size: 14px;
+  max-width: 240px;
+  max-height: min(36vh, 280px);
+  overflow: auto;
+}
+.layer-panel summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding: 8px 12px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  list-style-position: inside;
+}
+.layer-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 10px;
+}
+.layer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  border-top: 1px solid #e1e7ea;
+}
+.layer-row .toggle {
+  flex: none;
+}
+.layer-lock {
+  font-size: 12px;
+  font-weight: 700;
+  color: #2c5034;
+  white-space: nowrap;
+}
+.layer-note {
+  margin: 4px 12px 8px;
+  font-size: 12px;
+  color: #40566a;
+}
+
+/* M1 NWS weather strip (evacuation-relevant only) */
+.wx-strip {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 34px;
+  z-index: 4;
+  background: rgba(255, 255, 255, 0.94);
+  color: #0b2c4b;
+  border-radius: 10px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  font-size: 12px;
+  padding: 6px 8px;
+}
+.wx-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+}
+.wx-scope,
+.wx-asof {
+  color: #40566a;
+}
+.wx-alert {
+  background: #fbe3b0;
+  border-radius: 6px;
+  padding: 0 6px;
+  font-weight: 700;
+}
+.wx-stub {
+  font-style: italic;
+  color: #7a4b00;
+}
+.wx-hours {
+  list-style: none;
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 0;
+  overflow-x: auto;
+}
+.wx-hour {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 52px;
+  background: #f3f6f8;
+  border-radius: 6px;
+  padding: 3px 4px;
+}
+.wx-temp {
+  font-weight: 700;
+}
+.map-credit-note {
+  font-weight: 500;
+  font-size: 10px;
+}
+@media (min-width: 900px) {
+  .wx-strip {
+    right: auto;
+    max-width: 620px;
+  }
+}
+
+/* Credits screen */
+.credits-section {
+  margin: 14px 0 0;
+}
+.credits-h {
+  font-size: 20px;
+  margin: 0 0 6px;
+  color: #0b2c4b;
+}
+.credits-urls span {
+  word-break: break-all;
+  text-decoration: none;
+}
+
+/* Short DOGAMI disclaimer on assembly-area and route screens */
+.dogami-short {
+  margin: 8px var(--side, 16px) 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #33485c;
+}
+.dogami-short a {
+  color: inherit;
+  font-weight: 700;
+}
+
+/* Bottom-right OSM attribution on the map. Other credits live on About. */
+.map-legal {
+  position: absolute;
+  right: 8px;
+  bottom: 4px;
+  z-index: 3;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+.map-legal a {
+  pointer-events: auto;
+}
+.map-legal .map-osm-attr,
+.map-legal .map-credit {
+  position: static;
+}
+
+/* Official alert text vs EvacUp guidance */
+.official-alert {
+  border: 2px solid #0b2c4b;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin: 12px 0;
+  background: #ffffff;
+}
+.official-alert .official-source {
+  font-weight: 800;
+}
+.official-alert .official-asof {
+  color: #40566a;
+  font-size: 14px;
+}
+.official-alert blockquote {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+}
+.guidance-label {
+  display: inline-block;
+  font-weight: 800;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  color: #0b2c4b;
+  margin: 10px 0 6px;
+}
+.stale-feed {
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin: 12px 0;
+  background: #fff4d6;
+  font-weight: 700;
+}
+/* Weather strip sits above the bottom legal row. */
+.wx-strip {
+  bottom: 96px;
+}
+/* Route details (desktop) moves above the weather strip. */
+.desk-details {
+  bottom: 250px;
+}
+/* Phone: .map-wrap bleeds past the screen by --side; pull overlays back inside the visible map. */
+@media (max-width: 899px) {
+  .map-legal {
+    left: calc(var(--side, 20px) + 8px);
+    right: calc(var(--side, 20px) + 8px);
+  }
+  .wx-strip {
+    left: calc(var(--side, 20px) + 10px);
+    right: calc(var(--side, 20px) + 10px);
+  }
+  .layer-panel {
+    left: calc(var(--side, 20px) + 10px);
+    max-width: min(240px, calc(100% - (var(--side, 20px) * 2) - 20px));
+    max-height: 32vh;
+  }
+}
+/* Guidance label must stay legible on the dark GO NOW screen. */
+.phone.alert .guidance-label {
+  color: #f4f7fa;
+}

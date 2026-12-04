@@ -19,7 +19,7 @@ export function listDistAssets(outDir: string): string[] {
   return out;
 }
 
-/** Relative shell URLs for same-origin assets. Skips sw.js and source maps. Never includes OSM tiles. */
+/** Relative shell URLs for same-origin assets. Skips sw.js and source maps. Same-origin only. */
 export function toShell(outDir: string, files: string[]): string[] {
   const rel = files
     .filter((f) => {
@@ -79,7 +79,7 @@ export function cacheNameFor(shell: string[], contentDigest = ""): string {
  * on the map canvas and controls. Tightened at build time only so Vite's dev server is unaffected.
  */
 export const CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; font-src 'self'; connect-src 'self' https://tile.openstreetmap.org; worker-src 'self' blob:; manifest-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'";
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'";
 
 export function injectCsp(html: string): string {
   if (html.includes("Content-Security-Policy")) return html;

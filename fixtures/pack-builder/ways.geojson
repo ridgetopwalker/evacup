@@ -1,0 +1,187 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "shore-road",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -123.995,
+            45.99
+          ],
+          [
+            -123.95,
+            45.99
+          ]
+        ]
+      },
+      "properties": {
+        "nodeIds": [
+          "shore-outside",
+          "shore"
+        ],
+        "tags": {
+          "highway": "residential",
+          "name": "Synthetic Shore Road"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "creek-bridge",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -123.95,
+            45.99
+          ],
+          [
+            -123.93,
+            45.99
+          ]
+        ]
+      },
+      "properties": {
+        "nodeIds": [
+          "shore",
+          "creek"
+        ],
+        "tags": {
+          "highway": "residential",
+          "bridge": "yes",
+          "name": "Synthetic Creek Bridge"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "east-drive",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -123.93,
+            45.99
+          ],
+          [
+            -123.9,
+            45.99
+          ]
+        ]
+      },
+      "properties": {
+        "nodeIds": [
+          "creek",
+          "east"
+        ],
+        "tags": {
+          "highway": "residential",
+          "oneway": "yes",
+          "name": "Synthetic East Drive"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "hill-stairs",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -123.9,
+            45.99
+          ],
+          [
+            -123.889,
+            45.998
+          ]
+        ]
+      },
+      "properties": {
+        "nodeIds": [
+          "east",
+          "hill"
+        ],
+        "tags": {
+          "highway": "steps",
+          "layer": "1"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "island-trail",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -123.894,
+            46.03
+          ],
+          [
+            -123.89,
+            46.03
+          ]
+        ]
+      },
+      "properties": {
+        "nodeIds": [
+          "island-end",
+          "island"
+        ],
+        "tags": {
+          "highway": "path",
+          "surface": "gravel"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "excluded-walkway",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -123.93,
+            45.99
+          ],
+          [
+            -123.92,
+            45.98
+          ]
+        ]
+      },
+      "properties": {
+        "tags": {
+          "highway": "path",
+          "access": "private"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "way-outside",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -123.84,
+            46.03
+          ],
+          [
+            -123.82,
+            46.04
+          ]
+        ]
+      },
+      "properties": {
+        "tags": {
+          "highway": "path"
+        }
+      }
+    }
+  ]
+}

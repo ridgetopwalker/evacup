@@ -1,4 +1,8 @@
 import type { AlertDetailView, EvacCoreAdapter, EvacPoint, MapPackStatus, ScenarioId } from "./types";
+import { t } from "../i18n/en";
+import { evaluateRules, rulesV1 } from "@evacup/core";
+import { DISTANT_WINDOW_MINUTES, presentDistantTsunami, presentFlashFlood } from "./floodDistant";
+import { SYNTHETIC_FLASH_FLOOD_ALERT, SYNTHETIC_TSUNAMI_WARNING_ALERT } from "./floodFixtures";
 import { ALERT_DETAIL, MOCK_DECISIONS, MOCK_PACK, MOCK_POINTS, MOCK_ROUTE } from "./mockData";
 import { browserStore, readBoolean, readJson, type KeyValueStore } from "./storage";
 
@@ -33,7 +37,51 @@ export function parseCustomPoints(raw: unknown): EvacPoint[] {
 export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCoreAdapter {
   return {
     async getDecision(scenario: ScenarioId, opts) {
-      const d = MOCK_DECISIONS[scenario];
+      if (scenario === "flash-flood") {
+        const practice = Boolean(opts?.practice);
+        const hasGps = opts?.location !== undefined;
+        const alert = practice
+          ? { ...SYNTHETIC_FLASH_FLOOD_ALERT, status: "Exercise" as const, isLive: false }
+          : SYNTHETIC_FLASH_FLOOD_ALERT;
+        const coreDecision = evaluateRules(rulesV1, {
+          hazard: "flood",
+          ...(hasGps && opts?.location !== undefined ? { location: opts.location } : {}),
+          zoneStatus: "unknown",
+          officialOrderPresent: false,
+          alerts: [alert],
+          feltStrongShaking: false,
+          dataFreshness: { alerts: "fresh", pack: "fresh" },
+          mode: practice ? "simulation" : "live",
+          ...(hasGps && opts?.floodPack ? { floodPack: opts.floodPack } : {}),
+          ...(opts?.lowLyingAnswer ? { lowLyingAnswer: opts.lowLyingAnswer } : {}),
+        });
+        return presentFlashFlood(coreDecision, {
+          practice,
+          hasGps,
+          lowLyingAnswer: opts?.lowLyingAnswer,
+          dismissFloodAsk: opts?.dismissFloodAsk,
+          placeName: MOCK_PACK.regionName,
+        });
+      }
+      if (scenario === "distant") {
+        const practice = Boolean(opts?.practice);
+        const alert = practice
+          ? { ...SYNTHETIC_TSUNAMI_WARNING_ALERT, status: "Exercise" as const, isLive: false }
+          : SYNTHETIC_TSUNAMI_WARNING_ALERT;
+        const coreDecision = evaluateRules(rulesV1, {
+          hazard: "tsunami",
+          zoneStatus: "inside",
+          officialOrderPresent: false,
+          alerts: [alert],
+          feltStrongShaking: false,
+          dataFreshness: { alerts: "fresh", pack: "fresh" },
+          mode: practice ? "simulation" : "live",
+          tsunamiSource: "distant",
+          timeWindowMinutes: DISTANT_WINDOW_MINUTES,
+        });
+        return presentDistantTsunami(coreDecision, { practice, placeName: MOCK_PACK.regionName });
+      }
+      const d = MOCK_DECISIONS[scenario as Exclude<ScenarioId, "flash-flood" | "distant">];
       return { ...structuredClone(d), practice: Boolean(opts?.practice) || d.practice };
     },
     async getRoute(_scenario?: ScenarioId) {
@@ -64,17 +112,62 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
     async setAutoDownload(on: boolean) {
       store.set(AUTO_DL_KEY, JSON.stringify(on));
     },
+    async getWeather() {
+      return {
+        source: "National Weather Service",
+        asOfText: "Sample",
+        stale: true,
+        stub: true,
+        stubNote: "STUB",
+        hours: [],
+        alerts: [],
+      };
+    },
+    async getMapLayers() {
+      return {
+        pmtilesUrl: "",
+        hillshadeUrl: "",
+        contours: { type: "FeatureCollection" as const, features: [] },
+        zones: { type: "FeatureCollection" as const, features: [] },
+        safePoints: { type: "FeatureCollection" as const, features: [] },
+        bounds: [-123.961, 45.979, -123.955, 45.988] as const,
+      };
+    },
     async getAlertDetail(scenario: ScenarioId = "go-now"): Promise<AlertDetailView> {
-      const d = MOCK_DECISIONS[scenario] ?? MOCK_DECISIONS["go-now"];
+      const key = scenario === "flash-flood" || scenario === "distant" ? "go-now" : scenario;
+      const d = MOCK_DECISIONS[key] ?? MOCK_DECISIONS["go-now"];
+      const links = { officialUrl: d.source.officialUrl, officialLabel: d.source.officialLabel };
+      if (scenario === "no-data" || d.level === "no-data") {
+        return {
+          headingLevel: "no-data",
+          heading: d.headline,
+          why: d.rows.find((r) => r.tone === "why")?.paragraphs?.slice() ?? [
+            t("alertFeedStale"),
+            t("followLocalOfficials"),
+          ],
+          sourceParagraphs: [t("lastUpdateUnknown")],
+          ...links,
+          feedStale: true,
+        };
+      }
+      if (scenario === "safe" || d.level === "safe") {
+        return {
+          headingLevel: "safe",
+          heading: d.headline,
+          why: [t("alertDetailSafeWhy")],
+          sourceParagraphs: [t("alertDetailSafeSource")],
+          ...links,
+          feedStale: false,
+        };
+      }
       const level = d.level === "go" || d.level === "stay" ? d.level : "go-now";
-      if (scenario === "go-now" || scenario === "safe" || scenario === "no-data") {
+      if (scenario === "go-now") {
         return {
           headingLevel: "go-now",
           heading: ALERT_DETAIL.heading,
           why: [...ALERT_DETAIL.why],
           sourceParagraphs: [...ALERT_DETAIL.source],
-          officialUrl: d.source.officialUrl,
-          officialLabel: d.source.officialLabel,
+          ...links,
         };
       }
       return {
@@ -82,8 +175,7 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
         heading: level === "go" ? "GO to high ground" : level === "stay" ? "STAY" : ALERT_DETAIL.heading,
         why: d.rows.find((r) => r.tone === "why")?.paragraphs?.slice() ?? [...ALERT_DETAIL.why],
         sourceParagraphs: [d.source.agency, d.source.issuedText, d.source.hazardText],
-        officialUrl: d.source.officialUrl,
-        officialLabel: d.source.officialLabel,
+        ...links,
       };
     },
   };

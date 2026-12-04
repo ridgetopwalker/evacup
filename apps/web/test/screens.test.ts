@@ -8,6 +8,7 @@ import { alertDetailScreen, mapsScreen, practiceScreen } from "../src/screens/ot
 import { safeHref } from "../src/ui/html";
 
 const frame = { frame: true, mockPill: true };
+const osmMark = "© OpenStreetMap";
 const plain = { frame: false, mockPill: false };
 
 describe("screens", () => {
@@ -38,7 +39,7 @@ describe("screens", () => {
   it("bindInteractions expands the nav bottom sheet", async () => {
     const root = document.createElement("div");
     document.body.appendChild(root);
-    root.innerHTML = navPhoneScreen(await a.getRoute("go-now"), plain);
+    root.innerHTML = navPhoneScreen(await a.getRoute("go-now"), plain, { mapAttribution: osmMark });
     bindInteractions(root, { core: a, render: async () => {} });
     const sheet = root.querySelector("#nav-sheet")!;
     expect(sheet.classList.contains("open")).toBe(false);
@@ -48,23 +49,29 @@ describe("screens", () => {
 
   it("nav screens credit OpenStreetMap and use usesTrail copy", async () => {
     const r = await a.getRoute("go-now");
-    expect(navPhoneScreen(r, plain)).toContain("OpenStreetMap contributors");
-    expect(navDesktopScreen(r, plain)).toContain("OpenStreetMap contributors");
-    expect(navDesktopScreen(r, plain)).toContain('class="desktop"');
-    expect(navPhoneScreen(r, plain)).toContain("uses a trail");
-    expect(navPhoneScreen({ ...r, usesTrail: false }, plain)).not.toContain("uses a trail");
+    expect(navPhoneScreen(r, plain, { mapAttribution: osmMark })).toContain("© OpenStreetMap");
+    expect(navDesktopScreen(r, plain, { mapAttribution: osmMark })).toContain("© OpenStreetMap");
+    expect(navDesktopScreen(r, plain, { mapAttribution: osmMark })).toContain('class="desktop"');
+    expect(navPhoneScreen(r, plain, { mapAttribution: osmMark })).toContain("uses a trail");
+    expect(navPhoneScreen({ ...r, usesTrail: false }, plain, { mapAttribution: osmMark })).not.toContain("uses a trail");
   });
 
   it("practice mode stays on #/nav", async () => {
     const r = await a.getRoute("go-now");
-    expect(navPhoneScreen(r, plain, { practice: true })).toContain("PRACTICE</strong> · This is not a real emergency");
-    expect(navDesktopScreen(r, plain, { practice: true })).toContain("PRACTICE</strong> · This is not a real emergency");
+    expect(navPhoneScreen(r, plain, { mapAttribution: osmMark, practice: true })).toContain("PRACTICE</strong> · This is not a real emergency");
+    expect(navDesktopScreen(r, plain, { mapAttribution: osmMark, practice: true })).toContain("PRACTICE</strong> · This is not a real emergency");
     const go = decisionScreen(await a.getDecision("go-now", { practice: true }), plain);
     expect(go).toContain("#/nav?scenario=go-now&practice=1");
   });
 
   it("practice screen shows the persistent PRACTICE banner", () => {
     expect(practiceScreen(plain)).toContain("PRACTICE</strong> · This is not a real emergency");
+  });
+  it("practice Other hazards copy includes flash-flood and does not say only tsunami is finished", () => {
+    const html = practiceScreen(plain);
+    expect(html).toContain("flash-flood decisions");
+    expect(html).toContain("Earthquake, tornado, hurricane, and volcano are coming later");
+    expect(html).not.toContain("only tsunami has a finished decision and route");
   });
 
   it("alert detail uses adapter data and has no hardcoded official URL in the screen module", async () => {
@@ -173,6 +180,25 @@ describe("screens", () => {
     expect(decisionScreen(d, frame)).toContain('class="status"');
     expect(decisionScreen(d, plain)).not.toContain('class="status"');
   });
+
+  it("mock fallback no-data and safe alert detail never show GO NOW or warning copy", async () => {
+    const a = createMockAdapter(memoryStore());
+    const stale = await a.getAlertDetail("no-data");
+    expect(stale.feedStale).toBe(true);
+    expect(stale.headingLevel).toBe("no-data");
+    const staleBlob = `${stale.heading} ${stale.why.join(" ")} ${stale.sourceParagraphs.join(" ")}`;
+    expect(staleBlob).not.toMatch(/GO NOW/i);
+    expect(staleBlob).not.toMatch(/tsunami warning is in effect/i);
+    expect(alertDetailScreen(stale, plain)).not.toContain('class="now-on-light"');
+    expect(alertDetailScreen(stale, plain)).toContain("Last update time unknown");
+
+    const home = await a.getAlertDetail("safe");
+    expect(home.headingLevel).toBe("safe");
+    expect(home.feedStale).toBeFalsy();
+    const homeBlob = `${home.heading} ${home.why.join(" ")} ${home.sourceParagraphs.join(" ")}`;
+    expect(homeBlob).not.toMatch(/GO NOW/i);
+    expect(homeBlob).not.toMatch(/tsunami warning is in effect/i);
+  });
 });
 
 describe("safeHref", () => {
@@ -184,6 +210,101 @@ describe("safeHref", () => {
     expect(safeHref("data:text/html,x")).toBeNull();
   });
 });
+
+
+describe("flood, distant, and About flags", () => {
+  const a = createMockAdapter(memoryStore());
+
+  it("nav credits links forward practice, scenario and desktop so Back can restore them", async () => {
+    const r = await a.getRoute("go");
+    const flags = { practice: true, scenario: "go" as const, desktop: true };
+    for (const html of [navPhoneScreen(r, plain, { ...flags, mapAttribution: osmMark }), navDesktopScreen(r, plain, { ...flags, mapAttribution: osmMark })]) {
+      expect(html).toContain('href="#/about?from=nav&amp;scenario=go&amp;practice=1&amp;desktop=1"');
+      expect(html).not.toContain('href="#/about?from=nav"');
+      expect(html).not.toContain("#/credits");
+    }
+  });
+
+  it("flash-flood unknown shows the low-lying question, Yes/No, guidance, and safer GO NOW", async () => {
+    const html = decisionScreen(await a.getDecision("flash-flood"), frame);
+    expect(html).toContain("Are you in a low-lying area or near a creek or river?");
+    expect(html).toContain("data-flood-ask");
+    expect(html).toContain("flood-ask-btn");
+    expect(html).toContain(">Yes<");
+    expect(html).toContain(">No<");
+    expect(html).toContain("#/flood?lowLying=yes");
+    expect(html).toContain("#/flood?lowLying=no");
+    expect(html).toContain("dismiss=1");
+    expect(html).toContain("data-guidance-label");
+    expect(html).toContain("EvacUp guidance");
+    expect(html).toContain('class="btn go"');
+    expect(html).toContain("to higher ground");
+    expect(html).toContain("No low-lying-area answer was supplied. Treat your location as low-lying.");
+    expect(html).not.toContain(">STAY<");
+  });
+
+  it("flash-flood yes/no and dismissed outcomes match the signed advice", async () => {
+    const yes = decisionScreen(await a.getDecision("flash-flood", { lowLyingAnswer: "yes" }), frame);
+    expect(yes).not.toContain("data-flood-ask");
+    expect(yes).toContain('class="btn go"');
+    expect(yes).toContain("data-guidance-label");
+    expect(yes).toContain("You reported being in a low-lying area or near a creek or river.");
+    expect(yes).toContain("Move to higher ground now. Do not walk or drive through floodwater.");
+
+    const no = decisionScreen(await a.getDecision("flash-flood", { lowLyingAnswer: "no" }), frame);
+    expect(no).not.toContain("data-flood-ask");
+    expect(no).toContain("h-decision-flood");
+    expect(no).toContain("flood-lede");
+    expect(no).toContain("Move to higher ground or a higher floor. Do not walk or drive through floodwater.");
+    expect(no).toContain("data-guidance-label");
+    expect(no).toContain("Got it");
+    expect(no).not.toContain("stay-headline");
+
+    const dismissed = decisionScreen(await a.getDecision("flash-flood", { dismissFloodAsk: true }), frame);
+    expect(dismissed).not.toContain("data-flood-ask");
+    expect(dismissed).toContain('class="btn go"');
+    expect(dismissed).toContain("No low-lying-area answer was supplied. Treat your location as low-lying.");
+    expect(dismissed).toContain("Move to higher ground now. Do not walk or drive through floodwater.");
+  });
+
+  it("distant tsunami warning with a time window is GO NOW, window shown as information", async () => {
+    const html = decisionScreen(await a.getDecision("distant"), frame);
+    expect(html).toContain('class="now">NOW');
+    expect(html).toContain('class="btn go"');
+    expect(html).toContain("data-arrival-window");
+    expect(html).toContain("Reported arrival window: about 4 hours");
+    expect(html).toContain("This is information, not a delay.");
+    expect(html).not.toContain("Leave within");
+    expect(html).toContain("data-guidance-label");
+    expect(html).toContain("EvacUp guidance");
+    expect(html).toContain("A distant tsunami warning applies and an evacuation time window was supplied.");
+  });
+
+  it("GPS flood screens hide the ask and show core low-lying or not-low-lying advice", async () => {
+    const { GPS_FLOOD_FIXTURE_LOCATION, GPS_FLOOD_ZONE_PACK, GPS_NOT_LOW_LYING_PACK } = await import(
+      "../src/adapter/floodFixtures"
+    );
+    const low = decisionScreen(
+      await a.getDecision("flash-flood", { location: GPS_FLOOD_FIXTURE_LOCATION, floodPack: GPS_FLOOD_ZONE_PACK }),
+      frame,
+    );
+    expect(low).not.toContain("data-flood-ask");
+    expect(low).toContain('class="btn go"');
+    expect(low).toContain("Your location is inside a mapped flood zone.");
+    expect(low).toContain("data-guidance-label");
+
+    const high = decisionScreen(
+      await a.getDecision("flash-flood", { location: GPS_FLOOD_FIXTURE_LOCATION, floodPack: GPS_NOT_LOW_LYING_PACK }),
+      frame,
+    );
+    expect(high).not.toContain("data-flood-ask");
+    expect(high).toContain("Move to higher ground or a higher floor. Do not walk or drive through floodwater.");
+    expect(high).toContain("Got it");
+    expect(high).not.toContain("stay-headline");
+    expect(high).toContain("data-guidance-label");
+  });
+});
+
 
 async function viWait(pred: () => boolean, ms = 1000) {
   const start = Date.now();

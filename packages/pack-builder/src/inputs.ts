@@ -1,0 +1,245 @@
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, open } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { isLngLat, isRecord, isTimestamp } from "@evacup/core";
+import type { BBox, LngLat, PackDatasetSource, PackInputProvenance, PackLicenseMetadata } from "@evacup/core";
+import { readPmtilesLayers } from "./pmtiles.js";
+
+export const inputPaths = [
+  "zones.geojson", "safe-points.geojson", "ways.geojson", "elevation.json",
+  "routes.geojson", "wave-arrival.geojson", "seaside-base.pmtiles", "topo.pmtiles",
+  "flood-zones.geojson", "waterways.geojson",
+] as const;
+export type InputPath = typeof inputPaths[number];
+type Origin = "dogami" | "osm" | "elevation" | "synthetic" | "other";
+export interface InputArtifact {
+  path: InputPath;
+  filePath: string;
+  source: PackDatasetSource & { input: PackInputProvenance; retrievedAt: string };
+  origin: Origin;
+  dogami: boolean;
+  layers?: readonly string[];
+  archiveLayers?: readonly string[];
+  data?: unknown;
+}
+
+export interface BuildInputs {
+  artifacts: readonly InputArtifact[];
+  bounds?: BBox;
+  zoneTestPoints?: readonly LngLat[];
+  packVersion?: string;
+  region?: string;
+  config: { path: string; bytes: number; sha256: string };
+}
+
+export interface Feature {
+  id: string;
+  geometry: unknown;
+  properties: Record<string, unknown>;
+}
+
+export const digest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+
+export function requiredText(value: unknown, field: string): string {
+  if (typeof value !== "string" || !value.trim()) throw new Error("Expected " + field);
+  return value.trim();
+}
+
+export function parseBounds(value: unknown): BBox {
+  if (!Array.isArray(value) || value.length !== 4 || !isLngLat(value.slice(0, 2)) || !isLngLat(value.slice(2))
+    || value[0] >= value[2] || value[1] >= value[3] || value[2] - value[0] >= 180) {
+    throw new Error("Expected a bbox in west,south,east,north order within one longitude frame");
+  }
+  return [value[0], value[1], value[2], value[3]];
+}
+
+export function featureId(value: unknown): string {
+  return typeof value === "number" && Number.isSafeInteger(value) ? String(value) : requiredText(value, "feature ID");
+}
+
+export function readFeatures(input: InputArtifact): Feature[] {
+  const { data, path } = input;
+  if (!isRecord(data) || data.type !== "FeatureCollection" || !Array.isArray(data.features)) {
+    throw new Error(path + " must be a GeoJSON FeatureCollection");
+  }
+  const seen = new Set<string>();
+  return data.features.map((feature, index) => {
+    if (!isRecord(feature) || feature.type !== "Feature"
+      || (feature.properties !== null && !isRecord(feature.properties))) {
+      throw new Error(path + " has an invalid GeoJSON feature at index " + index);
+    }
+    const id = featureId(feature.id);
+    if (seen.has(id)) throw new Error(path + " has duplicate feature ID " + id);
+    seen.add(id);
+    return { id, geometry: feature.geometry, properties: feature.properties ?? {} };
+  });
+}
+
+const origins = new Set<unknown>(["dogami", "osm", "elevation", "synthetic", "other"]);
+const dogamiText = /dogami|department of geology and mineral industries|\botgc[-_. ]?1|\bo[-_. ]?(?:13[-_. ]?19|15[-_. ]?02)\b/i;
+const heldLayer = /dogami|tsunami|assembly[-_. ]?areas?|evacuation|wave[-_. ]?arrival/i;
+
+export function assertIndependentFeature(feature: Feature, foreign: "dogami" | "osm"): void {
+  const idPattern = foreign === "dogami" ? /^dogami/i : /^(?:osm(?:[\W_]|id\b|way|node|relation|\d)|openstreetmap)/i;
+  const keyPattern = foreign === "dogami" ? /dogami/i : /(?:^|[\W_])osm|openstreetmap/i;
+  function hasReference(value: unknown): boolean {
+    if (typeof value === "string") return idPattern.test(value);
+    if (Array.isArray(value)) return value.some(hasReference);
+    return isRecord(value) && Object.entries(value).some(([key, entry]) =>
+      keyPattern.test(key) || hasReference(entry));
+  }
+  if (idPattern.test(feature.id) || hasReference(feature.properties)) {
+    throw new Error("Stored " + foreign.toUpperCase() + " cross-reference on feature " + feature.id);
+  }
+}
+
+function pinnedUrl(value: unknown, path: InputPath): string {
+  const text = requiredText(value, path + " pinnedUrl");
+  try {
+    const url = new URL(text);
+    const address = decodeURIComponent(url.pathname + url.search);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error();
+    if (/(?:^|[^a-z0-9])latest(?:$|[^a-z0-9])/i.test(address)) throw new Error();
+    if (url.hostname === "build.protomaps.com" && !/\/\d{8}\.pmtiles$/.test(url.pathname)) throw new Error();
+    if (url.hostname === "download.geofabrik.de"
+      && !/-\d{6}(?:\d{2})?(?:-[a-z0-9]+)?\.(?:osm\.pbf|shp\.zip|gpkg\.zip)$/i.test(url.pathname)) throw new Error();
+    return text;
+  } catch {
+    throw new Error(path + " requires a pinned source URL. Use a dated release.");
+  }
+}
+
+export async function openInput(path: string) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!(await file.stat()).isFile()) throw new Error("Input must be a regular file");
+    return file;
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+}
+
+export async function fileStatus(path: string) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (isRecord(error) && error.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+async function readInput(path: string, opaque = false) {
+  const file = await openInput(path);
+  try {
+    if (!opaque) {
+      const bytes = await file.readFile();
+      let data: unknown;
+      try {
+        data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      } catch {
+        throw new Error("Invalid JSON input: " + basename(path));
+      }
+      return { bytes: bytes.byteLength, sha256: digest(bytes), data };
+    }
+    const before = await file.stat({ bigint: true });
+    const archiveLayers = await readPmtilesLayers(file);
+    const hash = createHash("sha256");
+    let bytes = 0;
+    for await (const chunk of file.createReadStream({ autoClose: false })) {
+      hash.update(chunk);
+      bytes += chunk.length;
+    }
+    const after = await file.stat({ bigint: true });
+    if (BigInt(bytes) !== before.size || before.size !== after.size
+      || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs) {
+      throw new Error("Input changed during build: " + basename(path));
+    }
+    return { bytes, sha256: hash.digest("hex"), archiveLayers };
+  } finally {
+    await file.close();
+  }
+}
+
+function readSource(entry: unknown, path: InputPath) {
+  if (!isRecord(entry) || !origins.has(entry.origin) || !isTimestamp(entry.retrievedAt)) {
+    throw new Error(path + " requires origin and an ISO 8601 retrievedAt");
+  }
+  const id = requiredText(entry.id, path + " source ID");
+  const dataset = requiredText(entry.dataset, path + " dataset");
+  const version = requiredText(entry.version, path + " version");
+  const license = requiredText(entry.license, path + " license");
+  const attribution = requiredText(entry.attribution, path + " attribution");
+  const licenseUrl = entry.licenseUrl === undefined ? undefined : requiredText(entry.licenseUrl, path + " license URL");
+  const url = pinnedUrl(entry.pinnedUrl, path);
+  const archivePath = requiredText(entry.archivePath, path + " archive path");
+  const { archiveSha256, archiveBytes } = entry;
+  if ((archiveSha256 !== undefined || archiveBytes !== undefined)
+    && (typeof archiveSha256 !== "string" || !/^[a-f\d]{64}$/i.test(archiveSha256)
+      || typeof archiveBytes !== "number" || !Number.isSafeInteger(archiveBytes) || archiveBytes < 0)) {
+    throw new Error(path + " requires both archiveSha256 and archiveBytes when pinning a distinct upstream archive");
+  }
+  const origin = entry.origin as Origin;
+  const layers = entry.layers;
+  if (layers !== undefined && (!path.endsWith(".pmtiles") || !Array.isArray(layers)
+    || !layers.every((layer) => typeof layer === "string" && layer.trim()))) {
+    throw new Error(path + " layers must list PMTiles layer names");
+  }
+  const dogami = origin === "dogami" || [id, dataset, version, license, attribution, url, archivePath]
+    .some((field) => dogamiText.test(field)) || (layers?.some((layer) => heldLayer.test(layer)) ?? false);
+  return {
+    origin, dogami, layers: (layers as string[] | undefined)?.map((layer) => layer.trim()),
+    source: { id, dataset, version, license, licenseUrl, attribution, retrievedAt: entry.retrievedAt },
+    provenance: { inputPath: path, pinnedUrl: url, archivePath,
+      archiveSha256: typeof archiveSha256 === "string" ? archiveSha256 : undefined,
+      archiveBytes: typeof archiveBytes === "number" ? archiveBytes : undefined },
+  };
+}
+
+export async function loadInputs(directory: string): Promise<BuildInputs> {
+  const { data: config, bytes, sha256 } = await readInput(join(directory, "sources.json"));
+  if (!isRecord(config) || !isRecord(config.inputs)) throw new Error("sources.json must have an inputs object");
+  const names = new Set<string>(inputPaths);
+  for (const path of Object.keys(config.inputs)) {
+    if (!names.has(path)) throw new Error("Unsupported declared input " + path);
+  }
+  for (const path of inputPaths.slice(0, 4)) {
+    if (!Object.hasOwn(config.inputs, path)) throw new Error("Missing source metadata for " + path);
+  }
+  const testPoints = config.zoneTestPoints;
+  if (testPoints !== undefined && (!Array.isArray(testPoints) || testPoints.length === 0 || !testPoints.every(isLngLat))) {
+    throw new Error("zoneTestPoints must be a nonempty array of WGS84 positions");
+  }
+  const sources = config.inputs;
+  const seenIds = new Set(["pack-metadata", "esa-worldcover"]);
+  const artifacts: InputArtifact[] = [];
+  for (const path of inputPaths) {
+    const filePath = join(directory, path);
+    if (!Object.hasOwn(sources, path)) {
+      if (await fileStatus(filePath)) throw new Error("Missing source metadata for " + path);
+      continue;
+    }
+    const { source, provenance, origin, dogami, layers } = readSource(sources[path], path);
+    if (seenIds.has(source.id)) throw new Error("Duplicate or reserved source ID " + source.id);
+    seenIds.add(source.id);
+    const { data, bytes, sha256, archiveLayers } = await readInput(filePath, path.endsWith(".pmtiles"));
+    artifacts.push({
+      path, filePath, data, origin, layers, archiveLayers,
+      dogami: dogami || (archiveLayers?.some((layer) => heldLayer.test(layer)) ?? false),
+      source: { ...source, input: { ...provenance, bytes, sha256 } },
+    });
+  }
+  return {
+    artifacts, config: { path: "sources.json", bytes, sha256 },
+    bounds: config.bounds === undefined ? undefined : parseBounds(config.bounds),
+    zoneTestPoints: testPoints,
+    packVersion: config.packVersion === undefined ? undefined : requiredText(config.packVersion, "packVersion"),
+    region: config.region === undefined ? undefined : requiredText(config.region, "region"),
+  };
+}
+
+export function licenseOf(entry: PackLicenseMetadata): PackLicenseMetadata {
+  const { license, licenseUrl, attribution, offer, databaseType, disclaimer } = entry;
+  return { license, licenseUrl, attribution, offer, databaseType, disclaimer };
+}

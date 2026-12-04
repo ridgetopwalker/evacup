@@ -1,10 +1,11 @@
 import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type {
-  AreaGeometry, LngLat, RouteRequest, Router, RouteStep, RoutingGraph, RulesTable, SafePoint, Situation,
+  AreaGeometry, LngLat, RouteRequest, Router, RouteStep, RoutingGraph, RulesTable, SafePoint, SafetyInvariantFailureCode,
+  SafetyInvariantInput, Situation,
 } from "../src/index.js";
 import {
-  boundingBox, classifyZoneLocation, createPackReader, createRouter, distanceToPolygonBoundary,
+  boundingBox, checkSafetyInvariants, classifyZoneLocation, createPackReader, createRouter, distanceToPolygonBoundary,
   evaluateRules, getActiveAlerts, haversineDistance, parseCapXml, parseNwsAlert, pointInPolygon, rulesV1,
 } from "../src/index.js";
 import { fileSource, fixtures, fixtureText } from "./fixtures.js";
@@ -36,6 +37,10 @@ interface VectorCases {
       snapDistanceM?: number; pathMustInclude?: string[]; pathMustExclude?: string[];
       pathNodeIds?: readonly string[]; coordinates?: readonly LngLat[]; steps?: readonly RouteStep[];
     };
+  };
+  safety: {
+    input: SafetyInvariantInput;
+    expected: { ok: boolean; failureCodes: readonly SafetyInvariantFailureCode[] };
   };
 }
 
@@ -115,6 +120,10 @@ const handlers = {
       if (expected.steps) expect(result.steps).toEqual(expected.steps);
     }
   },
+  safety({ input, expected }: VectorCases["safety"]) {
+    const { ok, failures } = checkSafetyInvariants(input);
+    expect({ ok, failureCodes: failures.map(({ code }) => code) }).toEqual(expected);
+  },
 };
 
 const files = readdirSync(new URL("vectors/", fixtures)).filter((name) => name.endsWith(".json")).sort();
@@ -134,11 +143,12 @@ for (const name of files) {
     if (file.area === "geometry") for (const entry of file.cases) it(entry.id, () => handlers.geometry(entry));
     if (file.area === "router") for (const entry of file.cases) it(entry.id, () => handlers.router(entry));
     if (file.area === "rules") for (const entry of file.cases) it(entry.id, () => handlers.rules(entry));
+    if (file.area === "safety") for (const entry of file.cases) it(entry.id, () => handlers.safety(entry));
   });
 }
 
 it("loads all golden vector areas", () => {
-  expect(areas).toEqual(new Set(["geometry", "cap", "rules", "router"]));
+  expect(areas).toEqual(new Set(["geometry", "cap", "rules", "router", "safety"]));
 });
 
 it("covers every rules table row with a golden case", () => {

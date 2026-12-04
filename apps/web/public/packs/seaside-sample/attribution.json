@@ -1,0 +1,43 @@
+{
+  "displayName": "Seaside, OR",
+  "mapAttribution": "© OpenStreetMap",
+  "sources": [
+    {
+      "id": "osm-basemap",
+      "heading": "Map and routing data",
+      "files": ["basemap.pmtiles", "graph.json"],
+      "license": "ODbL-1.0",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "copyrightUrl": "https://www.openstreetmap.org/copyright",
+      "attribution": "Map data © OpenStreetMap contributors, available under the Open Database License (ODbL) 1.0.",
+      "offer": "The OpenStreetMap-derived files in this pack (basemap.pmtiles, graph.json) are bundled with the app. A public release URL for these files and the build scripts will be added before any public release."
+    },
+    {
+      "id": "elevation",
+      "heading": "Elevation",
+      "paragraphs": [
+        "U.S. Geological Survey, 3D Elevation Program (3DEP). Data available from U.S. Geological Survey, National Geospatial Program.",
+        "NOAA Office for Coastal Management (formerly NOAA Coastal Services Center), coastal DEM."
+      ]
+    },
+    {
+      "id": "esa-worldcover",
+      "heading": "Land cover",
+      "attribution": "ESA WorldCover land cover is not included in this pack's basemap (roads only), so no WorldCover credit is owed."
+    },
+    {
+      "id": "dogami",
+      "heading": "Tsunami evacuation data",
+      "attribution": "Tsunami evacuation zones, assembly areas, evacuation routes and wave-arrival times: Oregon Department of Geology and Mineral Industries (DOGAMI). DOGAMI data is for informational purposes and may not have been prepared for or be suitable for legal, engineering, surveying, or site-specific purposes. DOGAMI reserves the right to update data without notification as new information becomes available. Assembly areas were determined for emergency planning and preparedness. There is no guarantee of safety at temporary assembly areas, and some are on private property where access may not be granted outside a disaster.",
+      "note": "When a signed pack includes DOGAMI tsunami-evacuation data, the disclaimer above applies to that data."
+    },
+    {
+      "id": "alerts",
+      "heading": "Alerts and weather",
+      "attribution": "Alerts: National Weather Service (weather.gov) and NOAA National Tsunami Warning Center (tsunami.gov). Weather: National Weather Service."
+    }
+  ],
+  "nonAffiliation": "EvacUp is an independent project of RidgetopWalker LLC. It is not an official emergency information source and is not affiliated with or endorsed by DOGAMI, the State of Oregon, NOAA, the National Weather Service, or the National Tsunami Warning Center. Use it as a companion to Wireless Emergency Alerts, sirens, and instructions from emergency officials. Follow official instructions for your location.",
+  "contact": "Contact: dev@ridgetopwalker.com",
+  "syntheticNote": "This local build uses an unsigned synthetic sample pack. Its zones, safe points, contours and hillshade are synthetic stand-ins, not DOGAMI, USGS or NOAA data."
+}

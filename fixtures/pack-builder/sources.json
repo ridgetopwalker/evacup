@@ -1,0 +1,110 @@
+{
+  "region": "SYNTHETIC Seaside-like, Oregon",
+  "packVersion": "synthetic-2026-12-03",
+  "bounds": [
+    -123.98,
+    45.94,
+    -123.85,
+    46.05
+  ],
+  "zoneTestPoints": [
+    [
+      -123.95,
+      45.98
+    ],
+    [
+      -123.92,
+      46
+    ],
+    [
+      -123.9,
+      46
+    ],
+    [
+      -123.98,
+      45.97
+    ]
+  ],
+  "inputs": {
+    "zones.geojson": {
+      "id": "synthetic-zones",
+      "dataset": "SYNTHETIC evacuation zones",
+      "version": "2026-12-03-demo",
+      "origin": "synthetic",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "attribution": "EvacUp original synthetic evacuation zones",
+      "retrievedAt": "2026-12-03T00:00:00Z",
+      "pinnedUrl": "https://example.invalid/2026-12-03/zones.geojson",
+      "archivePath": "fixtures/pack-builder/zones.geojson"
+    },
+    "safe-points.geojson": {
+      "id": "synthetic-assembly",
+      "dataset": "SYNTHETIC assembly areas",
+      "version": "2026-12-03-demo",
+      "origin": "synthetic",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "attribution": "EvacUp original synthetic assembly areas",
+      "retrievedAt": "2026-12-03T00:00:00Z",
+      "pinnedUrl": "https://example.invalid/2026-12-03/safe-points.geojson",
+      "archivePath": "fixtures/pack-builder/safe-points.geojson"
+    },
+    "ways.geojson": {
+      "id": "synthetic-ways",
+      "dataset": "SYNTHETIC OSM-like ways",
+      "version": "2026-12-03-demo",
+      "origin": "synthetic",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "attribution": "EvacUp original synthetic OSM-like ways",
+      "retrievedAt": "2026-12-03T00:00:00Z",
+      "pinnedUrl": "https://example.invalid/2026-12-03/ways.geojson",
+      "archivePath": "fixtures/pack-builder/ways.geojson"
+    },
+    "elevation.json": {
+      "id": "synthetic-dem",
+      "dataset": "SYNTHETIC elevation grid (meters)",
+      "version": "2026-12-03-demo",
+      "origin": "synthetic",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "attribution": "EvacUp original synthetic elevation grid (meters)",
+      "retrievedAt": "2026-12-03T00:00:00Z",
+      "pinnedUrl": "https://example.invalid/2026-12-03/elevation.json",
+      "archivePath": "fixtures/pack-builder/elevation.json"
+    },
+    "seaside-base.pmtiles": {
+      "id": "synthetic-basemap",
+      "dataset": "SYNTHETIC basemap byte stream",
+      "version": "2026-12-03-demo",
+      "origin": "synthetic",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "attribution": "EvacUp original synthetic basemap byte stream",
+      "retrievedAt": "2026-12-03T00:00:00Z",
+      "pinnedUrl": "https://example.invalid/2026-12-03/seaside-base.pmtiles",
+      "archivePath": "fixtures/pack-builder/seaside-base.pmtiles",
+      "layers": [
+        "roads",
+        "water",
+        "landcover"
+      ]
+    },
+    "topo.pmtiles": {
+      "id": "synthetic-topo",
+      "dataset": "SYNTHETIC topography byte stream",
+      "version": "2026-12-03-demo",
+      "origin": "synthetic",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "attribution": "EvacUp original synthetic topography byte stream",
+      "retrievedAt": "2026-12-03T00:00:00Z",
+      "pinnedUrl": "https://example.invalid/2026-12-03/topo.pmtiles",
+      "archivePath": "fixtures/pack-builder/topo.pmtiles",
+      "layers": [
+        "contours"
+      ]
+    }
+  }
+}

@@ -16,15 +16,15 @@ function wrapLongitude(degrees: number): number {
   return ((degrees + 180) % 360 + 360) % 360 - 180;
 }
 
-/** Unwrap consecutive vertices, then place the query in the ring's longitude frame. */
-function projectRing(point: LngLat, ring: LinearRing): LngLat[] {
-  if (ring.length === 0) return [];
-  let longitude = ring[0][0];
-  const vertices = ring.map(([lng, lat]) => {
+/** Unwrap consecutive vertices, then place the query in the path's longitude frame. */
+function projectPath(point: LngLat, path: readonly LngLat[]): LngLat[] {
+  if (path.length === 0) return [];
+  let longitude = path[0][0];
+  const vertices = path.map(([lng, lat]) => {
     longitude += wrapLongitude(lng - longitude);
     return [longitude, lat] as const;
   });
-  const query = ring[0][0] + wrapLongitude(point[0] - ring[0][0]);
+  const query = path[0][0] + wrapLongitude(point[0] - path[0][0]);
   return vertices.map(([lng, lat]) => [lng - query, lat - point[1]]);
 }
 
@@ -38,7 +38,7 @@ function segmentDistance(x1: number, y1: number, x2: number, y2: number): number
 }
 
 function locateInRing(point: LngLat, ring: LinearRing): "inside" | "outside" | "boundary" {
-  const ringInFrame = projectRing(point, ring);
+  const ringInFrame = projectPath(point, ring);
   if (ringInFrame.length < 3) return "outside";
   const lngScale = Math.cos(point[1] * radians);
   let inside = false;
@@ -86,21 +86,31 @@ export const boundingBox: BoundingBox = (geometry) => {
   return west === Infinity ? null : [west, south, east, north];
 };
 
-export const distanceToPolygonBoundary: DistanceToPolygonBoundary = (point, geometry) => {
+function distanceToPath(point: LngLat, path: readonly LngLat[], closed: boolean): number {
+  const vertices = projectPath(point, path);
   const lngScale = Math.cos(point[1] * radians);
+  let closest = Infinity;
+  const start = closed ? 0 : 1;
+  for (let index = start; index < vertices.length; index++) {
+    const [x1, y1] = vertices[(index + vertices.length - 1) % vertices.length];
+    const [x2, y2] = vertices[index];
+    closest = Math.min(closest, segmentDistance(x1 * lngScale, y1, x2 * lngScale, y2));
+  }
+  return closest <= boundaryEpsilon ? 0 : closest * radians * earthRadiusM;
+}
+
+export function distanceToLineString(point: LngLat, path: readonly LngLat[]): number {
+  return distanceToPath(point, path, false);
+}
+
+export const distanceToPolygonBoundary: DistanceToPolygonBoundary = (point, geometry) => {
   let closest = Infinity;
   for (const polygon of polygons(geometry)) {
     for (const ring of polygon) {
-      const vertices = projectRing(point, ring);
-      for (let i = 0, j = vertices.length - 1; i < vertices.length; j = i++) {
-        const [x1, y1] = vertices[j];
-        const [x2, y2] = vertices[i];
-        closest = Math.min(closest, segmentDistance(x1 * lngScale, y1, x2 * lngScale, y2));
-      }
+      closest = Math.min(closest, distanceToPath(point, ring, true));
     }
   }
-  if (closest === Infinity) return null;
-  return closest <= boundaryEpsilon ? 0 : closest * radians * earthRadiusM;
+  return closest === Infinity ? null : closest;
 };
 
 export const classifyZoneLocation: ClassifyZoneLocation = (point, geometry, nearDistanceM) => {

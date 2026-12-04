@@ -61,7 +61,10 @@ describe("rule properties", () => {
     }
     for (const timeWindowMinutes of [5, 25, 120]) {
       expect(evaluateRules(rulesV1, { ...situation, timeWindowMinutes }))
-        .toMatchObject({ action: "GO", mode: "foot", timeWindowMinutes });
+        .toMatchObject({
+          action: "GO_NOW", mode: "foot", timeWindowMinutes,
+          firstActions: [expect.stringContaining("about " + timeWindowMinutes + " minutes")],
+        });
     }
   });
 
@@ -71,6 +74,8 @@ describe("rule properties", () => {
     expect(result.action).toBe("STAY");
     expect(result.firstActions?.[0]).toMatch(/stay away from beaches/i);
     expect(evaluateRules(rulesV1, { ...situation, alerts: [fixtureAlert("watch")] }).action).toBe("NO_DATA");
+    expect(evaluateRules(rulesV1, { ...situation, zoneStatus: "unknown", alerts: [advisory, warning] }))
+      .toMatchObject({ action: "NO_DATA", matchedRuleId: "tsunami-warning-unknown-zone" });
   });
 
   it("rejects drive recommendations for a tornado even in a supplied custom table", () => {
@@ -128,6 +133,8 @@ describe("rule properties", () => {
 
   it("resolves every row citation to a documented source ID", () => {
     const docs = readFileSync(new URL("../../../docs/RULES.md", import.meta.url), "utf8");
-    for (const row of rulesV1.rows) expect(docs).toContain('<a id="' + row.citationId + '"></a>');
+    for (const row of rulesV1.rows) for (const id of [row.citationId, ...(row.citationIds ?? [])]) {
+      expect(docs).toContain('<a id="' + id + '"></a>');
+    }
   });
 });

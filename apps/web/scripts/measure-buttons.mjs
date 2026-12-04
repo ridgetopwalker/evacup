@@ -19,8 +19,9 @@ async function height(sel) {
 
 const results = [];
 await goto("#/go");
-results.push({ name: "GO to high ground", sel: "a.btn-row, .btn.primary.btn-row", want: 128, got: await height("a.btn-row") });
-results.push({ name: "GO row (What to take)", sel: ".acc-row", want: 128, got: await height(".acc-row") });
+// After d0ec1f1, a distant warning with a time window is GO_NOW, so #/go follows core and uses the tall GO NOW button.
+results.push({ name: "#/go follows core GO NOW", sel: "a.btn.go", want: 150, got: await height("a.btn.go") });
+results.push({ name: "GO NOW row (What to take)", sel: ".acc-row", want: 128, got: await height(".acc-row") });
 
 await goto("#/go-now");
 results.push({ name: "GO NOW button", sel: "a.btn.go", want: 150, got: await height("a.btn.go") });
@@ -28,9 +29,33 @@ results.push({ name: "GO NOW button", sel: "a.btn.go", want: 150, got: await hei
 await goto("#/alert");
 results.push({ name: "official alert button", sel: "a.link-out-tall", want: 128, got: await height("a.link-out-tall") });
 
+await goto("#/flood");
+const floodYes = await page.evaluate(() => {
+  const btns = [...document.querySelectorAll("a.flood-ask-btn")].map((el) => {
+    const r = el.getBoundingClientRect();
+    return { text: el.textContent.trim(), w: Math.round(r.width), h: Math.round(r.height) };
+  });
+  const dismiss = document.querySelector("a.flood-ask-dismiss");
+  const dr = dismiss ? dismiss.getBoundingClientRect() : null;
+  return { btns, dismiss: dr ? { w: Math.round(dr.width), h: Math.round(dr.height) } : null };
+});
+results.push({ name: "flood Yes", sel: "a.flood-ask-btn", wantMin: 44, got: floodYes.btns[0]?.h ?? null, width: floodYes.btns[0]?.w ?? null });
+results.push({ name: "flood No", sel: "a.flood-ask-btn", wantMin: 44, got: floodYes.btns[1]?.h ?? null, width: floodYes.btns[1]?.w ?? null });
+results.push({ name: "flood dismiss", sel: "a.flood-ask-dismiss", wantMin: 44, got: floodYes.dismiss?.h ?? null, width: floodYes.dismiss?.w ?? null });
+
+await goto("#/distant");
+results.push({ name: "distant GO NOW", sel: "a.btn.go", want: 150, got: await height("a.btn.go") });
+
 await goto("#/nav");
 await page.waitForSelector("[data-map]", { timeout: 15000 }).catch(() => {});
 results.push({ name: "I'm safe", sel: "a.btn.safe", want: 56, got: await height("a.btn.safe") });
+const osm = await page.evaluate(() => {
+  const el = document.querySelector("[data-map-credit]");
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return { w: Math.round(r.width), h: Math.round(r.height) };
+});
+results.push({ name: "map OSM About mark", sel: "[data-map-credit]", wantMin: 44, got: osm?.h ?? null, width: osm?.w ?? null });
 
 // Overflow: expand stay rows and check the last panel isn't clipped by .body
 await goto("#/stay");
@@ -61,7 +86,9 @@ const overflow = await page.evaluate(() => {
 results.push({ name: "stay expanded overflow", want: "scrollable, not clipped", got: overflow });
 
 await browser.close();
-const bad = results.filter((r) => typeof r.want === "number" && r.got !== r.want);
+const badExact = results.filter((r) => typeof r.want === "number" && r.got !== r.want);
+const badMin = results.filter((r) => typeof r.wantMin === "number" && (r.got == null || r.got < r.wantMin || (r.width != null && r.width < r.wantMin)));
+const bad = [...badExact, ...badMin];
 console.log(JSON.stringify({ results, overflow }, null, 2));
 if (bad.length) {
   console.error("BUTTON SIZE MISMATCH", bad);

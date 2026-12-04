@@ -1,12 +1,23 @@
 import "./styles.css";
 import "./app.css";
+import { createBrowserCoreAdapter } from "./adapter/browserPack";
 import { createMockAdapter } from "./adapter/mockAdapter";
 import { createApp } from "./app";
 import { asset } from "./ui/html";
 
 const root = document.getElementById("app") as HTMLElement;
-const app = createApp(root, createMockAdapter());
-void app.render();
+void (async () => {
+  try {
+    const core = await createBrowserCoreAdapter();
+    const app = createApp(root, core);
+    await app.render();
+  } catch {
+    // The bundled pack or alert fixtures failed to load. Never show an all clear here.
+    location.hash = "#/no-data";
+    const app = createApp(root, createMockAdapter());
+    await app.render();
+  }
+})();
 
 if ("serviceWorker" in navigator && import.meta.env.PROD) {
   window.addEventListener("load", () => {

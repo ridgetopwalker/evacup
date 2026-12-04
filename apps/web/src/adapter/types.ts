@@ -1,4 +1,4 @@
-import type { Decision, DecisionAction, LngLat, RouteResult, SafePoint } from "@evacup/core";
+import type { Decision, DecisionAction, FloodPackData, LngLat, RouteResult, SafePoint } from "@evacup/core";
 
 /**
  * EvacUp UI adapter contract.
@@ -9,8 +9,9 @@ import type { Decision, DecisionAction, LngLat, RouteResult, SafePoint } from "@
  * below are UI-facing presentation shapes (copy, row colors, labels) derived from
  * them. No rules, CAP parsing, geometry, pack reading or routing logic lives here.
  *
- * STUB: `createMockAdapter` returns fixed example data until the core functions
- * (evaluateRules, createRouter, createPackReader) are implemented by Stream A.
+ * `createCoreAdapter` is the production adapter and calls those core functions.
+ * `createMockAdapter` is a test/preview stand-in that still goes through
+ * evaluateRules for flash-flood and distant-tsunami screens.
  */
 
 export type { Decision, DecisionAction, LngLat, RouteResult, SafePoint };
@@ -20,6 +21,22 @@ export type { Decision, DecisionAction, LngLat, RouteResult, SafePoint };
  * "safe" is the UI's no-active-alert home state (core: no GO/GO_NOW/STAY decision).
  */
 export type DecisionLevel = "safe" | "stay" | "go" | "go-now" | "no-data";
+
+/** No-GPS answer, or unknown when the question has not been answered. */
+export type LowLyingState = true | false | "unknown";
+
+export type LowLyingAnswer = "yes" | "no";
+
+/** Options for getDecision, including flash-flood GPS / no-GPS inputs. */
+export interface GetDecisionOpts {
+  practice?: boolean;
+  /** No-GPS answer. Omitted means unanswered; core then treats the location as low-lying. */
+  lowLyingAnswer?: LowLyingAnswer;
+  dismissFloodAsk?: boolean;
+  /** When set, core assesses low-lying from floodPack (GPS path; no one-tap ask). */
+  location?: LngLat;
+  floodPack?: FloodPackData;
+}
 
 /** Maps the core's DecisionAction to the UI level. Presentation only. */
 export function levelFromAction(action: DecisionAction): DecisionLevel {
@@ -35,14 +52,14 @@ export function levelFromAction(action: DecisionAction): DecisionLevel {
   }
 }
 
-export type ScenarioId = "safe" | "stay" | "go" | "go-now" | "no-data";
+export type ScenarioId = "safe" | "stay" | "go" | "go-now" | "no-data" | "flash-flood" | "distant";
 
 export interface AlertSource {
   /** e.g. "National Weather Service, National Tsunami Warning Center." */
   agency: string;
   /** Plain-language issue time, e.g. "Issued 12:18 PM PT, December 3, 2026." */
   issuedText: string;
-  /** e.g. "Hazard: Tsunami warning · Seaside, Oregon." */
+  /** e.g. "Hazard: Tsunami warning · <region>." */
   hazardText: string;
   /** Official source link (tsunami.gov). */
   officialUrl: string;
@@ -73,6 +90,21 @@ export interface DecisionView {
   inZoneText: string;
   rows: DecisionRow[];
   source: AlertSource;
+  /** ISO time of the last successful T5 poll, when known. */
+  lastHeardAt?: string;
+  /** When set, this decision is for a flood (flash-flood) or tsunami presentation. */
+  hazard?: "flood" | "tsunami";
+  /** Flash-flood low-lying input: true, false, or unknown (no location / no answer). */
+  lowLying?: LowLyingState;
+  /** One-tap low-lying question, shown when location is unknown and the ask was not dismissed. */
+  floodAsk?: {
+    question: string;
+    yesHref: string;
+    noHref: string;
+    dismissHref: string;
+  };
+  /** Distant-tsunami arrival window, shown as information (not a "leave within" delay). */
+  arrivalWindowText?: string;
 }
 
 export const ROW_TONES = [
@@ -145,27 +177,107 @@ export interface EvacPoint {
   location?: LngLat;
 }
 
+export interface PackCreditSection {
+  heading?: string;
+  paragraphs: string[];
+  urls?: string[];
+  fineprint?: string;
+}
+
 export interface MapPackStatus {
+  /** Pack id from the manifest. */
   name: string;
+  /** Display name of the pack region, from attribution.json or the manifest region. */
+  regionName: string;
   sizeLabel: string;
   statusText: string;
   detail: string;
   autoDownloadOnAlert: boolean;
+  /** Short on-map attribution mark from the pack (e.g. "© OpenStreetMap"). */
+  mapAttribution: string;
+  credits: PackCreditSection[];
+  nonAffiliation?: string;
+  contact?: string;
+  syntheticNote?: string;
+}
+
+export interface WeatherHour {
+  label: string;
+  tempF: number;
+  wind: string;
+  summary: string;
+}
+
+/** Evacuation-relevant NWS weather strip. Live snapshot is a T6 stub until the poller lands. */
+export interface WeatherView {
+  source: string;
+  asOfText: string;
+  /** True when this strip is cached/sample and must not be shown as current live weather. */
+  stale: boolean;
+  stub: boolean;
+  stubNote: string;
+  hours: WeatherHour[];
+  /** Evacuation-relevant alerts only (tsunami, flood/coastal flood, evacuation order). */
+  alerts: string[];
+}
+
+export interface GeoJsonFeatureCollection {
+  type: "FeatureCollection";
+  features: GeoJsonFeature[];
+}
+
+export interface GeoJsonFeature {
+  type: "Feature";
+  properties: Record<string, string | number | boolean | null>;
+  geometry: {
+    type: string;
+    coordinates: unknown;
+  };
+}
+
+export interface MapLayerData {
+  pmtilesUrl: string;
+  hillshadeUrl: string;
+  contours: GeoJsonFeatureCollection;
+  zones: GeoJsonFeatureCollection;
+  safePoints: GeoJsonFeatureCollection;
+  bounds: readonly [west: number, south: number, east: number, north: number];
 }
 
 export interface EvacCoreAdapter {
-  /** Current decision for a scenario. Mock data in M0. */
-  getDecision(scenario: ScenarioId, opts?: { practice?: boolean }): Promise<DecisionView>;
+  /** Current decision for a scenario. Uses @evacup/core evaluateRules when wired. */
+  getDecision(scenario: ScenarioId, opts?: GetDecisionOpts): Promise<DecisionView>;
   getRoute(scenario: ScenarioId): Promise<RouteView>;
   listPoints(): Promise<EvacPoint[]>;
   addCustomPoint(input: { name: string }): Promise<EvacPoint>;
   getMapPack(): Promise<MapPackStatus>;
   setAutoDownload(on: boolean): Promise<void>;
-  getAlertDetail(scenario?: ScenarioId): Promise<AlertDetailView>;
+  getAlertDetail(scenario?: ScenarioId, opts?: { practice?: boolean }): Promise<AlertDetailView>;
+  getWeather(): Promise<WeatherView>;
+  getMapLayers(): Promise<MapLayerData>;
+}
+
+/** Official alert text, verbatim from the parsed CAP alert (never paraphrased). */
+export interface OfficialAlertText {
+  /** e.g. "National Tsunami Warning Center alert:" */
+  sourceLabel: string;
+  /** "As of" time in local time (PT), from the CAP sent time. */
+  asOfText: string;
+  headline?: string;
+  description?: string;
+  instruction?: string;
+  /** Exercise/Test alerts are labeled practice. */
+  practice: boolean;
 }
 
 /** Official-alert detail shown on #/alert. Comes from the adapter, never hardcoded in the screen. */
 export interface AlertDetailView {
+  /** Verbatim official alert text, when an alert applies. Absent on the no-data state. */
+  officialAlert?: OfficialAlertText;
+  /** True when the alert feed is stale or failed: show "follow local officials", never an all-clear. */
+  feedStale?: boolean;
+  /** ISO time of the last successful T5 poll, when known. Absent while T5 is stubbed. */
+  lastHeardAt?: string;
   /** Presentation level used to style the heading (e.g. red NOW). */
   headingLevel: DecisionLevel;
   heading: string;

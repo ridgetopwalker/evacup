@@ -1,0 +1,626 @@
+import {
+  classifyZoneLocation,
+  createPackReader,
+  createRouter,
+  evaluateRules,
+  parseCapXml,
+  rulesV1,
+  type AreaGeometry,
+  type CapAlert,
+  type LngLat,
+  type PackManifest,
+  type PackSource,
+  type SafePoint,
+  type Zone,
+  type ZoneStatus,
+} from "@evacup/core";
+import { officialSourceLabel } from "./sourceLabel";
+import { arrivalWindowInfo, DISTANT_WINDOW_MINUTES, presentDistantTsunami, presentFlashFlood } from "./floodDistant";
+import { loadPackAttribution, packSizeLabel, resolvePackCredits, type ResolvedPackCredits } from "./packCredits";
+import { ALERT_POLLER_STUB, PACK_BUILDER_STUB, WEATHER_STUB } from "./stubs";
+import { formatPtAsOf } from "../ui/time";
+import { MOCK_DECISIONS, MOCK_PACK } from "./mockData";
+import { browserStore, readBoolean, readJson, type KeyValueStore } from "./storage";
+import { parseCustomPoints } from "./mockAdapter";
+import type {
+  AlertDetailView,
+  DecisionLevel,
+  DecisionView,
+  EvacCoreAdapter,
+  EvacPoint,
+  GeoJsonFeatureCollection,
+  MapLayerData,
+  MapPackStatus,
+  RouteView,
+  ScenarioId,
+  OfficialAlertText,
+  WeatherView,
+} from "./types";
+import { levelFromAction } from "./types";
+import { t } from "../i18n/en";
+
+/**
+ * Union of the pack's tsunami evacuation zones (Local and Distant) into one
+ * MultiPolygon. Presentation/zone-status input only; geometry math stays in core.
+ */
+function unionAreas(geoms: readonly AreaGeometry[]): AreaGeometry | undefined {
+  const coords = geoms.flatMap((g) => (g.type === "Polygon" ? [g.coordinates] : [...g.coordinates]));
+  if (coords.length === 0) return undefined;
+  return { type: "MultiPolygon", coordinates: coords };
+}
+
+const POINTS_KEY = "evacup.points.custom.v1";
+const AUTO_DL_KEY = "evacup.settings.autoDownload.v1";
+
+/** Fixed example location inside the synthetic local tsunami strip. */
+export const SAMPLE_LOCATION: LngLat = [-123.96, 45.982];
+
+const METERS_PER_MILE = 1609.344;
+
+export interface CoreAdapterOptions {
+  pack: PackSource;
+  alerts: {
+    warningXml: string;
+    advisoryXml: string;
+    exerciseXml: string;
+    flashFloodXml?: string;
+  };
+  contours: GeoJsonFeatureCollection;
+  pmtilesUrl: string;
+  hillshadeUrl: string;
+  store?: KeyValueStore;
+  /** Byte length of the bundled pack files, used for the maps-row size label. */
+  packSizeBytes?: number;
+}
+
+function parseAlert(xml: string): CapAlert {
+  const parsed = parseCapXml(xml);
+  if (!parsed.ok) throw new Error("CAP fixture failed to parse");
+  return parsed.alert;
+}
+
+/** All tsunami evacuation zones in the pack (Local and Distant), as one geometry. */
+function zoneGeometryUnion(zones: readonly Zone[]): AreaGeometry | undefined {
+  return unionAreas(zones.map((z) => z.geometry));
+}
+
+function miles(distanceM: number): number {
+  return Math.round((distanceM / METERS_PER_MILE) * 10) / 10;
+}
+
+function minutes(seconds: number): number {
+  return Math.max(1, Math.round(seconds / 60));
+}
+
+function featureCollection(features: GeoJsonFeatureCollection["features"]): GeoJsonFeatureCollection {
+  return { type: "FeatureCollection", features };
+}
+
+/**
+ * UI adapter wired to @evacup/core:
+ * createPackReader, classifyZoneLocation, evaluateRules, createRouter, parseCapXml.
+ *
+ * Still stubbed (not core):
+ * - alert poller / snapshot (T5): bundled CAP fixtures
+ * - pack builder / signing (T3/T4): unsigned synthetic seaside-sample
+ * - weather snapshot (T6): sample evacuation-relevant strip
+ * - live device GPS: review fixtures and the sample location only
+ */
+export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
+  const store = opts.store ?? browserStore();
+  const reader = createPackReader(opts.pack, { allowUnsigned: true });
+  const warning = parseAlert(opts.alerts.warningXml);
+  const advisory = parseAlert(opts.alerts.advisoryXml);
+  const exercise = parseAlert(opts.alerts.exerciseXml);
+  const flashFlood = opts.alerts.flashFloodXml ? parseAlert(opts.alerts.flashFloodXml) : undefined;
+
+  let loaded: Promise<{
+    zones: Zone[];
+    safePoints: readonly SafePoint[];
+    graph: Awaited<ReturnType<typeof reader.loadGraph>>;
+    packId: string;
+    manifest: PackManifest;
+    credits: ResolvedPackCredits;
+  }> | null = null;
+
+  function loadPack() {
+    loaded ??= (async () => {
+      const manifest = await reader.readManifest();
+      const zones = await reader.loadZones();
+      const safePoints = await reader.loadSafePoints();
+      const graph = await reader.loadGraph();
+      const attribution = await loadPackAttribution(opts.pack);
+      const credits = resolvePackCredits(manifest, attribution);
+      return { zones: [...zones.zones], safePoints, graph, packId: manifest.packId, manifest, credits };
+    })();
+    return loaded;
+  }
+
+  async function regionName(): Promise<string> {
+    return (await loadPack()).credits.regionName;
+  }
+
+  async function zoneStatusAt(point: LngLat): Promise<ZoneStatus> {
+    const pack = await loadPack();
+    const geometry = zoneGeometryUnion(pack.zones);
+    if (!geometry) return "unknown";
+    return classifyZoneLocation(point, geometry, 150);
+  }
+
+  function situationFor(scenario: ScenarioId, practice: boolean) {
+    const freshness =
+      scenario === "no-data"
+        ? { alerts: "stale" as const, pack: "fresh" as const }
+        : { alerts: "fresh" as const, pack: "fresh" as const };
+    const mode = practice ? ("simulation" as const) : ("live" as const);
+    if (scenario === "go") {
+      return {
+        hazard: "tsunami" as const,
+        location: SAMPLE_LOCATION,
+        zoneStatus: "inside" as const,
+        officialOrderPresent: false,
+        alerts: alertsFor(scenario, practice),
+        feltStrongShaking: false,
+        dataFreshness: freshness,
+        mode,
+        tsunamiSource: "distant" as const,
+        timeWindowMinutes: 60,
+      };
+    }
+    if (scenario === "go-now") {
+      return {
+        hazard: "tsunami" as const,
+        location: SAMPLE_LOCATION,
+        zoneStatus: "inside" as const,
+        officialOrderPresent: false,
+        alerts: alertsFor(scenario, practice),
+        feltStrongShaking: false,
+        dataFreshness: freshness,
+        mode,
+        tsunamiSource: "local" as const,
+      };
+    }
+    if (scenario === "stay") {
+      return {
+        hazard: "tsunami" as const,
+        location: SAMPLE_LOCATION,
+        zoneStatus: "inside" as const,
+        officialOrderPresent: false,
+        alerts: alertsFor(scenario, practice),
+        feltStrongShaking: false,
+        dataFreshness: freshness,
+        mode,
+        tsunamiSource: "distant" as const,
+      };
+    }
+    // safe home and no-data: no active alert. Stale feeds stay NO_DATA.
+    return {
+      hazard: "tsunami" as const,
+      location: SAMPLE_LOCATION,
+      zoneStatus: "inside" as const,
+      officialOrderPresent: false,
+      alerts: [],
+      feltStrongShaking: false,
+      dataFreshness: freshness,
+      mode,
+    };
+  }
+
+  /** The alerts fed to the rules for a scenario (bundled CAP fixtures; STUB for the T5 poller). */
+  function alertsFor(scenario: ScenarioId, practice: boolean): CapAlert[] {
+    if (scenario === "safe" || scenario === "no-data") return [];
+    if (scenario === "flash-flood") return flashFlood ? [flashFlood] : [];
+    if (practice) return [exercise];
+    if (scenario === "stay") return [advisory];
+    return [warning];
+  }
+
+  function officialTextFor(scenario: ScenarioId, practice: boolean): OfficialAlertText | undefined {
+    const alert = alertsFor(scenario, practice)[0];
+    if (!alert) return undefined;
+    const info = alert.info.find((i) => !i.language || i.language.toLowerCase().startsWith("en")) ?? alert.info[0];
+    if (!info) return undefined;
+    const text: OfficialAlertText = {
+      sourceLabel: officialSourceLabel(alert),
+      asOfText: `${t("asOf")} ${formatPtAsOf(alert.sent)}`,
+      practice: alert.status === "Exercise" || alert.status === "Test",
+    };
+    if (info.headline !== undefined) text.headline = info.headline;
+    if (info.description !== undefined) text.description = info.description;
+    if (info.instruction !== undefined) text.instruction = info.instruction;
+    return text;
+  }
+
+
+  function formatMiles(n: number): string {
+    return `${n} ${n === 1 ? t("mile") : t("miles")}`;
+  }
+
+  function issuedTextFor(alert: CapAlert | undefined): string {
+    return alert ? `${t("issuedPrefix")}${formatPtAsOf(alert.sent)}.` : t("lastUpdateUnknown");
+  }
+
+  function hazardTextFor(alert: CapAlert | undefined, region: string): string {
+    const event = alert?.info.find((i) => !i.language || i.language.toLowerCase().startsWith("en"))?.event ?? alert?.info[0]?.event;
+    return event ? `${t("hazardPrefix")}${event} · ${region}.` : "";
+  }
+
+  function nearestHighGround(dest: string, walkMiles: number): string {
+    return `${t("nearestHighGroundIs")}${dest}, ${formatMiles(walkMiles)}.`;
+  }
+
+  function sourceFromAlert(alert: CapAlert | undefined, region: string) {
+    const label = alert ? officialSourceLabel(alert) : t("officialAlertGeneric");
+    return {
+      agency: label.replace(/:$/, "."),
+      issuedText: issuedTextFor(alert),
+      hazardText: hazardTextFor(alert, region),
+      officialUrl: "https://www.tsunami.gov/",
+      officialLabel: t("copyViewOfficialAlertOnTsunamiGov"),
+    };
+  }
+
+  function presentLevel(scenario: ScenarioId, actionLevel: DecisionLevel, freshnessAlerts: string): DecisionLevel {
+    // Core has no SAFE action. A fresh feed with no active alert is the home "safe" state.
+    // A stale or missing feed must not be shown as all clear.
+    if (scenario === "safe" && actionLevel === "no-data" && freshnessAlerts === "fresh") return "safe";
+    return actionLevel;
+  }
+
+  return {
+    async getDecision(scenario: ScenarioId, callOpts) {
+      const practice = Boolean(callOpts?.practice);
+      if (scenario === "flash-flood") {
+        const hasGps = callOpts?.location !== undefined;
+        const location = callOpts?.location;
+        const floodPack = hasGps ? (callOpts?.floodPack ?? await reader.loadFloodPack()) : undefined;
+        const lowLyingAnswer = callOpts?.lowLyingAnswer;
+        const floodAlert = flashFlood
+          ? practice
+            ? { ...flashFlood, status: "Exercise" as const, isLive: false }
+            : flashFlood
+          : undefined;
+        if (!floodAlert) {
+          throw new Error("Flash-flood CAP fixture is not loaded");
+        }
+        const situation = {
+          hazard: "flood" as const,
+          ...(hasGps && location !== undefined ? { location } : {}),
+          zoneStatus: "unknown" as const,
+          officialOrderPresent: false,
+          alerts: [floodAlert],
+          feltStrongShaking: false,
+          dataFreshness: { alerts: "fresh" as const, pack: "fresh" as const },
+          mode: practice ? ("simulation" as const) : ("live" as const),
+          ...(hasGps && floodPack ? { floodPack } : {}),
+          ...(lowLyingAnswer ? { lowLyingAnswer } : {}),
+        };
+        const coreDecision = evaluateRules(rulesV1, situation);
+        return presentFlashFlood(coreDecision, {
+          practice,
+          hasGps,
+          lowLyingAnswer,
+          dismissFloodAsk: callOpts?.dismissFloodAsk,
+          placeName: await regionName(),
+        });
+      }
+      if (scenario === "distant") {
+        const situation = {
+          hazard: "tsunami" as const,
+          location: SAMPLE_LOCATION,
+          zoneStatus: "inside" as const,
+          officialOrderPresent: false,
+          alerts: practice ? [exercise] : [warning],
+          feltStrongShaking: false,
+          dataFreshness: { alerts: "fresh" as const, pack: "fresh" as const },
+          mode: practice ? ("simulation" as const) : ("live" as const),
+          tsunamiSource: "distant" as const,
+          timeWindowMinutes: DISTANT_WINDOW_MINUTES,
+        };
+        const coreDecision = evaluateRules(rulesV1, situation);
+        return presentDistantTsunami(coreDecision, { practice, placeName: await regionName() });
+      }
+      const zoneStatus = await zoneStatusAt(SAMPLE_LOCATION);
+      const situation = { ...situationFor(scenario, practice), zoneStatus };
+      const coreDecision = evaluateRules(rulesV1, situation);
+      const actionLevel = levelFromAction(coreDecision.action);
+      const level = presentLevel(scenario, actionLevel, situation.dataFreshness.alerts);
+      const inZone = zoneStatus === "inside";
+      const inZoneText = inZone ? t("inZone") : t("outsideZone");
+      const place = await regionName();
+      if (level === "safe") {
+        const pack = await this.getMapPack();
+        return {
+          level: "safe",
+          practice,
+          coreDecision,
+          kicker: "",
+          headline: t("copyYouReSafeRightNow"),
+          placeName: place,
+          inZone,
+          inZoneText,
+          rows: [
+            {
+              tone: "zone",
+              icon: "pin",
+              label: place,
+              sublabel: inZoneText,
+              paragraphs: [t("copyYouAreInsideTheTsunamiEvacuation")],
+            },
+            {
+              tone: "maps",
+              icon: "download",
+              label: `${pack.name} · ${pack.sizeLabel}`,
+              sublabel: `${t("packBundled")} · ${t("packUnsigned")}`,
+              href: "#/maps",
+            },
+            { tone: "points", icon: "pin", label: t("pointsTitle"), href: "#/points" },
+            { tone: "source", icon: "info", label: t("aboutTitle"), href: "#/about?from=home" },
+          ],
+          source: {
+            agency: t("alertDetailSafeSource"),
+            issuedText: t("lastUpdateUnknown"),
+            hazardText: "",
+            officialUrl: "https://www.tsunami.gov/",
+            officialLabel: t("copyViewOfficialAlertOnTsunamiGov"),
+          },
+        };
+      }
+      const templateKey = level;
+      const template = MOCK_DECISIONS[templateKey as Exclude<ScenarioId, "flash-flood" | "distant" | "safe">] ?? MOCK_DECISIONS["go-now"];
+      const route = await this.getRoute(scenario);
+      const alert = alertsFor(scenario, practice)[0];
+      const view: DecisionView = {
+        ...structuredClone(template),
+        level,
+        practice: practice || template.practice,
+        coreDecision,
+        inZone,
+        inZoneText,
+        placeName: place,
+        source: { ...template.source, ...sourceFromAlert(alert, place) },
+      };
+      if (coreDecision.action === "GO" && coreDecision.timeWindowMinutes) {
+        view.windowText = `${t("leaveWithinPrefix")}${Math.round(coreDecision.timeWindowMinutes / 60)} ${t("hr")} · ${place}`;
+      }
+      if (coreDecision.action === "GO_NOW" && coreDecision.timeWindowMinutes) {
+        view.arrivalWindowText = arrivalWindowInfo(coreDecision.timeWindowMinutes);
+        view.hazard = "tsunami";
+      }
+      if (level === "go-now") {
+        view.subline = `${t("withFamilyFriends")} · ${t("about")} ${route.walkMinutes} ${t("min")} · ${place}`;
+      }
+      const destLine = nearestHighGround(route.destinationName, route.walkMiles);
+      view.rows = view.rows.map((row) => {
+        if (row.tone === "people") {
+          const lead = level === "go-now" ? t("leaveNowFamily") : t("leaveTogetherFamily");
+          const para =
+            level === "go-now" ? `${lead} ${destLine} ${t("dontPack")}` : `${lead} ${destLine}`;
+          return { ...row, paragraphs: [para] };
+        }
+        if (row.tone === "why") {
+          const sourceLine = `${view.source.agency} ${view.source.issuedText}`.trim();
+          const paras: string[] = [];
+          const reasons = (coreDecision.reasons ?? []).map((r) => r.trim()).filter(Boolean);
+          if (reasons.length) {
+            paras.push(...reasons);
+          } else {
+            const first = row.paragraphs?.[0];
+            if (first && !/Seaside Heights|0\.6 mile|December 3, 2026/i.test(first)) paras.push(first);
+            else if (level === "go" || level === "go-now") paras.push(t("alertDetailGoWhy"));
+          }
+          if (sourceLine && !paras.some((p) => p.includes(sourceLine))) paras.push(sourceLine);
+          return { ...row, paragraphs: paras };
+        }
+        return row;
+      });
+      return view;
+    },
+
+    async getRoute(_scenario?: ScenarioId): Promise<RouteView> {
+      const pack = await loadPack();
+      const place = pack.credits.regionName;
+      const geometry = zoneGeometryUnion(pack.zones);
+      // Plan §4.3.4: no planned or unbuilt vertical-evacuation structures. The synthetic
+      // sample includes a "ves" point; the UI never offers it as a destination.
+      const destinations = pack.safePoints.filter((p) => p.kind !== "ves");
+      const router = createRouter(pack.graph, destinations, geometry ? { hazardZone: geometry } : {});
+      const walk = router.route({ start: SAMPLE_LOCATION, mode: "walk" });
+      const drive = router.route({ start: SAMPLE_LOCATION, mode: "drive" });
+      if (walk.status !== "ok") {
+        return {
+          destinationName: t("highGround"),
+          placeName: place,
+          nextStep: { instruction: t("followOfficials") },
+          walkMinutes: 0,
+          walkMiles: 0,
+          driveMinutes: 0,
+          driveMiles: 0,
+          usesTrail: false,
+          notes: [t("noRoute")],
+          start: SAMPLE_LOCATION,
+          end: SAMPLE_LOCATION,
+          geometry: [SAMPLE_LOCATION],
+        };
+      }
+      const target = pack.safePoints.find((p) => p.id === walk.targetSafePointId);
+      const next = walk.steps.find((s) => s.maneuver !== "start") ?? walk.steps[0];
+      const driveOk = drive.status === "ok" ? drive : null;
+      const usesTrail = walk.steps.some((s) => /trail|footpath/i.test(s.edgeName ?? "") || /trail|footpath/i.test(s.instruction));
+      return {
+        destinationName: target?.name ?? t("highGround"),
+        placeName: place,
+        nextStep: { instruction: next?.instruction ?? t("continueToHighGround") },
+        walkMinutes: minutes(walk.etaSeconds),
+        walkMiles: miles(walk.distanceM),
+        driveMinutes: driveOk ? minutes(driveOk.etaSeconds) : 0,
+        driveMiles: driveOk ? miles(driveOk.distanceM) : 0,
+        usesTrail,
+        notes: [
+          `${miles(walk.distanceM)} ${t("mile")}. ${t("drivingIs")} ${driveOk ? minutes(driveOk.etaSeconds) : 0} ${t("min")} for ${driveOk ? miles(driveOk.distanceM) : 0} ${t("miles")}.`,
+          t("syntheticPackNote"),
+        ],
+        start: walk.coordinates[0] ?? SAMPLE_LOCATION,
+        end: walk.coordinates[walk.coordinates.length - 1] ?? SAMPLE_LOCATION,
+        geometry: [...walk.coordinates],
+      };
+    },
+
+    async listPoints(): Promise<EvacPoint[]> {
+      const pack = await loadPack();
+      const official: EvacPoint[] = [];
+      for (const p of pack.safePoints) {
+        if (p.kind === "ves") continue; // plan: no planned or unbuilt vertical-evacuation structures
+        const status = await zoneStatusAt(p.coordinates);
+        official.push({
+          id: p.id,
+          name: p.name ?? p.id,
+          kind: "official",
+          inZone: status === "inside",
+          detail: `${t("officialSafePoint")} (${p.kind}) ${t("fromSamplePack")}.`,
+          location: p.coordinates,
+        });
+      }
+      const custom = parseCustomPoints(readJson(store, POINTS_KEY));
+      return [...official, ...custom];
+    },
+
+    async addCustomPoint({ name }) {
+      const clean = name.trim().slice(0, 80);
+      const point: EvacPoint = {
+        id: `custom-${Date.now().toString(36)}`,
+        name: clean,
+        kind: "custom",
+        inZone: false,
+        detail: t("customPointDetail"),
+      };
+      const custom = parseCustomPoints(readJson(store, POINTS_KEY));
+      custom.push(point);
+      store.set(POINTS_KEY, JSON.stringify(custom));
+      return point;
+    },
+
+    async getMapPack(): Promise<MapPackStatus> {
+      const pack = await loadPack();
+      const auto = readBoolean(store, AUTO_DL_KEY, MOCK_PACK.autoDownloadOnAlert);
+      return {
+        name: pack.packId,
+        regionName: pack.credits.regionName,
+        sizeLabel: packSizeLabel(pack.manifest, opts.packSizeBytes) || t("packBundled"),
+        statusText: t("packUnsigned"),
+        detail: PACK_BUILDER_STUB,
+        autoDownloadOnAlert: auto,
+        mapAttribution: pack.credits.mapAttribution,
+        credits: pack.credits.sections,
+        nonAffiliation: pack.credits.nonAffiliation,
+        contact: pack.credits.contact,
+        syntheticNote: pack.credits.syntheticNote,
+      };
+    },
+
+    async setAutoDownload(on: boolean) {
+      store.set(AUTO_DL_KEY, JSON.stringify(on));
+    },
+
+    async getAlertDetail(scenario: ScenarioId = "go-now", callOpts?: { practice?: boolean }): Promise<AlertDetailView> {
+      const practice = Boolean(callOpts?.practice);
+      const decision = await this.getDecision(scenario, { practice });
+      const officialAlert = officialTextFor(scenario, practice);
+      const links = {
+        officialUrl: decision.source.officialUrl,
+        officialLabel: decision.source.officialLabel,
+      };
+      if (scenario === "no-data" || decision.level === "no-data") {
+        return {
+          headingLevel: "no-data",
+          heading: t("copyWeDonTHaveEnoughData"),
+          why: [t("alertFeedStale"), t("followLocalOfficials"), t("alertDetailNoDataWhy")],
+          sourceParagraphs: [t("lastUpdateUnknown"), ALERT_POLLER_STUB],
+          ...links,
+          feedStale: true,
+        };
+      }
+      if (scenario === "safe" || decision.level === "safe") {
+        return {
+          headingLevel: "safe",
+          heading: decision.headline,
+          why: [t("alertDetailSafeWhy")],
+          sourceParagraphs: [t("alertDetailSafeSource"), ALERT_POLLER_STUB],
+          ...links,
+          feedStale: false,
+        };
+      }
+      const heading =
+        decision.level === "go"
+          ? t("goToHighGround")
+          : decision.level === "stay"
+            ? t("stay")
+            : t("copyGoNowToHighGround");
+      const why =
+        decision.rows.find((r) => r.tone === "why")?.paragraphs?.slice() ??
+        (decision.level === "go" || decision.level === "go-now" ? [t("alertDetailGoWhy"), decision.source.issuedText] : []);
+      const detail: AlertDetailView = {
+        headingLevel: decision.level,
+        heading,
+        why,
+        sourceParagraphs: [decision.source.agency, decision.source.issuedText, decision.source.hazardText, ALERT_POLLER_STUB],
+        ...links,
+        feedStale: false,
+      };
+      if (officialAlert) detail.officialAlert = officialAlert;
+      return detail;
+    },
+
+    async getWeather(): Promise<WeatherView> {
+      return {
+        source: "National Weather Service",
+        asOfText: "Sample, not live",
+        stale: true,
+        stub: true,
+        stubNote: WEATHER_STUB,
+        hours: [
+          { label: "Now", tempF: 52, wind: "W 12 mph", summary: "Cloudy" },
+          { label: "+1 hr", tempF: 52, wind: "W 14 mph", summary: "Cloudy" },
+          { label: "+2 hr", tempF: 51, wind: "W 15 mph", summary: "Showers" },
+          { label: "+3 hr", tempF: 51, wind: "SW 16 mph", summary: "Showers" },
+          { label: "+4 hr", tempF: 50, wind: "SW 14 mph", summary: "Cloudy" },
+          { label: "+5 hr", tempF: 50, wind: "W 12 mph", summary: "Cloudy" },
+        ],
+        alerts: ["Tsunami Warning"],
+      };
+    },
+
+    async getMapLayers(): Promise<MapLayerData> {
+      const pack = await loadPack();
+      const zones = featureCollection(
+        pack.zones.map((z) => ({
+          type: "Feature" as const,
+          properties: {
+            id: z.id,
+            tsunamiSource: z.tsunamiSource ?? "",
+            hazard: z.hazard,
+            relevance: "S",
+          },
+          geometry: z.geometry as GeoJsonFeatureCollection["features"][number]["geometry"],
+        })),
+      );
+      const safePoints = featureCollection(
+        pack.safePoints
+          .filter((p) => p.kind !== "ves")
+          .map((p) => ({
+            type: "Feature" as const,
+            properties: { id: p.id, name: p.name ?? p.id, kind: p.kind, relevance: "S" },
+            geometry: { type: "Point", coordinates: [p.coordinates[0], p.coordinates[1]] },
+          })),
+      );
+      return {
+        pmtilesUrl: opts.pmtilesUrl,
+        hillshadeUrl: opts.hillshadeUrl,
+        contours: opts.contours,
+        zones,
+        safePoints,
+        bounds: [-123.961, 45.979, -123.955, 45.988],
+      };
+    },
+  };
+}
