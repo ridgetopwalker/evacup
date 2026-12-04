@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { copyFile, cp, mkdtemp, readFile, readdir, rename, rm, truncate, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createEd25519Verifier, createPackReader, loadTrustedPackKeys, PACK_BUDGET_BYTES } from "@evacup/core";
 import type { PackManifest, PackRollbackStore, PackSource, TrustedPackKey } from "@evacup/core";
 import { buildPack, SEASIDE_BOUNDS } from "../src/index.js";
+import { glyphPaths } from "../src/inputs.js";
 
 const fixture = fileURLToPath(new URL("../../../fixtures/pack-builder/", import.meta.url));
 const pmtilesFixture = join(fixture, "pmtiles-metadata");
@@ -76,6 +77,58 @@ afterEach(async () => {
 });
 
 describe("synthetic pack builds", () => {
+  it("keeps name and ref on both directed edges and leaves untagged ways unnamed", async () => {
+    await editInput("ways.geojson", (data) => {
+      Object.assign(data.features.find(({ id }: { id: string }) => id === "creek-bridge").properties.tags,
+        { name: "Bridge Street", ref: "R 7" });
+      const tags = data.features.find(({ id }: { id: string }) => id === "hill-stairs").properties.tags;
+      delete tags.name;
+      delete tags.ref;
+    });
+    await buildPack({ inputDir, outDir, builtAt });
+    const graph = await createPackReader(source(outDir)).loadGraph();
+    const tagged = graph.edges.filter(({ wayId }) => wayId === "creek-bridge");
+    expect(tagged).toMatchObject([{ id: expect.stringMatching(/\/f$/), name: "Bridge Street", ref: "R 7" },
+      { id: expect.stringMatching(/\/r$/), name: "Bridge Street", ref: "R 7" }]);
+    const unnamed = graph.edges.filter(({ wayId }) => wayId === "hill-stairs");
+    expect(unnamed).toHaveLength(2);
+    for (const edge of unnamed) {
+      expect(edge).not.toHaveProperty("name");
+      expect(edge).not.toHaveProperty("ref");
+    }
+  });
+
+  it("counts both signed Latin glyph ranges and their notice in the budget and trims them together", async () => {
+    await mkdir(join(inputDir, "glyphs", "EvacUpSans-Regular"), { recursive: true });
+    await editInput("sources.json", (data) => {
+      for (const [index, path] of glyphPaths.entries()) {
+        data.inputs[path] = {
+          ...data.inputs["topo.pmtiles"], id: "synthetic-font-" + index, origin: "other", license: "OFL-1.1",
+          attribution: "Synthetic font fixture", layers: undefined, licenseUrl: undefined,
+        };
+      }
+    });
+    for (const path of glyphPaths) await writeFile(join(inputDir, path), new Uint8Array([1, 2, 3]));
+    const { entry, signing } = ephemeralSigner();
+    const { manifest, report } = await buildPack({ inputDir, outDir, builtAt, signing });
+    const reader = createPackReader(source(outDir), { verifySignature: createEd25519Verifier(await loadTrustedPackKeys([entry])) });
+    await expect(reader.verifyFiles(await reader.readManifest())).resolves.toEqual({ ok: true });
+    for (const path of glyphPaths) {
+      expect(manifest.files.find((file) => file.path === path)).toMatchObject({
+        bytes: 3, class: "H", license: "OFL-1.1", attribution: "Synthetic font fixture",
+      });
+    }
+    expect(report.budget).toMatchObject({ limitBytes: 25_000_000, ok: true });
+    expect(report.budget.totalBytes).toBe((await readFile(join(outDir, "manifest.json"))).length
+      + manifest.files.reduce((bytes, file) => bytes + file.bytes, 0));
+
+    await truncate(join(inputDir, glyphPaths[0]), PACK_BUDGET_BYTES);
+    const trimmed = await buildPack({ inputDir, outDir: join(directory, "trimmed-glyphs"), builtAt, signing });
+    expect(trimmed.report.trimmed.map(({ path }) => path)).toEqual(glyphPaths);
+    expect(trimmed.report.budget.totalBytes).toBeLessThanOrEqual(PACK_BUDGET_BYTES);
+    expect(trimmed.manifest.files.some(({ path }) => path.startsWith("glyphs/"))).toBe(false);
+  });
+
   it("clips and converts all safety layers, audits all source IDs, and measures all download bytes", async () => {
     const { manifest, report, auditDir } = await buildPack({ inputDir, outDir, builtAt });
     expect(manifest).toMatchObject({ schemaVersion: 2, distribution: "public", bounds: SEASIDE_BOUNDS, builtAt });

@@ -1,5 +1,5 @@
 import type {
-  AreaGeometry, BoundingBox, ClassifyZoneLocation, DistanceToPolygonBoundary,
+  BoundingBox, ClassifyZoneLocation, DistanceToPolygonBoundary,
   HaversineDistance, LinearRing, LngLat, PointInPolygon, ZoneSet, ZoneStatus,
 } from "../types.js";
 import { isLngLat } from "../validation.js";

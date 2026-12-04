@@ -158,4 +158,47 @@ describe("router", () => {
       closedEdgeIds.push(edge.id);
     }
   });
+
+  it("reroutes from the fix to the selected safe point and keeps the hazard preference", () => {
+    const oldStart: LngLat = [-0.003, 0];
+    const current: LngLat = [-0.002, 0];
+    const end: LngLat = [0.002, 0];
+    const other: LngLat = [-0.002, -0.001];
+    const nodes = [
+      { id: "old", coordinates: oldStart, elevationM: 0 },
+      { id: "current", coordinates: current, elevationM: 0 },
+      { id: "end", coordinates: end, elevationM: 0 },
+      { id: "other", coordinates: other, elevationM: 0 },
+    ];
+    const edges = [
+      { id: "original", from: "old", to: "end", lengthM: 500 },
+      { id: "clear", from: "current", to: "end", lengthM: 300 },
+      { id: "deep", from: "current", to: "end", lengthM: 100, coordinates: [current, [0, 0.001], end] as const },
+      { id: "nearby", from: "current", to: "other", lengthM: 10 },
+    ].map((edge) => ({ ...edge, modes: ["walk"] as const, flags: [] }));
+    const targets = nodes.slice(-2).map(({ id, coordinates }) => ({
+      id, nodeId: id, coordinates, sourceId: "synthetic", kind: "assembly-area" as const,
+    }));
+    const hazardZone: AreaGeometry = {
+      type: "Polygon",
+      coordinates: [[[-0.0002, 0.0008], [0.0002, 0.0008], [0.0002, 0.0012], [-0.0002, 0.0012], [-0.0002, 0.0008]]],
+    };
+    const router = createRouter({ nodes, edges }, targets, { hazardZone });
+    const walk = { mode: "walk" as const };
+    const previous = router.route({ ...walk, start: oldStart });
+    if (previous.status !== "ok") throw new Error("Expected the initial route");
+    expect(previous.targetSafePointId).toBe("end");
+    expect(router.route({ ...walk, start: current })).toMatchObject({ status: "ok", targetSafePointId: "other" });
+
+    const fix = { lon: current[0], lat: 0.00005, accuracyM: 6 };
+    expect(router.reroute(previous, fix, walk)).toMatchObject({
+      status: "ok", targetSafePointId: "end", pathNodeIds: ["current", "end"], distanceM: 300,
+    });
+    expect(router.reroute(previous, fix, { ...walk, closedEdgeIds: ["clear", "deep"] }))
+      .toMatchObject({ status: "unreachable", reason: "no-route" });
+    expect(router.reroute(previous, fix, walk, { maxSnapDistanceM: 5 }))
+      .toMatchObject({ status: "unreachable", reason: "off-graph" });
+    expect(router.reroute(previous, { ...fix, lat: 0.1 }, walk))
+      .toMatchObject({ status: "unreachable", reason: "off-graph" });
+  });
 });

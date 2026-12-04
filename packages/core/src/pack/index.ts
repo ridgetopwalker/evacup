@@ -123,6 +123,7 @@ function isGraph(value: unknown): value is RoutingGraph {
     && Array.isArray(edge.modes) && edge.modes.length > 0 && edge.modes.every((mode) => edgeModes.has(mode))
     && Array.isArray(edge.flags) && edge.flags.every((flag) => edgeFlags.has(flag))
     && (edge.name === undefined || typeof edge.name === "string")
+    && (edge.ref === undefined || typeof edge.ref === "string")
     && (edge.coordinates === undefined || (Array.isArray(edge.coordinates)
       && edge.coordinates.length >= 2 && edge.coordinates.every(isLngLat))))
     && unique(value.edges, (edge) => edge.id);

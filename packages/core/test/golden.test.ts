@@ -120,7 +120,11 @@ const handlers = {
       for (const node of expected.pathMustExclude ?? []) expect(result.pathNodeIds).not.toContain(node);
       if (expected.pathNodeIds) expect(result.pathNodeIds).toEqual(expected.pathNodeIds);
       if (expected.coordinates) expect(result.coordinates).toEqual(expected.coordinates);
-      if (expected.steps) expect(result.steps).toEqual(expected.steps);
+      if (expected.steps) {
+        // V1 vectors compare the original step shape. Structured metadata has separate unit tests.
+        const steps = result.steps.map(({ name, ref, coordinateIndex, bearingBeforeDeg, bearingAfterDeg, ...step }) => step);
+        expect(steps).toEqual(expected.steps);
+      }
     }
   },
   safety({ input, expected }: VectorCases["safety"]) {

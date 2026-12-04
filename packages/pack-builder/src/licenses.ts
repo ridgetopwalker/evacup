@@ -26,6 +26,7 @@ const standardLicenseUrls: ReadonlyMap<string, string> = new Map([
   ["Apache-2.0", metadataLicense.licenseUrl],
   ["CC-BY-4.0", worldCoverLicense.licenseUrl],
   ["ODbL-1.0", odblUrl],
+  ["OFL-1.1", "https://openfontlicense.org/open-font-license-official-text/"],
 ]);
 
 function dogamiAttribution({ dataset, attribution }: InputArtifact["source"]): string {
