@@ -13,5 +13,6 @@ export { createEd25519Verifier, createPackReader, PackSignatureError, packSignat
 export { loadTrustedPackKeys } from "./pack/keys.js";
 export { checkSafetyInvariants, SAFETY_GEOMETRY_TOLERANCE_M, PACK_BUDGET_BYTES, SEASIDE_PACK_BUDGET_BYTES } from "./pack/safety.js";
 export { createRouter } from "./router/index.js";
+export { createRouteProgressTracker } from "./router/progress.js";
 export { evaluateRules, rulesV1 } from "./rules/index.js";
 export { isAreaGeometry, isLngLat, isRecord, isTimestamp } from "./validation.js";

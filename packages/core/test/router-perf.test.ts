@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { build } from "esbuild";
 import { expect, it } from "vitest";
-import type { RouteResult } from "../src/index.js";
+import type { RerouteResult, RouteResult } from "../src/index.js";
 
 const packPath = process.env.EVACUP_PERF_PACK ?? "/workspace/evacup-m1/pack-build/seaside-local-signed-f0c8f32";
 const packMissing = !existsSync(packPath);
@@ -12,9 +12,11 @@ if (packMissing) console.info(`Skipping router performance test. Local pack miss
 
 interface PerfResult {
   route: RouteResult;
+  reroute?: RerouteResult;
   buildMs: number;
   routeMs: number;
   totalMs: number;
+  rerouteMs: number;
 }
 
 it.skipIf(packMissing)("constructs and routes with every signed pack zone in under two seconds", async () => {
@@ -29,11 +31,16 @@ it.skipIf(packMissing)("constructs and routes with every signed pack zone in und
   const worker = new Worker(outputFiles[0].text, { eval: true, workerData: packPath });
   try {
     const [result] = await once(worker, "message", { signal: AbortSignal.timeout(5000) }) as [PerfResult];
-    const { route, buildMs, routeMs, totalMs } = result;
+    const { route, reroute, buildMs, routeMs, totalMs, rerouteMs } = result;
     console.info(`Signed pack router: ${buildMs.toFixed(1)} ms construction + ${routeMs.toFixed(1)} ms route = ${totalMs.toFixed(1)} ms total.`);
+    console.info(`Signed pack same-target reroute: ${rerouteMs.toFixed(1)} ms.`);
     expect(totalMs).toBeLessThan(2000);
+    expect(rerouteMs).toBeLessThan(500);
     expect(route.status).toBe("ok");
-    if (route.status === "ok") expect(route.distanceM).toBeGreaterThan(0);
+    if (route.status === "ok") {
+      expect(route.distanceM).toBeGreaterThan(0);
+      expect(reroute).toMatchObject({ status: "ok", targetSafePointId: route.targetSafePointId });
+    }
   } finally {
     await worker.terminate();
   }

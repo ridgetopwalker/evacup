@@ -476,6 +476,8 @@ export interface RoutingEdge {
   readonly modes: readonly RouteMode[];
   readonly flags: readonly EdgeFlag[];
   readonly name?: string;
+  /** Route reference from the source way's OSM ref tag. */
+  readonly ref?: string;
   /** Optional edge shape in travel order, including the endpoints. */
   readonly coordinates?: readonly LngLat[];
 }
@@ -562,7 +564,16 @@ export interface RouteStep {
   readonly coordinates: LngLat;
   readonly distanceM: number;
   readonly instruction: string;
+  /** Legacy alias for name. */
   readonly edgeName?: string;
+  readonly name?: string;
+  readonly ref?: string;
+  /** Index of the maneuver in the route's coordinates. */
+  readonly coordinateIndex?: number;
+  /** Direction of travel entering the maneuver, clockwise from true north in [0, 360). */
+  readonly bearingBeforeDeg?: number;
+  /** Direction of travel leaving the maneuver, clockwise from true north in [0, 360). */
+  readonly bearingAfterDeg?: number;
 }
 
 export type RouteResult =
@@ -584,6 +595,68 @@ export type RouteResult =
 
 export interface Router {
   route(request: RouteRequest): RouteResult;
+}
+
+export interface NavigationFix {
+  readonly lat: number;
+  readonly lon: number;
+  /** Nonnegative horizontal accuracy in meters. */
+  readonly accuracyM: number;
+  readonly headingDeg?: number;
+  readonly speedMps?: number;
+}
+
+export interface RouteProgressOptions {
+  /** Enter when farther than this plus fix accuracy. Defaults to 30 m. */
+  readonly offRouteEnterM?: number;
+  /** Clear when distance plus accuracy is at most this. Defaults to 20 m. */
+  readonly offRouteExitM?: number;
+  /** Consecutive fixes outside the entry threshold. Defaults to 3. */
+  readonly offRouteEnterFixes?: number;
+  /** Consecutive fixes inside the exit threshold. Defaults to 2. */
+  readonly offRouteExitFixes?: number;
+  /** Defaults to 25 m. Arrival requires both remaining route distance and distance to the endpoint plus fix accuracy to fit. */
+  readonly arrivalRadiusM?: number;
+}
+
+export interface RouteProgressSnapshot {
+  /** Index of the next maneuver ahead, or the final arrival step. */
+  readonly stepIndex: number;
+  readonly distanceToNextManeuverM: number;
+  readonly distanceRemainingM: number;
+  /** Remaining ETA estimated at the computed route's average speed. */
+  readonly timeRemainingSeconds: number;
+  readonly snappedPosition: LngLat;
+  readonly alongRouteDistanceM: number;
+  readonly offRouteDistanceM: number;
+  readonly offRoute: boolean;
+  readonly arrived: boolean;
+}
+
+export interface RouteProgressTracker {
+  /** Call once per fresh fix. Invalid coordinates or accuracy throw RangeError. Arrival latches for this route. */
+  update(fix: NavigationFix): RouteProgressSnapshot;
+}
+
+export interface RerouteOptions {
+  /** Maximum distance from the fix to the nearest graph node. Defaults to 100 m. */
+  readonly maxSnapDistanceM?: number;
+}
+
+export type RerouteResult = Extract<RouteResult, { status: "ok" }> | {
+  readonly status: "unreachable";
+  readonly reason: "invalid-position" | "off-graph" | "no-route";
+  readonly snapDistanceM?: number;
+};
+
+export interface NavigationRouter extends Router {
+  /** Reuse this router's graph and hazard preference while keeping the previously selected target. */
+  reroute(
+    previousRoute: Extract<RouteResult, { status: "ok" }>,
+    fix: NavigationFix,
+    request: Omit<RouteRequest, "start">,
+    options?: RerouteOptions,
+  ): RerouteResult;
 }
 
 /** Returns a multiplier for walking speed given signed rise over run in the travel direction. */

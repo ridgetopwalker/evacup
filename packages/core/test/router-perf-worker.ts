@@ -19,5 +19,11 @@ const router = createRouter(graph, safePoints, { hazardZone });
 const built = performance.now();
 const route = router.route({ start: [-123.9237927, 45.985653], mode: "walk" });
 const routed = performance.now();
+const reroute = route.status === "ok" ? router.reroute(route, {
+  lon: route.coordinates[0][0], lat: route.coordinates[0][1], accuracyM: 5,
+}, { mode: "walk" }) : undefined;
 
-parentPort!.postMessage({ route, buildMs: built - started, routeMs: routed - built, totalMs: routed - started });
+parentPort!.postMessage({
+  route, reroute, buildMs: built - started, routeMs: routed - built, totalMs: routed - started,
+  rerouteMs: performance.now() - routed,
+});

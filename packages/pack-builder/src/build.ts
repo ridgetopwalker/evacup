@@ -81,8 +81,8 @@ function describePmtiles({ path, layers, archiveLayers, raster }: InputArtifact)
   };
 }
 
-function pmtilesOutput(
-  input: InputArtifact, license: PackLicenseMetadata, landcoverDetected: boolean | null,
+function copyOutput(
+  input: InputArtifact, license: PackLicenseMetadata, landcoverDetected?: boolean | null,
 ): OutputArtifact {
   const { bytes, sha256 } = input.source.input;
   return {
@@ -138,6 +138,7 @@ async function writeDirectory(destination: string, write: (temporary: string) =>
 async function writeArtifact(directory: string, artifact: OutputArtifact): Promise<void> {
   const { file, content } = artifact;
   const destination = join(directory, file.path);
+  await mkdir(dirname(destination), { recursive: true });
   if (Buffer.isBuffer(content)) {
     await writeFile(destination, content);
     return;
@@ -283,7 +284,10 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const tileChecks = new Map<string, ReturnType<typeof describePmtiles>>(pmtilesLayerChecks.map((check) => [check.path, check]));
   const tiles = inputs.artifacts.filter(({ path }) => tileChecks.has(path));
   for (const tile of tiles) {
-    outputs.push(pmtilesOutput(tile, outputLicense(tile, tile.path), tileChecks.get(tile.path)!.landcoverDetected));
+    outputs.push(copyOutput(tile, outputLicense(tile, tile.path), tileChecks.get(tile.path)!.landcoverDetected));
+  }
+  for (const glyph of inputs.artifacts.filter(({ path }) => path.startsWith("glyphs/"))) {
+    outputs.push(copyOutput(glyph, outputLicense(glyph, glyph.path)));
   }
   const attributionPath = "attribution.json";
   const manifestBase: PackManifest = {
@@ -333,11 +337,17 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   let selected = outputs;
   let final = original;
   const trimmed: PackOutput[] = [];
-  const helpful = outputs.filter(({ file }) => file.class === "H").sort((a, b) => b.file.bytes - a.file.bytes);
-  for (const artifact of helpful) {
+  const helpful = outputs.filter(({ file }) => file.class === "H");
+  const glyphs = helpful.filter(({ file }) => file.path.startsWith("glyphs/"));
+  // A font needs both ranges and its redistribution notice.
+  const trimGroups = helpful.filter((item) => !glyphs.includes(item)).map((item) => [item]);
+  if (glyphs.length) trimGroups.push(glyphs);
+  const groupBytes = (group: OutputArtifact[]) => group.reduce((sum, { file }) => sum + file.bytes, 0);
+  trimGroups.sort((a, b) => groupBytes(b) - groupBytes(a));
+  for (const group of trimGroups) {
     if (final.size.totalBytes <= PACK_BUDGET_BYTES) break;
-    trimmed.push(artifact.file);
-    selected = selected.filter((item) => item !== artifact);
+    trimmed.push(...group.map(({ file }) => file));
+    selected = selected.filter((item) => !group.includes(item));
     final = candidate(selected);
   }
 

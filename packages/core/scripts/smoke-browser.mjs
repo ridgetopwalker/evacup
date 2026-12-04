@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  checkSafetyInvariants, createRouter, evaluateRules, loadTrustedPackKeys, parseCapXml, pointInPolygon, rulesV1,
+  checkSafetyInvariants, createRouteProgressTracker, createRouter, evaluateRules, loadTrustedPackKeys,
+  parseCapXml, pointInPolygon, rulesV1,
 } from "../dist/browser.js";
 
 const polygon = {
@@ -30,6 +31,19 @@ assert.equal(decision.mode, null);
 const router = createRouter({ nodes: [], edges: [] }, []);
 assert.deepEqual(router.route({ start: [0, 0], mode: "walk" }), { status: "unreachable" });
 
+const destination = [0, 0.001];
+const navigator = createRouter({
+  nodes: [{ id: "a", coordinates: [0, 0], elevationM: 0 }, { id: "b", coordinates: destination, elevationM: 0 }],
+  edges: [{ id: "ab", from: "a", to: "b", lengthM: 110, modes: ["walk"], flags: [] }],
+}, [{ id: "safe", nodeId: "b", coordinates: destination, sourceId: "test", kind: "assembly-area" }]);
+const route = navigator.route({ start: [0, 0], mode: "walk" });
+assert.equal(route.status, "ok");
+const tracker = createRouteProgressTracker(route);
+assert.equal(tracker.update({ lat: 0, lon: 0, accuracyM: 3 }).distanceToNextManeuverM, 110);
+const arrivalFix = { lat: destination[1], lon: destination[0], accuracyM: 3 };
+assert.equal(tracker.update(arrivalFix).arrived, true);
+assert.equal(navigator.reroute(route, arrivalFix, { mode: "walk" }).targetSafePointId, "safe");
+
 const safetyVectors = JSON.parse(readFileSync(new URL("../../../fixtures/vectors/safety.v1.json", import.meta.url), "utf8"));
 assert.ok(safetyVectors.cases.length > 0);
 for (const { id, input, expected } of safetyVectors.cases) {
@@ -40,4 +54,4 @@ for (const { id, input, expected } of safetyVectors.cases) {
 const trustedKeys = await loadTrustedPackKeys();
 assert.equal(trustedKeys.get("evacup-pack-b77d1125a099")?.type, "public");
 
-console.log("Browser bundle smoke OK (geometry, CAP, rules, routing, safety, pack trust)");
+console.log("Browser bundle smoke OK (geometry, CAP, rules, routing, navigation progress, safety, pack trust)");

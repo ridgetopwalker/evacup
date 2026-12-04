@@ -311,6 +311,7 @@ export function convertGraph(
     if (!modes.length) return { intersects: true, reason: "No supported walk or drive access in the source tags" };
     const flags = edgeFlags(tags);
     const name = tags.name === undefined ? undefined : requiredText(tags.name, "way name");
+    const ref = tags.ref === undefined ? undefined : requiredText(tags.ref, "way ref");
 
     const rawIds = properties.nodeIds;
     if (input.origin === "osm" && rawIds === undefined) throw new Error("OSM ways require explicit nodeIds");
@@ -350,9 +351,9 @@ export function convertGraph(
         const reverse = directionalModes(modes, tags, true);
         const evidence: [LngLat, LngLat] = [from.coordinates, to.coordinates];
         if (forward.length) edges.push({ id: edgeId + "/f", wayId: id, from: from.id, to: to.id,
-          coordinates: evidence, modes: forward, flags, name, lengthM });
+          coordinates: evidence, modes: forward, flags, name, ref, lengthM });
         if (reverse.length) edges.push({ id: edgeId + "/r", wayId: id, from: to.id, to: from.id,
-          coordinates: [evidence[1], evidence[0]], modes: reverse, flags, name, lengthM });
+          coordinates: [evidence[1], evidence[0]], modes: reverse, flags, name, ref, lengthM });
         return evidence;
       }));
     });

@@ -6,10 +6,16 @@ import { isLngLat, isRecord, isTimestamp } from "@evacup/core";
 import type { BBox, LngLat, PackDatasetSource, PackInputProvenance, PackLicenseMetadata } from "@evacup/core";
 import { readPmtilesMetadata } from "./pmtiles.js";
 
+export const glyphPaths = [
+  "glyphs/EvacUpSans-Regular/0-255.pbf",
+  "glyphs/EvacUpSans-Regular/256-511.pbf",
+  "glyphs/EvacUpSans-Regular/OFL.txt",
+] as const;
+
 export const inputPaths = [
   "zones.geojson", "safe-points.geojson", "ways.geojson", "elevation.json",
   "routes.geojson", "wave-arrival.geojson", "basemap.pmtiles", "seaside-base.pmtiles", "topo.pmtiles",
-  "flood-zones.geojson", "waterways.geojson", "hillshade.pmtiles",
+  "flood-zones.geojson", "waterways.geojson", "hillshade.pmtiles", ...glyphPaths,
 ] as const;
 export type InputPath = typeof inputPaths[number];
 type Origin = "dogami" | "osm" | "elevation" | "synthetic" | "other";
@@ -133,10 +139,10 @@ export async function fileStatus(path: string) {
   }
 }
 
-async function readInput(path: string, opaque = false) {
+async function readInput(path: string, format: "json" | "pmtiles" | "binary" = "json") {
   const file = await openInput(path);
   try {
-    if (!opaque) {
+    if (format === "json") {
       const bytes = await file.readFile();
       let data: unknown;
       try {
@@ -147,7 +153,7 @@ async function readInput(path: string, opaque = false) {
       return { bytes: bytes.byteLength, sha256: digest(bytes), data };
     }
     const before = await file.stat({ bigint: true });
-    const { layers: archiveLayers, raster } = await readPmtilesMetadata(file);
+    const { layers: archiveLayers, raster } = format === "pmtiles" ? await readPmtilesMetadata(file) : {};
     const hash = createHash("sha256");
     let bytes = 0;
     for await (const chunk of file.createReadStream({ autoClose: false })) {
@@ -203,21 +209,25 @@ function readSource(entry: unknown, path: InputPath) {
 export async function loadInputs(directory: string): Promise<BuildInputs> {
   const { data: config, bytes, sha256 } = await readInput(join(directory, "sources.json"));
   if (!isRecord(config) || !isRecord(config.inputs)) throw new Error("sources.json must have an inputs object");
-  if (Object.hasOwn(config.inputs, "basemap.pmtiles") && Object.hasOwn(config.inputs, "seaside-base.pmtiles")) {
+  const sources = config.inputs;
+  if (Object.hasOwn(sources, "basemap.pmtiles") && Object.hasOwn(sources, "seaside-base.pmtiles")) {
     throw new Error("Declare just one basemap input");
   }
   const names = new Set<string>(inputPaths);
-  for (const path of Object.keys(config.inputs)) {
+  for (const path of Object.keys(sources)) {
     if (!names.has(path)) throw new Error("Unsupported declared input " + path);
   }
   for (const path of inputPaths.slice(0, 4)) {
-    if (!Object.hasOwn(config.inputs, path)) throw new Error("Missing source metadata for " + path);
+    if (!Object.hasOwn(sources, path)) throw new Error("Missing source metadata for " + path);
+  }
+  const glyphCount = glyphPaths.filter((path) => Object.hasOwn(sources, path)).length;
+  if (glyphCount !== 0 && glyphCount !== glyphPaths.length) {
+    throw new Error("Offline glyphs require both Latin ranges and the font license");
   }
   const testPoints = config.zoneTestPoints;
   if (testPoints !== undefined && (!Array.isArray(testPoints) || testPoints.length === 0 || !testPoints.every(isLngLat))) {
     throw new Error("zoneTestPoints must be a nonempty array of WGS84 positions");
   }
-  const sources = config.inputs;
   const seenIds = new Set(["pack-metadata", "esa-worldcover"]);
   const artifacts: InputArtifact[] = [];
   for (const path of inputPaths) {
@@ -229,7 +239,12 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     const { source, provenance, origin, dogami, layers } = readSource(sources[path], path);
     if (seenIds.has(source.id)) throw new Error("Duplicate or reserved source ID " + source.id);
     seenIds.add(source.id);
-    const { data, bytes, sha256, archiveLayers, raster } = await readInput(filePath, path.endsWith(".pmtiles"));
+    const format = path.startsWith("glyphs/") ? "binary" : path.endsWith(".pmtiles") ? "pmtiles" : "json";
+    if (format === "binary" && (origin !== "other" || dogami || source.license !== "OFL-1.1")) {
+      throw new Error(path + " requires an OFL-1.1 font source");
+    }
+    const { data, bytes, sha256, archiveLayers, raster } = await readInput(filePath, format);
+    if (format === "binary" && bytes === 0) throw new Error("Empty offline glyph input: " + path);
     artifacts.push({
       path, filePath, data, origin, layers, archiveLayers, raster,
       dogami: dogami || (archiveLayers?.some((layer) => dogamiLayer.test(layer)) ?? false),
