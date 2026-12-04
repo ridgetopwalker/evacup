@@ -1,4 +1,5 @@
-import { distanceToPolygonBoundary, haversineDistance, pointInPolygon } from "../geo/index.js";
+import { haversineDistance } from "../geo/index.js";
+import { indexPolygon } from "../geo/polygon-index.js";
 import type {
   CreateRouter, LngLat, RouteManeuver, RouteResult, RouteStep, RoutingEdge, RoutingNode, WalkSpeedFactor,
 } from "../types.js";
@@ -158,10 +159,17 @@ function routeDetails(start: RoutingNode, path: readonly Edge[]) {
 export const createRouter: CreateRouter = (graph, safePoints, options = {}) => {
   const nodes = new Map(graph.nodes.filter((node) => isLngLat(node.coordinates)).map((node) => [node.id, node]));
   const allNodes = [...nodes.values()];
-  const { hazardZone } = options;
+  const hazard = options.hazardZone ? indexPolygon(options.hazardZone) : undefined;
   const speedFactor = options.walkSpeedFactor ?? defaultWalkSpeedFactor;
-  const depth = (point: LngLat) => hazardZone && pointInPolygon(point, hazardZone)
-    ? distanceToPolygonBoundary(point, hazardZone) ?? 0 : 0;
+  const depth = (point: LngLat) => hazard?.contains(point) ? hazard.distanceToBoundary(point) ?? 0 : 0;
+  const nodeDepths = new Map<string, number>();
+  const nodeDepth = (node: RoutingNode): number => {
+    const cached = nodeDepths.get(node.id);
+    if (cached !== undefined) return cached;
+    const value = depth(node.coordinates);
+    nodeDepths.set(node.id, value);
+    return value;
+  };
 
   const incoming = new Map<string, Edge[]>();
   for (const edge of [...graph.edges].sort((a, b) => compareIds(a.id, b.id))) {
@@ -170,14 +178,14 @@ export const createRouter: CreateRouter = (graph, safePoints, options = {}) => {
     if (!from || !to || !Number.isFinite(edge.lengthM) || edge.lengthM <= 0 || edge.flags.includes("closed")) continue;
     const shape = [from.coordinates, ...(edge.coordinates?.slice(1, -1) ?? []), to.coordinates];
     let deeperM = 0;
-    if (hazardZone) {
-      let last = depth(shape[0]);
+    if (hazard) {
+      let last = nodeDepth(from);
       for (let index = 1; index < shape.length; index++) {
-        for (const point of [midpoint(shape[index - 1], shape[index]), shape[index]]) {
-          const next = depth(point);
-          deeperM += Math.max(0, next - last - 0.01);
-          last = next;
-        }
+        const middle = depth(midpoint(shape[index - 1], shape[index]));
+        const next = index === shape.length - 1 ? nodeDepth(to) : depth(shape[index]);
+        deeperM += Math.max(0, middle - last - 0.01);
+        deeperM += Math.max(0, next - middle - 0.01);
+        last = next;
       }
     }
     const entries = incoming.get(to.id) ?? [];
@@ -189,8 +197,8 @@ export const createRouter: CreateRouter = (graph, safePoints, options = {}) => {
   for (const point of safePoints) {
     if (!isLngLat(point.coordinates)) continue;
     const node = point.nodeId === undefined ? snap(point.coordinates, allNodes)?.node : nodes.get(point.nodeId);
-    if (!node || (hazardZone && point.kind === "computed-boundary-node"
-      && (pointInPolygon(node.coordinates, hazardZone) || pointInPolygon(point.coordinates, hazardZone)))) continue;
+    if (!node || (hazard && point.kind === "computed-boundary-node"
+      && (hazard.contains(node.coordinates) || hazard.contains(point.coordinates)))) continue;
     const label = { nodeId: node.id, targetId: point.id, seconds: 0, deeperM: 0 };
     const existing = targets.get(node.id);
     if (!existing || compare(label, existing) < 0) targets.set(node.id, label);
