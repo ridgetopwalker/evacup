@@ -27,11 +27,32 @@
       "path": "graph.json",
       "sha256": "9cf70a4c1bfcffc997e8e1898e2242e469d7916800bf75b1b0b6bbf7e1adc8f8",
       "bytes": 18118
+    },
+    {
+      "path": "attribution.json",
+      "sha256": "f70d14a393033d3c314a837bd54e305809b51f3a5f73cdb3564c00f2cd573998",
+      "bytes": 3001
+    },
+    {
+      "path": "basemap.pmtiles",
+      "sha256": "24530b10ef555defd923c45a71557a02a1f03e9dbd5cec868c8449e9e533cd46",
+      "bytes": 14224
+    },
+    {
+      "path": "contours-synthetic.geojson",
+      "sha256": "372a2d9e1d5396945929ee4fccc0d9240e1405f4820ea26040314c2366491527",
+      "bytes": 1536
     }
   ],
   "signature": {
     "algorithm": "Ed25519",
     "keyId": "unsigned-synthetic",
     "value": ""
-  }
+  },
+  "bounds": [
+    -123.961,
+    45.979,
+    -123.955,
+    45.988
+  ]
 }

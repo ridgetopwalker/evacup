@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "packId": "bay-sample",
+  "region": "Bay City, CA",
+  "builtAt": "2026-06-01T00:00:00Z",
+  "bounds": [
+    -122.46,
+    37.79,
+    -122.44,
+    37.81
+  ],
+  "sources": [
+    {
+      "id": "synthetic-bay",
+      "dataset": "SYNTHETIC other-region test pack",
+      "version": "1",
+      "license": "Apache-2.0",
+      "attribution": "EvacUp synthetic fixtures"
+    }
+  ],
+  "files": [
+    {
+      "path": "zones.json",
+      "sha256": "6d9d505a22ed0b795f4e99dafb76494cdb2599fc5e633c3c49424cb27719669f",
+      "bytes": 635
+    },
+    {
+      "path": "safe-points.json",
+      "sha256": "7a8c32eed550e200c1b54755acde3bdfdade608b587e6cb00164cb571cf2bf90",
+      "bytes": 212
+    },
+    {
+      "path": "graph.json",
+      "sha256": "0aae1039c63920b171cd033f2ef20c91419b8081a32bbd597bbdd68a080eb52e",
+      "bytes": 487
+    },
+    {
+      "path": "attribution.json",
+      "sha256": "93731b4e98fbeb968ad70a447aa3dd2b8c09dc7f9f054fb96630355dfdf58af5",
+      "bytes": 772
+    }
+  ],
+  "signature": {
+    "algorithm": "Ed25519",
+    "keyId": "unsigned-synthetic",
+    "value": ""
+  }
+}

@@ -6,8 +6,8 @@
 /** STUB: T5 alert poller and regional snapshot (NWS + NTWC) are not available. Bundled CAP fixtures are used. */
 export const ALERT_POLLER_STUB = "STUB: alert poller / snapshot (T5) not connected; using bundled CAP fixtures.";
 
-/** STUB: T3 pack builder and T4 signing have not produced a real signed Seaside pack. The M0 synthetic unsigned sample is used. */
-export const PACK_BUILDER_STUB = "STUB: pack builder / signing (T3/T4) not connected; using unsigned synthetic seaside-sample.";
+/** STUB: T3 pack builder and T4 signing are not connected in the UI; the bundled unsigned sample pack is used. */
+export const PACK_BUILDER_STUB = "STUB: pack builder / signing (T3/T4) not connected; using the unsigned bundled sample pack.";
 
 /** STUB: T2 relevance filter is not in core. UI enforces the §4.2 must-keep list for layer toggles. */
 export const RELEVANCE_FILTER_STUB = "STUB: relevance filter (T2) not connected; UI enforces plan §4.2 must-keep layers.";

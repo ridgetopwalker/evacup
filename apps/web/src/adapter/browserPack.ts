@@ -1,15 +1,16 @@
+import type { PackManifest } from "@evacup/core";
 import { asset } from "../ui/html";
 import { createCoreAdapter } from "./coreAdapter";
+import { findPackFile, parseBundledPackIndex, packSizeBytesFromManifest, packSizePaths } from "./packAssets";
 import { httpPackSource } from "./packSource";
 import type { GeoJsonFeatureCollection } from "./types";
 import type { EvacCoreAdapter } from "./types";
-import { BUNDLED_PACK_SIZE_PATHS } from "./packSize";
 
-/**
- * Bundled synthetic sample pack (copy of fixtures/packs/seaside-sample) plus bundled
- * synthetic CAP fixtures. STUB: T3 pack builder and T5 poller will replace these.
- */
-export const SAMPLE_PACK_DIR = "packs/seaside-sample/";
+/** Well-known pointer to the bundled pack directory. The directory name is data, not UI code. */
+export const PACKS_INDEX_PATH = "packs/index.json";
+
+/** Shared synthetic hillshade used only when the pack itself has no hillshade file. */
+const FALLBACK_HILLSHADE = "packs/hillshade-synthetic.png";
 
 async function text(url: string): Promise<string> {
   const res = await fetch(url);
@@ -17,32 +18,57 @@ async function text(url: string): Promise<string> {
   return res.text();
 }
 
+async function maybeBytes(url: string): Promise<number | undefined> {
+  const res = await fetch(url);
+  if (!res.ok) return undefined;
+  return (await res.arrayBuffer()).byteLength;
+}
+
 async function json<T>(url: string): Promise<T> {
   return JSON.parse(await text(url)) as T;
 }
 
+async function measurePackSize(packDir: string, manifest: PackManifest): Promise<number> {
+  const extras: Record<string, number> = {};
+  for (const rel of packSizePaths(manifest)) {
+    const listed = manifest.files?.find((f) => f.path === rel);
+    if (rel === "manifest.json" || listed?.bytes == null) {
+      const n = await maybeBytes(asset(packDir + rel));
+      if (n != null) extras[rel] = n;
+    }
+  }
+  const attributionListed = manifest.files?.some((f) => f.path === "attribution.json");
+  if (!attributionListed) {
+    const n = await maybeBytes(asset(packDir + "attribution.json"));
+    if (n) extras["attribution.json"] = n;
+  }
+  return packSizeBytesFromManifest(manifest, extras);
+}
+
 export async function createBrowserCoreAdapter(): Promise<EvacCoreAdapter> {
-  const packBase = new URL(asset(SAMPLE_PACK_DIR), document.baseURI).href;
-  const [warningXml, advisoryXml, exerciseXml, flashFloodXml, contours] = await Promise.all([
+  const index = parseBundledPackIndex(await json(asset(PACKS_INDEX_PATH)));
+  const packDir = index.bundledDir;
+  const packBase = new URL(asset(packDir), document.baseURI).href;
+  const manifest = await json<PackManifest>(asset(packDir + "manifest.json"));
+  const basemapFile = findPackFile(manifest.files, "basemap") ?? "basemap.pmtiles";
+  const contoursFile = findPackFile(manifest.files, "contours");
+  const hillshadeFile = findPackFile(manifest.files, "hillshade");
+  const [warningXml, advisoryXml, exerciseXml, flashFloodXml, contours, packSizeBytes] = await Promise.all([
     text(asset("packs/alerts/warning.xml")),
     text(asset("packs/alerts/advisory.xml")),
     text(asset("packs/alerts/exercise.xml")),
     text(asset("packs/alerts/flash-flood-warning.xml")),
-    json<GeoJsonFeatureCollection>(asset(SAMPLE_PACK_DIR + "contours-synthetic.geojson")),
+    contoursFile
+      ? json<GeoJsonFeatureCollection>(asset(packDir + contoursFile))
+      : Promise.resolve({ type: "FeatureCollection" as const, features: [] }),
+    measurePackSize(packDir, manifest),
   ]);
-  const sizeBufs = await Promise.all(
-    BUNDLED_PACK_SIZE_PATHS.map(async (rel) => {
-      const res = await fetch(asset(rel));
-      if (!res.ok) return 0;
-      return (await res.arrayBuffer()).byteLength;
-    }),
-  );
   return createCoreAdapter({
     pack: httpPackSource(packBase),
     alerts: { warningXml, advisoryXml, exerciseXml, flashFloodXml },
     contours,
-    pmtilesUrl: asset(SAMPLE_PACK_DIR + "basemap.pmtiles"),
-    hillshadeUrl: asset("packs/hillshade-synthetic.png"),
-    packSizeBytes: sizeBufs.reduce((sum, n) => sum + n, 0),
+    pmtilesUrl: asset(packDir + basemapFile),
+    hillshadeUrl: hillshadeFile ? asset(packDir + hillshadeFile) : asset(FALLBACK_HILLSHADE),
+    packSizeBytes,
   });
 }

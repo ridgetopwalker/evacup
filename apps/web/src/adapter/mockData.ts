@@ -1,16 +1,23 @@
 import { t } from "../i18n/en";
 import type { DecisionView, MapPackStatus, RouteView, ScenarioId, EvacPoint } from "./types";
+import type { PackBounds } from "./packGeo";
 
-/** STUB: example data from the approved mockups (Seaside, OR) until @evacup/core is implemented. */
+/**
+ * M0 mock adapter fixture data. Seaside, OR is the first test case only;
+ * the wired core adapter reads region, bounds and size from the loaded pack.
+ */
+const MOCK_REGION = "Seaside, OR";
+const MOCK_DEST = "Seaside Heights";
+const MOCK_DEST_AREA = "Seaside Heights assembly area";
+export const MOCK_BOUNDS: PackBounds = [-123.961, 45.979, -123.955, 45.988];
 
 const SOURCE = {
   agency: t("copyNationalWeatherServiceNationalTsunamiWarning"),
   issuedText: t("copyIssued1218PmPtDecember"),
-  hazardText: t("copyHazardTsunamiWarningSeasideOregon"),
+  hazardText: t("copyHazardEventRegion", { event: "Tsunami warning", region: MOCK_REGION }),
   officialUrl: "https://www.tsunami.gov/",
   officialLabel: t("copyViewOfficialAlertOnTsunamiGov"),
 };
-
 const KIT = [
   { label: t("copyMedications") },
   { label: t("copyPhoneAndCharger") },
@@ -25,14 +32,14 @@ export const MOCK_DECISIONS: Record<Exclude<ScenarioId, "flash-flood" | "distant
     practice: false,
     kicker: "",
     headline: t("copyYouReSafeRightNow"),
-    placeName: t("placeSeaside"),
+    placeName: MOCK_REGION,
     inZone: true,
     inZoneText: t("inZone"),
     rows: [
       {
         tone: "zone",
         icon: "pin",
-        label: t("placeSeaside"),
+        label: MOCK_REGION,
         sublabel: t("inZone"),
         paragraphs: [
           t("copyYouAreInsideTheTsunamiEvacuation"),
@@ -41,8 +48,8 @@ export const MOCK_DECISIONS: Record<Exclude<ScenarioId, "flash-flood" | "distant
       {
         tone: "maps",
         icon: "download",
-        label: t("copyMapsReady52Mb"),
-        sublabel: t("copyOregonWashingtonCoast"),
+        label: t("copyMapsReadySize", { size: t("copyExamplePackSize") }),
+        sublabel: MOCK_REGION,
         href: "#/maps",
       },
       { tone: "points", icon: "pin", label: t("pointsTitle"), href: "#/points" },
@@ -54,8 +61,8 @@ export const MOCK_DECISIONS: Record<Exclude<ScenarioId, "flash-flood" | "distant
     practice: false,
     kicker: t("copyTsunamiWarning"),
     headline: t("go"),
-    windowText: t("copyLeaveWithin1HrSeasideOr"),
-    placeName: t("placeSeaside"),
+    windowText: t("copyLeaveWithinWindowRegion", { window: "1 hr", region: MOCK_REGION }),
+    placeName: MOCK_REGION,
     inZone: true,
     inZoneText: t("inZone"),
     rows: [
@@ -71,7 +78,7 @@ export const MOCK_DECISIONS: Record<Exclude<ScenarioId, "flash-flood" | "distant
         icon: "people",
         label: t("copyWhoToBring"),
         paragraphs: [
-          t("copyGatherFamilyFriendsAndPetsNow"),
+          t("copyGatherFamilyFriendsAndPetsNow", { destination: MOCK_DEST_AREA, distance: "0.6 mile east" }),
         ],
       },
     ],
@@ -82,8 +89,8 @@ export const MOCK_DECISIONS: Record<Exclude<ScenarioId, "flash-flood" | "distant
     practice: false,
     kicker: t("copyTsunamiWarning"),
     headline: t("goNow"),
-    subline: t("copyWithFamilyFriendsAbout20Min"),
-    placeName: t("placeSeaside"),
+    subline: t("copyWithFamilyFriendsAboutMinutes", { minutes: 20, region: MOCK_REGION }),
+    placeName: MOCK_REGION,
     inZone: true,
     inZoneText: t("inZone"),
     rows: [
@@ -93,7 +100,7 @@ export const MOCK_DECISIONS: Record<Exclude<ScenarioId, "flash-flood" | "distant
         label: t("copyGrabFamilyAndFriends"),
         sublabel: t("copyDonTPackLeaveNow"),
         paragraphs: [
-          t("copyTakeFamilyAndFriendsWithYou"),
+          t("copyTakeFamilyAndFriendsWithYou", { destination: MOCK_DEST_AREA, distance: "0.6 mile east" }),
         ],
       },
       {
@@ -101,7 +108,7 @@ export const MOCK_DECISIONS: Record<Exclude<ScenarioId, "flash-flood" | "distant
         icon: "info",
         label: t("copyWhyThisDecision"),
         paragraphs: [
-          t("copyATsunamiWarningIsInEffect"),
+          t("copyATsunamiWarningIsInEffect", { region: MOCK_REGION }),
           t("copySourceNwsTsunamiGovIssued12"),
         ],
       },
@@ -114,7 +121,7 @@ export const MOCK_DECISIONS: Record<Exclude<ScenarioId, "flash-flood" | "distant
     kicker: t("copyTsunamiAdvisory"),
     headline: t("stay"),
     subline: t("copyStayAwayFromTheBeach"),
-    placeName: t("placeSeaside"),
+    placeName: MOCK_REGION,
     inZone: true,
     inZoneText: t("inZone"),
     rows: [
@@ -134,14 +141,14 @@ export const MOCK_DECISIONS: Record<Exclude<ScenarioId, "flash-flood" | "distant
         checklist: KIT,
       },
     ],
-    source: { ...SOURCE, hazardText: t("copyHazardTsunamiAdvisorySeasideOregon") },
+    source: { ...SOURCE, hazardText: t("copyHazardEventRegion", { event: "Tsunami advisory", region: MOCK_REGION }) },
   },
   "no-data": {
     level: "no-data",
     practice: false,
     kicker: "",
     headline: t("copyWeDonTHaveEnoughData"),
-    placeName: t("placeSeaside"),
+    placeName: MOCK_REGION,
     inZone: true,
     inZoneText: t("inZone"),
     rows: [
@@ -161,21 +168,21 @@ export const MOCK_DECISIONS: Record<Exclude<ScenarioId, "flash-flood" | "distant
 export const ALERT_DETAIL = {
   heading: t("copyGoNowToHighGround"),
   why: [
-    t("copyATsunamiWarningIsInEffect2"),
+    t("copyATsunamiWarningIsInEffect2", { region: MOCK_REGION }),
     t("copyWalkingIsRecommendedAfterALong"),
   ],
   source: [
     t("copyNationalWeatherServiceNationalTsunamiWarning"),
     t("copyIssued1218PmPtDecember"),
-    t("copyHazardTsunamiWarningSeasideOregon"),
+    t("copyHazardEventRegion", { event: "Tsunami warning", region: MOCK_REGION }),
     t("copyEvacupIsACompanionToOfficial"),
   ],
 };
 
-/** Approximate Seaside, OR coordinates (example data). */
+/** Fixture coordinates and names for the M0 mock adapter (Seaside, OR test case). */
 export const MOCK_ROUTE: RouteView = {
-  destinationName: t("copySeasideHeights"),
-  placeName: t("placeSeaside"),
+  destinationName: MOCK_DEST,
+  placeName: MOCK_REGION,
   nextStep: { instruction: t("copyTurnRightOntoTheTrail") },
   walkMinutes: 12,
   walkMiles: 0.6,
@@ -205,7 +212,7 @@ export const MOCK_ROUTE: RouteView = {
 export const MOCK_POINTS: EvacPoint[] = [
   {
     id: "official-seaside-heights",
-    name: t("copySeasideHeightsAssemblyArea"),
+    name: MOCK_DEST_AREA,
     kind: "official",
     inZone: false,
     detail:
@@ -213,14 +220,14 @@ export const MOCK_POINTS: EvacPoint[] = [
   },
   {
     id: "custom-wahanna",
-    name: t("copyFriendSHouseOnWahannaRoad"),
+    name: "Friend's house on Wahanna Road",
     kind: "custom",
     inZone: false,
     detail: t("copyYourPointOutsideTheTsunamiZone"),
   },
   {
     id: "custom-avenue-u",
-    name: t("copyAvenueUParkingLot"),
+    name: "Avenue U parking lot",
     kind: "custom",
     inZone: true,
     detail:
@@ -229,12 +236,12 @@ export const MOCK_POINTS: EvacPoint[] = [
 ];
 
 export const MOCK_PACK: MapPackStatus = {
-  name: t("copyOregonWashingtonCoast"),
-  regionName: t("placeSeaside"),
-  sizeLabel: t("copy52Mb"),
+  name: "seaside-mockup",
+  regionName: MOCK_REGION,
+  sizeLabel: t("copyExamplePackSize"),
   statusText: t("copyReadyOffline"),
   detail:
-    t("copyReadyOfflineUpdatedToday914"),
+    t("copyReadyOfflineUpdatedToday914", { region: MOCK_REGION }),
   autoDownloadOnAlert: true,
   mapAttribution: "© OpenStreetMap",
   credits: [],

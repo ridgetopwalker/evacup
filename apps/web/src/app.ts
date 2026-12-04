@@ -1,6 +1,5 @@
 import { t } from "./i18n/en";
 import type { EvacCoreAdapter, MapLayerData, RouteView, ScenarioId, WeatherView } from "./adapter/types";
-import { SAMPLE_LOCATION } from "./adapter/coreAdapter";
 import { GPS_FLOOD_FIXTURE_LOCATION, GPS_FLOOD_ZONE_PACK, GPS_NOT_LOW_LYING_PACK } from "./adapter/floodFixtures";
 import { toLowLyingAnswer } from "./adapter/floodDistant";
 import { loadLayerVisibility, toggleLayer } from "./map/layerPrefs";
@@ -162,7 +161,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
             dismissFloodAsk: route.dismissFloodAsk,
             ...(hasGps
               ? {
-                  location: demo ? GPS_FLOOD_FIXTURE_LOCATION : SAMPLE_LOCATION,
+                  location: demo ? GPS_FLOOD_FIXTURE_LOCATION : await core.getDefaultLocation(),
                   floodPack: demo === "not-low-lying" ? GPS_NOT_LOW_LYING_PACK : demo === "low-lying" ? GPS_FLOOD_ZONE_PACK : undefined,
                 }
               : {}),

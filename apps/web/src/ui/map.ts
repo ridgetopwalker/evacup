@@ -1,4 +1,5 @@
 import type { LngLat, MapLayerData, RouteView } from "../adapter/types";
+import { boundsFromCoordinates, isPackBounds, type PackBounds } from "../adapter/packGeo";
 import { BASEMAP_ARCHIVE_KEY, loadBasemapArchive } from "../map/pmtilesSource";
 import { DEFAULT_LAYER_VISIBILITY, enforceMustKeep, type LayerVisibility, type MapLayerId } from "../map/layers";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
@@ -75,6 +76,14 @@ function point(c: LngLat) {
   };
 }
 
+
+function boundsForMap(layers: MapLayerData | undefined, route: RouteView): PackBounds | undefined {
+  if (isPackBounds(layers?.bounds)) return layers.bounds;
+  const coords: unknown[] = [route.start, route.end, ...(route.geometry ?? []), ...(route.trailGeometry ?? [])];
+  if (layers) coords.push(layers.zones, layers.safePoints, layers.contours);
+  return boundsFromCoordinates(coords);
+}
+
 export interface MountMapOptions {
   layers?: MapLayerData;
   visibility?: LayerVisibility;
@@ -106,7 +115,10 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
   maplibre.setWorkerUrl(workerUrl);
   await import("maplibre-gl/dist/maplibre-gl.css");
 
-  const bounds: Bounds = opts.layers?.bounds ?? [-123.961, 45.979, -123.955, 45.988];
+  const bounds = boundsForMap(opts.layers, route);
+  if (!bounds) {
+    throw new Error("Map has no pack bounds or geometry to frame");
+  }
   let baseOk = false;
   if (opts.layers?.pmtilesUrl) {
     try {

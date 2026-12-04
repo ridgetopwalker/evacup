@@ -53,9 +53,10 @@ persistent PRACTICE banner.
 - `src/adapter/types.ts` defines `EvacCoreAdapter`, the only surface the UI uses.
   It re-uses the core public types `Decision`, `DecisionAction`, `LngLat`,
   `RouteResult`, `SafePoint` from `@evacup/core`.
-- `src/adapter/mockAdapter.ts` + `mockData.ts` are STUBs with example data
-  (Seaside, OR). Swap in the core once `evaluateRules`, `createRouter` and
-  `createPackReader` are implemented.
+- `src/adapter/mockAdapter.ts` + `mockData.ts` are STUBs with example data for
+  the first test case (a Seaside, OR fixture). The wired adapter
+  (`createCoreAdapter`) reads packId, region, bounds, file names and size from
+  the loaded pack's manifest.
 - No rules, CAP parsing, geometry, pack reading, routing or Worker code lives here.
 
 ## Privacy and map data

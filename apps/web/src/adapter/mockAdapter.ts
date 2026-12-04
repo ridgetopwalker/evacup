@@ -3,7 +3,8 @@ import { t } from "../i18n/en";
 import { evaluateRules, rulesV1 } from "@evacup/core";
 import { DISTANT_WINDOW_MINUTES, presentDistantTsunami, presentFlashFlood } from "./floodDistant";
 import { SYNTHETIC_FLASH_FLOOD_ALERT, SYNTHETIC_TSUNAMI_WARNING_ALERT } from "./floodFixtures";
-import { ALERT_DETAIL, MOCK_DECISIONS, MOCK_PACK, MOCK_POINTS, MOCK_ROUTE } from "./mockData";
+import { centerOfBounds } from "./packGeo";
+import { ALERT_DETAIL, MOCK_BOUNDS, MOCK_DECISIONS, MOCK_PACK, MOCK_POINTS, MOCK_ROUTE } from "./mockData";
 import { browserStore, readBoolean, readJson, type KeyValueStore } from "./storage";
 
 const POINTS_KEY = "evacup.points.custom.v1";
@@ -130,9 +131,13 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
         contours: { type: "FeatureCollection" as const, features: [] },
         zones: { type: "FeatureCollection" as const, features: [] },
         safePoints: { type: "FeatureCollection" as const, features: [] },
-        bounds: [-123.961, 45.979, -123.955, 45.988] as const,
+        bounds: MOCK_BOUNDS,
       };
     },
+    async getDefaultLocation() {
+      return MOCK_ROUTE.start ?? centerOfBounds(MOCK_BOUNDS);
+    },
+
     async getAlertDetail(scenario: ScenarioId = "go-now"): Promise<AlertDetailView> {
       const key = scenario === "flash-flood" || scenario === "distant" ? "go-now" : scenario;
       const d = MOCK_DECISIONS[key] ?? MOCK_DECISIONS["go-now"];

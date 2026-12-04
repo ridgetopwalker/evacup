@@ -65,7 +65,6 @@ export const en = {
   customPointDetail: "Your point. Stored only on this device.",
   inZone: "In the tsunami zone",
   outsideZone: "Outside the tsunami zone",
-  placeSeaside: "Seaside, OR",
   nowWord: "NOW",
   leaveWithinPrefix: "Leave within ~",
   hr: "hr",
@@ -89,7 +88,7 @@ export const en = {
   // Presentation copy moved from adapter/mockData.ts (decision rows, sources, points).
   copyNationalWeatherServiceNationalTsunamiWarning: "National Weather Service, National Tsunami Warning Center.",
   copyIssued1218PmPtDecember: "Issued 12:18 PM PT, December 3, 2026.",
-  copyHazardTsunamiWarningSeasideOregon: "Hazard: Tsunami warning · Seaside, Oregon.",
+  copyHazardEventRegion: "Hazard: {event} · {region}.",
   copyViewOfficialAlertOnTsunamiGov: "View official alert on tsunami.gov",
   copyMedications: "Medications",
   copyPhoneAndCharger: "Phone and charger",
@@ -98,19 +97,18 @@ export const en = {
   copyRadioOrFlashlight: "Radio or flashlight",
   copyYouReSafeRightNow: "You're safe\nright now",
   copyYouAreInsideTheTsunamiEvacuation: "You are inside the tsunami evacuation zone. This is expected here. If an alert is issued, EvacUp will tell you to GO (leave within the time shown) or GO NOW (leave immediately with family and friends).",
-  copyMapsReady52Mb: "Maps ready · 52 MB",
-  copyOregonWashingtonCoast: "Oregon & Washington coast",
+  copyMapsReadySize: "Maps ready · {size}",
   copyTsunamiWarning: "Tsunami warning",
-  copyLeaveWithin1HrSeasideOr: "Leave within ~1 hr · Seaside, OR",
+  copyLeaveWithinWindowRegion: "Leave within ~{window} · {region}",
   copyWhatToTake: "What to take",
   copyWhoToBring: "Who to bring",
-  copyGatherFamilyFriendsAndPetsNow: "Gather family, friends, and pets now, then leave together. Nearest high ground is Seaside Heights assembly area, 0.6 mile east.",
-  copyWithFamilyFriendsAbout20Min: "With family & friends · about 20 min · Seaside, OR",
+  copyGatherFamilyFriendsAndPetsNow: "Gather family, friends, and pets now, then leave together. Nearest high ground is {destination}, {distance}.",
+  copyWithFamilyFriendsAboutMinutes: "With family & friends · about {minutes} min · {region}",
   copyGrabFamilyAndFriends: "Grab family and friends",
   copyDonTPackLeaveNow: "Don't pack — leave now",
-  copyTakeFamilyAndFriendsWithYou: "Take family and friends with you and leave now. Nearest high ground is Seaside Heights assembly area, 0.6 mile east. Do not take time to pack.",
+  copyTakeFamilyAndFriendsWithYou: "Take family and friends with you and leave now. Nearest high ground is {destination}, {distance}. Do not take time to pack.",
   copyWhyThisDecision: "Why this decision",
-  copyATsunamiWarningIsInEffect: "A tsunami warning is in effect for the Oregon coast after a strong nearby earthquake. You are in the evacuation zone. Official guidance is to go to high ground immediately, and take family and friends with you.",
+  copyATsunamiWarningIsInEffect: "A tsunami warning is in effect for {region} after a strong nearby earthquake. You are in the evacuation zone. Official guidance is to go to high ground immediately, and take family and friends with you.",
   copySourceNwsTsunamiGovIssued12: "Source: NWS / tsunami.gov. Issued 12:18 PM PT, December 3, 2026.",
   copyTsunamiAdvisory: "Tsunami advisory",
   copyStayAwayFromTheBeach: "Stay away from the beach",
@@ -118,26 +116,21 @@ export const en = {
   copyADistantEarthquakeInTheAleutian: "A distant earthquake in the Aleutian Islands triggered this advisory. There is no evacuation order here. Waves may be stronger at the shore, so stay off the beach and out of the water.",
   copySourceNwsTsunamiGov: "Source: NWS / tsunami.gov.",
   copyWhatToTakeIfYouLeave: "What to take if you leave",
-  copyHazardTsunamiAdvisorySeasideOregon: "Hazard: Tsunami advisory · Seaside, Oregon.",
   copyWeDonTHaveEnoughData: "We don't have enough data",
   copyEvacupCouldNotMakeAStay: "EvacUp could not make a stay-or-go decision from the data on this device. Listen for official alerts, and use Practice to walk through a sample tsunami.",
   copyGoNowToHighGround: "GO NOW to high ground",
-  copyATsunamiWarningIsInEffect2: "A tsunami warning is in effect for the Oregon coast after a strong nearby earthquake. You are in the Seaside evacuation zone. This is a GO NOW alert: leave immediately, and take family and friends with you. Official guidance is to go to high ground or far inland at once. Do not take time to pack.",
+  copyATsunamiWarningIsInEffect2: "A tsunami warning is in effect for {region} after a strong nearby earthquake. You are in the evacuation zone. This is a GO NOW alert: leave immediately, and take family and friends with you. Official guidance is to go to high ground or far inland at once. Do not take time to pack.",
   copyWalkingIsRecommendedAfterALong: "Walking is recommended. After a long coastal earthquake, roads may be damaged or jammed, and the first waves can arrive in about 15 to 20 minutes here.",
   copyEvacupIsACompanionToOfficial: "EvacUp is a companion to official alerts, not a replacement for Wireless Emergency Alerts, sirens, or local officials. Example data for this mockup.",
-  copySeasideHeights: "Seaside Heights",
   copyTurnRightOntoTheTrail: "Turn right onto the trail",
   copy06MileUsesATrail: "0.6 mile · uses a trail. Driving is 25 min for 1.1 miles.",
   copyRoadsMayJamWalkingIsFaster: "Roads may jam. Walking is faster here. US 101 is a chokepoint. The dashed line is a foot trail up the hill.",
-  copySeasideHeightsAssemblyArea: "Seaside Heights assembly area",
   copyOfficialHighGround06Mile: "Official high ground, 0.6 mile east, about 80 feet. Recommended for a tsunami. Stored as an official point, not only on this device.",
-  copyFriendSHouseOnWahannaRoad: "Friend's house on Wahanna Road",
   copyYourPointOutsideTheTsunamiZone: "Your point. Outside the tsunami zone, 1.4 miles. Usable in a tsunami. Stored only on this device.",
-  copyAvenueUParkingLot: "Avenue U parking lot",
   copy10MileSouthNearThe: "1.0 mile south, near the beach. Inside the tsunami zone — EvacUp will not route here during a tsunami. Stored only on this device.",
-  copy52Mb: "52 MB",
+  copyExamplePackSize: "52 MB",
   copyReadyOffline: "Ready offline",
-  copyReadyOfflineUpdatedToday914: "Ready offline. Updated today, 9:14 AM PT. Includes tsunami zones, roads, trails, and assembly areas from Seaside to the Washington coast. Always free. No account. No ads. Packs stay on this device. Example size for this mockup.",
+  copyReadyOfflineUpdatedToday914: "Ready offline. Updated today, 9:14 AM PT. Includes tsunami zones, roads, trails, and assembly areas for {region}. Always free. No account. No ads. Packs stay on this device. Example size for this mockup.",
   // Lawyer license memo 2026-12-04, drop-in text (D2 credits screen, B9 DOGAMI, C12 NWS/NTWC).
   aboutTitle: "About",
   creditsTitle: "About",
@@ -148,7 +141,7 @@ export const en = {
   creditsOsmCopyrightUrl: "https://www.openstreetmap.org/copyright",
   creditsOdblUrl: "https://opendatacommons.org/licenses/odbl/1-0/",
   creditsOsmOfferLocal:
-    "The OpenStreetMap-derived files in this pack (basemap.pmtiles, graph.json) are bundled with the app. A public release URL for these files and the build scripts will be added before any public release.",
+    "The OpenStreetMap-derived files in this pack are bundled with the app. A public release URL for these files and the build scripts will be added before any public release.",
   creditsElevationHeading: "Elevation",
   creditsUsgs:
     "U.S. Geological Survey, 3D Elevation Program (3DEP). Data available from U.S. Geological Survey, National Geospatial Program.",
@@ -156,7 +149,7 @@ export const en = {
   creditsDogamiHeading: "Tsunami evacuation data",
   creditsDogami:
     "Tsunami evacuation zones, assembly areas, evacuation routes and wave-arrival times: Oregon Department of Geology and Mineral Industries (DOGAMI). DOGAMI data is for informational purposes and may not have been prepared for or be suitable for legal, engineering, surveying, or site-specific purposes. DOGAMI reserves the right to update data without notification as new information becomes available. Assembly areas were determined for emergency planning and preparedness. There is no guarantee of safety at temporary assembly areas, and some are on private property where access may not be granted outside a disaster.",
-  creditsDogamiHold: "When a signed pack includes DOGAMI tsunami-evacuation data, the disclaimer above applies to that data.",
+  creditsDogamiHold: "When a signed pack includes agency tsunami-evacuation data, the pack's disclaimer applies to that data.",
   creditsAlertsHeading: "Alerts and weather",
   creditsAlerts:
     "Alerts: National Weather Service (weather.gov) and NOAA National Tsunami Warning Center (tsunami.gov). Weather: National Weather Service.",
@@ -164,12 +157,12 @@ export const en = {
     "ESA WorldCover land cover is not included in this pack's basemap (roads only), so no WorldCover credit is owed.",
   creditsAboutHeading: "About EvacUp",
   creditsAbout:
-    "EvacUp is an independent project of RidgetopWalker LLC. It is not an official emergency information source and is not affiliated with or endorsed by DOGAMI, the State of Oregon, NOAA, the National Weather Service, or the National Tsunami Warning Center. Use it as a companion to Wireless Emergency Alerts, sirens, and instructions from emergency officials. Follow official instructions for your location.",
+    "EvacUp is an independent project of RidgetopWalker LLC. It is not an official emergency information source and is not affiliated with or endorsed by the agencies that publish official alerts or the data in a regional pack. Use it as a companion to Wireless Emergency Alerts, sirens, and instructions from emergency officials. Follow official instructions for your location.",
   creditsContact: "Contact: dev@ridgetopwalker.com",
   creditsSyntheticNote:
     "This local build uses an unsigned synthetic sample pack. Its zones, safe points, contours and hillshade are synthetic stand-ins, not DOGAMI, USGS or NOAA data.",
   dogamiShort:
-    "Evacuation zones and assembly areas: Oregon DOGAMI (informational). Follow official instructions.",
+    "Evacuation zones and assembly areas come from the loaded pack. Follow official instructions.",
   dogamiShortSynthetic: "Sample pack is synthetic, not DOGAMI data.",
   officialNtwcAlert: "National Tsunami Warning Center alert:",
   asOf: "As of",
@@ -225,7 +218,11 @@ export const en = {
 
 export type StringKey = keyof typeof en;
 
-/** Look up an English UI string. Later languages use the same keys. */
-export function t(key: StringKey): string {
-  return en[key];
+/** Look up an English UI string. Later languages use the same keys. `{name}` is replaced when vars are passed. */
+export function t(key: StringKey, vars?: Record<string, string | number>): string {
+  const template = en[key];
+  if (!vars) return template;
+  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, name: string) =>
+    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match,
+  );
 }

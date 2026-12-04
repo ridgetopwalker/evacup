@@ -1,0 +1,16 @@
+{
+  "displayName": "Bay City, CA",
+  "mapAttribution": "\u00a9 OpenStreetMap",
+  "sources": [
+    {
+      "id": "osm-basemap",
+      "heading": "Map and routing data",
+      "attribution": "Map data \u00a9 OpenStreetMap contributors, available under the Open Database License (ODbL) 1.0.",
+      "copyrightUrl": "https://www.openstreetmap.org/copyright",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/"
+    }
+  ],
+  "nonAffiliation": "EvacUp is an independent project of RidgetopWalker LLC. It is not an official emergency information source and is not affiliated with or endorsed by the agencies whose data is in this pack.",
+  "contact": "Contact: dev@ridgetopwalker.com",
+  "syntheticNote": "This is an unsigned synthetic sample pack for tests."
+}

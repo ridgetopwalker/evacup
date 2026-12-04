@@ -255,6 +255,8 @@ export interface EvacCoreAdapter {
   getAlertDetail(scenario?: ScenarioId, opts?: { practice?: boolean }): Promise<AlertDetailView>;
   getWeather(): Promise<WeatherView>;
   getMapLayers(): Promise<MapLayerData>;
+  /** Pack-center stand-in until live device GPS is wired; also used when a screen has no user location. */
+  getDefaultLocation(): Promise<LngLat>;
 }
 
 /** Official alert text, verbatim from the parsed CAP alert (never paraphrased). */

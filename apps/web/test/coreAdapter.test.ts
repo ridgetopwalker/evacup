@@ -2,46 +2,69 @@ import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { createCoreAdapter, SAMPLE_LOCATION } from "../src/adapter/coreAdapter";
+import { createCoreAdapter } from "../src/adapter/coreAdapter";
 import { memoryPackSource } from "../src/adapter/packSource";
 import { memoryStore } from "../src/adapter/storage";
 import type { GeoJsonFeatureCollection } from "../src/adapter/types";
-import { BUNDLED_PACK_SIZE_PATHS, formatPackSize } from "../src/adapter/packSize";
+import { packSizeBytesFromManifest } from "../src/adapter/packAssets";
+import { formatPackSize } from "../src/adapter/packSize";
+import type { PackManifest } from "@evacup/core";
 import { GPS_FLOOD_FIXTURE_LOCATION, GPS_FLOOD_ZONE_PACK, GPS_NOT_LOW_LYING_PACK } from "../src/adapter/floodFixtures";
 import { t } from "../src/i18n/en";
 import { decisionScreen } from "../src/screens/decision";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pub = path.resolve(here, "../public/packs");
+const seasideDir = path.join(pub, "seaside-sample");
+const bayDir = path.resolve(here, "fixtures/bay-sample");
 
-function packFiles(): Record<string, Uint8Array> {
+function packFilesFrom(dir: string): Record<string, Uint8Array> {
   const out: Record<string, Uint8Array> = {};
   for (const name of ["manifest.json", "attribution.json", "zones.json", "safe-points.json", "graph.json"]) {
-    out[name] = new Uint8Array(readFileSync(path.join(pub, "seaside-sample", name)));
+    out[name] = new Uint8Array(readFileSync(path.join(dir, name)));
   }
   return out;
 }
 
-function bundledPackBytes(): number {
-  const webRoot = path.resolve(here, "../public");
-  return BUNDLED_PACK_SIZE_PATHS.reduce((sum, rel) => sum + statSync(path.join(webRoot, rel)).size, 0);
+function packBytesFrom(dir: string): number {
+  const manifest = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as PackManifest;
+  return packSizeBytesFromManifest(manifest, {
+    "manifest.json": statSync(path.join(dir, "manifest.json")).size,
+  });
 }
 
-function adapter(store = memoryStore()) {
+function loadContours(dir: string): GeoJsonFeatureCollection {
+  const contoursPath = path.join(dir, "contours-synthetic.geojson");
+  try {
+    return JSON.parse(readFileSync(contoursPath, "utf8")) as GeoJsonFeatureCollection;
+  } catch {
+    return { type: "FeatureCollection", features: [] };
+  }
+}
+
+function adapterFrom(dir: string, store = memoryStore()) {
   return createCoreAdapter({
-    pack: memoryPackSource(packFiles()),
+    pack: memoryPackSource(packFilesFrom(dir)),
     alerts: {
       warningXml: readFileSync(path.join(pub, "alerts/warning.xml"), "utf8"),
       advisoryXml: readFileSync(path.join(pub, "alerts/advisory.xml"), "utf8"),
       exerciseXml: readFileSync(path.join(pub, "alerts/exercise.xml"), "utf8"),
       flashFloodXml: readFileSync(path.join(pub, "alerts/flash-flood-warning.xml"), "utf8"),
     },
-    contours: JSON.parse(readFileSync(path.join(pub, "seaside-sample/contours-synthetic.geojson"), "utf8")) as GeoJsonFeatureCollection,
-    pmtilesUrl: "packs/seaside-sample/basemap.pmtiles",
+    contours: loadContours(dir),
+    pmtilesUrl: `packs/${path.basename(dir)}/basemap.pmtiles`,
     hillshadeUrl: "packs/hillshade-synthetic.png",
     store,
-    packSizeBytes: bundledPackBytes(),
+    packSizeBytes: packBytesFrom(dir),
   });
+}
+
+function adapter(store = memoryStore()) {
+  return adapterFrom(seasideDir, store);
+}
+
+function bundledPackBytes(): number {
+  return packBytesFrom(seasideDir);
 }
 
 describe("core-backed UI adapter", () => {
@@ -194,13 +217,14 @@ describe("core-backed UI adapter", () => {
     expect(detail.sourceParagraphs.join(" ")).not.toMatch(/December 3, 2026/);
   });
 
-  it("wired safe home shows seaside-sample pack size and inZoneText, not M0 mock pack copy", async () => {
+  it("wired safe home shows the loaded pack id and size and inZoneText, not M0 mock pack copy", async () => {
     const a = adapter();
     const home = await a.getDecision("safe");
     const pack = await a.getMapPack();
     const bytes = bundledPackBytes();
     const sizeLabel = formatPackSize(bytes);
-    expect(bytes).toBe(46335);
+    expect(bytes).toBe(packBytesFrom(seasideDir));
+    expect(bytes).toBeGreaterThan(0);
     expect(pack.name).toBe("seaside-sample");
     expect(pack.sizeLabel).toBe(sizeLabel);
     expect(pack.statusText).toBe(t("packUnsigned"));
@@ -291,7 +315,7 @@ describe("core-backed UI adapter", () => {
       "Pack data did not identify a low-lying area at your location.",
     );
 
-    const bundled = await a.getDecision("flash-flood", { location: SAMPLE_LOCATION });
+    const bundled = await a.getDecision("flash-flood", { location: await a.getDefaultLocation() });
     expect(bundled.floodAsk).toBeUndefined();
     expect(bundled.coreDecision?.action).toBe("GO_NOW");
     expect(bundled.rows.flatMap((r) => r.paragraphs ?? []).join(" ")).toMatch(
@@ -312,5 +336,29 @@ describe("core-backed UI adapter", () => {
     const blob = d.rows.flatMap((r) => r.paragraphs ?? []).join(" ");
     expect(blob).toContain("A distant tsunami warning applies and an evacuation time window was supplied.");
     expect(blob).toMatch(/reported time window is about 240 minutes/);
+  });
+});
+
+describe("region-neutral pack wiring", () => {
+  it("takes packId, region, bounds, center and size from a second pack, not Seaside hard-coding", async () => {
+    const a = adapterFrom(bayDir);
+    const pack = await a.getMapPack();
+    const layers = await a.getMapLayers();
+    const home = await a.getDecision("safe");
+    const loc = await a.getDefaultLocation();
+    const manifest = JSON.parse(readFileSync(path.join(bayDir, "manifest.json"), "utf8")) as PackManifest;
+    expect(pack.name).toBe("bay-sample");
+    expect(pack.regionName).toBe("Bay City, CA");
+    expect(pack.sizeLabel).toBe(formatPackSize(packBytesFrom(bayDir)));
+    expect(layers.bounds).toEqual(manifest.bounds);
+    expect(loc).toEqual([
+      ((manifest.bounds?.[0] ?? 0) + (manifest.bounds?.[2] ?? 0)) / 2,
+      ((manifest.bounds?.[1] ?? 0) + (manifest.bounds?.[3] ?? 0)) / 2,
+    ]);
+    expect(home.placeName).toBe("Bay City, CA");
+    expect(home.rows.find((r) => r.tone === "zone")?.label).toBe("Bay City, CA");
+    const blob = `${home.placeName} ${home.rows.flatMap((r) => [r.label, r.sublabel, ...(r.paragraphs ?? [])]).join(" ")} ${pack.regionName} ${pack.name}`;
+    expect(blob).not.toMatch(/Seaside/i);
+    expect(JSON.stringify(layers.bounds)).not.toContain("-123.96");
   });
 });

@@ -1,0 +1,13 @@
+[
+  {
+    "id": "assembly",
+    "kind": "assembly-area",
+    "name": "Bay Ridge assembly area",
+    "sourceId": "synthetic-bay",
+    "nodeId": "end",
+    "coordinates": [
+      -122.441,
+      37.805
+    ]
+  }
+]

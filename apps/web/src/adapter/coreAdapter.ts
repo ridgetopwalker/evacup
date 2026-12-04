@@ -17,6 +17,7 @@ import {
 import { officialSourceLabel } from "./sourceLabel";
 import { arrivalWindowInfo, DISTANT_WINDOW_MINUTES, presentDistantTsunami, presentFlashFlood } from "./floodDistant";
 import { loadPackAttribution, packSizeLabel, resolvePackCredits, type ResolvedPackCredits } from "./packCredits";
+import { centerOfBounds, packViewBounds, type PackBounds } from "./packGeo";
 import { ALERT_POLLER_STUB, PACK_BUILDER_STUB, WEATHER_STUB } from "./stubs";
 import { formatPtAsOf } from "../ui/time";
 import { MOCK_DECISIONS, MOCK_PACK } from "./mockData";
@@ -51,9 +52,6 @@ function unionAreas(geoms: readonly AreaGeometry[]): AreaGeometry | undefined {
 
 const POINTS_KEY = "evacup.points.custom.v1";
 const AUTO_DL_KEY = "evacup.settings.autoDownload.v1";
-
-/** Fixed example location inside the synthetic local tsunami strip. */
-export const SAMPLE_LOCATION: LngLat = [-123.96, 45.982];
 
 const METERS_PER_MILE = 1609.344;
 
@@ -102,9 +100,9 @@ function featureCollection(features: GeoJsonFeatureCollection["features"]): GeoJ
  *
  * Still stubbed (not core):
  * - alert poller / snapshot (T5): bundled CAP fixtures
- * - pack builder / signing (T3/T4): unsigned synthetic seaside-sample
+ * - pack builder / signing (T3/T4): unsigned bundled sample pack
  * - weather snapshot (T6): sample evacuation-relevant strip
- * - live device GPS: review fixtures and the sample location only
+ * - live device GPS: review fixtures and the pack center until GPS is wired
  */
 export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
   const store = opts.store ?? browserStore();
@@ -121,6 +119,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     packId: string;
     manifest: PackManifest;
     credits: ResolvedPackCredits;
+    bounds: PackBounds;
+    defaultLocation: LngLat;
   }> | null = null;
 
   function loadPack() {
@@ -131,9 +131,31 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const graph = await reader.loadGraph();
       const attribution = await loadPackAttribution(opts.pack);
       const credits = resolvePackCredits(manifest, attribution);
-      return { zones: [...zones.zones], safePoints, graph, packId: manifest.packId, manifest, credits };
+      const zoneList = [...zones.zones];
+      const bounds = packViewBounds(manifest, [
+        ...zoneList.map((z) => z.geometry),
+        ...safePoints.map((pt) => pt.coordinates),
+        ...graph.nodes.map((n) => n.coordinates),
+      ]);
+      if (!bounds) {
+        throw new Error("Pack has no manifest.bounds or geometry to derive a view from");
+      }
+      return {
+        zones: zoneList,
+        safePoints,
+        graph,
+        packId: manifest.packId,
+        manifest,
+        credits,
+        bounds,
+        defaultLocation: centerOfBounds(bounds),
+      };
     })();
     return loaded;
+  }
+
+  async function defaultLocation(): Promise<LngLat> {
+    return (await loadPack()).defaultLocation;
   }
 
   async function regionName(): Promise<string> {
@@ -147,7 +169,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     return classifyZoneLocation(point, geometry, 150);
   }
 
-  function situationFor(scenario: ScenarioId, practice: boolean) {
+  function situationFor(scenario: ScenarioId, practice: boolean, location: LngLat) {
     const freshness =
       scenario === "no-data"
         ? { alerts: "stale" as const, pack: "fresh" as const }
@@ -156,7 +178,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     if (scenario === "go") {
       return {
         hazard: "tsunami" as const,
-        location: SAMPLE_LOCATION,
+        location,
         zoneStatus: "inside" as const,
         officialOrderPresent: false,
         alerts: alertsFor(scenario, practice),
@@ -170,7 +192,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     if (scenario === "go-now") {
       return {
         hazard: "tsunami" as const,
-        location: SAMPLE_LOCATION,
+        location,
         zoneStatus: "inside" as const,
         officialOrderPresent: false,
         alerts: alertsFor(scenario, practice),
@@ -183,7 +205,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     if (scenario === "stay") {
       return {
         hazard: "tsunami" as const,
-        location: SAMPLE_LOCATION,
+        location,
         zoneStatus: "inside" as const,
         officialOrderPresent: false,
         alerts: alertsFor(scenario, practice),
@@ -196,7 +218,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     // safe home and no-data: no active alert. Stale feeds stay NO_DATA.
     return {
       hazard: "tsunami" as const,
-      location: SAMPLE_LOCATION,
+      location,
       zoneStatus: "inside" as const,
       officialOrderPresent: false,
       alerts: [],
@@ -305,9 +327,10 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         });
       }
       if (scenario === "distant") {
+        const location = callOpts?.location ?? await defaultLocation();
         const situation = {
           hazard: "tsunami" as const,
-          location: SAMPLE_LOCATION,
+          location,
           zoneStatus: "inside" as const,
           officialOrderPresent: false,
           alerts: practice ? [exercise] : [warning],
@@ -320,8 +343,9 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         const coreDecision = evaluateRules(rulesV1, situation);
         return presentDistantTsunami(coreDecision, { practice, placeName: await regionName() });
       }
-      const zoneStatus = await zoneStatusAt(SAMPLE_LOCATION);
-      const situation = { ...situationFor(scenario, practice), zoneStatus };
+      const location = callOpts?.location ?? await defaultLocation();
+      const zoneStatus = await zoneStatusAt(location);
+      const situation = { ...situationFor(scenario, practice, location), zoneStatus };
       const coreDecision = evaluateRules(rulesV1, situation);
       const actionLevel = levelFromAction(coreDecision.action);
       const level = presentLevel(scenario, actionLevel, situation.dataFreshness.alerts);
@@ -404,10 +428,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           const reasons = (coreDecision.reasons ?? []).map((r) => r.trim()).filter(Boolean);
           if (reasons.length) {
             paras.push(...reasons);
-          } else {
-            const first = row.paragraphs?.[0];
-            if (first && !/Seaside Heights|0\.6 mile|December 3, 2026/i.test(first)) paras.push(first);
-            else if (level === "go" || level === "go-now") paras.push(t("alertDetailGoWhy"));
+          } else if (level === "go" || level === "go-now") {
+            paras.push(t("alertDetailGoWhy"));
           }
           if (sourceLine && !paras.some((p) => p.includes(sourceLine))) paras.push(sourceLine);
           return { ...row, paragraphs: paras };
@@ -425,8 +447,9 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       // sample includes a "ves" point; the UI never offers it as a destination.
       const destinations = pack.safePoints.filter((p) => p.kind !== "ves");
       const router = createRouter(pack.graph, destinations, geometry ? { hazardZone: geometry } : {});
-      const walk = router.route({ start: SAMPLE_LOCATION, mode: "walk" });
-      const drive = router.route({ start: SAMPLE_LOCATION, mode: "drive" });
+      const start = pack.defaultLocation;
+      const walk = router.route({ start, mode: "walk" });
+      const drive = router.route({ start, mode: "drive" });
       if (walk.status !== "ok") {
         return {
           destinationName: t("highGround"),
@@ -438,9 +461,9 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           driveMiles: 0,
           usesTrail: false,
           notes: [t("noRoute")],
-          start: SAMPLE_LOCATION,
-          end: SAMPLE_LOCATION,
-          geometry: [SAMPLE_LOCATION],
+          start,
+          end: start,
+          geometry: [start],
         };
       }
       const target = pack.safePoints.find((p) => p.id === walk.targetSafePointId);
@@ -460,8 +483,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           `${miles(walk.distanceM)} ${t("mile")}. ${t("drivingIs")} ${driveOk ? minutes(driveOk.etaSeconds) : 0} ${t("min")} for ${driveOk ? miles(driveOk.distanceM) : 0} ${t("miles")}.`,
           t("syntheticPackNote"),
         ],
-        start: walk.coordinates[0] ?? SAMPLE_LOCATION,
-        end: walk.coordinates[walk.coordinates.length - 1] ?? SAMPLE_LOCATION,
+        start: walk.coordinates[0] ?? pack.defaultLocation,
+        end: walk.coordinates[walk.coordinates.length - 1] ?? pack.defaultLocation,
         geometry: [...walk.coordinates],
       };
     },
@@ -619,8 +642,12 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         contours: opts.contours,
         zones,
         safePoints,
-        bounds: [-123.961, 45.979, -123.955, 45.988],
+        bounds: pack.bounds,
       };
+    },
+
+    async getDefaultLocation() {
+      return defaultLocation();
     },
   };
 }

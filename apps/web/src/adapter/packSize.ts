@@ -12,14 +12,4 @@ export function formatPackSize(bytes: number): string {
   return `${n} MB`;
 }
 
-/** Bundled sample files whose bytes make up the displayed pack size. */
-export const BUNDLED_PACK_SIZE_PATHS = [
-  "packs/seaside-sample/manifest.json",
-  "packs/seaside-sample/attribution.json",
-  "packs/seaside-sample/zones.json",
-  "packs/seaside-sample/safe-points.json",
-  "packs/seaside-sample/graph.json",
-  "packs/seaside-sample/basemap.pmtiles",
-  "packs/seaside-sample/contours-synthetic.geojson",
-  "packs/hillshade-synthetic.png",
-] as const;
+export { packSizeBytesFromManifest, packSizePaths } from "./packAssets";
