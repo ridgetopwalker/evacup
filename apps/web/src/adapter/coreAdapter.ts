@@ -39,6 +39,7 @@ import type {
   ScenarioId,
   OfficialAlertText,
   WeatherView,
+  LicenceDoc,
 } from "./types";
 import { levelFromAction } from "./types";
 import { t } from "../i18n/en";
@@ -91,6 +92,22 @@ function officialPointDetail(_kind: string, credits: Pick<ResolvedPackCredits, "
   const source = t("dogamiSourceLine");
   if (credits.syntheticNote) return `${base}. ${source} ${t("fromSamplePack")}.`;
   return `${base}. ${source}`;
+}
+
+/** Licence and notice files listed in the pack manifest (full texts shown in About). */
+export function licencePathsFromManifest(paths: readonly string[]): string[] {
+  const wanted = paths.filter((p) => /(^|\/)(THIRD-PARTY-NOTICES|LICEN[CS]E|NOTICE|OFL)(\.txt|\.md)?$/i.test(p));
+  const rank = (p: string) => (/THIRD-PARTY/i.test(p) ? 0 : /^LICEN/i.test(p) ? 1 : 2);
+  return [...new Set(wanted)].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
+export function licenceTitle(path: string): string {
+  if (/THIRD-PARTY-NOTICES/i.test(path)) return "Third-party notices";
+  if (/^LICEN/i.test(path)) return "EvacUp pack licence";
+  const font = path.match(/^glyphs\/([^/]+)\/OFL/i);
+  if (font) return `Font licence (OFL): ${font[1]}`;
+  if (/OFL/i.test(path)) return "Font licence (OFL)";
+  return path;
 }
 
 function packAssetBase(pmtilesUrl: string): string {
@@ -808,6 +825,22 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const base = packAssetBase(opts.pmtilesUrl);
       if (!base) return [];
       return packSizePaths(pack.manifest).map((rel) => base + rel);
+    },
+
+    async getLicenceTexts(): Promise<LicenceDoc[]> {
+      const pack = await loadPack();
+      const decoder = new TextDecoder("utf-8");
+      const paths = licencePathsFromManifest((pack.manifest.files ?? []).map((f) => f.path));
+      const docs: LicenceDoc[] = [];
+      for (const path of paths) {
+        try {
+          const bytes = await opts.pack.getBytes(path);
+          docs.push({ path, title: licenceTitle(path), text: decoder.decode(bytes) });
+        } catch {
+          // A missing optional file is skipped; the page shows what the pack ships.
+        }
+      }
+      return docs;
     },
 
     async isOfflineMapsSaved() {

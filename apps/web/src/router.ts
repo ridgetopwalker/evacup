@@ -13,6 +13,7 @@ export type RouteName =
   | "no-data"
   | "credits"
   | "about"
+  | "licences"
   | "settings"
   | "flood"
   | "distant"
@@ -55,6 +56,7 @@ const NAMES: RouteName[] = [
   "no-data",
   "credits",
   "about",
+  "licences",
   "settings",
   "flood",
   "distant",

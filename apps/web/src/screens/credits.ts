@@ -3,6 +3,7 @@ import type { MapPackStatus } from "../adapter/types";
 import { esc } from "../ui/html";
 import { backHeader, phoneShell, type FrameOpts } from "./shell";
 import { TEST_BUILD_BANNER_TEXT } from "../ui/testBanner";
+import { licenceCopy, mapStyleLineHtml } from "./licences";
 
 /**
  * About screen. Data-licence and attribution lines come from the loaded pack
@@ -30,7 +31,7 @@ function dogamiFineprint(fineprint: string | undefined): string {
   return `<p class="fineprint" data-dogami-disclaimer>${esc(quoted)}</p>`;
 }
 
-export function aboutScreen(frame: FrameOpts, backHref = "#/home", pack?: MapPackStatus): string {
+export function aboutScreen(frame: FrameOpts, backHref = "#/home", pack?: MapPackStatus, licencesHref?: string): string {
   const packSections =
     pack?.credits?.length
       ? pack.credits
@@ -53,7 +54,9 @@ export function aboutScreen(frame: FrameOpts, backHref = "#/home", pack?: MapPac
     top: backHeader(backHref, frame),
     body: `<div class="body credits-body"><h1 class="h-status page-title-tight">${esc(t("aboutTitle"))}</h1><p class="fineprint about-test-notice" data-notice-text>${esc(
       TEST_BUILD_BANNER_TEXT,
-    )}</p>${packSections}${section(
+    )}</p>${packSections}${mapStyleLineHtml()}${
+      licencesHref ? `<p class="body-text"><a class="licences-link" data-licences-link href="${esc(licencesHref)}">${esc(licenceCopy.rowLabel)}</a></p>` : ""
+    }${section(
       t("creditsAboutHeading"),
       aboutParas,
     )}${packDetails}${synthetic ? `<p class="fineprint" data-synthetic-note>${esc(synthetic)}</p>` : ""}<div class="spacer"></div></div>`,

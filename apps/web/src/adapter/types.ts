@@ -227,6 +227,15 @@ export interface MapPackStatus {
   syntheticNote?: string;
 }
 
+/** One licence or notice file shipped in the pack (THIRD-PARTY-NOTICES, LICENSE, font OFL). */
+export interface LicenceDoc {
+  /** Path inside the pack, e.g. "THIRD-PARTY-NOTICES". */
+  path: string;
+  title: string;
+  /** Full text, unchanged. */
+  text: string;
+}
+
 export interface WeatherHour {
   label: string;
   tempF: number;
@@ -283,6 +292,8 @@ export interface EvacCoreAdapter {
   listPoints(): Promise<EvacPoint[]>;
   addCustomPoint(input: { name: string }): Promise<EvacPoint>;
   getMapPack(): Promise<MapPackStatus>;
+  /** Full licence and notice texts from the loaded pack, for About > Open-source licences. */
+  getLicenceTexts(): Promise<LicenceDoc[]>;
   setAutoDownload(on: boolean): Promise<void>;
   getAlertDetail(scenario?: ScenarioId, opts?: { practice?: boolean }): Promise<AlertDetailView>;
   getWeather(): Promise<WeatherView>;

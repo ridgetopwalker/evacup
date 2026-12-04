@@ -1,3 +1,4 @@
+import { poiInHazardZone, poiKindLabel, showPoiCard } from "../map/poiDetail";
 import type { LngLat, MapLayerData, RouteView } from "../adapter/types";
 import { boundsFromCoordinates, isPackBounds, type PackBounds } from "../adapter/packGeo";
 import {
@@ -46,6 +47,8 @@ export const MAPLIBRE_LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
     "water-labels",
     "road-labels",
     "road-refs",
+    "road-shields-state",
+    "road-shields-us",
     "place-labels",
     "poi-key",
     "poi-key-dot",
@@ -68,7 +71,13 @@ function imageCorners(b: Bounds) {
   ] as [[number, number], [number, number], [number, number], [number, number]];
 }
 
-const LABEL_FONT = "EvacUpSans-Regular";
+// Noto Sans glyphs shipped in the pack (OFL). Regular for streets and POI text, Medium for
+// places and shields, Italic for water. Detail stays muted so the route line and turn
+// banner remain the strongest elements.
+const FONT_REGULAR = ["Noto Sans Regular"];
+const FONT_MEDIUM = ["Noto Sans Medium"];
+const FONT_ITALIC = ["Noto Sans Italic"];
+const LABEL_FONT = FONT_REGULAR[0];
 
 function glyphsUrlForPack(pmtilesUrl: string | undefined): string | undefined {
   if (!pmtilesUrl) return undefined;
@@ -79,11 +88,48 @@ function glyphsUrlForPack(pmtilesUrl: string | undefined): string | undefined {
   return `${abs.href}glyphs/{fontstack}/{range}.pbf`;
 }
 
+/** Sprite base URL for the pack (MapLibre appends .json/.png and @2x). */
+function spriteUrlForPack(pmtilesUrl: string | undefined): string | undefined {
+  if (!pmtilesUrl) return undefined;
+  const cut = pmtilesUrl.lastIndexOf("/");
+  if (cut < 0) return undefined;
+  const abs = new URL(pmtilesUrl.slice(0, cut + 1), globalThis.location?.href ?? "http://localhost/");
+  return `${abs.href}sprites/light`;
+}
+
+const SHIELD_TEXT = ["coalesce", ["get", "shield_text"], ["get", "ref"]] as unknown as string;
+const SHIELD_CHARS = ["min", 5, ["max", 1, ["length", ["to-string", SHIELD_TEXT]]]];
+/** State routes: network "US:XX" (two letters), not interstate or US highway. */
+export const STATE_ROUTE_FILTER = [
+  "all",
+  ["has", "network"],
+  ["==", ["slice", ["get", "network"], 0, 3], "US:"],
+  ["==", ["length", ["get", "network"]], 5],
+  ["!=", ["get", "network"], "US:US"],
+  ["!=", ["get", "network"], "US:I"],
+] as unknown[];
+export const US_ROUTE_FILTER = ["==", ["get", "network"], "US:US"] as unknown[];
+/** POI kinds with an icon in the sprite. */
+export const POI_ICON_KINDS = ["hospital", "fire_station", "police", "school"] as const;
+export const POI_ICON_EXPR = [
+  "match",
+  ["get", "kind"],
+  "hospital",
+  "hospital",
+  "fire_station",
+  "fire",
+  "police",
+  "police",
+  "school",
+  "school",
+  "",
+] as unknown[];
+
 
 const TEXT = ["coalesce", ["get", "name:en"], ["get", "name"]] as unknown as string;
 
 function basemapLayers() {
-  const font = [LABEL_FONT];
+  const font = FONT_REGULAR;
   return [
     { id: "base-background", type: "background" as const, paint: { "background-color": "#eef2e6" } },
     {
@@ -174,7 +220,7 @@ function basemapLayers() {
       filter: ["has", "name"],
       layout: {
         "text-field": TEXT,
-        "text-font": font,
+        "text-font": FONT_ITALIC,
         "text-size": 12,
       },
       paint: { "text-color": "#2f6f86", "text-halo-color": "#e7f3f7", "text-halo-width": 1.2 },
@@ -201,7 +247,7 @@ function basemapLayers() {
       source: "basemap",
       "source-layer": "roads",
       minzoom: 11,
-      filter: ["has", "ref"],
+      filter: ["all", ["has", "ref"], ["!", ["has", "network"]]],
       layout: {
         "symbol-placement": "line" as const,
         "text-field": ["get", "ref"] as unknown as string,
@@ -218,26 +264,75 @@ function basemapLayers() {
       filter: ["has", "name"],
       layout: {
         "text-field": TEXT,
-        "text-font": font,
+        "text-font": FONT_MEDIUM,
         "text-size": ["match", ["get", "kind"], "locality", 15, "neighbourhood", 12, "macrohood", 12, 11],
       },
       paint: { "text-color": "#243848", "text-halo-color": "#ffffff", "text-halo-width": 1.4 },
     },
+    // Route shields: state routes get the EvacUp state shield (US:S-Nchar), US highways the
+    // generic shield. icon-text-fit sizes the shield around the number using the sprite content box.
+    {
+      id: "road-shields-state",
+      type: "symbol" as const,
+      source: "basemap",
+      "source-layer": "roads",
+      minzoom: 11,
+      filter: STATE_ROUTE_FILTER,
+      layout: {
+        "symbol-placement": "line" as const,
+        "symbol-spacing": 280,
+        "icon-image": ["concat", "US:S-", ["to-string", SHIELD_CHARS], "char"] as unknown as string,
+        "icon-text-fit": "both" as const,
+        "icon-text-fit-padding": [1, 2, 1, 2] as [number, number, number, number],
+        "icon-rotation-alignment": "viewport" as const,
+        "text-rotation-alignment": "viewport" as const,
+        "text-field": SHIELD_TEXT,
+        "text-font": FONT_MEDIUM,
+        "text-size": 10,
+      },
+      paint: { "text-color": "#2b2b2b", "icon-opacity": 0.92 },
+    },
+    {
+      id: "road-shields-us",
+      type: "symbol" as const,
+      source: "basemap",
+      "source-layer": "roads",
+      minzoom: 11,
+      filter: US_ROUTE_FILTER,
+      layout: {
+        "symbol-placement": "line" as const,
+        "symbol-spacing": 280,
+        "icon-image": ["concat", "generic_shield-", ["to-string", SHIELD_CHARS], "char"] as unknown as string,
+        "icon-text-fit": "both" as const,
+        "icon-text-fit-padding": [1, 2, 1, 2] as [number, number, number, number],
+        "icon-rotation-alignment": "viewport" as const,
+        "text-rotation-alignment": "viewport" as const,
+        "text-field": SHIELD_TEXT,
+        "text-font": FONT_MEDIUM,
+        "text-size": 10,
+      },
+      paint: { "text-color": "#2b2b2b", "icon-opacity": 0.92 },
+    },
+    // Hospital (H), fire, police and school icons from z13. Text sits below the icon, muted.
     {
       id: "poi-key",
       type: "symbol" as const,
       source: "basemap",
       "source-layer": "pois",
       minzoom: 13,
-      filter: ["in", "kind", "school", "hospital", "fire_station", "police", "shelter"],
+      filter: ["in", ["get", "kind"], ["literal", [...POI_ICON_KINDS]]] as unknown as import("maplibre-gl").FilterSpecification,
       layout: {
+        "icon-image": POI_ICON_EXPR as unknown as string,
+        "icon-size": 0.95,
+        "icon-allow-overlap": false,
         "text-field": TEXT,
         "text-font": font,
         "text-size": 11,
-        "text-offset": [0, 0.8],
+        "text-offset": [0, 1.1],
         "text-anchor": "top" as const,
+        "text-optional": true,
       },
-      paint: { "text-color": "#3a4a3a", "text-halo-color": "#ffffff", "text-halo-width": 1.2 },
+      paint: { "text-color": "#4a5a4a", "text-halo-color": "#ffffff", "text-halo-width": 1.2, "icon-opacity": 0.9 },
     },
     {
       id: "poi-key-dot",
@@ -245,7 +340,7 @@ function basemapLayers() {
       source: "basemap",
       "source-layer": "pois",
       minzoom: 13,
-      filter: ["in", "kind", "school", "hospital", "fire_station", "police", "shelter"],
+      filter: ["==", ["get", "kind"], "shelter"] as unknown as import("maplibre-gl").FilterSpecification,
       paint: {
         "circle-radius": 3.5,
         "circle-color": "#5d7260",
@@ -344,9 +439,11 @@ export function addDangerZoneLayers(map: ZoneLayerMap, zones: unknown): void {
 
 export function offlineBaseStyle(bounds: Bounds, pmtilesUrl?: string) {
   const glyphs = glyphsUrlForPack(pmtilesUrl);
+  const sprite = spriteUrlForPack(pmtilesUrl);
   return {
     version: 8 as const,
     ...(glyphs ? { glyphs } : {}),
+    ...(sprite ? { sprite } : {}),
     sources: {
       basemap: {
         type: "vector" as const,
@@ -366,6 +463,36 @@ function line(coords: readonly LngLat[]) {
     properties: {},
     geometry: { type: "LineString" as const, coordinates: coords.map((c) => [c[0], c[1]]) },
   };
+}
+
+type PoiTapMap = {
+  on: (type: "click", layer: string, listener: (e: { features?: Array<{ properties?: Record<string, unknown> | null; geometry: { type: string; coordinates: unknown } }>; lngLat: { lng: number; lat: number } }) => void) => unknown;
+  getCanvas: () => HTMLCanvasElement;
+};
+
+/**
+ * Tapping a basemap POI (hospital, fire, police, school, shelter) opens a card with the
+ * OpenStreetMap detail line, plus "In the hazard zone" when it sits inside the hazard area.
+ * POIs are never routable: the card has no Go button and no link. On-device only.
+ */
+function attachPoiTap(map: PoiTapMap, container: HTMLElement, zones: MapLayerData["zones"] | undefined): void {
+  const host = container.parentElement ?? container;
+  for (const layer of ["poi-key", "poi-key-dot"]) {
+    map.on("click", layer, (e) => {
+      const f = e.features?.[0];
+      if (!f) return;
+      const props = f.properties ?? {};
+      const name = String(props["name:en"] ?? props.name ?? "").trim();
+      const kind = typeof props.kind === "string" ? props.kind : undefined;
+      const coords = f.geometry.type === "Point" ? (f.geometry.coordinates as [number, number]) : [e.lngLat.lng, e.lngLat.lat];
+      const here: [number, number] = [coords[0], coords[1]];
+      showPoiCard(host, {
+        name: name || poiKindLabel(kind) || "Place",
+        kind,
+        inHazard: poiInHazardZone(here, zones as never),
+      });
+    });
+  }
 }
 
 function point(c: LngLat) {
@@ -469,6 +596,7 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
   };
   map.on("movestart", onUserCamera);
   map.on("zoomstart", onUserCamera);
+  if (baseOk) attachPoiTap(map as never, container, opts.layers?.zones);
 
   map.on("load", () => {
     const layers = opts.layers;
@@ -646,6 +774,7 @@ export async function mountPointMiniMap(
     interactive: false,
   });
   container.dataset.basemap = baseOk ? "pmtiles" : "missing";
+  if (baseOk) attachPoiTap(map as never, container, layers?.zones);
 
   map.on("load", () => {
     if (layers?.zones) {

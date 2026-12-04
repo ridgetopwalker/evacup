@@ -13,6 +13,7 @@ import {
 import { goNowBarHtml, scenarioQuery, tabBarHtml } from "./shellChrome";
 import { withTabChrome } from "./homeTabs";
 import { tabsCopy } from "./tabsCopy";
+import { licenceCopy } from "../screens/licences";
 import type { AlertState } from "./alertState";
 
 export function unitsOptionsHtml(name = "distance-units"): string {
@@ -62,6 +63,11 @@ export function moreTabScreen(
       icon: "info",
       label: t("aboutTitle"),
       href: `#/about${scenarioQuery(o.scenario, o.practice, { from: "more" })}`,
+    })}${rowHtml({
+      tone: "source",
+      icon: "info",
+      label: licenceCopy.rowLabel,
+      href: `#/licences${scenarioQuery(o.scenario, o.practice, { from: "more" })}`,
     })}</div><div class="spacer"></div></div>`,
   });
   return withTabChrome(html, goNowBarHtml(o.alert, o.scenario, o.practice) + tabBarHtml("more", o.scenario, o.practice));

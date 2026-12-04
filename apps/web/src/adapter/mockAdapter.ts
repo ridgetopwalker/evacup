@@ -110,6 +110,9 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
       const auto = readBoolean(store, AUTO_DL_KEY, MOCK_PACK.autoDownloadOnAlert);
       return { ...MOCK_PACK, autoDownloadOnAlert: auto };
     },
+    async getLicenceTexts() {
+      return [];
+    },
     async setAutoDownload(on: boolean) {
       store.set(AUTO_DL_KEY, JSON.stringify(on));
     },

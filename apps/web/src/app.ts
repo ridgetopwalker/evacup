@@ -9,6 +9,7 @@ import { browserStore, type KeyValueStore } from "./adapter/storage";
 import { aboutBackHref, parseRoute } from "./router";
 import { decisionScreen } from "./screens/decision";
 import { navDesktopScreen, navPhoneScreen } from "./screens/nav";
+import { licencesScreen } from "./screens/licences";
 import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./screens/other";
 import type { FrameOpts } from "./screens/shell";
 import { mountAreaMap, mountMap, mountPointMiniMap } from "./ui/map";
@@ -31,7 +32,8 @@ import { arrivalApplies, clearArrival, loadArrival } from "./tabs/arrival";
 import { ensureNavSession, isStartCardOpen, startNavSession } from "./tabs/navSession";
 import { goNowBarHtml, officialAlertBannerHtml, scenarioQuery, tabBarHtml, testBannerFlowHtml } from "./tabs/shellChrome";
 import { backHeaderHtml, bindTabsInteractions, loadAlertState, maybeCloseStartCardByDistance, previousTabHref, type ChromeSpec } from "./tabs/appTabs";
-import { bindNavNoticeControls, isDemoLocation, isOutsidePackBounds, syncNoRouteControls, updateOutsideNotice } from "./nav/navNotices";
+import { bindNavNoticeControls, isOutsidePackBounds, isDemoLocation, reconcileDemoLocation, reexpandNoRoute, setDemoLocation, setNoRouteCollapsed, syncNoRouteControls, updateOutsideNotice } from "./nav/navNotices";
+import { isOfficialAlert } from "./tabs/alertState";
 
 const DESKTOP_MIN_WIDTH = 900;
 
@@ -147,6 +149,7 @@ function titleFor(name: string): string {
     maps: "Offline maps · EvacUp",
     "no-data": "Not enough data · EvacUp",
     about: "About · EvacUp",
+    licences: "Open-source licences · EvacUp",
     credits: "About · EvacUp",
     flood: "Flash-flood warning · EvacUp",
     distant: "Distant tsunami warning · EvacUp",
@@ -271,6 +274,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     let layerData: MapLayerData | undefined;
     let weather: WeatherView | undefined;
     const practice = route.practice;
+    // Demo location is Practice only: leaving Practice turns it off.
+    reconcileDemoLocation(practice, false);
     switch (route.name) {
       case "home":
       case "go":
@@ -374,6 +379,9 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         if (/[?&]sim=noroute/.test(location.hash)) routeView = noRouteView(routeView);
         if (location.hash.includes("start=1")) {
           startNavSession();
+          // A new navigation start is a new route attempt: show the full fallback again.
+          setNoRouteCollapsed(false);
+          setDemoLocation(false);
           // Consume the flag so a re-render (Got it, layer toggle) does not reopen the start card.
           const cleaned = location.hash.replace(/([?&])start=1(&|$)/, (_m, a: string, b: string) => (b ? a : "")).replace(/[?&]$/, "");
           history.replaceState(history.state, "", cleaned || "#/nav");
@@ -387,6 +395,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
           mapAttribution: pack.mapAttribution,
           startCard: isStartCardOpen(),
           detailsHref: `#/details${scenarioQuery(route.scenario, practice)}`,
+          alertActive: isOfficialAlert(alert.kind),
+          demoLocation: reconcileDemoLocation(practice, isOfficialAlert(alert.kind)),
         };
         html = desktop ? navDesktopScreen(routeView, frame, navOpts) : navPhoneScreen(routeView, frame, navOpts);
         chrome = { kind: "takeover", navStartCard: !desktop && isStartCardOpen() };
@@ -426,8 +436,20 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       case "credits":
         alert = await loadAlertState(core, route.scenario, practice);
         html = withTabChrome(
-          aboutScreen(frame, aboutBackHref(route), await core.getMapPack()),
+          aboutScreen(
+            frame,
+            aboutBackHref(route),
+            await core.getMapPack(),
+            `#/licences${scenarioQuery(route.scenario, practice, route.from === "more" ? { from: "more" } : {})}`,
+          ),
           goNowBarHtml(alert, route.scenario, practice) + tabBarHtml(route.from === "more" ? "more" : null, route.scenario, practice),
+        );
+        break;
+      case "licences":
+        alert = await loadAlertState(core, route.scenario, practice);
+        html = withTabChrome(
+          licencesScreen(frame, `#/about${scenarioQuery(route.scenario, practice, route.from === "more" ? { from: "more" } : {})}`, await core.getLicenceTexts()),
+          goNowBarHtml(alert, route.scenario, practice) + tabBarHtml("more", route.scenario, practice),
         );
         break;
       case "settings":
@@ -517,6 +539,9 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
           try {
             const result = rerouteWalk({ lat: detail.lat, lon: detail.lon, accuracyM: detail.accuracyM });
             if (result === "no-route") {
+              // A new route attempt that fails: re-expand the full fallback, once per failure
+              // streak so a tap that collapses it is not undone by every GPS fix.
+              if (view?.getAttribute("data-route-state") !== "no-route") reexpandNoRoute(root);
               routeView = noRouteView(routeView);
             } else {
               routeView = routeViewFromCore(routeView, result);
@@ -543,7 +568,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
             const dist = root.querySelector<HTMLElement>("[data-instr-distance]");
             if (dist) dist.textContent = card.distance;
             view?.setAttribute("data-route-state", card.state);
-            syncNoRouteControls(root, card.state === "no-route");
+            syncNoRouteControls(root, card.state === "no-route", isOfficialAlert(alert.kind));
             const steps = root.querySelector<HTMLElement>("ol.steps");
             if (steps) steps.innerHTML = routeView.noRoute ? "" : stepRowsHtml(routeView);
           } finally {
