@@ -19,8 +19,9 @@ async function height(sel) {
 
 const results = [];
 await goto("#/go");
-results.push({ name: "GO to high ground", sel: "a.btn-row, .btn.primary.btn-row", want: 128, got: await height("a.btn-row") });
-results.push({ name: "GO row (What to take)", sel: ".acc-row", want: 128, got: await height(".acc-row") });
+// After d0ec1f1, a distant warning with a time window is GO_NOW, so #/go follows core and uses the tall GO NOW button.
+results.push({ name: "#/go follows core GO NOW", sel: "a.btn.go", want: 150, got: await height("a.btn.go") });
+results.push({ name: "GO NOW row (What to take)", sel: ".acc-row", want: 128, got: await height(".acc-row") });
 
 await goto("#/go-now");
 results.push({ name: "GO NOW button", sel: "a.btn.go", want: 150, got: await height("a.btn.go") });
