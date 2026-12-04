@@ -23,3 +23,20 @@ export const BUNDLED_PACK_SIZE_PATHS = [
   "packs/seaside-sample/contours-synthetic.geojson",
   "packs/hillshade-synthetic.png",
 ] as const;
+
+/** Preview signed Seaside pack (core 5b94f74). Not committed; copied into public/ for local and Pages deploys. */
+export const SIGNED_PACK_DIR = "packs/seaside-or/";
+
+export const SIGNED_PACK_SIZE_PATHS = [
+  "packs/seaside-or/manifest.json",
+  "packs/seaside-or/attribution.json",
+  "packs/seaside-or/zones.json",
+  "packs/seaside-or/safe-points.json",
+  "packs/seaside-or/graph.json",
+  "packs/seaside-or/routes.json",
+  "packs/seaside-or/wave-arrival.json",
+  "packs/seaside-or/safety-inventory.json",
+  "packs/seaside-or/seaside-base.pmtiles",
+  "packs/seaside-or/topo.pmtiles",
+  "packs/seaside-or/hillshade.pmtiles",
+] as const;

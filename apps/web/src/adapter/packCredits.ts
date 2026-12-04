@@ -50,11 +50,12 @@ function asStringList(value: unknown): string[] {
 
 function headingFor(id: string | undefined): string | undefined {
   if (!id) return undefined;
-  if (id === "osm-basemap" || id === "osm-routing-graph" || id.startsWith("osm")) return "Map and routing data";
-  if (id === "elevation" || id === "usgs" || id === "noaa") return "Elevation";
+  if (id.startsWith("osm") || id.startsWith("protomaps")) return "Map and routing data";
+  if (id === "elevation" || id === "usgs" || id === "noaa" || id.startsWith("dem-") || id.startsWith("topo-")) return "Elevation";
   if (id === "esa-worldcover" || id === "landcover") return "Land cover";
-  if (id === "dogami") return "Tsunami evacuation data";
+  if (id === "dogami" || id.startsWith("dogami-")) return "Tsunami evacuation data";
   if (id === "alerts" || id === "nws" || id === "ntwc") return "Alerts and weather";
+  if (id === "pack-metadata") return "EvacUp";
   return undefined;
 }
 
@@ -89,7 +90,7 @@ function parseAttributionFile(raw: unknown): PackAttributionFile {
         copyrightUrl: asString(s.copyrightUrl),
         attribution: asString(s.attribution),
         offer: asString(s.offer),
-        note: asString(s.note),
+        note: asString(s.note) ?? asString(s.disclaimer),
         paragraphs: asStringList(s.paragraphs),
         upstream: asString(s.upstream),
       }))

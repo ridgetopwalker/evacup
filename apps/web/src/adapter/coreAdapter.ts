@@ -9,6 +9,7 @@ import {
   type CapAlert,
   type LngLat,
   type PackManifest,
+  type PackSignatureVerifier,
   type PackSource,
   type SafePoint,
   type Zone,
@@ -65,12 +66,18 @@ export interface CoreAdapterOptions {
     exerciseXml: string;
     flashFloodXml?: string;
   };
-  contours: GeoJsonFeatureCollection;
+  contours?: GeoJsonFeatureCollection;
   pmtilesUrl: string;
-  hillshadeUrl: string;
+  hillshadeUrl?: string;
+  hillshadePmtilesUrl?: string;
+  topoPmtilesUrl?: string;
   store?: KeyValueStore;
   /** Byte length of the bundled pack files, used for the maps-row size label. */
   packSizeBytes?: number;
+  /** When set, the pack manifest (and files on load) must verify. */
+  verifySignature?: PackSignatureVerifier;
+  /** Default true so existing synthetic-sample tests keep working. */
+  allowUnsigned?: boolean;
 }
 
 function parseAlert(xml: string): CapAlert {
@@ -102,13 +109,18 @@ function featureCollection(features: GeoJsonFeatureCollection["features"]): GeoJ
  *
  * Still stubbed (not core):
  * - alert poller / snapshot (T5): bundled CAP fixtures
- * - pack builder / signing (T3/T4): unsigned synthetic seaside-sample
  * - weather snapshot (T6): sample evacuation-relevant strip
  * - live device GPS: review fixtures and the sample location only
+ *
+ * The preview adapter supplies verifySignature and the signed 5b94f74 pack.
  */
 export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
   const store = opts.store ?? browserStore();
-  const reader = createPackReader(opts.pack, { allowUnsigned: true });
+  const allowUnsigned = opts.allowUnsigned ?? opts.verifySignature === undefined;
+  const reader = createPackReader(opts.pack, {
+    verifySignature: opts.verifySignature,
+    allowUnsigned,
+  });
   const warning = parseAlert(opts.alerts.warningXml);
   const advisory = parseAlert(opts.alerts.advisoryXml);
   const exercise = parseAlert(opts.alerts.exerciseXml);
@@ -121,17 +133,36 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     packId: string;
     manifest: PackManifest;
     credits: ResolvedPackCredits;
+    signatureOk: boolean;
   }> | null = null;
 
   function loadPack() {
     loaded ??= (async () => {
       const manifest = await reader.readManifest();
+      let signatureOk = false;
+      if (opts.verifySignature) {
+        signatureOk = await reader.verifySignature(manifest);
+        if (!signatureOk && !allowUnsigned) throw new Error("Pack manifest signature is invalid");
+        const files = await reader.verifyFiles(manifest);
+        if (!files.ok && !allowUnsigned) {
+          const { path, reason } = files.errors[0];
+          throw new Error("Pack file " + path + " failed verification (" + reason + ")");
+        }
+      }
       const zones = await reader.loadZones();
       const safePoints = await reader.loadSafePoints();
       const graph = await reader.loadGraph();
       const attribution = await loadPackAttribution(opts.pack);
       const credits = resolvePackCredits(manifest, attribution);
-      return { zones: [...zones.zones], safePoints, graph, packId: manifest.packId, manifest, credits };
+      return {
+        zones: [...zones.zones],
+        safePoints,
+        graph,
+        packId: manifest.packId,
+        manifest,
+        credits,
+        signatureOk,
+      };
     })();
     return loaded;
   }
@@ -351,7 +382,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
               tone: "maps",
               icon: "download",
               label: `${pack.name} · ${pack.sizeLabel}`,
-              sublabel: `${t("packBundled")} · ${t("packUnsigned")}`,
+              sublabel: `${t("packBundled")} · ${pack.statusText}`,
               href: "#/maps",
             },
             { tone: "points", icon: "pin", label: t("pointsTitle"), href: "#/points" },
@@ -507,8 +538,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         name: pack.packId,
         regionName: pack.credits.regionName,
         sizeLabel: packSizeLabel(pack.manifest, opts.packSizeBytes) || t("packBundled"),
-        statusText: t("packUnsigned"),
-        detail: PACK_BUILDER_STUB,
+        statusText: pack.signatureOk ? t("packVerified") : t("packUnsigned"),
+        detail: pack.signatureOk ? t("packVerifiedDetail") : PACK_BUILDER_STUB,
         autoDownloadOnAlert: auto,
         mapAttribution: pack.credits.mapAttribution,
         credits: pack.credits.sections,
@@ -613,13 +644,21 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
             geometry: { type: "Point", coordinates: [p.coordinates[0], p.coordinates[1]] },
           })),
       );
+      const b = pack.manifest.bounds;
+      const bounds = (
+        Array.isArray(b) && b.length === 4 && b.every((n) => typeof n === "number")
+          ? b
+          : [-123.98, 45.94, -123.85, 46.05]
+      ) as [number, number, number, number];
       return {
         pmtilesUrl: opts.pmtilesUrl,
         hillshadeUrl: opts.hillshadeUrl,
+        hillshadePmtilesUrl: opts.hillshadePmtilesUrl,
         contours: opts.contours,
+        topoPmtilesUrl: opts.topoPmtilesUrl,
         zones,
         safePoints,
-        bounds: [-123.961, 45.979, -123.955, 45.988],
+        bounds,
       };
     },
   };

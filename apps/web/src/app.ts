@@ -14,6 +14,7 @@ import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./s
 import type { FrameOpts } from "./screens/shell";
 import { mountMap } from "./ui/map";
 import { aboutScreen } from "./screens/credits";
+import { testBuildBannerHtml } from "./ui/testBanner";
 
 const DESKTOP_MIN_WIDTH = 900;
 
@@ -207,7 +208,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     }
     if (seq !== renderSeq) return;
     clearMap();
-    root.innerHTML = html;
+    root.innerHTML = testBuildBannerHtml() + html;
+    document.body.classList.add("has-test-banner");
     bindInteractions(root, {
       core,
       render,
