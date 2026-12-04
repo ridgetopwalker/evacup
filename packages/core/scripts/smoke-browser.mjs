@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { checkSafetyInvariants, createRouter, evaluateRules, parseCapXml, pointInPolygon, rulesV1 } from "../dist/browser.js";
+import {
+  checkSafetyInvariants, createRouter, evaluateRules, loadTrustedPackKeys, parseCapXml, pointInPolygon, rulesV1,
+} from "../dist/browser.js";
 
 const polygon = {
   type: "Polygon",
@@ -35,4 +37,7 @@ for (const { id, input, expected } of safetyVectors.cases) {
   assert.deepEqual({ ok, failureCodes: failures.map(({ code }) => code) }, expected, id);
 }
 
-console.log("Browser bundle smoke OK (geometry, CAP, rules, routing, safety)");
+const trustedKeys = await loadTrustedPackKeys();
+assert.equal(trustedKeys.get("evacup-pack-b77d1125a099")?.type, "public");
+
+console.log("Browser bundle smoke OK (geometry, CAP, rules, routing, safety, pack trust)");

@@ -1,0 +1,70 @@
+# Build a Seaside offline pack
+
+`@evacup/pack-builder` builds schema-v2 packs from local, prepared inputs. The default bounds, shared with the Worker, are `[-123.98, 45.94, -123.85, 46.05]` in west, south, east, north order (WGS84). These are the proposed Seaside bounds. Set `bounds` in `sources.json` or override it with `--bbox=west,south,east,north`.
+
+```sh
+npm run build
+node packages/pack-builder/dist/cli.js build \
+  --input fixtures/pack-builder --out /tmp/evacup-seaside-synthetic
+```
+
+The fixture is entirely **SYNTHETIC**. Use a new or empty directory for both `--out` and the adjacent `<out>.audit`. The CLI exits nonzero if input validation, a T2 invariant, signing, or output creation fails. It stages the pack in a sibling directory and publishes it to the requested local path only after successful validation and writing.
+
+## Input directory
+
+Give each data file one source. Use WGS84 longitude, latitude positions and stable GeoJSON feature IDs in every FeatureCollection. Strings and safe integers are supported as IDs. Normalize field names on the laptop before building.
+
+| File | Input |
+| --- | --- |
+| `sources.json` | Required. One `inputs` metadata entry per data file, keyed by the input filename. Optional `region`, `packVersion`, `bounds`, and `zoneTestPoints` fields apply to the pack. Supply the fixed reference points inside the chosen bbox when building with official zones. |
+| `zones.geojson` | Required. Polygon or MultiPolygon. `hazard` defaults to `tsunami`. Set `tsunamiSource` to `local` or `distant` as appropriate, and use `outsideHazard: true` for an official outside-hazard polygon. |
+| `safe-points.geojson` | Required. Point with optional `name` and `kind` (`assembly-area`, `route-high-end`, `ves`, or `computed-boundary-node`). DOGAMI points other than computed boundary points are treated as official. Set `official: true` only with source evidence and `built: true` for an officially confirmed built VES. |
+| `ways.geojson` | Required. OSM-like LineString or MultiLineString. Put OSM tags in `properties.tags` or in `properties`. Use `highway`, `name`, access and one-way tags, and `bridge`, `layer`, `tunnel`, `surface`, `ford` and `closed` as applicable. Give OSM ways a `properties.nodeIds` array matching the geometry, nested for MultiLineStrings. Ways sharing an OSM node share routing connectivity. Synthetic ways may use coordinate-based node identity. |
+| `elevation.json` | Required. JSON with `origin: [lng, lat]` for the southwest sample, `step: [lngDegrees, latDegrees]` with positive increments, and `rows` of elevation samples in meters from south to north and west to east. At least two samples are needed on each axis. `null` indicates missing elevation. The builder samples each routing node by bilinear interpolation and fails on an uncovered node or a missing sample needed for interpolation. |
+| `routes.geojson` | Optional. LineString or MultiLineString with optional `name` and `scenario`, for example `bridges-intact`. |
+| `wave-arrival.geojson` | Optional. Point, line, or area features with nonnegative `minutes` and an optional `scenario` from a single prepared wave-arrival layer. |
+| `seaside-base.pmtiles`, `topo.pmtiles` | Optional. Prepared extracts covering the same bbox. Copy the layer names from the extract's metadata to its `layers` source field when available. |
+
+Each source entry supplies `id`, `dataset`, `version`, `origin` (`osm`, `elevation`, `dogami`, `synthetic`, or `other`), `license`, `attribution`, ISO 8601 `retrievedAt`, `pinnedUrl`, and `archivePath`. Supply `licenseUrl` for the dataset unless the builder uses a fixed notice or recognizes its standard license URL. Use pinned URLs for exact versions. For example, use the dated Protomaps build `https://build.protomaps.com/20261203.pmtiles` and a dated Geofabrik Oregon extract such as `oregon-261203.osm.pbf`. Mutable `latest` URLs fail validation. The builder records the prepared input's SHA-256 and byte length. When the archived upstream file is separate from the prepared input, record its SHA-256 and size as `archiveSha256` and `archiveBytes` too. `archivePath` is a provenance reference to the retained archive. The builder uses only files in the input directory for data and makes no network requests.
+
+## Build and audit
+
+The builder clips polygons, points, and lines to the bbox, including routing segments that cross the boundary. The directed graph preserves OSM node identity and uses separate walking and driving permissions. The graph adds a bridge flag for an affirmative bridge tag or a positive layer where bridge and tunnel tags allow it. Assembly-area snaps are computed in memory for the T2 reachability check. The snap between an assembly point and an OSM node is not serialized.
+
+| Output | Contents |
+| --- | --- |
+| `manifest.json` | Schema v2, pack identity, build time, bounds, distribution, pinned sources, attribution, file class, byte length and SHA-256, safety inventory path, and Ed25519 signature when signed. |
+| `zones.json`, `safe-points.json`, `graph.json` | Class-S zone polygons, safe points, and directed graph. Each JSON file contains top-level `_license` metadata. V2 wraps safe points in a `safePoints` field. Core's `loadSafePoints()` still returns the array for both pack schemas. |
+| `routes.json`, `wave-arrival.json` | Class-S optional geometry overlays, retained in separate files. |
+| `safety-inventory.json`, `attribution.json` | Class-S conservation records, reachability findings and source notices. |
+| PMTiles | Class-H copies of the input bytes. A `landcoverDetected` value of `true` includes ESA WorldCover credit. `null` records an unavailable layer list and also includes the credit. An explicit layer list without `landcover` records `false`. |
+| `<out>.audit/source-manifest.json` | Local build provenance and per-source feature IDs, including IDs outside the bbox and features excluded from the pack. PMTiles are opaque to the builder and audited at file level. |
+| `<out>.audit/build-report.json` | Classes and sizes, counts, attribution, legal exclusions, budget trims, and results from T2. Pass `--previous-manifest <path>` to add file changes since a previous pack. The audit is separate from the download budget. |
+
+The builder checks zone classification against the source at the fixed test points and runs the T2 conservation, geometry, reachability, built-VES and budget checks. A reachability failure for an official point is recorded with the reason, such as no directed walking or driving route from an in-zone node. A class-S record with an unexplained loss fails the build. The 25 MB limit is 25,000,000 bytes including the serialized manifest and signature. If the candidate is over budget, it omits the largest class-H file first and retains source credits for the prepared inputs. It fails if mandatory content still exceeds the limit. T2 invariant failures leave an audit for inspection.
+
+## Distribution and data licenses
+
+`--distribution public` is the default. The builder excludes DOGAMI-derived layers and records `excluded: DOGAMI licence HOLD` in the local audit. If a required zone or safe-point layer is held, the public pack uses an empty loader-compatible file with EvacUp metadata. Treat that missing coverage as unavailable. Keep the audit private because it can contain excluded feature IDs.
+
+Use `--distribution local` to build with DOGAMI inputs. The manifest records `distribution: "local-only"` and `license: "HOLD: pending DOGAMI written confirmation"`. The source credits carry DOGAMI's informational-use disclaimer, assembly-area limits and the non-endorsement statement. Supply accurate origin and PMTiles layer metadata. OSM and DOGAMI data stay in separate files. The builder rejects stored OSM/DOGAMI cross-references and checks for undeclared DOGAMI markers in normalized features.
+
+Both `seaside-base.pmtiles` and `graph.json` carry ODbL 1.0 Derivative Database notices. Preserve the attribution and license terms with the data. For any release, offer both files as shipped under ODbL as free standalone downloads, along with build scripts and pinned source details. The pack carries the literal `<packVersion>` and `<release URL>` placeholders while the offer location is pending. Keep the archives and exact shipped derivatives available for as long as that pack version is offered. [ODbL license terms](https://opendatacommons.org/licenses/odbl/1-0/)
+
+## Sign and verify
+
+The operator manages the Ed25519 private key outside the repository and build inputs. Give the signer the path to an unencrypted PKCS#8 PEM file. Set `EVACUP_PACK_SIGNING_KEY_FILE` or pass `--key-file` to override it. Give `--key-id` the identifier for the corresponding independently trusted public key.
+
+```sh
+node packages/pack-builder/dist/cli.js build \
+  --input /path/to/prepared-seaside --out /path/to/local-pack \
+  --distribution local --sign --key-id evacup-pack-b77d1125a099
+```
+
+The builder signs the bytes from core's `packSignaturePayload` and writes the base64 signature in `manifest.json`. Signing leaves every data file as an ordinary readable and copyable file with unchanged bytes. A failed signature bars using the pack for safety decisions. The download and underlying files remain available to read and copy.
+
+The device imports trusted public keys with `loadTrustedPackKeys()` and passes the resulting map to `createEd25519Verifier()`. Configure the verifier on `createPackReader()`. To persist rollback protection, pass a `rollbackStore` whose device storage uses `packId` as the key. Implement `acceptBuiltAt()` as an atomic compare and write of the maximum build timestamp, returning false for an older candidate. A signed candidate advances the floor only after every manifest-listed file passes length and SHA-256 verification. A new reader checks the floor before accepting a replacement pack. Unsigned development packs can be read using an explicit opt-in and leave the floor unchanged.
+
+## Prepare real inputs on the laptop
+
+Use GDAL or equivalent tools to obtain and normalize DOGAMI geometries, export fixed zone reference points, and resample USGS 3DEP or NOAA elevations to the builder grid. Extract dated OSM ways with node IDs, trim basemap layers and extract the bbox with the PMTiles CLI, and generate contours and hillshade with GDAL and tippecanoe or an equivalent toolchain. Keep the bbox, exact tool versions, layer list, and upstream archives with the source records. The Node builder clips the prepared geometries, copies the PMTiles and runs the invariant checks locally. The operator signs the validated build on the signing machine.

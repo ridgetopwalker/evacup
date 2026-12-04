@@ -246,25 +246,54 @@ export type EvaluateRules = (table: RulesTable, situation: Situation) => Decisio
 
 // Offline packs
 
-export interface PackDatasetSource {
+export interface PackLicenseMetadata {
+  readonly license: string;
+  readonly attribution: string;
+  readonly licenseUrl?: string;
+  readonly offer?: string;
+  readonly databaseType?: "Derivative Database";
+  readonly disclaimer?: string;
+}
+
+export interface PackInputProvenance {
+  readonly inputPath: string;
+  readonly pinnedUrl: string;
+  readonly archivePath: string;
+  readonly sha256: string;
+  readonly bytes: number;
+  /** Digest and size of the upstream archive when distinct from the prepared input. */
+  readonly archiveSha256?: string;
+  readonly archiveBytes?: number;
+}
+
+export interface PackDatasetSource extends PackLicenseMetadata {
   readonly id: string;
   readonly dataset: string;
   readonly version: string;
-  readonly license: string;
-  readonly attribution: string;
   /** Schema v2. ISO 8601 timestamp with an offset or Z. */
   readonly retrievedAt?: string;
+  readonly input?: PackInputProvenance;
 }
 
 export type PackFileClass = "S" | "H";
 
-export interface PackFile {
+export interface PackFile extends Partial<PackLicenseMetadata> {
   readonly path: string;
   /** SHA-256 digest encoded as hexadecimal. */
   readonly sha256: string;
   readonly bytes: number;
   /** Schema v2. S is safety-critical, H is helpful. */
   readonly class?: PackFileClass;
+  readonly sourceId?: string;
+  /** Null means no layer list was available. */
+  readonly landcoverDetected?: boolean | null;
+}
+
+export interface PackAttributionSource extends PackLicenseMetadata {
+  readonly id: string;
+  readonly files: readonly string[];
+  readonly upstream?: string;
+  readonly landcoverDetected?: boolean | null;
 }
 
 export interface PackSignature {
@@ -284,6 +313,11 @@ export interface PackManifest {
   readonly files: readonly PackFile[];
   /** Schema v2. Path of the class-S inventory entry in files. */
   readonly safetyInventory?: string;
+  readonly packVersion?: string;
+  readonly bounds?: readonly [west: number, south: number, east: number, north: number];
+  readonly distribution?: "public" | "local-only";
+  readonly license?: string;
+  readonly attribution?: readonly PackAttributionSource[];
   readonly signature: PackSignature;
 }
 
@@ -373,10 +407,13 @@ export interface Zone {
   readonly geometry: AreaGeometry;
   readonly sourceId: string;
   readonly tsunamiSource?: Exclude<TsunamiSource, "unknown">;
+  /** The official source identified this area as outside its hazard area. */
+  readonly outsideHazard?: boolean;
 }
 
 export interface ZoneSet {
   readonly zones: readonly Zone[];
+  readonly _license?: PackLicenseMetadata;
 }
 
 export type SafePointKind = "assembly-area" | "route-high-end" | "ves" | "computed-boundary-node";
@@ -401,6 +438,8 @@ export interface RoutingNode {
 
 /** A directed edge. The reverse direction requires its own edge. */
 export interface RoutingEdge {
+  /** Source way identifier for builder-generated graphs. */
+  readonly wayId?: string;
   readonly id: string;
   readonly from: string;
   readonly to: string;
@@ -415,6 +454,7 @@ export interface RoutingEdge {
 export interface RoutingGraph {
   readonly nodes: readonly RoutingNode[];
   readonly edges: readonly RoutingEdge[];
+  readonly _license?: PackLicenseMetadata;
 }
 
 export interface PackSource {
@@ -435,6 +475,20 @@ export type PackVerificationResult =
 /** Verifies the signed manifest payload with the trusted key identified by the signature. */
 export type PackSignatureVerifier = (payload: Uint8Array, signature: PackSignature) => Promise<boolean>;
 
+export interface TrustedPackKey {
+  readonly keyId: string;
+  readonly algorithm: "Ed25519";
+  readonly publicKeySpkiBase64: string;
+  readonly createdAt: string;
+  readonly purpose: string;
+}
+
+export interface PackRollbackStore {
+  getMinimumBuiltAt(packId: string): Promise<string | undefined>;
+  /** Atomically compare timestamps for this pack ID, persist their maximum, and return false if builtAt is older. */
+  acceptBuiltAt(packId: string, builtAt: string): Promise<boolean>;
+}
+
 export interface PackReaderOptions {
   /** When supplied, manifest reads and data loaders require a valid signature. */
   readonly verifySignature?: PackSignatureVerifier;
@@ -442,6 +496,8 @@ export interface PackReaderOptions {
   readonly allowUnsigned?: boolean;
   /** Optional trusted lower bound for this pack's build timestamp. */
   readonly minimumBuiltAt?: string;
+  /** Persist the floor after signature and whole-pack file verification. */
+  readonly rollbackStore?: PackRollbackStore;
 }
 
 export interface PackReader {
