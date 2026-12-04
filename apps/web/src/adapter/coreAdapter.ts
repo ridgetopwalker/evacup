@@ -42,6 +42,7 @@ import type {
 } from "./types";
 import { levelFromAction } from "./types";
 import { t } from "../i18n/en";
+import { navCopy } from "../nav/navCopy";
 
 /**
  * Union of the pack's tsunami evacuation zones (Local and Distant) into one
@@ -130,10 +131,77 @@ function featureCollection(features: GeoJsonFeatureCollection["features"]): GeoJ
  * The preview adapter supplies verifySignature. A failed verify blocks use.
  */
 let lastWalkRoute: Extract<RouteResult, { status: "ok" }> | null = null;
+let lastRouter: ReturnType<typeof createRouter> | null = null;
 
 /** Core route behind the last successful getRoute, for the on-device progress tracker. */
 export function getLastWalkRoute(): Extract<RouteResult, { status: "ok" }> | null {
   return lastWalkRoute;
+}
+
+export interface RerouteFix {
+  lat: number;
+  lon: number;
+  accuracyM: number;
+}
+
+/**
+ * On-device reroute to the same destination. No network. Position is not sent anywhere.
+ * Returns "no-route" when core cannot reroute.
+ */
+
+export function routeViewFromCore(
+  previous: RouteView,
+  walk: Extract<RouteResult, { status: "ok" }>,
+): RouteView {
+  const next = walk.steps.find((s) => s.maneuver !== "start") ?? walk.steps[0];
+  const steps = walk.steps.map((s) => ({
+    instruction: s.instruction,
+    maneuver: s.maneuver,
+    distanceM: s.distanceM,
+    edgeName: s.name ?? s.edgeName ?? s.ref,
+    name: s.name,
+    ref: s.ref,
+    coordinates: s.coordinates,
+  }));
+  return {
+    ...previous,
+    nextStep: {
+      instruction: next?.instruction ?? previous.nextStep.instruction,
+      maneuver: next?.maneuver,
+      distanceM: next?.distanceM,
+      edgeName: next?.name ?? next?.edgeName ?? next?.ref,
+      name: next?.name,
+      ref: next?.ref,
+      coordinates: next?.coordinates,
+    },
+    steps,
+    walkMinutes: minutes(walk.etaSeconds),
+    walkMiles: miles(walk.distanceM),
+    geometry: [...walk.coordinates],
+    start: walk.coordinates[0] ?? previous.start,
+    end: walk.coordinates[walk.coordinates.length - 1] ?? previous.end,
+    noRoute: false,
+  };
+}
+
+export function noRouteView(previous: RouteView): RouteView {
+  return {
+    ...previous,
+    noRoute: true,
+    nextStep: { instruction: navCopyNoRoute() },
+  };
+}
+
+function navCopyNoRoute(): string {
+  return navCopy.noRoute;
+}
+
+export function rerouteWalk(fix: RerouteFix): Extract<RouteResult, { status: "ok" }> | "no-route" {
+  if (!lastRouter || !lastWalkRoute) return "no-route";
+  const result = lastRouter.reroute(lastWalkRoute, fix, { mode: "walk" });
+  if (result.status !== "ok") return "no-route";
+  lastWalkRoute = result;
+  return result;
 }
 
 export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
@@ -498,6 +566,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       // sample includes a "ves" point; the UI never offers it as a destination.
       const destinations = pack.safePoints.filter((p) => p.kind !== "ves");
       const router = createRouter(pack.graph, destinations, geometry ? { hazardZone: geometry } : {});
+      lastRouter = router;
       const start = pack.defaultLocation;
       const walk = router.route({ start, mode: "walk" });
       const drive = router.route({ start, mode: "drive" });

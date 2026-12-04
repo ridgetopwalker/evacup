@@ -13,11 +13,12 @@ import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./s
 import type { FrameOpts } from "./screens/shell";
 import { mountAreaMap, mountMap, mountPointMiniMap } from "./ui/map";
 import { bindLiveNav, type LiveNavSession } from "./nav/liveNav";
-import { getLastWalkRoute } from "./adapter/coreAdapter";
+import { getLastWalkRoute, noRouteView, rerouteWalk, routeViewFromCore } from "./adapter/coreAdapter";
 import { CoreNavProgress, setNavProgressProvider } from "./nav/navProgress";
 import { bindMoreSheet } from "./nav/moreSheet";
 import { aboutScreen } from "./screens/credits";
 import { settingsScreen } from "./screens/settings";
+import { instructionCardFor, stepRowsHtml } from "./screens/nav";
 import { writeUnitsPreference, type UnitsPreference } from "./nav/units";
 import { testBuildBannerHtml } from "./ui/testBanner";
 
@@ -351,6 +352,49 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       clearLegacyNavChrome();
       if (root.querySelector(".route-view")) {
         liveNav = bindLiveNav(root, handle, routeView.start);
+        const view = root.querySelector<HTMLElement>(".route-view");
+        let rerouteBusy = false;
+        const onReroute = (event: Event) => {
+          if (rerouteBusy || !routeView) return;
+          const detail = (event as CustomEvent<{ lat: number; lon: number; accuracyM: number }>).detail;
+          if (!detail) return;
+          rerouteBusy = true;
+          try {
+            const result = rerouteWalk({ lat: detail.lat, lon: detail.lon, accuracyM: detail.accuracyM });
+            if (result === "no-route") {
+              routeView = noRouteView(routeView);
+            } else {
+              routeView = routeViewFromCore(routeView, result);
+              handle.setRouteGeometry?.(routeView.geometry);
+              setNavProgressProvider(new CoreNavProgress(result));
+            }
+            const card = instructionCardFor(routeView);
+            const main = root.querySelector<HTMLElement>("[data-instr-text]");
+            if (main) {
+              main.replaceChildren();
+              if (card.street) {
+                const lead = document.createElement("span");
+                lead.className = "instr-lead";
+                lead.textContent = card.lead ?? "";
+                const street = document.createElement("span");
+                street.className = "instr-street";
+                street.dataset.instrStreet = "";
+                street.textContent = card.street;
+                main.append(lead, street);
+              } else {
+                main.textContent = card.text;
+              }
+            }
+            const dist = root.querySelector<HTMLElement>("[data-instr-distance]");
+            if (dist) dist.textContent = card.distance;
+            view?.setAttribute("data-route-state", card.state);
+            const steps = root.querySelector<HTMLElement>("ol.steps");
+            if (steps) steps.innerHTML = routeView.noRoute ? "" : stepRowsHtml(routeView);
+          } finally {
+            rerouteBusy = false;
+          }
+        };
+        view?.addEventListener("evacup:reroute", onReroute);
       }
       if (seq !== renderSeq) {
         clearMap();

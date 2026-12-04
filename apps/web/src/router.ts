@@ -49,6 +49,7 @@ const NAMES: RouteName[] = [
   "no-data",
   "credits",
   "about",
+  "settings",
   "flood",
   "distant",
 ];

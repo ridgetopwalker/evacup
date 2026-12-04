@@ -849,3 +849,37 @@ button.handle::before {
   font-weight: 700;
   margin: 8px 4px 0;
 }
+
+/* Settings: Distance units */
+.settings-units {
+  border: 0;
+  margin: 16px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-units legend {
+  font-size: 1.125rem;
+  font-weight: 750;
+  color: #0b2c4b;
+  padding: 0 0 8px;
+}
+.settings-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 2px solid #0b2c4b;
+  border-radius: 12px;
+  background: #ffffff;
+  font-size: 1.0625rem;
+  font-weight: 650;
+  color: #0b2c4b;
+}
+.settings-option input {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+}

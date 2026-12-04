@@ -40,9 +40,22 @@ function imageCorners(b: Bounds) {
   ] as [[number, number], [number, number], [number, number], [number, number]];
 }
 
-export function offlineBaseStyle(bounds: Bounds) {
+const LABEL_FONT = "EvacUpSans-Regular";
+
+function glyphsUrlForPack(pmtilesUrl: string | undefined): string | undefined {
+  if (!pmtilesUrl) return undefined;
+  const cut = pmtilesUrl.lastIndexOf("/");
+  if (cut < 0) return undefined;
+  const base = pmtilesUrl.slice(0, cut + 1);
+  const abs = new URL(base, globalThis.location?.href ?? "http://localhost/");
+  return `${abs.href}glyphs/{fontstack}/{range}.pbf`;
+}
+
+export function offlineBaseStyle(bounds: Bounds, pmtilesUrl?: string) {
+  const glyphs = glyphsUrlForPack(pmtilesUrl);
   return {
     version: 8 as const,
+    ...(glyphs ? { glyphs } : {}),
     sources: {
       basemap: {
         type: "vector" as const,
@@ -59,6 +72,44 @@ export function offlineBaseStyle(bounds: Bounds) {
         "source-layer": "roads",
         paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 12, 2, 16, 7] as unknown as number },
         layout: { "line-cap": "round" as const, "line-join": "round" as const },
+      },
+      {
+        id: "road-labels",
+        type: "symbol" as const,
+        source: "basemap",
+        "source-layer": "roads",
+        minzoom: 12,
+        filter: ["has", "name"] as ["has", "name"],
+        layout: {
+          "symbol-placement": "line" as const,
+          "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]] as unknown as string,
+          "text-font": [LABEL_FONT],
+          "text-size": 12,
+          "text-max-angle": 30,
+        },
+        paint: {
+          "text-color": "#1d3348",
+          "text-halo-color": "#ffffff",
+          "text-halo-width": 1.4,
+        },
+      },
+      {
+        id: "place-labels",
+        type: "symbol" as const,
+        source: "basemap",
+        "source-layer": "places",
+        minzoom: 10,
+        filter: ["has", "name"] as ["has", "name"],
+        layout: {
+          "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]] as unknown as string,
+          "text-font": [LABEL_FONT],
+          "text-size": 13,
+        },
+        paint: {
+          "text-color": "#0b2c4b",
+          "text-halo-color": "#ffffff",
+          "text-halo-width": 1.5,
+        },
       },
     ],
     // Keep the initial view inside the pack; fitBounds on load frames the route.
@@ -102,6 +153,8 @@ export interface MapHandle {
   setBearing?: (bearing: number) => void;
   setPitch?: (pitch: number) => void;
   easeToCenter?: (center: readonly [number, number]) => void;
+  /** Replace the drawn route after an on-device reroute. */
+  setRouteGeometry?: (geometry: readonly LngLat[]) => void;
 }
 
 /** Apply UI visibility to MapLibre layers. Must-keep (S) layers are forced on. */
@@ -152,7 +205,7 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
       // Contours are helpful (H).
     }
   }
-  const style = offlineBaseStyle(bounds);
+  const style = offlineBaseStyle(bounds, opts.layers?.pmtilesUrl);
   const map = new maplibre.Map({
     container,
     style: baseOk ? style : { version: 8, sources: {}, layers: [style.layers[0]] },
@@ -201,6 +254,7 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
           layout: {
             "symbol-placement": "line",
             "text-field": ["concat", ["to-string", ["get", "ele"]], " m"],
+            "text-font": [LABEL_FONT],
             "text-size": 11,
           },
           paint: { "text-color": "#6b5230", "text-halo-color": "#ffffff", "text-halo-width": 1 },
@@ -220,6 +274,7 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
           layout: {
             "symbol-placement": "line",
             "text-field": ["concat", ["to-string", ["get", "elevationM"]], " m"],
+            "text-font": [LABEL_FONT],
             "text-size": 11,
           },
           paint: { "text-color": "#6b5230", "text-halo-color": "#ffffff", "text-halo-width": 1 },
@@ -306,6 +361,10 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
     setBearing: (bearing) => map.setBearing(bearing),
     setPitch: (pitch) => map.setPitch(pitch),
     easeToCenter: (center) => map.easeTo({ center: [center[0], center[1]], duration: 400 }),
+    setRouteGeometry: (geometry) => {
+      const source = map.getSource("route") as { setData?: (data: unknown) => void } | undefined;
+      source?.setData?.(line(geometry));
+    },
 
   };
 }
@@ -338,7 +397,7 @@ export async function mountPointMiniMap(
       baseOk = false;
     }
   }
-  const style = offlineBaseStyle(bounds);
+  const style = offlineBaseStyle(bounds, layers?.pmtilesUrl);
   const map = new maplibre.Map({
     container,
     style: baseOk ? style : { version: 8, sources: {}, layers: [style.layers[0]] },
@@ -403,7 +462,7 @@ export async function mountAreaMap(container: HTMLElement, layers?: MapLayerData
       baseOk = false;
     }
   }
-  const style = offlineBaseStyle(bounds);
+  const style = offlineBaseStyle(bounds, layers?.pmtilesUrl);
   const map = new maplibre.Map({
     container,
     style: baseOk ? style : { version: 8, sources: {}, layers: [style.layers[0]] },

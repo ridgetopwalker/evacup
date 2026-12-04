@@ -157,7 +157,17 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
         if (follow) handle.easeToCenter?.(lastPos);
         const view = root.querySelector(".route-view");
         if (progress.arrived) view?.dispatchEvent(new Event("evacup:arrived"));
-        if (progress.offRoute) view?.dispatchEvent(new Event("evacup:reroute"));
+        if (progress.offRoute) {
+          view?.dispatchEvent(
+            new CustomEvent("evacup:reroute", {
+              detail: {
+                lat: pos.coords.latitude,
+                lon: pos.coords.longitude,
+                accuracyM: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 0,
+              },
+            }),
+          );
+        }
       },
       () => undefined,
       { enableHighAccuracy: true, maximumAge: 2000 },

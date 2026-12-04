@@ -61,7 +61,8 @@ describe("route screen collapse", () => {
     expect(html).toContain("data-more-open");
     expect(html).toContain(" More</button>");
     expect(html).toContain(route.nextStep.instruction.replace(/.$/, ""));
-    expect(html).toContain("I'm safe");
+    expect(html).toContain("I've arrived");
+    expect(html).not.toContain("I'm safe");
     expect(html).toContain("OpenStreetMap");
   });
 });

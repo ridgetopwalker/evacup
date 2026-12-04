@@ -150,7 +150,7 @@ export function instructionCardFor(r: RouteView, provider: NavProgressProvider =
   };
 }
 
-function stepRowsHtml(r: RouteView): string {
+export function stepRowsHtml(r: RouteView): string {
   const steps = (r.steps ?? []).filter((s) => s.maneuver !== "start" || (r.steps ?? []).length === 1);
   if (!steps.length) return "";
   return steps
