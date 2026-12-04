@@ -1,6 +1,6 @@
 # Build a regional offline pack
 
-`@evacup/pack-builder` builds schema-v2 packs from local, prepared inputs. Set `packId`, `region` and `bounds` in `sources.json` for a regional build. You can override the bounds with `--bbox=west,south,east,north` (WGS84). Existing Seaside builds can use the original defaults.
+`@evacup/pack-builder` builds schema-v2 packs from local, prepared inputs. Provide `packId`, `region` and WGS84 `bounds` in `sources.json` or a JSON file passed with `--region-config`. Individual CLI flags `--pack-id`, `--region` and `--bbox=west,south,east,north` take precedence over the region config, which takes precedence over `sources.json`. The Worker can use the same region file. [Seaside region config](../packages/core/regions/seaside-or.json)
 
 ```sh
 npm run build
@@ -16,7 +16,7 @@ Give each data file one source. Use WGS84 longitude, latitude positions and stab
 
 | File | Input |
 | --- | --- |
-| `sources.json` | Required. One `inputs` metadata entry per data file, keyed by the input filename. Optional `packId`, `region`, `packVersion`, `bounds`, `releaseUrl`, and `zoneTestPoints` fields apply to the pack. Supply the fixed reference points inside the chosen bbox when building with official zones. |
+| `sources.json` | Required. One `inputs` metadata entry per data file, keyed by the input filename. Supply required identity and bounds here or via the CLI. `packId`, `region`, `packVersion`, `bounds`, `releaseUrl`, and `zoneTestPoints` fields apply to the pack. Supply the fixed reference points inside the chosen bbox when building with official zones. |
 | `zones.geojson` | Required. Polygon or MultiPolygon. `hazard` defaults to `tsunami`. Set `tsunamiSource` to `local` or `distant` as appropriate. Prepared DOGAMI data maps both “Outside Hazard Area” and the L1-based “OPTIONAL - Outside Hazard Area” to `outsideHazard: true`. Keep those polygons in the pack. An overlapping local XXL1 evacuation zone takes precedence for membership and reachability. |
 | `safe-points.geojson` | Required. Point with optional `name` and `kind` (`assembly-area`, `route-high-end`, `ves`, or `computed-boundary-node`). DOGAMI points other than computed boundary points are treated as official. Set `official: true` only with source evidence and `built: true` for an officially confirmed built VES. |
 | `ways.geojson` | Required. OSM-like LineString or MultiLineString. Put OSM tags in `properties.tags` or in `properties`. Use `highway`, `name`, access and one-way tags, and `bridge`, `layer`, `tunnel`, `surface`, `ford` and `closed` as applicable. Give OSM ways a `properties.nodeIds` array matching the geometry, nested for MultiLineStrings. Ways sharing an OSM node share routing connectivity. Synthetic ways may use coordinate-based node identity. |
@@ -25,8 +25,8 @@ Give each data file one source. Use WGS84 longitude, latitude positions and stab
 | `wave-arrival.geojson` | Optional. Point, line, or area features with nonnegative `minutes` and an optional `scenario` from a single source. One prepared file can contain both OTGC-1.0 layer 6 (AKmax) and layer 9 (XXL1). |
 | `flood-zones.geojson` | Optional. Polygon or MultiPolygon for a single flood-zone source, with `hazard: "flood"` by default. Use this file to supply flood polygons alongside separately sourced tsunami zones. A source that covers the bbox may provide an empty collection when it maps no flood polygons there. |
 | `waterways.geojson` | Optional. LineString or MultiLineString mapped waterways from a source covering the bbox. |
-| `seaside-base.pmtiles`, `topo.pmtiles` | Optional. Prepared extracts covering the same bbox. Declare layer names in `layers` when available. The builder checks the archive's PMTiles v3 metadata. |
-| `hillshade.pmtiles` | Optional class-H hillshade extract covering the same bbox, with its own source entry and attribution. It can be omitted by the 25,000,000-byte budget check. |
+| `basemap.pmtiles`, `topo.pmtiles` | Optional. Prepared extracts covering the same bbox. Declare layer names in `layers` when available. The builder checks the archive's PMTiles v3 metadata. Existing inputs can use the deprecated `seaside-base.pmtiles` name, which is preserved in their output. |
+| `hillshade.pmtiles` | Optional class-H hillshade extract covering the same bbox, with its own source entry and attribution. It can be omitted by the 25,000,000-byte budget check. A recognized raster archive needs no `layers` declaration. For inputs with unavailable tile-type metadata, declare `["hillshade"]` or `[]` when applicable. |
 
 Each source entry supplies `id`, `dataset`, `version`, `origin` (`osm`, `elevation`, `dogami`, `synthetic`, or `other`), `license`, `attribution`, ISO 8601 `retrievedAt`, `pinnedUrl`, and `archivePath`. Supply `licenseUrl` for the dataset unless the builder uses a fixed notice or recognizes its standard license URL. Use pinned URLs for exact versions. For example, use the dated Protomaps build `https://build.protomaps.com/20261203.pmtiles` and a dated Geofabrik Oregon extract such as `oregon-261203.osm.pbf`. Mutable `latest` URLs fail validation. The builder records the prepared input's SHA-256 and byte length. When the archived upstream file is separate from the prepared input, record its SHA-256 and size as `archiveSha256` and `archiveBytes` too. `archivePath` is a provenance reference to the retained archive. The builder uses only files in the input directory for data and makes no network requests.
 
@@ -41,11 +41,11 @@ The builder clips polygons, points, and lines to the bbox, including routing seg
 | `routes.json`, `wave-arrival.json` | Class-S optional geometry overlays, retained in separate files. |
 | `flood-zones.json`, `waterways.geojson` | Class-S optional flood layers, clipped to the pack bbox and validated by `loadFloodPack()`. The reader also recognizes flood polygons in `zones.json`. |
 | `safety-inventory.json`, `attribution.json` | Class-S conservation records, reachability findings and source notices. |
-| PMTiles | Class-H copies of the input bytes. `landcoverDetected` records whether the archive's `vector_layers` contains `landcover`. If metadata is unreadable, the builder uses the declared list or records `null` when neither is available. ESA WorldCover credit is included for detected land cover, an unknown result, or a mismatch between the layer lists. |
+| PMTiles | Class-H copies of the input bytes. `landcoverDetected` records whether the archive's `vector_layers` contains `landcover`. If vector metadata is unreadable, the builder uses the declared list. Without a layer list, a recognized raster tile type gives `false` and other archives give `null`. ESA WorldCover credit is included for detected land cover, an unknown result, or a mismatch between the layer lists. |
 | `<out>.audit/source-manifest.json` | Local build provenance and per-source feature IDs, including IDs outside the bbox and features excluded from the pack. PMTiles entries record the declared `layers`, the `archiveLayers`, and whether they disagree. |
 | `<out>.audit/build-report.json` | Classes and sizes, counts, attribution, budget trims, PMTiles layer checks, and results from T2. Pass `--previous-manifest <path>` to add file changes since a previous pack. The audit is separate from the download budget. |
 
-The builder checks zone classification against the source at the fixed test points and runs the T2 conservation, geometry, reachability, built-VES and budget checks. A reachability failure for an official point is recorded with the reason, such as no directed walking or driving route from an in-zone node. A class-S record with an unexplained loss fails the build. The 25 MB limit is 25,000,000 bytes including the serialized manifest and signature. If the candidate is over budget, it omits the largest class-H file first and retains source credits for the prepared inputs. It fails if mandatory content still exceeds the limit. T2 invariant failures leave an audit for inspection.
+The builder checks zone classification against the source at the fixed test points and runs the T2 conservation, geometry, reachability, built-VES and budget checks. A reachability failure for an official point is recorded with the reason, such as no directed walking or driving route from an in-zone node. A class-S record with an unexplained loss fails the build. The 25 MB limit is 25,000,000 bytes including the serialized manifest and signature. If the candidate is over budget, it omits the largest class-H file first and regenerates the pack credits and manifest from the files selected for shipping. The local source audit still lists all prepared inputs and identifies the trims. It fails if mandatory content still exceeds the limit. T2 invariant failures leave an audit for inspection.
 
 ## Distribution and data licenses
 
@@ -53,7 +53,7 @@ The builder checks zone classification against the source at the fixed test poin
 
 Supply accurate origin and PMTiles layer metadata. OSM and DOGAMI data stay in separate files. The builder rejects stored OSM/DOGAMI cross-references and checks for undeclared DOGAMI markers in normalized features in both modes.
 
-ODbL 1.0 Derivative Database notices cover `graph.json`, `seaside-base.pmtiles` when included, and other OpenStreetMap-derived outputs such as OSM-sourced `waterways.geojson`. Each offer names its output file and pack version. Public builds require a release URL in `sources.json` or via `--release-url`, which takes precedence. Local builds without a URL mark the downloads “not yet published.” For any release, make the URL live and offer the exact shipped ODbL files as free standalone downloads alongside the build scripts and pinned inputs. Keep these available for as long as that pack version is offered. [ODbL license terms](https://opendatacommons.org/licenses/odbl/1-0/)
+ODbL 1.0 Derivative Database notices cover `graph.json`, `basemap.pmtiles` when OSM-derived, and other OpenStreetMap-derived outputs such as OSM-sourced `waterways.geojson`. Files with OSM origin or a declared ODbL license carry derivative-database offers naming the output file and pack version. Public builds require a release URL in `sources.json` or via `--release-url`, which takes precedence. Release URLs must be absolute HTTP or HTTPS URLs without embedded credentials. Local builds without a URL mark the downloads “not yet published.” For any release, make the URL live and offer the exact shipped ODbL files as free standalone downloads alongside the build scripts and pinned inputs. Keep these available for as long as that pack version is offered. [ODbL license terms](https://opendatacommons.org/licenses/odbl/1-0/)
 
 ## Sign and verify
 
@@ -62,7 +62,7 @@ The operator manages the Ed25519 private key outside the repository and build in
 ```sh
 node packages/pack-builder/dist/cli.js build \
   --input /path/to/prepared-seaside --out /path/to/local-pack \
-  --distribution local --sign --key-id evacup-pack-b77d1125a099
+  --pack-id seaside-or --distribution local --sign --key-id evacup-pack-b77d1125a099
 ```
 
 The builder signs the bytes from core's `packSignaturePayload` and writes the base64 signature in `manifest.json`. Signing leaves every data file as an ordinary readable and copyable file with unchanged bytes. A failed signature bars using the pack for safety decisions. The download and underlying files remain available to read and copy.

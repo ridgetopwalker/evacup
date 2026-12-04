@@ -31,35 +31,49 @@ const standardLicenseUrls: ReadonlyMap<string, string> = new Map([
 function dogamiAttribution({ dataset, attribution }: InputArtifact["source"]): string {
   if (!/\bOTGC[-_. ]?1\b/i.test(dataset) || /\blayers?\s+\d/i.test(attribution)) return attribution;
   const layers = new Set<number>();
-  for (const [, list] of dataset.matchAll(/\blayers?\s+(\d+(?:(?:,\s*|\s+and\s+|\s*&\s*)\d+)*)/gi)) {
+  for (const [, list] of dataset.matchAll(/\blayers?\s+(\d+(?:(?:,\s*(?:and\s+)?|\s+and\s+|\s*[&/]\s*)\d+)*)/gi)) {
     for (const number of list.match(/\d+/g) ?? []) layers.add(Number(number));
   }
   if (!layers.size) return attribution;
   const layerList = new Intl.ListFormat("en").format([...layers].sort((a, b) => a - b).map(String));
-  return `${attribution} ${layers.size === 1 ? "Source layer" : "Source layers"} ${layerList}.`;
+  const credit = /[.!?]$/.test(attribution) ? attribution : attribution + ".";
+  return `${credit} ${layers.size === 1 ? "Source layer" : "Source layers"} ${layerList}.`;
+}
+
+export function isOdblDerivative(input: InputArtifact): boolean {
+  return input.origin === "osm" || input.source.license.toLowerCase() === "odbl-1.0";
 }
 
 export function sourceLicense(
   input: InputArtifact, elevation: InputArtifact, offer: { packVersion: string; releaseUrl?: string }, outputPath?: string,
 ): PackLicenseMetadata {
   if (input.dogami) {
+    const assemblyAreas = /\bo[-_. ]?13[-_. ]?19\b|\bassembly[-_. ]+areas?\b/i.test(
+      input.source.id + " " + input.source.dataset,
+    );
     return {
       ...licenseOf(input.source), attribution: dogamiAttribution(input.source),
-      disclaimer: input.path === "safe-points.geojson" ? `${dogamiDisclaimer} ${assemblyAreaLimits}` : dogamiDisclaimer,
+      disclaimer: assemblyAreas ? `${dogamiDisclaimer} ${assemblyAreaLimits}` : dogamiDisclaimer,
     };
   }
-  if (input.origin === "osm" || input.path === "ways.geojson" || input.path === "seaside-base.pmtiles") {
-    const subject = input.path === "ways.geojson" ? "Routing data" : "Map data";
-    const dem = input.path === "ways.geojson" ? " Node elevations from " + elevation.source.attribution : "";
+  if (isOdblDerivative(input)) {
+    const routing = outputPath === "graph.json";
+    const subject = routing ? "Routing data" : "Map data";
+    const osm = input.origin === "osm";
+    const credit = osm
+      ? subject + " © OpenStreetMap contributors, available under the Open Database License (ODbL) 1.0. "
+        + copyrightUrl + " · " + odblUrl
+      : input.source.attribution;
+    const offerCredit = osm ? "OpenStreetMap-derived data" : "Data derived from " + input.source.dataset;
+    const dem = routing ? " Node elevations from " + elevation.source.attribution : "";
     const availability = offer.releaseUrl
       ? `You can download this file and the build scripts and source-input details for pack version ${offer.packVersion} at ${offer.releaseUrl}.`
       : `Downloads for pack version ${offer.packVersion} are not yet published.`;
     return {
       license: "ODbL-1.0", licenseUrl: odblUrl, databaseType: "Derivative Database",
-      attribution: subject + " © OpenStreetMap contributors, available under the Open Database License (ODbL) 1.0. "
-        + copyrightUrl + " · " + odblUrl + dem,
+      attribution: credit + dem,
       offer: outputPath === undefined ? undefined
-        : `OpenStreetMap-derived data (\`${outputPath}\`) is © OpenStreetMap contributors and is available under the Open Database License (ODbL) 1.0: ${odblUrl}. ${availability}`,
+        : `${offerCredit} (\`${outputPath}\`)${osm ? " is © OpenStreetMap contributors and" : ""} is available under the Open Database License (ODbL) 1.0: ${odblUrl}. ${availability}`,
     };
   }
   const license = licenseOf(input.source);

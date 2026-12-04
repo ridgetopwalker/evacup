@@ -6,16 +6,20 @@ export type AlertFeedFetch = (url: string, init: RequestInit) => Promise<Respons
 
 const feeds = {
   nws: {
-    url: "https://api.weather.gov/alerts/active?area=OR",
     accept: "application/geo+json",
     maxBytes: 2 * 1024 * 1024,
   },
   ntwc: {
-    url: "https://www.tsunami.gov/events/xml/PAAQCAP.xml",
     accept: "application/cap+xml, application/xml",
     maxBytes: 1024 * 1024,
   },
 } as const;
+export const ntwcFeedUrl = "https://www.tsunami.gov/events/xml/PAAQCAP.xml";
+
+export function nwsFeedUrl(area: string): string {
+  return "https://api.weather.gov/alerts/active?area=" + encodeURIComponent(area);
+}
+
 const timeoutMs = 10_000;
 
 function cancelBody(body: Pick<ReadableStream<Uint8Array>, "cancel"> | null): void {
@@ -49,8 +53,8 @@ async function readBody(response: Response, maxBytes: number, signal?: AbortSign
   }
 }
 
-async function download(feed: AlertFeed, fetch: AlertFeedFetch): Promise<string> {
-  const { url, accept, maxBytes } = feeds[feed];
+async function download(feed: AlertFeed, url: string, fetch: AlertFeedFetch): Promise<string> {
+  const { accept, maxBytes } = feeds[feed];
   const controller = typeof AbortController === "undefined" ? undefined : new AbortController();
   let expired = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -81,12 +85,12 @@ async function download(feed: AlertFeed, fetch: AlertFeedFetch): Promise<string>
   }
 }
 
-export async function fetchAlerts(feed: AlertFeed, fetch: AlertFeedFetch): Promise<{
+export async function fetchAlerts(feed: AlertFeed, url: string, fetch: AlertFeedFetch): Promise<{
   readonly complete: boolean;
   readonly alerts: readonly CapAlert[];
 }> {
   try {
-    const text = await download(feed, fetch);
+    const text = await download(feed, url, fetch);
     const options = { preserveOfficialText: true };
     const results = feed === "nws"
       ? parseNwsAlertCollection(JSON.parse(text), options)

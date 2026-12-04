@@ -1,6 +1,6 @@
 # EvacUp M1 relevance policy
 
-The Seaside download is limited to **25 MB (25,000,000 bytes)**, including the manifest. Relevance follows the decisions the app supports in an evacuation.
+The regional pack builder limits downloads to **25 MB (25,000,000 bytes)**, including the manifest. Relevance follows the decisions the app supports in an evacuation.
 
 | Class | Content and reason | Handling |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ Keep the safety routing network, elevations, and bridge flags in the core data e
 
 ## Schema and builder contract
 
-Schema v2 adds optional `class` on each file entry, `retrievedAt` on each source, and a `safetyInventory` path on the manifest. The Seaside builder labels every file and sets the inventory path to `safety-inventory.json`. The reference resolves to a class-S entry in `files` with its byte length and SHA-256. A verifier authenticates the manifest, then verifies the inventory bytes against that entry like any other pack file.
+Schema v2 adds optional `class` on each file entry, `retrievedAt` on each source, and a `safetyInventory` path on the manifest. The pack builder labels every file and sets the inventory path to `safety-inventory.json`. The reference resolves to a class-S entry in `files` with its byte length and SHA-256. A verifier authenticates the manifest, then verifies the inventory bytes against that entry like any other pack file.
 
 The reader accepts schemas v1 and v2. `packSignaturePayload` encodes UTF-8 JSON in a fixed field order and preserves array order. The v2 payload additionally binds retrieval time and pinned input provenance, file class and license metadata, attribution, distribution, pack version, bounds and the inventory path when present. Both versions bind the signature algorithm and key ID and omit the signature value. The v1 payload uses the original fields and ordering.
 
@@ -47,6 +47,6 @@ The builder passes the inventory, geometry comparisons, fixed zone test points, 
 4. **Built vertical evacuation structures.** A pack point of kind `ves` requires a matching official source record confirming that it is built. Exclude planned and unbuilt structures.
 5. **UI toggle safety.** While a GO or GO NOW decision is active, users must be able to see the S layers. The UI stream tests this. Helpful layers can be hidden.
 6. **Alert safety.** Stale or failed alert feeds yield `no-data` and a prompt to follow officials, retaining the last-heard time when known. The Worker stream tests this.
-7. **Budget.** Sum all file bytes and the manifest bytes. For a trim, compare complete before and after snapshots. Only H files can be removed or simplified, and every S file keeps the same path, class, size and digest. The manifest is measured again after updating file metadata and including the signature. Fail if the trimmed download still exceeds 25 MB or if trimming changes an S file.
+7. **Budget.** Sum all file bytes and the manifest bytes. For a trim, compare complete before and after snapshots. Only H files can be removed or simplified, and every S payload file keeps the same path, class, size and digest. Regenerate attribution for the retained payload and measure the updated manifest with its signature. Fail if the trimmed download still exceeds 25 MB or if trimming changes an S file.
 
 The synthetic conservation and budget vectors run in both the test suite and the browser-bundle smoke check. [Safety vectors](../fixtures/vectors/safety.v1.json)

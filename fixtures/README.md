@@ -2,7 +2,7 @@
 
 The rule, alert, and routing fixtures are synthetic. The alerts use reserved example addresses and invented identifiers and text. The `seaside-sample` pack is a made-up 38-node coastal graph with two zones, four safe points, a bridge, and an isolated component. Never use this data for navigation or emergency decisions. The staged PMTiles metadata samples have separate upstream provenance. [Pack builder fixtures](pack-builder/README.md)
 
-`alerts/` contains synthetic feed-shape samples for the Worker poller. `nws-seaside.geojson` contains warning, advisory, watch, update, cancel, Exercise and Test features. The two NTWC CAP documents simulate a warning for a coastal segment and its cancellation. The Worker tests replay these files through an injected fetch function.
+`alerts/` contains synthetic feed-shape samples for the Worker poller. `nws-seaside.geojson` contains warning, advisory, watch, update, cancel, Exercise and Test features. The two NTWC CAP documents simulate a warning for a coastal segment and its cancellation. The Worker tests replay these files through an injected fetch function. The Beacon Harbor fixture exercises a second region with a different bbox, state, UGC list and coastal description. The builder test uses the same region fixture for pack identity and bounds. [Beacon Harbor region](regions/synthetic-harbor-ca.json)
 
 ## Golden vector format
 

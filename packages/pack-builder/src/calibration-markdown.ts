@@ -1,3 +1,4 @@
+import { referenceName } from "./calibration.js";
 import type { LngLat } from "@evacup/core";
 import type { WalkTimeCalibrationReport } from "./calibration.js";
 
@@ -22,13 +23,13 @@ function position(coordinates: LngLat): string {
 }
 
 export function formatWalkTimeCalibration(report: WalkTimeCalibrationReport): string {
-  const reference = report.reference.source === "synthetic" ? "Synthetic reference" : "DOGAMI O-15-02";
+  const reference = cell(referenceName(report.reference));
   const oracle = report.oracle;
   const lines = [
     "# Walk-time calibration", "", "**Local only.** For calibration and review.",
     "", reference + " (" + cell(report.reference.version) + ").",
   ];
-  if (oracle) lines.push("Oracle " + oracle.engine + " (" + cell(oracle.version) + (oracle.synthetic ? ", synthetic" : "") + ").");
+  if (oracle) lines.push("Oracle " + cell(oracle.name ?? oracle.engine) + " (" + cell(oracle.version) + (oracle.synthetic ? ", synthetic" : "") + ").");
   if (report.pack) {
     const { packId, packVersion, builtAt } = report.pack;
     lines.push("Pack " + cell(packId) + (packVersion ? " (" + cell(packVersion) + ")" : "") + ", built " + cell(builtAt) + ".");
@@ -38,7 +39,7 @@ export function formatWalkTimeCalibration(report: WalkTimeCalibrationReport): st
     lines.push("", license, ...(licenseUrl ? ["", licenseUrl] : []), "", attribution, "", disclaimer);
   }
   lines.push(
-    "", "## Recommendation", "", report.recommendation,
+    "", "## Recommendation", "", cell(report.recommendation),
     "", "## Starts", "", "Seed " + report.seed + ". Coordinates are longitude, latitude.",
     "", "| Start | Coordinates |", "| --- | --- |",
     ...report.starts.map((start) => "| " + cell(start.id) + " | " + position(start.coordinates) + " |"),

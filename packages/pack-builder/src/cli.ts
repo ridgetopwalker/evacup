@@ -4,11 +4,12 @@ import { isRecord } from "@evacup/core";
 import type { PackManifest } from "@evacup/core";
 import { buildPack } from "./build.js";
 import { calibrationUsage, runCalibration } from "./calibration-cli.js";
-import { parseBounds } from "./inputs.js";
+import { parseBounds, requiredText } from "./inputs.js";
 import { loadSigningKey } from "./signing.js";
 
 const usage = [
   "Usage: node packages/pack-builder/dist/cli.js build --input <dir> --out <dir>",
+  "       [--region-config <json>] [--pack-id <id>] [--region <name>]",
   "       [--bbox=west,south,east,north] [--distribution public|local] [--release-url <url>]",
   "       [--previous-manifest <path>] [--sign --key-file <path> --key-id <id>]",
   calibrationUsage,
@@ -39,6 +40,7 @@ async function main(args: string[]): Promise<void> {
       return parseArgs({
         args: args.slice(1), options: {
           input: { type: "string" }, out: { type: "string" }, bbox: { type: "string" },
+          "region-config": { type: "string" }, "pack-id": { type: "string" }, region: { type: "string" },
           distribution: { type: "string" }, "release-url": { type: "string" }, "previous-manifest": { type: "string" },
           sign: { type: "boolean" }, "key-file": { type: "string" }, "key-id": { type: "string" },
         },
@@ -60,10 +62,16 @@ async function main(args: string[]): Promise<void> {
   if (!values.sign && (values["key-file"] !== undefined || keyId !== undefined)) {
     throw new Error("--key-file and --key-id require --sign");
   }
+  const configPath = values["region-config"];
+  const config: unknown = configPath === undefined ? {} : JSON.parse(await readFile(configPath, "utf8"));
+  if (!isRecord(config)) throw new Error("Expected a region config object");
+  const packId = values["pack-id"] ?? (configPath === undefined ? undefined : requiredText(config.packId, "region config packId"));
+  const region = values.region ?? (configPath === undefined ? undefined : requiredText(config.region, "region config region"));
   const bbox = values.bbox?.split(",");
-  const bounds = bbox && parseBounds(bbox.map((part) => part.trim() === "" ? NaN : Number(part)));
+  const bounds = bbox ? parseBounds(bbox.map((part) => part.trim() === "" ? NaN : Number(part)))
+    : configPath === undefined ? undefined : parseBounds(config.bounds);
   const result = await buildPack({
-    inputDir: values.input, outDir: values.out, distribution, bounds, releaseUrl: values["release-url"],
+    inputDir: values.input, outDir: values.out, distribution, bounds, packId, region, releaseUrl: values["release-url"],
     signing: values.sign && keyFile && keyId ? { keyId, loadKey: () => loadSigningKey(keyFile) } : undefined,
     previousManifest: values["previous-manifest"] === undefined ? undefined : await previousManifest(values["previous-manifest"]),
   });

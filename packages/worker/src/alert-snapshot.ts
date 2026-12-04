@@ -1,8 +1,9 @@
-import { deduplicateAlerts, getActiveAlerts } from "@evacup/core";
+import { deduplicateAlerts, getActiveAlerts, isRecord } from "@evacup/core";
 import type { CapAlert, CapInfo } from "@evacup/core";
-import { fetchAlerts } from "./alert-feeds.js";
+import { fetchAlerts, ntwcFeedUrl, nwsFeedUrl } from "./alert-feeds.js";
 import type { AlertFeed, AlertFeedFetch } from "./alert-feeds.js";
-import { filterAlertArea } from "./seaside-alert-area.js";
+import { filterAlertArea } from "./alert-area.js";
+import type { AlertRegion, AlertRegionConfig } from "./alert-regions.js";
 import { safeLog } from "./safe-log.js";
 
 const feedIds = ["nws", "ntwc"] as const;
@@ -43,7 +44,10 @@ export const followOfficials: AlertGuidance = {
 
 export interface AlertPollerOptions {
   readonly fetch: AlertFeedFetch;
-  /** Default codes are ORZ101 and ORC007. Confirm against the Seaside pack in T1. */
+  readonly regions?: readonly AlertRegionConfig[];
+  readonly defaultPackId?: string;
+  readonly alertZones?: readonly string[];
+  /** @deprecated Use alertZones. Overrides apply only to the configured default pack. */
   readonly seasideZones?: readonly string[];
 }
 
@@ -51,11 +55,17 @@ interface StoredFeed extends SnapshotFeedState {
   readonly messages: readonly CapAlert[];
 }
 
-interface StoredSnapshot {
-  readonly version: 2;
-  readonly slot: number;
+interface StoredRegion {
+  readonly configuration: string;
   readonly writtenAt: number;
   readonly feeds: Readonly<Record<AlertFeed, StoredFeed>>;
+}
+
+interface StoredSnapshot {
+  readonly version: 3;
+  readonly slot: number;
+  readonly writtenAt: number;
+  readonly regions: Record<string, unknown>;
 }
 
 interface AlertKv {
@@ -86,18 +96,37 @@ function isStoredFeed(value: unknown): value is StoredFeed {
       && Array.isArray(alert.info) && alert.info.every((info: unknown) => info && typeof info === "object"));
 }
 
-export function decodeStoredSnapshot(value: unknown): StoredSnapshot | null {
-  if (value === null || typeof value !== "object" || !("version" in value) || value.version !== 2
-    || !("slot" in value) || typeof value.slot !== "number" || !Number.isSafeInteger(value.slot)
-    || !("writtenAt" in value) || typeof value.writtenAt !== "number" || !Number.isSafeInteger(value.writtenAt)
-    || !("feeds" in value) || value.feeds === null || typeof value.feeds !== "object"
-    || !("nws" in value.feeds) || !isStoredFeed(value.feeds.nws)
-    || !("ntwc" in value.feeds) || !isStoredFeed(value.feeds.ntwc)) return null;
+export function decodeSnapshot(raw: string | null): unknown {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
 
+function decodeStoredSnapshot(raw: string | null): StoredSnapshot | null {
+  const value = decodeSnapshot(raw);
+  if (!isRecord(value) || value.version !== 3 || typeof value.slot !== "number" || !Number.isSafeInteger(value.slot)
+    || typeof value.writtenAt !== "number" || !Number.isSafeInteger(value.writtenAt)
+    || !isRecord(value.regions)) return null;
+  return { version: 3, slot: value.slot, writtenAt: value.writtenAt, regions: value.regions };
+}
+
+function storedRegion(snapshot: StoredSnapshot | null, region: AlertRegion): StoredRegion | null {
+  if (!snapshot || !Object.hasOwn(snapshot.regions, region.packId)) return null;
+  const value = snapshot.regions[region.packId];
+  if (!isRecord(value) || value.configuration !== region.configuration || typeof value.writtenAt !== "number"
+    || !Number.isSafeInteger(value.writtenAt) || !isRecord(value.feeds)
+    || !isStoredFeed(value.feeds.nws) || !isStoredFeed(value.feeds.ntwc)) return null;
   return {
-    version: 2, slot: value.slot, writtenAt: value.writtenAt,
+    configuration: region.configuration, writtenAt: value.writtenAt,
     feeds: { nws: value.feeds.nws, ntwc: value.feeds.ntwc },
   };
+}
+
+export function readRegionSnapshot(raw: string | null, region: AlertRegion): StoredRegion | null {
+  return storedRegion(decodeStoredSnapshot(raw), region);
 }
 
 function eventTime(value: string | null): number {
@@ -133,7 +162,7 @@ function messageOrder(a: CapAlert, b: CapAlert): number {
 
 function updateFeed(
   feed: AlertFeed, previous: StoredFeed, poll: Awaited<ReturnType<typeof fetchAlerts>>, now: number,
-  zones: ReadonlySet<string>,
+  region: AlertRegion,
 ): StoredFeed {
   const lastHeardAt = poll.complete ? new Date(now).toISOString() : previous.lastHeardAt;
   const expiresAt = poll.complete ? new Date(now + freshnessMs).toISOString() : previous.expiresAt;
@@ -142,7 +171,7 @@ function updateFeed(
     && (alert.status === "Actual" || alert.status === "Exercise" || alert.status === "Test"));
   // An NWS listing is authoritative for presence only when every feature parsed.
   // NTWC supplies one bulletin. Earlier unrelated bulletins need their own expiry to remain current.
-  const relevant = incoming.map((alert) => filterAlertArea(alert, feed, zones));
+  const relevant = incoming.map((alert) => filterAlertArea(alert, feed, region));
   const received = new Set(relevant.map((alert) => JSON.stringify([alert.id, alert.contentHash])));
   const carried = feed === "nws" && poll.complete ? [] : previous.messages.flatMap((alert) => {
     if (received.has(JSON.stringify([alert.id, alert.contentHash]))) return [];
@@ -164,40 +193,53 @@ function updateFeed(
 }
 
 export async function pollAlerts(
-  kv: AlertKv, key: string, options: AlertPollerOptions, scheduledTime: number, clock: () => number,
+  kv: AlertKv, key: string, regions: ReadonlyMap<string, AlertRegion>, fetch: AlertFeedFetch,
+  scheduledTime: number, clock: () => number,
 ): Promise<void> {
+  if (!regions.size) return;
   const slot = Math.floor(scheduledTime / intervalMs);
-  const raw = await kv.get(key);
-  let previous: StoredSnapshot | null = null;
-  if (raw) {
-    try {
-      previous = decodeStoredSnapshot(JSON.parse(raw));
-    } catch {
-      // The next successful write replaces damaged storage.
-    }
-  }
+  const previous = decodeStoredSnapshot(await kv.get(key));
   if (previous && previous.slot >= slot) return;
 
-  const [nws, ntwc] = await Promise.all(feedIds.map((feed) => fetchAlerts(feed, options.fetch)));
-  if (!nws.complete || !ntwc.complete) safeLog({ route: "scheduled", error: "poll" });
+  const downloads = new Map<string, ReturnType<typeof fetchAlerts>>();
+  function download(feed: AlertFeed, url: string) {
+    const pending = downloads.get(url) ?? fetchAlerts(feed, url, fetch);
+    downloads.set(url, pending);
+    return pending;
+  }
+  const polls = await Promise.all([...regions.values()].map(async (region) => {
+    const [nwsAreas, ntwc] = await Promise.all([
+      Promise.all(region.nwsAreas.map((area) => download("nws", nwsFeedUrl(area)))),
+      download("ntwc", region.ntwcUrl ?? ntwcFeedUrl),
+    ]);
+    const nws = { complete: nwsAreas.every(({ complete }) => complete), alerts: nwsAreas.flatMap(({ alerts }) => alerts) };
+    return { region, nws, ntwc };
+  }));
+  if (polls.some(({ nws, ntwc }) => !nws.complete || !ntwc.complete)) safeLog({ route: "scheduled", error: "poll" });
   const now = clock();
   if (previous && now < previous.writtenAt) return;
 
-  const zones = new Set((options.seasideZones ?? ["ORZ101", "ORC007"]).map((zone) => zone.trim().toUpperCase()));
-  const feeds = {
-    nws: updateFeed("nws", previous?.feeds.nws ?? unheard, nws, now, zones),
-    ntwc: updateFeed("ntwc", previous?.feeds.ntwc ?? unheard, ntwc, now, zones),
-  };
-  const changed = !previous || feedIds.some((id) => previous.feeds[id].status !== feeds[id].status
-    || JSON.stringify(previous.feeds[id].messages) !== JSON.stringify(feeds[id].messages));
-  const heartbeat = previous && (nws.complete || ntwc.complete) && now - previous.writtenAt >= heartbeatMs;
-  if (changed || heartbeat) {
-    const snapshot: StoredSnapshot = { version: 2, slot, writtenAt: now, feeds };
+  let changed = !previous || Object.keys(previous.regions).length !== regions.size;
+  const states = polls.map(({ region, nws, ntwc }) => {
+    const before = storedRegion(previous, region);
+    const feeds = {
+      nws: updateFeed("nws", before?.feeds.nws ?? unheard, nws, now, region),
+      ntwc: updateFeed("ntwc", before?.feeds.ntwc ?? unheard, ntwc, now, region),
+    };
+    const updated = !before || feedIds.some((id) => before.feeds[id].status !== feeds[id].status
+      || JSON.stringify(before.feeds[id].messages) !== JSON.stringify(feeds[id].messages));
+    const heartbeat = before && (nws.complete || ntwc.complete) && now - before.writtenAt >= heartbeatMs;
+    if (!updated && !heartbeat) return [region.packId, before] as const;
+    changed = true;
+    return [region.packId, { configuration: region.configuration, writtenAt: now, feeds }] as const;
+  });
+  if (changed) {
+    const snapshot: StoredSnapshot = { version: 3, slot, writtenAt: now, regions: Object.fromEntries(states) };
     await kv.put(key, JSON.stringify(snapshot));
   }
 }
 
-export function snapshotView(snapshot: StoredSnapshot | null, now: number, marker: string | null = null) {
+export function snapshotView(snapshot: StoredRegion | null, now: number) {
   if (snapshot && snapshot.writtenAt > now) snapshot = null;
   const readFeed = (id: AlertFeed): SnapshotFeedState => {
     const { status, lastHeardAt, expiresAt } = snapshot?.feeds[id] ?? unheard;
@@ -222,7 +264,7 @@ export function snapshotView(snapshot: StoredSnapshot | null, now: number, marke
       }] : [];
     });
   });
-  const times = [feeds.nws.lastHeardAt, feeds.ntwc.lastHeardAt, marker];
+  const times = [feeds.nws.lastHeardAt, feeds.ntwc.lastHeardAt];
   const lastHeardAt = times.filter((value) => eventTime(value) <= now && value !== null)
     .sort((a, b) => eventTime(b) - eventTime(a))[0] ?? null;
   const expiresAt = transitions.length ? new Date(Math.min(...transitions)).toISOString() : null;

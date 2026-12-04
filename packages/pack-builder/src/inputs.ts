@@ -4,11 +4,11 @@ import { lstat, open } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isLngLat, isRecord, isTimestamp } from "@evacup/core";
 import type { BBox, LngLat, PackDatasetSource, PackInputProvenance, PackLicenseMetadata } from "@evacup/core";
-import { readPmtilesLayers } from "./pmtiles.js";
+import { readPmtilesMetadata } from "./pmtiles.js";
 
 export const inputPaths = [
   "zones.geojson", "safe-points.geojson", "ways.geojson", "elevation.json",
-  "routes.geojson", "wave-arrival.geojson", "seaside-base.pmtiles", "topo.pmtiles",
+  "routes.geojson", "wave-arrival.geojson", "basemap.pmtiles", "seaside-base.pmtiles", "topo.pmtiles",
   "flood-zones.geojson", "waterways.geojson", "hillshade.pmtiles",
 ] as const;
 export type InputPath = typeof inputPaths[number];
@@ -21,6 +21,7 @@ export interface InputArtifact {
   dogami: boolean;
   layers?: readonly string[];
   archiveLayers?: readonly string[];
+  raster?: boolean;
   data?: unknown;
 }
 
@@ -146,7 +147,7 @@ async function readInput(path: string, opaque = false) {
       return { bytes: bytes.byteLength, sha256: digest(bytes), data };
     }
     const before = await file.stat({ bigint: true });
-    const archiveLayers = await readPmtilesLayers(file);
+    const { layers: archiveLayers, raster } = await readPmtilesMetadata(file);
     const hash = createHash("sha256");
     let bytes = 0;
     for await (const chunk of file.createReadStream({ autoClose: false })) {
@@ -158,7 +159,7 @@ async function readInput(path: string, opaque = false) {
       || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs) {
       throw new Error("Input changed during build: " + basename(path));
     }
-    return { bytes, sha256: hash.digest("hex"), archiveLayers };
+    return { bytes, sha256: hash.digest("hex"), archiveLayers, raster };
   } finally {
     await file.close();
   }
@@ -202,6 +203,9 @@ function readSource(entry: unknown, path: InputPath) {
 export async function loadInputs(directory: string): Promise<BuildInputs> {
   const { data: config, bytes, sha256 } = await readInput(join(directory, "sources.json"));
   if (!isRecord(config) || !isRecord(config.inputs)) throw new Error("sources.json must have an inputs object");
+  if (Object.hasOwn(config.inputs, "basemap.pmtiles") && Object.hasOwn(config.inputs, "seaside-base.pmtiles")) {
+    throw new Error("Declare just one basemap input");
+  }
   const names = new Set<string>(inputPaths);
   for (const path of Object.keys(config.inputs)) {
     if (!names.has(path)) throw new Error("Unsupported declared input " + path);
@@ -225,9 +229,9 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     const { source, provenance, origin, dogami, layers } = readSource(sources[path], path);
     if (seenIds.has(source.id)) throw new Error("Duplicate or reserved source ID " + source.id);
     seenIds.add(source.id);
-    const { data, bytes, sha256, archiveLayers } = await readInput(filePath, path.endsWith(".pmtiles"));
+    const { data, bytes, sha256, archiveLayers, raster } = await readInput(filePath, path.endsWith(".pmtiles"));
     artifacts.push({
-      path, filePath, data, origin, layers, archiveLayers,
+      path, filePath, data, origin, layers, archiveLayers, raster,
       dogami: dogami || (archiveLayers?.some((layer) => dogamiLayer.test(layer)) ?? false),
       source: { ...source, input: { ...provenance, bytes, sha256 } },
     });

@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from "node:f
 import { basename, dirname, join, resolve } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { classifyTsunamiZoneLocation, checkSafetyInvariants, isTimestamp, pointInPolygon, SEASIDE_PACK_BUDGET_BYTES } from "@evacup/core";
+import { classifyTsunamiZoneLocation, checkSafetyInvariants, isTimestamp, pointInPolygon, PACK_BUDGET_BYTES } from "@evacup/core";
 import type {
   BBox, LngLat, PackAttributionSource, PackFile, PackFileClass, PackLicenseMetadata, PackManifest,
   SafetyInvariantInput, SafetyInvariantResult, SafetyInventory,
@@ -15,16 +15,10 @@ import {
   verifyZoneClassification,
 } from "./convert.js";
 import { insideBounds } from "./geometry.js";
-import { digest, fileStatus, loadInputs, openInput, parseBounds } from "./inputs.js";
+import { digest, fileStatus, loadInputs, openInput, parseBounds, requiredText } from "./inputs.js";
 import type { InputArtifact, InputPath } from "./inputs.js";
-import { metadataId, metadataLicense, sourceLicense, worldCoverId, worldCoverLicense } from "./licenses.js";
+import { isOdblDerivative, metadataId, metadataLicense, sourceLicense, worldCoverId, worldCoverLicense } from "./licenses.js";
 import { signManifest } from "./signing.js";
-
-export const SEASIDE_BOUNDS: BBox = [-123.98, 45.94, -123.85, 46.05];
-
-const defaultTestPoints: readonly LngLat[] = [
-  [-123.935, 45.993], [-123.922, 45.993], [-123.907, 46.001], [-123.894, 45.984],
-];
 
 type PackOutput = PackFile & { class: PackFileClass; sourceId: string };
 type OutputArtifact = { file: PackOutput; content: Buffer | InputArtifact };
@@ -33,6 +27,8 @@ export interface BuildPackOptions {
   inputDir: string;
   outDir: string;
   bounds?: BBox;
+  packId?: string;
+  region?: string;
   distribution?: "public" | "local";
   releaseUrl?: string;
   builtAt?: string;
@@ -74,14 +70,14 @@ function jsonOutput(path: string, sourceId: string, _license: PackLicenseMetadat
   return { file: { path, class: "S", sourceId, ..._license, bytes: content.length, sha256: digest(content) }, content };
 }
 
-function describePmtiles({ path, layers, archiveLayers }: InputArtifact) {
+function describePmtiles({ path, layers, archiveLayers, raster }: InputArtifact) {
   const declared = layers && new Set(layers);
   const archive = archiveLayers && new Set(archiveLayers);
   return {
     path, declaredLayers: layers, archiveLayers,
     layerListMismatch: !!(declared && archive && (declared.size !== archive.size
       || [...declared].some((name) => !archive.has(name)))),
-    landcoverDetected: (archiveLayers ?? layers)?.some((layer) => layer.toLowerCase() === "landcover") ?? null,
+    landcoverDetected: (archiveLayers ?? layers)?.some((layer) => layer.toLowerCase() === "landcover") ?? (raster ? false : null),
   };
 }
 
@@ -198,26 +194,29 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   if (options.signing && !options.signing.keyId.trim()) throw new Error("A signing key ID is required");
 
   const inputs = await loadInputs(inputDir);
-  const bounds = options.bounds === undefined ? inputs.bounds ?? SEASIDE_BOUNDS : parseBounds(options.bounds);
+  const packId = requiredText(options.packId ?? inputs.packId, "packId in sources.json or build options");
+  const region = requiredText(options.region ?? inputs.region, "region in sources.json or build options");
+  const bounds = parseBounds(options.bounds ?? inputs.bounds);
   const distribution = options.distribution === "local" ? "local-only" : "public";
   const packVersion = inputs.packVersion ?? builtAt;
   const releaseUrl = (options.releaseUrl ?? inputs.releaseUrl)?.trim();
   if (!releaseUrl && distribution === "public") {
     throw new Error("Public builds require a release URL. Set --release-url or releaseUrl in sources.json.");
   }
-  if (releaseUrl && (!/^https?:\/\//i.test(releaseUrl) || !URL.canParse(releaseUrl))) {
-    throw new Error("Release URL must be an absolute HTTP or HTTPS URL.");
+  if (releaseUrl) {
+    const url = URL.canParse(releaseUrl) ? new URL(releaseUrl) : null;
+    if (!/^https?:\/\//i.test(releaseUrl) || !url || url.username || url.password) {
+      throw new Error("Release URL must be an absolute HTTP or HTTPS URL without credentials.");
+    }
   }
   const offer = { packVersion, releaseUrl };
-  const testPoints = inputs.zoneTestPoints ?? defaultTestPoints.filter((point) => insideBounds(point, bounds));
   if (inputs.zoneTestPoints?.some((point) => !insideBounds(point, bounds))) throw new Error("zoneTestPoints must be inside the pack bbox");
-  const zoneTestPoints: readonly LngLat[] = testPoints.length ? testPoints
-    : [[(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2]];
+  const zoneTestPoints: readonly LngLat[] = inputs.zoneTestPoints ?? [[(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2]];
   const byPath = new Map(inputs.artifacts.map((input) => [input.path, input]));
   const get = (path: InputPath) => byPath.get(path)!;
   const elevation = get("elevation.json");
   const ways = get("ways.geojson");
-  if (ways.dogami || elevation.dogami || inputs.artifacts.some((input) => input.origin === "osm" && input.dogami)) {
+  if (ways.dogami || elevation.dogami || inputs.artifacts.some((input) => isOdblDerivative(input) && input.dogami)) {
     throw new Error("DOGAMI data cannot be stored in an OSM derivative database or used in the routing elevation grid");
   }
 
@@ -281,69 +280,77 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   }
 
   const pmtilesLayerChecks = inputs.artifacts.filter(({ path }) => path.endsWith(".pmtiles")).map(describePmtiles);
-  const tileChecks = new Map(pmtilesLayerChecks.map((check) => [check.path, check]));
+  const tileChecks = new Map<string, ReturnType<typeof describePmtiles>>(pmtilesLayerChecks.map((check) => [check.path, check]));
   const tiles = inputs.artifacts.filter(({ path }) => tileChecks.has(path));
   for (const tile of tiles) {
     outputs.push(pmtilesOutput(tile, outputLicense(tile, tile.path), tileChecks.get(tile.path)!.landcoverDetected));
   }
-  const worldCoverTiles = tiles.map(({ path }) => tileChecks.get(path)!)
-    .filter(({ landcoverDetected, layerListMismatch }) => landcoverDetected !== false || layerListMismatch);
-  const attribution: PackAttributionSource[] = inputs.artifacts.map((input) => ({
-    id: input.source.id,
-    files: [sourceOutputs.get(input.source.id)?.path ?? "graph.json (node elevations)"],
-    ...license(input), upstream: input.source.dataset + " " + input.source.version,
-    landcoverDetected: tileChecks.get(input.path)?.landcoverDetected,
-  }));
-  if (worldCoverTiles.length) {
-    attribution.push({
-      id: worldCoverId, files: worldCoverTiles.map((tile) => tile.path + " (landcover layer)"), ...worldCoverLicense,
-      landcoverDetected: worldCoverTiles.some(({ landcoverDetected }) => landcoverDetected === true) ? true
-        : worldCoverTiles.some(({ landcoverDetected }) => landcoverDetected === null) ? null : false,
-    });
-  }
-  attribution.push({
-    id: metadataId,
-    files: [...outputs.filter(({ file }) => file.sourceId === metadataId).map(({ file }) => file.path), "attribution.json"],
-    ...metadataLicense,
-  });
-  outputs.push(jsonOutput("attribution.json", metadataId, metadataLicense, { sources: attribution }));
-
+  const attributionPath = "attribution.json";
   const manifestBase: PackManifest = {
-    schemaVersion: 2, packId: inputs.packId ?? "seaside-or", region: inputs.region ?? "Seaside, Oregon", builtAt,
-    packVersion, bounds, distribution,
-    sources: [
-      ...inputs.artifacts.map((input) => ({ ...input.source, ...license(input) })),
-      { id: metadataId, dataset: "EvacUp pack metadata", version: "1", ...metadataLicense },
-      ...(worldCoverTiles.length ? [{ id: worldCoverId, dataset: "ESA WorldCover", version: "2020/2021", ...worldCoverLicense }] : []),
-    ],
-    files: [], safetyInventory: inventoryPath, attribution,
+    schemaVersion: 2, packId, region, builtAt, packVersion, bounds, distribution,
+    sources: [], files: [], safetyInventory: inventoryPath,
     signature: { algorithm: "Ed25519", keyId: options.signing?.keyId ?? "unsigned",
       value: options.signing ? "A".repeat(86) + "==" : "" },
   };
-  const candidate = (outputs: readonly OutputArtifact[]) => {
-    const files = outputs.map(({ file }) => file);
-    const manifest = { ...manifestBase, files };
-    return { manifest, size: packSize(files, json(manifest).byteLength) };
-  };
+  function candidate(payload: readonly OutputArtifact[]) {
+    const shippedIds = new Set(payload.map(({ file }) => file.sourceId));
+    // The elevation grid is represented by node elevations in the routing graph.
+    const included = inputs.artifacts.filter((input) => input === elevation || shippedIds.has(input.source.id));
+    const worldCoverTiles = payload.flatMap(({ file }) => {
+      const check = tileChecks.get(file.path);
+      return check && (check.landcoverDetected !== false || check.layerListMismatch) ? [check] : [];
+    });
+    const attribution: PackAttributionSource[] = included.map((input) => ({
+      id: input.source.id,
+      files: [sourceOutputs.get(input.source.id)?.path ?? "graph.json (node elevations)"],
+      ...license(input), upstream: input.source.dataset + " " + input.source.version,
+      landcoverDetected: tileChecks.get(input.path)?.landcoverDetected,
+    }));
+    if (worldCoverTiles.length) {
+      attribution.push({
+        id: worldCoverId, files: worldCoverTiles.map((tile) => tile.path + " (landcover layer)"), ...worldCoverLicense,
+        landcoverDetected: worldCoverTiles.some(({ landcoverDetected }) => landcoverDetected === true) ? true
+          : worldCoverTiles.some(({ landcoverDetected }) => landcoverDetected === null) ? null : false,
+      });
+    }
+    attribution.push({
+      id: metadataId, files: [inventoryPath, attributionPath], ...metadataLicense,
+    });
+    const credits = jsonOutput(attributionPath, metadataId, metadataLicense, { sources: attribution });
+    const files = [...payload.map(({ file }) => file), credits.file];
+    const manifest = {
+      ...manifestBase, files, attribution,
+      sources: [
+        ...included.map((input) => ({ ...input.source, ...license(input) })),
+        { id: metadataId, dataset: "EvacUp pack metadata", version: "1", ...metadataLicense },
+        ...(worldCoverTiles.length
+          ? [{ id: worldCoverId, dataset: "ESA WorldCover", version: "2020/2021", ...worldCoverLicense }] : []),
+      ],
+    };
+    return { manifest, credits, size: packSize(files, json(manifest).byteLength) };
+  }
   const original = candidate(outputs);
   let selected = outputs;
   let final = original;
   const trimmed: PackOutput[] = [];
   const helpful = outputs.filter(({ file }) => file.class === "H").sort((a, b) => b.file.bytes - a.file.bytes);
   for (const artifact of helpful) {
-    if (final.size.totalBytes <= SEASIDE_PACK_BUDGET_BYTES) break;
+    if (final.size.totalBytes <= PACK_BUDGET_BYTES) break;
     trimmed.push(artifact.file);
     selected = selected.filter((item) => item !== artifact);
     final = candidate(selected);
   }
 
+  // Attribution is generated from the selected payload, like the manifest. Compare payload
+  // safety files with the same generated credits in both candidates.
+  const originalWithFinalCredits = packSize([...outputs.map(({ file }) => file), final.credits.file], original.size.manifestBytes);
   const invariants = checkSafetyInvariants({
-    ...invariantInput, inventory, pack: original.size, trimmedPack: trimmed.length ? final.size : undefined,
+    ...invariantInput, inventory, pack: originalWithFinalCredits, trimmedPack: trimmed.length ? final.size : undefined,
   });
   const report: PackBuildReport = {
     _license: metadataLicense, distribution,
     manifest: { path: "manifest.json", class: "S", bytes: final.size.manifestBytes },
-    files: final.manifest.files, attribution,
+    files: final.manifest.files, attribution: final.manifest.attribution,
     excluded: [],
     trimmed, pmtilesLayerChecks: pmtilesLayerChecks.length ? pmtilesLayerChecks : undefined,
     counts: {
@@ -352,14 +359,14 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     },
     invariants,
     budget: {
-      limitBytes: SEASIDE_PACK_BUDGET_BYTES, originalBytes: original.size.totalBytes, manifestBytes: final.size.manifestBytes,
-      totalBytes: final.size.totalBytes, ok: final.size.totalBytes <= SEASIDE_PACK_BUDGET_BYTES,
+      limitBytes: PACK_BUDGET_BYTES, originalBytes: original.size.totalBytes, manifestBytes: final.size.manifestBytes,
+      totalBytes: final.size.totalBytes, ok: final.size.totalBytes <= PACK_BUDGET_BYTES,
     },
     previousBuild: options.previousManifest && compareFiles(options.previousManifest.files, final.manifest.files),
   };
   await writeDirectory(auditDir, async (temporary) => {
     await writeFile(join(temporary, "source-manifest.json"), auditJson({
-      _license: metadataLicense, bounds, config: inputs.config,
+      _license: metadataLicense, packId, region, bounds, config: inputs.config,
       sources: inputs.artifacts.map((input) => ({
         ...input.source, ...license(input), status: trimmed.some(({ path }) => path === input.path) ? "trimmed: 25 MB budget" : "used",
         layers: input.layers, archiveLayers: input.archiveLayers,
@@ -378,7 +385,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     ? signManifest(final.manifest, options.signing.keyId, await options.signing.loadKey())
     : final.manifest;
   await writeDirectory(outDir, async (temporary) => {
-    for (const artifact of selected) await writeArtifact(temporary, artifact);
+    for (const artifact of [...selected, final.credits]) await writeArtifact(temporary, artifact);
     await writeFile(join(temporary, "manifest.json"), json(manifest));
   });
   return { manifest, report, outDir, auditDir };

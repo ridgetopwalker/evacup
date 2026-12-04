@@ -127,19 +127,16 @@ export function classifyTsunamiZoneLocation(
 ): ZoneStatus {
   if (!isLngLat(point) || !zoneSet) return "unknown";
   let status: ZoneStatus = "unknown";
-  for (const { hazard, tsunamiSource, outsideHazard, geometry } of zoneSet.zones) {
+  for (const { hazard, outsideHazard, geometry } of zoneSet.zones) {
     if (hazard !== "tsunami") continue;
-    if (outsideHazard && tsunamiSource !== "local") {
+    if (outsideHazard) {
       if (status === "unknown" && pointInPolygon(point, geometry)) status = "outside";
       continue;
     }
     // An evacuation polygon takes precedence over any overlapping outside-hazard polygon.
-    if (pointInPolygon(point, geometry)) return "inside";
-    if (status === "unknown") status = "outside";
-    if (status !== "near" && Number.isFinite(nearDistanceM) && nearDistanceM > 0) {
-      const distance = distanceToPolygonBoundary(point, geometry);
-      if (distance !== null && distance <= nearDistanceM) status = "near";
-    }
+    const classification = classifyZoneLocation(point, geometry, nearDistanceM);
+    if (classification === "inside") return "inside";
+    if (classification === "near" || status === "unknown") status = classification;
   }
   return status;
 }

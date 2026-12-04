@@ -1,6 +1,6 @@
 # Walk-time calibration
 
-The Node-only harness in `@evacup/pack-builder` replays the core walking router from fixed starts inside the Local tsunami evacuation zone. It uses the default 1.12 m/s and repeats the routes at DOGAMI O-15-02's modeled 4 ft/s (rounded to 1.22 m/s). Both use the existing core grade factor and Local zone routing preference. The report recommends a setting for review. The harness is for local analysis.
+The Node-only harness in `@evacup/pack-builder` replays the core walking router from fixed starts inside the Local tsunami evacuation zone. It uses the default 1.12 m/s and repeats the routes at DOGAMI O-15-02's modeled 4 ft/s (rounded to 1.22 m/s). Both use the existing core grade factor and Local zone routing preference. The 1.22 m/s comparison pace is available for other regional reference data. The report recommends a setting for review. The harness is for local analysis.
 
 ## Run the synthetic example
 
@@ -26,8 +26,8 @@ Use WGS84 positions in `[longitude, latitude]` order, distances in meters and ti
 | File | Fields |
 | --- | --- |
 | Design | `seed` (unsigned 32-bit integer), `sampleCount`, `candidates` (array of `{id, coordinates}`), and `scenarios` (array of `{id, closedEdgeIds}`). Use analyst-assigned candidate IDs and keep every candidate inside the Local zone. |
-| Reference | `source` (`synthetic` or `dogami-o-15-02`), `version` (dataset release and preparation identifier), and `scenarios` (comparison entries described below). |
-| Oracle | `engine` (`valhalla` or `graphhopper`), `version` (engine build and run identifier), `synthetic` (boolean), and `scenarios` with the same comparison entry format. Omit `--oracle` until results are available. |
+| Reference | `source` (`synthetic`, `dogami-o-15-02` or `regional`), optional `name` for the reference dataset, `version` (dataset release and preparation identifier), and `scenarios` (comparison entries described below). |
+| Oracle | `engine` (`valhalla` or `graphhopper`), optional `name` for the oracle run, `version` (engine build and run identifier), `synthetic` (boolean), and `scenarios` with the same comparison entry format. Omit `--oracle` until results are available. |
 
 Candidate and scenario IDs use letters, digits, periods, underscores and hyphens, starting with a letter or digit. The harness ranks candidates by the hexadecimal SHA-256 of the UTF-8 string `<decimal seed>:<candidate id>` and takes the first `sampleCount`. Every scenario uses those starts in the same order. A sample covers the candidate frame supplied by the analyst. Record how you built it and include starts on both sides of bridges and across the relevant elevations when preparing the real study.
 
@@ -37,7 +37,7 @@ Each comparison entry has a matching scenario `id` and a `samples` array, which 
 
 Set `timeLimitSeconds` when comparing reachability within a time budget. With a cutoff, the scenario can also supply `reachableArea` as a GeoJSON Polygon or MultiPolygon covering the modeled reachable portion of the study area. Only use an area that completely covers the study question for the sampled starts. The harness uses explicit reachability first, area membership second, and the supplied ETA third. Outside a supplied reachable area counts as unreachable when no explicit value is available. With no cutoff, an observed ETA implies a route exists. With no evidence for a start, its reachability is unknown. An unpopulated scenario supplies no comparison.
 
-For a real run, prepare the O-15-02 scenario routes and reachable areas off the box. Match the starts by coordinates and record how each observation was extracted. A first run with an empty reference `scenarios` array and no oracle produces the exact start list for this step. Run Valhalla or GraphHopper off the box with the same starts, bridge assumptions and eligible destinations. Record the oracle network vintage, pedestrian costing, destination and snapping rules in the run notes. Feed its exported JSON to the harness. All calibration reads and writes are local.
+For a real run, prepare the regional reference routes and reachable areas off the box. The Seaside example uses O-15-02. Match the starts by coordinates and record how each observation was extracted. A first run with an empty reference `scenarios` array and no oracle produces the exact start list for this step. Run Valhalla or GraphHopper off the box with the same starts, bridge assumptions and eligible destinations. Record the oracle network vintage, pedestrian costing, destination and snapping rules in the run notes. Feed its exported JSON to the harness. All calibration reads and writes are local.
 
 ## Read the results
 

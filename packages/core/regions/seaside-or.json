@@ -1,0 +1,12 @@
+{
+  "packId": "seaside-or",
+  "region": "Seaside, Oregon",
+  "bounds": [-123.98, 45.94, -123.85, 46.05],
+  "nwsAreas": ["OR"],
+  "alertZones": ["ORZ101", "ORC007"],
+  "ntwcSegments": [
+    ["\\b(?:Clatsop County|north(?:ern)? Oregon coast|Seaside\\s*,\\s*(?:Oregon|OR))\\b"],
+    ["^\\s*(?:Oregon coast|coastal Oregon)\\s*$"],
+    ["\\bOregon\\s*/\\s*(?:California|Cal\\.?)\\s+border\\b", "\\bOregon\\s*/\\s*(?:Washington|Wash\\.?)\\s+border\\b"]
+  ]
+}

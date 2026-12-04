@@ -3,6 +3,6 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   resolve: {
-    alias: { "@evacup/core": fileURLToPath(new URL("../core/src/index.ts", import.meta.url)) },
+    alias: [{ find: /^@evacup\/core$/, replacement: fileURLToPath(new URL("../core/src/index.ts", import.meta.url)) }],
   },
 });
