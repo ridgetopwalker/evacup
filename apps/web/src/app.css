@@ -579,8 +579,7 @@ button.handle::before {
   display: none;
 }
 /* Keep I'm safe reachable when the bottom sheet is collapsed. */
-.phone.nav.hide-sheet .sheet-bar .eta,
-.phone.nav.hide-sheet .sheet-bar .sheet-tap .chev,
+.phone.nav.hide-sheet .sheet-bar .sheet-tap,
 .phone.nav.hide-sheet .sheet-details {
   display: none;
 }
@@ -593,6 +592,7 @@ button.handle::before {
 }
 
 .area-mini-map {
+  width: 100%;
   height: 220px;
   margin-top: 10px;
   border-radius: 12px;

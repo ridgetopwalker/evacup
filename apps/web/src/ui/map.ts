@@ -422,6 +422,7 @@ export async function mountAreaMap(container: HTMLElement, layers?: MapLayerData
         paint: { "circle-radius": 7, "circle-color": "#2c5034", "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 },
       });
     }
+    map.resize();
     map.fitBounds(
       [
         [bounds[0], bounds[1]],
