@@ -154,8 +154,8 @@ function basemapLayers() {
       paint: { "fill-color": "#e4e0d8", "fill-outline-color": "#d5d0c6", "fill-opacity": 0.85 },
     },
     roadPair("roads-path", ["==", "kind", "path"], "#f7f4ee", "#e4ddd0", [12, 0.4, 16, 1.6], true),
-    roadPair("roads-minor", ["==", "kind", "minor_road"], "#ffffff", "#e3ddd2", [11, 0.6, 16, 4]),
-    roadPair("roads-medium", ["==", "kind", "medium_road"], "#ffffff", "#ddd4c6", [10, 0.8, 16, 5.5]),
+    roadPair("roads-minor", ["==", "kind", "minor_road"], "#ffffff", "#cfc5b4", [11, 0.9, 16, 4.6]),
+    roadPair("roads-medium", ["==", "kind", "medium_road"], "#ffffff", "#c4b79f", [10, 1.2, 16, 6.2]),
     roadPair("roads-major", ["==", "kind", "major_road"], "#fffdf8", "#d9cbb8", [8, 1, 16, 7]),
     roadPair("roads-highway", ["==", "kind", "highway"], "#fffaf2", "#d2c0a8", [6, 1.2, 16, 8]),
     {
@@ -433,15 +433,18 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
           type: "line",
           source: "contours",
           "source-layer": "contours",
+          minzoom: 13,
           paint: {
             "line-color": "#9a7b4f",
-            "line-width": ["case", ["==", ["get", "index"], true], 1.6, 0.9],
+            "line-width": ["case", ["==", ["get", "index"], true], 0.9, 0.5],
+            "line-opacity": 0.35,
             "line-dasharray": [3, 2],
           },
         });
         map.addLayer({
           id: "topo-contour-labels",
           type: "symbol",
+          minzoom: 15,
           source: "contours",
           "source-layer": "contours",
           layout: {
@@ -458,11 +461,13 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
           id: "topo-contours",
           type: "line",
           source: "contours",
-          paint: { "line-color": "#9a7b4f", "line-width": 1.2, "line-dasharray": [3, 2] },
+          minzoom: 13,
+          paint: { "line-color": "#9a7b4f", "line-width": 0.6, "line-opacity": 0.35, "line-dasharray": [3, 2] },
         });
         map.addLayer({
           id: "topo-contour-labels",
           type: "symbol",
+          minzoom: 15,
           source: "contours",
           layout: {
             "symbol-placement": "line",
