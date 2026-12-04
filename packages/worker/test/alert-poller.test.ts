@@ -193,6 +193,24 @@ describe("T5 scheduled polling and snapshot", () => {
     });
   });
 
+  it.each([
+    ["geocode", "<areaDesc>Synthetic coastal area</areaDesc><geocode><valueName>UGC</valueName><value>ORZ101</value></geocode>"],
+    ["coastal segment", "<areaDesc>Northern Oregon coast</areaDesc>"],
+  ])("keeps a multi-area NTWC warning whose Seaside area matches by %s", async (_, seasideArea) => {
+    const h = harness();
+    h.setNtwc(ntwcWarning.replace(/<area>[\s\S]*?<\/area>/, `
+      <area>
+        <areaDesc>Synthetic distant area</areaDesc>
+        <polygon>48.0,-125.0 48.0,-124.0 48.5,-124.0 48.0,-125.0</polygon>
+      </area>
+      <area>${seasideArea}</area>
+    `));
+    await h.poll();
+    expect((await h.snapshot()).alerts).toMatchObject([{
+      id: "synthetic-ntwc-warning", info: [{ event: "Tsunami Warning" }],
+    }]);
+  });
+
   it("preserves unrelated NTWC messages when a new bulletin covers another region", async () => {
     const h = harness();
     h.setNtwc(ntwcWarning);

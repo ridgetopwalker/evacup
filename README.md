@@ -17,6 +17,6 @@ npm run build
 
 The build checks that the public core entry point bundles for browsers. Tests use synthetic fixtures and in-memory services, with no network access. `@evacup/core` exposes geometry, CAP and NWS parsing, the versioned rules evaluator, pack verification, and routing. See [the architecture](docs/ARCHITECTURE.md).
 
-If you already have Wrangler installed, run `wrangler dev --local` from `packages/worker` to use the local bindings in its configuration. The default scheduled handler has no feed adapter. The [web workspace](apps/web/README.md) is reserved for the UI stream.
+If you already have Wrangler installed, run `wrangler dev --local` from `packages/worker` to use the local bindings in its configuration. The default scheduled handler polls NWS and NTWC alerts and stores a Seaside snapshot in KV. The [web workspace](apps/web/README.md) is reserved for the UI stream.
 
 The code and synthetic fixtures use [Apache-2.0](LICENSE). See the [NOTICE](NOTICE) and [data license notes](docs/DATA-LICENSES.md) for attribution and reuse.

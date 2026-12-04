@@ -4,7 +4,7 @@ import type { AreaGeometry, LngLat, PackManifest, RouteResult, RoutingGraph, Saf
 import type {
   CalibrationDesign, CalibrationOracle, CalibrationReference, CalibrationStart, ComparisonScenario,
 } from "./calibration-input.js";
-import { dogamiCredit, dogamiDisclaimer, dogamiHold } from "./licenses.js";
+import { dogamiDisclaimer } from "./licenses.js";
 
 const flatSpeedsMps = { default: 1.12, comparison: 1.22 } as const;
 type Pace = keyof typeof flatSpeedsMps;
@@ -75,7 +75,7 @@ export interface WalkTimeCalibrationInput {
   readonly graph: RoutingGraph;
   readonly safePoints: readonly SafePoint[];
   readonly zones: ZoneSet;
-  readonly pack?: PackIdentity & Pick<PackManifest, "license">;
+  readonly pack?: PackIdentity & Pick<PackManifest, "license" | "attribution">;
   readonly design: CalibrationDesign;
   readonly reference: CalibrationReference;
   readonly oracle?: CalibrationOracle;
@@ -84,7 +84,12 @@ export interface WalkTimeCalibrationInput {
 export interface WalkTimeCalibrationReport {
   readonly version: 1;
   readonly distribution: "local-only";
-  readonly dogami?: { readonly license: string; readonly attribution: string; readonly disclaimer: string };
+  readonly dogami?: {
+    readonly license: string;
+    readonly licenseUrl?: string;
+    readonly attribution: string;
+    readonly disclaimer: string;
+  };
   readonly pack?: PackIdentity;
   readonly seed: number;
   readonly starts: readonly CalibrationStart[];
@@ -120,11 +125,30 @@ function indexComparisons(
 
 function localZone(zones: ZoneSet): AreaGeometry {
   const polygons = zones.zones.flatMap((zone) => {
-    if (zone.hazard !== "tsunami" || zone.tsunamiSource !== "local" || zone.outsideHazard) return [];
+    if (zone.hazard !== "tsunami" || zone.tsunamiSource !== "local") return [];
     return zone.geometry.type === "Polygon" ? [zone.geometry.coordinates] : zone.geometry.coordinates;
   });
   if (polygons.length === 0) throw new Error("The pack has no Local tsunami evacuation zone");
   return { type: "MultiPolygon", coordinates: polygons };
+}
+
+function dogamiSourceNotice({ reference, pack, zones }: WalkTimeCalibrationInput): WalkTimeCalibrationReport["dogami"] {
+  const routeReference = reference.source === "dogami-o-15-02";
+  const metadata = routeReference
+    ? pack?.attribution?.find(({ files }) => files.includes("routes.json"))
+    : zones._license;
+  if (metadata?.disclaimer?.startsWith(dogamiDisclaimer)) {
+    const { license, licenseUrl, attribution, disclaimer } = metadata;
+    return { license, licenseUrl, attribution, disclaimer };
+  }
+  if (routeReference) {
+    return {
+      license: "License metadata unavailable",
+      attribution: `Evacuation routes from Oregon DOGAMI, Open-File Report O-15-02 (${reference.version}).`,
+      disclaimer: dogamiDisclaimer,
+    };
+  }
+  return undefined;
 }
 
 /** Project routes to geometry and measures so the report stores no graph or safe-point IDs. */
@@ -290,8 +314,7 @@ export function calibrateWalkTime(input: WalkTimeCalibrationInput): WalkTimeCali
   });
   return {
     version: 1, distribution: "local-only",
-    dogami: reference.source === "dogami-o-15-02" || pack?.license === dogamiHold || zones._license?.license === dogamiHold
-      ? { license: dogamiHold, attribution: dogamiCredit, disclaimer: dogamiDisclaimer } : undefined,
+    dogami: dogamiSourceNotice(input),
     pack: pack && { packId: pack.packId, builtAt: pack.builtAt, packVersion: pack.packVersion },
     seed: design.seed, starts, flatSpeedsMps: { ...flatSpeedsMps },
     reference: { source: reference.source, version: reference.version },

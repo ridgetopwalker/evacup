@@ -25,8 +25,8 @@ licensed separately, per source:
   project 2020/2021 / Contains modified Copernicus Sentinel data (2020/2021)
   processed by ESA WorldCover consortium. CC BY 4.0.
 - USGS 3DEP and NOAA coastal DEM elevation: U.S. public domain. Credit requested.
-- Oregon DOGAMI tsunami evacuation data: redistribution under review; not for
-  public release until cleared.
+- Oregon DOGAMI tsunami evacuation data: see each pack's dataset-specific
+  source terms, attribution and use limitations.
 - NWS / NTWC alerts and forecasts: U.S. public domain; not stored in packs.
 
 See docs/DATA-LICENSES.md for details.

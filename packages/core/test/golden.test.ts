@@ -2,17 +2,17 @@ import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type {
   AreaGeometry, LngLat, RouteRequest, Router, RouteStep, RoutingGraph, RulesTable, SafePoint, SafetyInvariantFailureCode,
-  SafetyInvariantInput, Situation,
+  SafetyInvariantInput, Situation, ZoneSet,
 } from "../src/index.js";
 import {
-  boundingBox, checkSafetyInvariants, classifyZoneLocation, createPackReader, createRouter, distanceToPolygonBoundary,
+  boundingBox, checkSafetyInvariants, classifyTsunamiZoneLocation, classifyZoneLocation, createPackReader, createRouter, distanceToPolygonBoundary,
   evaluateRules, getActiveAlerts, haversineDistance, parseCapXml, parseNwsAlert, pointInPolygon, rulesV1,
 } from "../src/index.js";
 import { fileSource, fixtures, fixtureText } from "./fixtures.js";
 
 interface VectorCases {
   geometry: {
-    input: { point?: LngLat | null; geometry?: AreaGeometry | null; nearDistanceM?: number; from?: LngLat; to?: LngLat };
+    input: { point?: LngLat | null; geometry?: AreaGeometry | null; zoneSet?: ZoneSet; nearDistanceM?: number; from?: LngLat; to?: LngLat };
     expected: {
       inside?: boolean; zoneStatus?: string; bbox?: readonly number[] | null;
       boundaryM?: number | null; distanceM?: number; toleranceM?: number;
@@ -64,9 +64,12 @@ function loadRouter(pack: string): Promise<Router> {
 
 const handlers = {
   geometry({ input, expected }: VectorCases["geometry"]) {
-    const { point, geometry, nearDistanceM = 0, from, to } = input;
+    const { point, geometry, zoneSet, nearDistanceM = 0, from, to } = input;
     if (expected.zoneStatus !== undefined) {
-      expect(classifyZoneLocation(point ?? null, geometry ?? null, nearDistanceM)).toBe(expected.zoneStatus);
+      const zoneStatus = zoneSet
+        ? classifyTsunamiZoneLocation(point ?? null, zoneSet, nearDistanceM)
+        : classifyZoneLocation(point ?? null, geometry ?? null, nearDistanceM);
+      expect(zoneStatus).toBe(expected.zoneStatus);
     }
     if (point && geometry && expected.inside !== undefined) expect(pointInPolygon(point, geometry)).toBe(expected.inside);
     if (geometry && "bbox" in expected) expect(boundingBox(geometry)).toEqual(expected.bbox);
