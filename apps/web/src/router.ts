@@ -1,4 +1,4 @@
-import type { ScenarioId } from "./adapter/types";
+import type { LowLyingState, ScenarioId } from "./adapter/types";
 
 export type RouteName =
   | "home"
@@ -12,6 +12,8 @@ export type RouteName =
   | "maps"
   | "no-data"
   | "credits"
+  | "flood"
+  | "distant"
   | "not-found";
 
 export interface ParsedRoute {
@@ -22,6 +24,10 @@ export interface ParsedRoute {
   desktop: boolean;
   /** Screen the credits Back button should return to. */
   from?: RouteName;
+  /** Flash-flood low-lying answer, when present. */
+  lowLying?: LowLyingState;
+  /** True when the flood question was dismissed without a Yes/No answer. */
+  dismissFloodAsk?: boolean;
 }
 
 const NAMES: RouteName[] = [
@@ -36,10 +42,12 @@ const NAMES: RouteName[] = [
   "maps",
   "no-data",
   "credits",
+  "flood",
+  "distant",
 ];
 
 function asScenario(value: string | null, fallback: ScenarioId): ScenarioId {
-  if (value === "safe" || value === "stay" || value === "go" || value === "go-now" || value === "no-data") {
+  if (value === "safe" || value === "stay" || value === "go" || value === "go-now" || value === "no-data" || value === "flash-flood" || value === "distant") {
     return value;
   }
   return fallback;
@@ -53,16 +61,25 @@ export function parseRoute(hash: string, search = ""): ParsedRoute {
   const q = new URLSearchParams(search);
   for (const [k, v] of new URLSearchParams(hashQuery)) q.set(k, v);
   const fallback: ScenarioId =
-    name === "go" ? "go" : name === "stay" ? "stay" : name === "no-data" || name === "home" ? (name === "home" ? "safe" : "no-data") : "go-now";
+    name === "go" ? "go" : name === "stay" ? "stay" : name === "flood" ? "flash-flood" : name === "distant" ? "distant" : name === "no-data" || name === "home" ? (name === "home" ? "safe" : "no-data") : "go-now";
   const scenario = asScenario(q.get("scenario"), name === "no-data" ? "no-data" : fallback);
   return {
     name: NAMES.includes(name) ? name : "not-found",
-    scenario: name === "no-data" ? "no-data" : scenario,
+    scenario: name === "no-data" ? "no-data" : name === "flood" ? "flash-flood" : name === "distant" ? "distant" : scenario,
     practice: q.get("practice") === "1",
     frame: q.get("frame") === "1",
     desktop: q.get("desktop") === "1",
     from: asFrom(q.get("from")),
+    lowLying: asLowLying(q.get("lowLying")),
+    dismissFloodAsk: q.get("dismiss") === "1",
   };
+}
+
+function asLowLying(value: string | null): LowLyingState | undefined {
+  if (value === "yes" || value === "true" || value === "1") return true;
+  if (value === "no" || value === "false" || value === "0") return false;
+  if (value === "unknown") return "unknown";
+  return undefined;
 }
 
 const CREDITS_FROM: RouteName[] = [
@@ -76,18 +93,34 @@ const CREDITS_FROM: RouteName[] = [
   "points",
   "maps",
   "no-data",
+  "flood",
+  "distant",
 ];
 
 function asFrom(value: string | null): RouteName | undefined {
   return CREDITS_FROM.includes(value as RouteName) ? (value as RouteName) : undefined;
 }
 
-function queryFromRoute(route: Pick<ParsedRoute, "practice" | "frame" | "desktop" | "scenario">, includeScenario: boolean): string {
+export type CreditFlags = {
+  practice?: boolean;
+  scenario?: ScenarioId;
+  desktop?: boolean;
+  lowLying?: LowLyingState;
+  dismissFloodAsk?: boolean;
+};
+
+function queryFromRoute(route: Pick<ParsedRoute, "practice" | "frame" | "desktop" | "scenario" | "lowLying" | "dismissFloodAsk">, includeScenario: boolean, from?: RouteName): string {
   const q = new URLSearchParams();
   if (includeScenario && route.scenario) q.set("scenario", route.scenario);
   if (route.practice) q.set("practice", "1");
   if (route.frame) q.set("frame", "1");
   if (route.desktop) q.set("desktop", "1");
+  if (from === "flood") {
+    if (route.lowLying === true) q.set("lowLying", "yes");
+    else if (route.lowLying === false) q.set("lowLying", "no");
+    else if (route.lowLying === "unknown") q.set("lowLying", "unknown");
+    if (route.dismissFloodAsk) q.set("dismiss", "1");
+  }
   const s = q.toString();
   return s ? `?${s}` : "";
 }
@@ -95,16 +128,20 @@ function queryFromRoute(route: Pick<ParsedRoute, "practice" | "frame" | "desktop
 /** Credits screen Back target. Unknown or missing `from` returns to Offline maps. */
 export function creditsBackHref(route: ParsedRoute): string {
   const from = route.from ?? "maps";
-  const includeScenario = from === "nav" || from === "alert" || from === "go" || from === "go-now" || from === "stay";
-  return `#/${from}${queryFromRoute(route, includeScenario)}`;
+  const includeScenario = from === "nav" || from === "alert" || from === "go" || from === "go-now" || from === "stay" || from === "flood" || from === "distant";
+  return `#/${from}${queryFromRoute(route, includeScenario, from)}`;
 }
 
 /** In-app credits link that records the caller screen so Back can return there. */
-export function creditsHref(from: RouteName, extras?: { practice?: boolean; scenario?: ScenarioId; desktop?: boolean }): string {
+export function creditsHref(from: RouteName, extras?: CreditFlags): string {
   const q = new URLSearchParams();
   q.set("from", from);
   if (extras?.scenario) q.set("scenario", extras.scenario);
   if (extras?.practice) q.set("practice", "1");
   if (extras?.desktop) q.set("desktop", "1");
+  if (extras?.lowLying === true) q.set("lowLying", "yes");
+  else if (extras?.lowLying === false) q.set("lowLying", "no");
+  else if (extras?.lowLying === "unknown") q.set("lowLying", "unknown");
+  if (extras?.dismissFloodAsk) q.set("dismiss", "1");
   return `#/credits?${q.toString()}`;
 }

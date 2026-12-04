@@ -7,7 +7,7 @@ describe("parseRoute", () => {
     expect(parseRoute("#/").name).toBe("home");
   });
   it("parses each screen", () => {
-    for (const n of ["home", "go", "go-now", "nav", "stay", "alert", "practice", "points", "maps", "no-data"] as const) {
+    for (const n of ["home", "go", "go-now", "nav", "stay", "alert", "practice", "points", "maps", "no-data", "flood", "distant", "credits"] as const) {
       expect(parseRoute(`#/${n}`).name).toBe(n);
     }
   });
@@ -34,5 +34,21 @@ describe("parseRoute", () => {
     expect(creditsBackHref(parseRoute("#/credits?from=maps"))).toBe("#/maps");
     expect(creditsBackHref(parseRoute("#/credits"))).toBe("#/maps");
     expect(creditsBackHref(parseRoute("#/credits?from=javascript:alert(1)"))).toBe("#/maps");
+  });
+  it("credits links forward practice, scenario and desktop, and Back restores them", () => {
+    const href = creditsHref("nav", { practice: true, scenario: "go", desktop: true });
+    expect(href).toBe("#/credits?from=nav&scenario=go&practice=1&desktop=1");
+    const back = creditsBackHref(parseRoute(href));
+    expect(back).toBe("#/nav?scenario=go&practice=1&desktop=1");
+  });
+  it("parses flood lowLying and dismiss, and distant", () => {
+    expect(parseRoute("#/flood").name).toBe("flood");
+    expect(parseRoute("#/flood").scenario).toBe("flash-flood");
+    expect(parseRoute("#/flood").lowLying).toBeUndefined();
+    expect(parseRoute("#/flood?lowLying=yes").lowLying).toBe(true);
+    expect(parseRoute("#/flood?lowLying=no").lowLying).toBe(false);
+    expect(parseRoute("#/flood?dismiss=1").dismissFloodAsk).toBe(true);
+    expect(parseRoute("#/distant").name).toBe("distant");
+    expect(parseRoute("#/distant").scenario).toBe("distant");
   });
 });

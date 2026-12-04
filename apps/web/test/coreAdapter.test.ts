@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -6,6 +6,10 @@ import { createCoreAdapter } from "../src/adapter/coreAdapter";
 import { memoryPackSource } from "../src/adapter/packSource";
 import { memoryStore } from "../src/adapter/storage";
 import type { GeoJsonFeatureCollection } from "../src/adapter/types";
+import { BUNDLED_PACK_SIZE_PATHS, formatPackSize } from "../src/adapter/packSize";
+import { FLASH_FLOOD_STUB, DISTANT_TSUNAMI_STUB } from "../src/adapter/stubs";
+import { t } from "../src/i18n/en";
+import { decisionScreen } from "../src/screens/decision";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pub = path.resolve(here, "../public/packs");
@@ -16,6 +20,11 @@ function packFiles(): Record<string, Uint8Array> {
     out[name] = new Uint8Array(readFileSync(path.join(pub, "seaside-sample", name)));
   }
   return out;
+}
+
+function bundledPackBytes(): number {
+  const webRoot = path.resolve(here, "../public");
+  return BUNDLED_PACK_SIZE_PATHS.reduce((sum, rel) => sum + statSync(path.join(webRoot, rel)).size, 0);
 }
 
 function adapter(store = memoryStore()) {
@@ -30,6 +39,7 @@ function adapter(store = memoryStore()) {
     pmtilesUrl: "packs/seaside-sample/basemap.pmtiles",
     hillshadeUrl: "packs/hillshade-synthetic.png",
     store,
+    packSizeBytes: bundledPackBytes(),
   });
 }
 
@@ -158,5 +168,73 @@ describe("core-backed UI adapter", () => {
     const detail = await a.getAlertDetail("go-now");
     expect(detail.sourceParagraphs.join(" ")).toMatch(/7:04 PM PT, Jan 1, 2026/);
     expect(detail.sourceParagraphs.join(" ")).not.toMatch(/December 3, 2026/);
+  });
+
+  it("wired safe home shows seaside-sample pack size and inZoneText, not M0 mock pack copy", async () => {
+    const a = adapter();
+    const home = await a.getDecision("safe");
+    const pack = await a.getMapPack();
+    const bytes = bundledPackBytes();
+    const sizeLabel = formatPackSize(bytes);
+    expect(bytes).toBe(43334);
+    expect(pack.name).toBe("seaside-sample");
+    expect(pack.sizeLabel).toBe(sizeLabel);
+    expect(pack.statusText).toBe(t("packUnsigned"));
+    const maps = home.rows.find((r) => r.tone === "maps");
+    expect(maps?.label).toBe(`${pack.name} · ${sizeLabel}`);
+    expect(maps?.sublabel).toBe(`${t("packBundled")} · ${t("packUnsigned")}`);
+    expect(maps?.label).not.toMatch(/52 MB/);
+    expect(maps?.sublabel).not.toMatch(/Oregon & Washington coast/i);
+    const blob = `${maps?.label ?? ""} ${maps?.sublabel ?? ""}`;
+    expect(blob).not.toMatch(/52 MB/);
+    expect(blob).not.toMatch(/Oregon & Washington coast/i);
+    const zone = home.rows.find((r) => r.tone === "zone");
+    expect(zone?.sublabel).toBe(home.inZoneText);
+    expect(home.inZoneText).toBe(t("inZone"));
+    const html = decisionScreen(home, { frame: false, mockPill: false });
+    expect(html).toContain("seaside-sample");
+    expect(html).toContain(sizeLabel);
+    expect(html).toContain("Bundled with the app");
+    expect(html).toContain("Unsigned synthetic sample");
+    expect(html).toContain("In the tsunami zone");
+    expect(html).not.toContain("52 MB");
+    expect(html).not.toMatch(/Oregon &amp; Washington coast|Oregon & Washington coast/);
+  });
+
+  it("flash-flood stub: unknown or dismissed is safer GO NOW; yes/no use core-shaped advice", async () => {
+    const a = adapter();
+    const unknown = await a.getDecision("flash-flood");
+    expect(unknown.level).toBe("go-now");
+    expect(unknown.hazard).toBe("flood");
+    expect(unknown.lowLying).toBe("unknown");
+    expect(unknown.floodAsk?.question).toBe("Are you in a low-lying area or near a creek or river?");
+    expect(unknown.rows.flatMap((r) => r.paragraphs ?? []).join(" ")).toContain(FLASH_FLOOD_STUB);
+    expect(unknown.coreDecision).toBeUndefined();
+
+    const dismissed = await a.getDecision("flash-flood", { dismissFloodAsk: true });
+    expect(dismissed.level).toBe("go-now");
+    expect(dismissed.floodAsk).toBeUndefined();
+    expect(dismissed.rows.flatMap((r) => r.paragraphs ?? []).join(" ")).toContain(t("floodUnknownAdvice"));
+
+    const yes = await a.getDecision("flash-flood", { lowLying: true });
+    expect(yes.level).toBe("go-now");
+    expect(yes.floodAsk).toBeUndefined();
+    expect(yes.rows.flatMap((r) => r.paragraphs ?? []).join(" ")).toContain(t("floodLowLyingAdvice"));
+
+    const no = await a.getDecision("flash-flood", { lowLying: false });
+    expect(no.level).toBe("stay");
+    expect(no.subline).toBe("Move to higher ground or a higher floor. Avoid flood water.");
+    expect(no.floodAsk).toBeUndefined();
+  });
+
+  it("distant tsunami stub is GO NOW with an informational arrival window", async () => {
+    const a = adapter();
+    const d = await a.getDecision("distant");
+    expect(d.level).toBe("go-now");
+    expect(d.arrivalWindowText).toMatch(/about 4 hours/);
+    expect(d.arrivalWindowText).toMatch(/information, not a delay/i);
+    expect(d.windowText).toBeUndefined();
+    expect(d.rows.flatMap((r) => r.paragraphs ?? []).join(" ")).toContain(DISTANT_TSUNAMI_STUB);
+    expect(d.coreDecision).toBeUndefined();
   });
 });

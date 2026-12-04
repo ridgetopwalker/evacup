@@ -31,6 +31,10 @@ const screens = [
   { id: "06-practice", mock: "06-practice.html", app: "#/practice", w: 390, h: 844 },
   { id: "07-points", mock: "07-points.html", app: "#/points", w: 390, h: 844 },
   { id: "08-maps-settings", mock: "08-maps-settings.html", app: "#/maps", w: 390, h: 844 },
+  { id: "09-flood-ask", mock: "", app: "#/flood", w: 390, h: 844 },
+  { id: "10-flood-yes", mock: "", app: "#/flood?lowLying=yes", w: 390, h: 844 },
+  { id: "11-flood-no", mock: "", app: "#/flood?lowLying=no", w: 390, h: 844 },
+  { id: "12-distant-go-now", mock: "", app: "#/distant", w: 390, h: 844 },
 ];
 
 const browser = await chromium.launch({ channel: "chrome", args: ["--font-render-hinting=none", "--disable-lcd-text"] });
@@ -53,7 +57,7 @@ async function shot(url, w, h, path, waitMap) {
 for (const s of screens) {
   const appUrl = `${appBase}?frame=1${s.app}`;
   const isMap = s.id.includes("nav");
-  if (mockDir) {
+  if (mockDir && s.mock) {
     await shot(pathToFileURL(join(mockDir, s.mock)).href, s.w, s.h, join(outDir, `${s.id}-mockup.png`), false);
   }
   await shot(appUrl, s.w, s.h, join(outDir, `${s.id}-app.png`), isMap);
@@ -102,7 +106,7 @@ for (const s of screens) {
 // Side-by-side composites (mockup | app) rendered in an HTML page.
 if (mockDir) {
   const comp = await browser.newPage({ deviceScaleFactor: 1 });
-  for (const s of screens) {
+  for (const s of screens.filter((s) => s.mock)) {
     const m = readFileSync(join(outDir, `${s.id}-mockup.png`)).toString("base64");
     const a = readFileSync(join(outDir, `${s.id}-app.png`)).toString("base64");
     await comp.setViewportSize({ width: s.w * 2 + 60, height: s.h + 70 });

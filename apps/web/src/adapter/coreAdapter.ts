@@ -14,6 +14,8 @@ import {
   type ZoneStatus,
 } from "@evacup/core";
 import { officialSourceLabel } from "./sourceLabel";
+import { distantTsunamiDecision, flashFloodDecision } from "./floodDistant";
+import { formatPackSize } from "./packSize";
 import { ALERT_POLLER_STUB, PACK_BUILDER_STUB, WEATHER_STUB } from "./stubs";
 import { formatPtAsOf } from "../ui/time";
 import { MOCK_DECISIONS, MOCK_PACK } from "./mockData";
@@ -65,6 +67,8 @@ export interface CoreAdapterOptions {
   pmtilesUrl: string;
   hillshadeUrl: string;
   store?: KeyValueStore;
+  /** Byte length of the bundled pack files, used for the maps-row size label. */
+  packSizeBytes?: number;
 }
 
 function parseAlert(xml: string): CapAlert {
@@ -253,14 +257,62 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
   return {
     async getDecision(scenario: ScenarioId, callOpts) {
       const practice = Boolean(callOpts?.practice);
+      if (scenario === "flash-flood") {
+        return flashFloodDecision({
+          practice,
+          lowLying: callOpts?.lowLying,
+          dismissFloodAsk: callOpts?.dismissFloodAsk,
+        });
+      }
+      if (scenario === "distant") {
+        return distantTsunamiDecision({ practice });
+      }
       const zoneStatus = await zoneStatusAt(SAMPLE_LOCATION);
       const situation = { ...situationFor(scenario, practice), zoneStatus };
       const coreDecision = evaluateRules(rulesV1, situation);
       const actionLevel = levelFromAction(coreDecision.action);
       const level = presentLevel(scenario, actionLevel, situation.dataFreshness.alerts);
-      const templateKey: ScenarioId = level === "safe" ? "safe" : level;
-      const template = MOCK_DECISIONS[templateKey] ?? MOCK_DECISIONS[scenario];
       const inZone = zoneStatus === "inside";
+      const inZoneText = inZone ? t("inZone") : t("outsideZone");
+      if (level === "safe") {
+        const pack = await this.getMapPack();
+        return {
+          level: "safe",
+          practice,
+          coreDecision,
+          kicker: "",
+          headline: t("copyYouReSafeRightNow"),
+          placeName: t("placeSeaside"),
+          inZone,
+          inZoneText,
+          rows: [
+            {
+              tone: "zone",
+              icon: "pin",
+              label: t("placeSeaside"),
+              sublabel: inZoneText,
+              paragraphs: [t("copyYouAreInsideTheTsunamiEvacuation")],
+            },
+            {
+              tone: "maps",
+              icon: "download",
+              label: `${pack.name} · ${pack.sizeLabel}`,
+              sublabel: `${t("packBundled")} · ${t("packUnsigned")}`,
+              href: "#/maps",
+            },
+            { tone: "points", icon: "pin", label: t("pointsTitle"), href: "#/points" },
+          ],
+          source: {
+            agency: t("alertDetailSafeSource"),
+            issuedText: t("lastUpdateUnknown"),
+            hazardText: "",
+            officialUrl: "https://www.tsunami.gov/",
+            officialLabel: t("copyViewOfficialAlertOnTsunamiGov"),
+          },
+        };
+      }
+      const templateKey = level;
+      const template = MOCK_DECISIONS[templateKey as Exclude<ScenarioId, "flash-flood" | "distant" | "safe">] ?? MOCK_DECISIONS["go-now"];
       const route = await this.getRoute(scenario);
       const alert = alertsFor(scenario, practice)[0];
       const view: DecisionView = {
@@ -269,7 +321,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         practice: practice || template.practice,
         coreDecision,
         inZone,
-        inZoneText: inZone ? t("inZone") : t("outsideZone"),
+        inZoneText,
         placeName: t("placeSeaside"),
         source: { ...template.source, ...sourceFromAlert(alert) },
       };
@@ -388,7 +440,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const auto = readBoolean(store, AUTO_DL_KEY, MOCK_PACK.autoDownloadOnAlert);
       return {
         name: pack.packId,
-        sizeLabel: t("packBundled"),
+        sizeLabel: opts.packSizeBytes != null ? formatPackSize(opts.packSizeBytes) : t("packBundled"),
         statusText: t("packUnsigned"),
         detail: PACK_BUILDER_STUB,
         autoDownloadOnAlert: auto,

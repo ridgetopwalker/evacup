@@ -193,6 +193,29 @@ export const en = {
     "There is no active official alert in the current feed. This is the home state when the feed is fresh and no warning or advisory applies.",
   alertDetailSafeSource: "No active official alert. The feed is fresh.",
   alertDetailGoWhy: "A tsunami warning is in effect. Official guidance is to go to high ground within the time window shown.",
+  hours: "hours",
+  floodAskQuestion: "Are you in a low-lying area or near a creek or river?",
+  yes: "Yes",
+  no: "No",
+  floodAskDismiss: "Dismiss",
+  floodKicker: "Flash-flood warning",
+  floodGoNowSub: "to higher ground",
+  floodUnknownAdvice:
+    "Go to higher ground now. This is the safer advice when we do not know whether you are in a low-lying area.",
+  floodLowLyingAdvice: "Go to higher ground now. You are in a low-lying area or near a creek or river.",
+  floodNotLowLyingHeadline: "Move to higher ground",
+  floodNotLowLyingAdvice: "Move to higher ground or a higher floor. Avoid flood water.",
+  floodLowLyingArea: "In a low-lying area",
+  floodNotLowLyingArea: "Not in a low-lying area",
+  floodSourceAgency: "National Weather Service.",
+  floodHazardText: "Hazard: Flash-flood warning.",
+  floodOfficialLabel: "View official alert on weather.gov",
+  floodGoNowButton: "GO NOW to higher ground",
+  distantArrivalPrefix: "Reported arrival window: about ",
+  distantArrivalSuffix: ". This is information, not a delay.",
+  distantHazardText: "Hazard: Distant tsunami warning.",
+  distantGoNowAdvice:
+    "Go to high ground or inland now. Follow official instructions. The reported arrival window is shown as information only.",
 } as const;
 
 export type StringKey = keyof typeof en;

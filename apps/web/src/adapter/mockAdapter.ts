@@ -1,5 +1,6 @@
 import type { AlertDetailView, EvacCoreAdapter, EvacPoint, MapPackStatus, ScenarioId } from "./types";
 import { t } from "../i18n/en";
+import { distantTsunamiDecision, flashFloodDecision } from "./floodDistant";
 import { ALERT_DETAIL, MOCK_DECISIONS, MOCK_PACK, MOCK_POINTS, MOCK_ROUTE } from "./mockData";
 import { browserStore, readBoolean, readJson, type KeyValueStore } from "./storage";
 
@@ -34,7 +35,17 @@ export function parseCustomPoints(raw: unknown): EvacPoint[] {
 export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCoreAdapter {
   return {
     async getDecision(scenario: ScenarioId, opts) {
-      const d = MOCK_DECISIONS[scenario];
+      if (scenario === "flash-flood") {
+        return flashFloodDecision({
+          practice: opts?.practice,
+          lowLying: opts?.lowLying,
+          dismissFloodAsk: opts?.dismissFloodAsk,
+        });
+      }
+      if (scenario === "distant") {
+        return distantTsunamiDecision({ practice: opts?.practice });
+      }
+      const d = MOCK_DECISIONS[scenario as Exclude<ScenarioId, "flash-flood" | "distant">];
       return { ...structuredClone(d), practice: Boolean(opts?.practice) || d.practice };
     },
     async getRoute(_scenario?: ScenarioId) {
@@ -87,7 +98,8 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
       };
     },
     async getAlertDetail(scenario: ScenarioId = "go-now"): Promise<AlertDetailView> {
-      const d = MOCK_DECISIONS[scenario] ?? MOCK_DECISIONS["go-now"];
+      const key = scenario === "flash-flood" || scenario === "distant" ? "go-now" : scenario;
+      const d = MOCK_DECISIONS[key] ?? MOCK_DECISIONS["go-now"];
       const links = { officialUrl: d.source.officialUrl, officialLabel: d.source.officialLabel };
       if (scenario === "no-data" || d.level === "no-data") {
         return {

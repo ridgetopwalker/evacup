@@ -204,6 +204,72 @@ describe("safeHref", () => {
   });
 });
 
+
+describe("flood, distant, and credits flags", () => {
+  const a = createMockAdapter(memoryStore());
+
+  it("nav credits links forward practice, scenario and desktop so Back can restore them", async () => {
+    const r = await a.getRoute("go");
+    const flags = { practice: true, scenario: "go" as const, desktop: true };
+    for (const html of [navPhoneScreen(r, plain, flags), navDesktopScreen(r, plain, flags)]) {
+      expect(html).toContain('href="#/credits?from=nav&amp;scenario=go&amp;practice=1&amp;desktop=1"');
+      expect(html).not.toContain('href="#/credits?from=nav"');
+    }
+  });
+
+  it("flash-flood unknown shows the low-lying question, Yes/No, guidance, and safer GO NOW", async () => {
+    const html = decisionScreen(await a.getDecision("flash-flood"), frame);
+    expect(html).toContain("Are you in a low-lying area or near a creek or river?");
+    expect(html).toContain("data-flood-ask");
+    expect(html).toContain("flood-ask-btn");
+    expect(html).toContain(">Yes<");
+    expect(html).toContain(">No<");
+    expect(html).toContain("#/flood?lowLying=yes");
+    expect(html).toContain("#/flood?lowLying=no");
+    expect(html).toContain("dismiss=1");
+    expect(html).toContain("data-guidance-label");
+    expect(html).toContain("EvacUp guidance");
+    expect(html).toContain('class="btn go"');
+    expect(html).toContain("to higher ground");
+    expect(html).toContain("STUB: flash-flood");
+    expect(html).not.toContain(">STAY<");
+  });
+
+  it("flash-flood yes/no and dismissed outcomes match the signed advice", async () => {
+    const yes = decisionScreen(await a.getDecision("flash-flood", { lowLying: true }), frame);
+    expect(yes).not.toContain("data-flood-ask");
+    expect(yes).toContain('class="btn go"');
+    expect(yes).toContain("data-guidance-label");
+    expect(yes).toContain("Go to higher ground now. You are in a low-lying area");
+
+    const no = decisionScreen(await a.getDecision("flash-flood", { lowLying: false }), frame);
+    expect(no).not.toContain("data-flood-ask");
+    expect(no).toContain("Move to higher ground or a higher floor. Avoid flood water.");
+    expect(no).toContain("data-guidance-label");
+    expect(no).toContain("Got it");
+    expect(no).not.toContain("stay-headline");
+
+    const dismissed = decisionScreen(await a.getDecision("flash-flood", { dismissFloodAsk: true }), frame);
+    expect(dismissed).not.toContain("data-flood-ask");
+    expect(dismissed).toContain('class="btn go"');
+    expect(dismissed).toContain("safer advice when we do not know");
+  });
+
+  it("distant tsunami warning with a time window is GO NOW, window shown as information", async () => {
+    const html = decisionScreen(await a.getDecision("distant"), frame);
+    expect(html).toContain('class="now">NOW');
+    expect(html).toContain('class="btn go"');
+    expect(html).toContain("data-arrival-window");
+    expect(html).toContain("Reported arrival window: about 4 hours");
+    expect(html).toContain("This is information, not a delay.");
+    expect(html).not.toContain("Leave within");
+    expect(html).toContain("data-guidance-label");
+    expect(html).toContain("EvacUp guidance");
+    expect(html).toContain("STUB: distant-tsunami");
+  });
+});
+
+
 async function viWait(pred: () => boolean, ms = 1000) {
   const start = Date.now();
   while (!pred()) {

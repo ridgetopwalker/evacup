@@ -28,6 +28,23 @@ results.push({ name: "GO NOW button", sel: "a.btn.go", want: 150, got: await hei
 await goto("#/alert");
 results.push({ name: "official alert button", sel: "a.link-out-tall", want: 128, got: await height("a.link-out-tall") });
 
+await goto("#/flood");
+const floodYes = await page.evaluate(() => {
+  const btns = [...document.querySelectorAll("a.flood-ask-btn")].map((el) => {
+    const r = el.getBoundingClientRect();
+    return { text: el.textContent.trim(), w: Math.round(r.width), h: Math.round(r.height) };
+  });
+  const dismiss = document.querySelector("a.flood-ask-dismiss");
+  const dr = dismiss ? dismiss.getBoundingClientRect() : null;
+  return { btns, dismiss: dr ? { w: Math.round(dr.width), h: Math.round(dr.height) } : null };
+});
+results.push({ name: "flood Yes", sel: "a.flood-ask-btn", wantMin: 44, got: floodYes.btns[0]?.h ?? null, width: floodYes.btns[0]?.w ?? null });
+results.push({ name: "flood No", sel: "a.flood-ask-btn", wantMin: 44, got: floodYes.btns[1]?.h ?? null, width: floodYes.btns[1]?.w ?? null });
+results.push({ name: "flood dismiss", sel: "a.flood-ask-dismiss", wantMin: 44, got: floodYes.dismiss?.h ?? null, width: floodYes.dismiss?.w ?? null });
+
+await goto("#/distant");
+results.push({ name: "distant GO NOW", sel: "a.btn.go", want: 150, got: await height("a.btn.go") });
+
 await goto("#/nav");
 await page.waitForSelector("[data-map]", { timeout: 15000 }).catch(() => {});
 results.push({ name: "I'm safe", sel: "a.btn.safe", want: 56, got: await height("a.btn.safe") });
@@ -61,7 +78,9 @@ const overflow = await page.evaluate(() => {
 results.push({ name: "stay expanded overflow", want: "scrollable, not clipped", got: overflow });
 
 await browser.close();
-const bad = results.filter((r) => typeof r.want === "number" && r.got !== r.want);
+const badExact = results.filter((r) => typeof r.want === "number" && r.got !== r.want);
+const badMin = results.filter((r) => typeof r.wantMin === "number" && (r.got == null || r.got < r.wantMin || (r.width != null && r.width < r.wantMin)));
+const bad = [...badExact, ...badMin];
 console.log(JSON.stringify({ results, overflow }, null, 2));
 if (bad.length) {
   console.error("BUTTON SIZE MISMATCH", bad);

@@ -1,7 +1,7 @@
 import { t } from "../i18n/en";
 import type { AlertDetailView, EvacPoint, MapPackStatus, OfficialAlertText } from "../adapter/types";
 import { dogamiShortHtml } from "./credits";
-import { creditsHref } from "../router";
+import { creditsHref, type CreditFlags } from "../router";
 import { formatPtHm } from "../ui/time";
 import { esc, safeHref } from "../ui/html";
 import { icon } from "../ui/icons";
@@ -77,7 +77,7 @@ export function practiceScreen(frame: FrameOpts): string {
   });
 }
 
-export function pointsScreen(points: EvacPoint[], frame: FrameOpts): string {
+export function pointsScreen(points: EvacPoint[], frame: FrameOpts, flags?: CreditFlags): string {
   const rows = points
     .map((p) =>
       rowHtml({
@@ -91,12 +91,12 @@ export function pointsScreen(points: EvacPoint[], frame: FrameOpts): string {
   return phoneShell({
     frame,
     top: backHeader("#/home", frame),
-    body: `<div class="body"><h1 class="h-status page-title-tight">${t("pointsTitle")}</h1><div class="acc-stack">${rows}</div><form class="add-point" id="add-point-form" hidden><label for="add-point-name">${t("nameThisPoint")}</label><input id="add-point-name" name="name" maxlength="80" autocomplete="off" required /><div class="add-point-actions"><button class="btn primary" type="submit">${t("saveOnDevice")}</button><button class="btn ghost" type="button" data-cancel-add>${t("cancel")}</button></div><p class="fineprint">${t("pointsFineprint")}</p></form>${dogamiShortHtml()}<div class="spacer"></div></div>`,
+    body: `<div class="body"><h1 class="h-status page-title-tight">${t("pointsTitle")}</h1><div class="acc-stack">${rows}</div><form class="add-point" id="add-point-form" hidden><label for="add-point-name">${t("nameThisPoint")}</label><input id="add-point-name" name="name" maxlength="80" autocomplete="off" required /><div class="add-point-actions"><button class="btn primary" type="submit">${t("saveOnDevice")}</button><button class="btn ghost" type="button" data-cancel-add>${t("cancel")}</button></div><p class="fineprint">${t("pointsFineprint")}</p></form>${dogamiShortHtml("", creditsHref("points", flags))}<div class="spacer"></div></div>`,
     bottom: `<button class="btn primary" type="button" data-add-point>${icon("plus")} ${t("addPoint")}</button>`,
   });
 }
 
-export function mapsScreen(pack: MapPackStatus, frame: FrameOpts): string {
+export function mapsScreen(pack: MapPackStatus, frame: FrameOpts, flags?: CreditFlags): string {
   const on = pack.autoDownloadOnAlert;
   return phoneShell({
     frame,
@@ -113,7 +113,7 @@ export function mapsScreen(pack: MapPackStatus, frame: FrameOpts): string {
         sublabel: `${pack.sizeLabel} · ${pack.statusText}`,
         paragraphs: [pack.detail],
       },
-    )}${rowHtml({ tone: "source", icon: "info", label: t("creditsTitle"), href: creditsHref("maps") })}</div><div class="spacer"></div></div>`,
+    )}${rowHtml({ tone: "source", icon: "info", label: t("creditsTitle"), href: creditsHref("maps", flags) })}</div><div class="spacer"></div></div>`,
   });
 }
 

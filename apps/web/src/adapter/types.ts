@@ -21,6 +21,9 @@ export type { Decision, DecisionAction, LngLat, RouteResult, SafePoint };
  */
 export type DecisionLevel = "safe" | "stay" | "go" | "go-now" | "no-data";
 
+/** Caller input for flash-flood advice. Matches the likely core Situation.lowLying field. */
+export type LowLyingState = true | false | "unknown";
+
 /** Maps the core's DecisionAction to the UI level. Presentation only. */
 export function levelFromAction(action: DecisionAction): DecisionLevel {
   switch (action) {
@@ -35,7 +38,7 @@ export function levelFromAction(action: DecisionAction): DecisionLevel {
   }
 }
 
-export type ScenarioId = "safe" | "stay" | "go" | "go-now" | "no-data";
+export type ScenarioId = "safe" | "stay" | "go" | "go-now" | "no-data" | "flash-flood" | "distant";
 
 export interface AlertSource {
   /** e.g. "National Weather Service, National Tsunami Warning Center." */
@@ -75,6 +78,19 @@ export interface DecisionView {
   source: AlertSource;
   /** ISO time of the last successful T5 poll, when known. */
   lastHeardAt?: string;
+  /** When set, this decision is for a flood (flash-flood) or tsunami presentation. */
+  hazard?: "flood" | "tsunami";
+  /** Flash-flood low-lying input: true, false, or unknown (no location / no answer). */
+  lowLying?: LowLyingState;
+  /** One-tap low-lying question, shown when location is unknown and the ask was not dismissed. */
+  floodAsk?: {
+    question: string;
+    yesHref: string;
+    noHref: string;
+    dismissHref: string;
+  };
+  /** Distant-tsunami arrival window, shown as information (not a "leave within" delay). */
+  arrivalWindowText?: string;
 }
 
 export const ROW_TONES = [
@@ -200,7 +216,7 @@ export interface MapLayerData {
 
 export interface EvacCoreAdapter {
   /** Current decision for a scenario. Uses @evacup/core evaluateRules when wired. */
-  getDecision(scenario: ScenarioId, opts?: { practice?: boolean }): Promise<DecisionView>;
+  getDecision(scenario: ScenarioId, opts?: { practice?: boolean; lowLying?: LowLyingState; dismissFloodAsk?: boolean }): Promise<DecisionView>;
   getRoute(scenario: ScenarioId): Promise<RouteView>;
   listPoints(): Promise<EvacPoint[]>;
   addCustomPoint(input: { name: string }): Promise<EvacPoint>;

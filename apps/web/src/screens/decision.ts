@@ -13,9 +13,46 @@ function guidanceLabel(): string {
   return `<p class="guidance-label" data-guidance-label>${esc(t("evacupGuidance"))}</p>`;
 }
 
-/** Home (safe), GO, GO NOW, STAY and no-data decision screens. */
+function floodAskHtml(d: DecisionView): string {
+  if (!d.floodAsk) return "";
+  return `<div class="flood-ask" data-flood-ask><p class="flood-ask-q">${esc(
+    d.floodAsk.question,
+  )}</p><div class="flood-ask-actions"><a class="btn primary flood-ask-btn" href="${esc(
+    d.floodAsk.yesHref,
+  )}">${esc(t("yes"))}</a><a class="btn ghost flood-ask-btn" href="${esc(d.floodAsk.noHref)}">${esc(
+    t("no"),
+  )}</a></div><a class="flood-ask-dismiss" href="${esc(d.floodAsk.dismissHref)}">${esc(t("floodAskDismiss"))}</a></div>`;
+}
+
+function arrivalWindowHtml(d: DecisionView): string {
+  if (!d.arrivalWindowText) return "";
+  return `<p class="arrival-window" data-arrival-window>${esc(d.arrivalWindowText)}</p>`;
+}
+
+/** Home (safe), GO, GO NOW, STAY, no-data, flash-flood and distant-tsunami screens. */
 export function decisionScreen(d: DecisionView, frame: FrameOpts): string {
   const practice = d.practice ? PRACTICE_BANNER : "";
+  if (d.hazard === "flood") {
+    const goNow = d.level === "go-now";
+    return phoneShell({
+      frame,
+      tone: goNow ? "alert" : undefined,
+      lightChrome: goNow,
+      top: brandHeader(frame, goNow ? { light: true, pillText: t("mockupExample") } : undefined),
+      body: `<div class="body">${practice}<div class="kicker${goNow ? "" : " kicker-advisory"}">${esc(
+        d.kicker,
+      )}</div><h1 class="h-decision">${
+        goNow ? `${t("go")} <span class="now">${t("nowWord")}</span>` : esc(d.headline)
+      }</h1>${
+        d.subline ? `<p class="lede${goNow ? " go-now-lede" : ""}">${esc(d.subline)}</p>` : ""
+      }${floodAskHtml(d)}${guidanceLabel()}${rowsHtml(d.rows)}<div class="spacer"></div></div>`,
+      bottom: goNow
+        ? `<a class="btn go" href="${navHref("go-now", d.practice)}"><span class="go-main">${UP(
+            32,
+          )} ${t("go")} <span class="now-on-light">${t("nowWord")}</span></span><span class="sub">${t("floodGoNowSub")}</span></a>`
+        : `<a class="btn primary" href="#/home">${t("gotIt")}</a>`,
+    });
+  }
   switch (d.level) {
     case "safe":
       return phoneShell({
@@ -45,7 +82,7 @@ export function decisionScreen(d: DecisionView, frame: FrameOpts): string {
         top: brandHeader(frame, { light: true, pillText: t("mockupExample") }),
         body: `<div class="body">${practice}<div class="kicker">${esc(d.kicker)}</div><h1 class="h-decision">${t("go")} <span class="now">${t("nowWord")}</span></h1><p class="lede go-now-lede">${esc(
           d.subline ?? "",
-        )}</p><div class="go-now-rows">${guidanceLabel()}${rowsHtml(d.rows)}</div><div class="spacer"></div></div>`,
+        )}</p>${arrivalWindowHtml(d)}<div class="go-now-rows">${guidanceLabel()}${rowsHtml(d.rows)}</div><div class="spacer"></div></div>`,
         // Sean 13:19: white "GO NOW" button is 150px (1.5x the old 100px) (.btn.go).
         bottom: `<a class="btn go" href="${navHref("go-now", d.practice)}"><span class="go-main">${UP(
           32,

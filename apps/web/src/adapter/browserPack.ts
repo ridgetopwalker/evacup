@@ -3,6 +3,7 @@ import { createCoreAdapter } from "./coreAdapter";
 import { httpPackSource } from "./packSource";
 import type { GeoJsonFeatureCollection } from "./types";
 import type { EvacCoreAdapter } from "./types";
+import { BUNDLED_PACK_SIZE_PATHS } from "./packSize";
 
 /**
  * Bundled synthetic sample pack (copy of fixtures/packs/seaside-sample) plus bundled
@@ -28,11 +29,19 @@ export async function createBrowserCoreAdapter(): Promise<EvacCoreAdapter> {
     text(asset("packs/alerts/exercise.xml")),
     json<GeoJsonFeatureCollection>(asset(SAMPLE_PACK_DIR + "contours-synthetic.geojson")),
   ]);
+  const sizeBufs = await Promise.all(
+    BUNDLED_PACK_SIZE_PATHS.map(async (rel) => {
+      const res = await fetch(asset(rel));
+      if (!res.ok) return 0;
+      return (await res.arrayBuffer()).byteLength;
+    }),
+  );
   return createCoreAdapter({
     pack: httpPackSource(packBase),
     alerts: { warningXml, advisoryXml, exerciseXml },
     contours,
     pmtilesUrl: asset(SAMPLE_PACK_DIR + "basemap.pmtiles"),
     hillshadeUrl: asset("packs/hillshade-synthetic.png"),
+    packSizeBytes: sizeBufs.reduce((sum, n) => sum + n, 0),
   });
 }

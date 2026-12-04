@@ -103,6 +103,8 @@ function titleFor(name: string): string {
     maps: "Offline maps · EvacUp",
     "no-data": "Not enough data · EvacUp",
     credits: "Credits · EvacUp",
+    flood: "Flash-flood warning · EvacUp",
+    distant: "Distant tsunami warning · EvacUp",
   };
   return t[name] ?? "EvacUp";
 }
@@ -146,12 +148,25 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       case "no-data":
         html = decisionScreen(await core.getDecision(route.name as ScenarioId, { practice }), frame);
         break;
+      case "flood":
+        html = decisionScreen(
+          await core.getDecision("flash-flood", {
+            practice,
+            lowLying: route.lowLying ?? "unknown",
+            dismissFloodAsk: route.dismissFloodAsk,
+          }),
+          frame,
+        );
+        break;
+      case "distant":
+        html = decisionScreen(await core.getDecision("distant", { practice }), frame);
+        break;
       case "nav": {
         routeView = await core.getRoute(route.scenario);
         layerData = await core.getMapLayers();
         weather = await core.getWeather();
         const desktop = route.desktop || window.innerWidth >= desktopMin;
-        const navOpts = { practice, layers: loadLayerVisibility(), weather };
+        const navOpts = { practice, scenario: route.scenario, desktop: route.desktop, layers: loadLayerVisibility(), weather };
         html = desktop ? navDesktopScreen(routeView, frame, navOpts) : navPhoneScreen(routeView, frame, navOpts);
         break;
       }
@@ -162,10 +177,10 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         html = practiceScreen(frame);
         break;
       case "points":
-        html = pointsScreen(await core.listPoints(), frame);
+        html = pointsScreen(await core.listPoints(), frame, { practice, scenario: route.scenario, desktop: route.desktop });
         break;
       case "maps":
-        html = mapsScreen(await core.getMapPack(), frame);
+        html = mapsScreen(await core.getMapPack(), frame, { practice, scenario: route.scenario, desktop: route.desktop });
         break;
       case "credits":
         html = creditsScreen(frame, creditsBackHref(route));

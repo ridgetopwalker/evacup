@@ -19,7 +19,7 @@ const KIT = [
   { label: t("copyRadioOrFlashlight") },
 ];
 
-export const MOCK_DECISIONS: Record<ScenarioId, DecisionView> = {
+export const MOCK_DECISIONS: Record<Exclude<ScenarioId, "flash-flood" | "distant">, DecisionView> = {
   safe: {
     level: "safe",
     practice: false,
