@@ -1,13 +1,13 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createEd25519Verifier, createPackReader, loadTrustedPackKeys, PACK_BUDGET_BYTES } from "@evacup/core";
 import type { PackManifest, PackRollbackStore, PackSource, TrustedPackKey } from "@evacup/core";
 import { buildPack, SEASIDE_BOUNDS } from "../src/index.js";
-import { glyphPaths } from "../src/inputs.js";
+import { legacyGlyphPaths } from "../src/inputs.js";
 
 const fixture = fileURLToPath(new URL("../../../fixtures/pack-builder/", import.meta.url));
 const pmtilesFixture = join(fixture, "pmtiles-metadata");
@@ -101,32 +101,130 @@ describe("synthetic pack builds", () => {
   it("counts both signed Latin glyph ranges and their notice in the budget and trims them together", async () => {
     await mkdir(join(inputDir, "glyphs", "EvacUpSans-Regular"), { recursive: true });
     await editInput("sources.json", (data) => {
-      for (const [index, path] of glyphPaths.entries()) {
+      for (const [index, path] of legacyGlyphPaths.entries()) {
         data.inputs[path] = {
           ...data.inputs["topo.pmtiles"], id: "synthetic-font-" + index, origin: "other", license: "OFL-1.1",
           attribution: "Synthetic font fixture", layers: undefined, licenseUrl: undefined,
         };
       }
     });
-    for (const path of glyphPaths) await writeFile(join(inputDir, path), new Uint8Array([1, 2, 3]));
+    for (const path of legacyGlyphPaths) await writeFile(join(inputDir, path), new Uint8Array([1, 2, 3]));
     const { entry, signing } = ephemeralSigner();
     const { manifest, report } = await buildPack({ inputDir, outDir, builtAt, signing });
     const reader = createPackReader(source(outDir), { verifySignature: createEd25519Verifier(await loadTrustedPackKeys([entry])) });
     await expect(reader.verifyFiles(await reader.readManifest())).resolves.toEqual({ ok: true });
-    for (const path of glyphPaths) {
+    for (const path of legacyGlyphPaths) {
       expect(manifest.files.find((file) => file.path === path)).toMatchObject({
         bytes: 3, class: "H", license: "OFL-1.1", attribution: "Synthetic font fixture",
       });
     }
-    expect(report.budget).toMatchObject({ limitBytes: 25_000_000, ok: true });
+    expect(report.budget).toMatchObject({ limitBytes: 27_640_539, ok: true });
     expect(report.budget.totalBytes).toBe((await readFile(join(outDir, "manifest.json"))).length
       + manifest.files.reduce((bytes, file) => bytes + file.bytes, 0));
 
-    await truncate(join(inputDir, glyphPaths[0]), PACK_BUDGET_BYTES);
+    await truncate(join(inputDir, legacyGlyphPaths[0]), PACK_BUDGET_BYTES);
     const trimmed = await buildPack({ inputDir, outDir: join(directory, "trimmed-glyphs"), builtAt, signing });
-    expect(trimmed.report.trimmed.map(({ path }) => path)).toEqual(glyphPaths);
+    expect(trimmed.report.trimmed.map(({ path }) => path)).toEqual(legacyGlyphPaths);
     expect(trimmed.report.budget.totalBytes).toBeLessThanOrEqual(PACK_BUDGET_BYTES);
     expect(trimmed.manifest.files.some(({ path }) => path.startsWith("glyphs/"))).toBe(false);
+  });
+
+  it("ships the complete Noto Latin set, light sprite and third-party notices with signed licenses", async () => {
+    const glyphs = [
+      "glyphs/Noto Sans Regular/0-255.pbf", "glyphs/Noto Sans Regular/256-511.pbf",
+      "glyphs/Noto Sans Medium/0-255.pbf", "glyphs/Noto Sans Medium/256-511.pbf",
+      "glyphs/Noto Sans Italic/0-255.pbf", "glyphs/Noto Sans Italic/256-511.pbf",
+      "glyphs/OFL.txt",
+    ];
+    const sprites = ["sprites/light.json", "sprites/light.png", "sprites/light@2x.json", "sprites/light@2x.png"];
+    const sources = await json(join(inputDir, "sources.json"));
+    sources.protomapsStyleVersion = "9.8.7";
+    const notices = await readFile(new URL("../../../THIRD-PARTY-NOTICES", import.meta.url));
+    for (const [paths, license] of [[glyphs, "OFL-1.1"], [sprites, "MIT AND Apache-2.0"]] as const) {
+      for (const path of paths) {
+        sources.inputs[path] = {
+          ...sources.inputs["topo.pmtiles"], id: path, origin: "other", license,
+          attribution: "Synthetic map asset fixture", layers: undefined, licenseUrl: undefined,
+        };
+        await mkdir(dirname(join(inputDir, path)), { recursive: true });
+        if (path.startsWith("sprites/")) {
+          const asset = new URL("../assets/" + path, import.meta.url);
+          await copyFile(asset, join(inputDir, path));
+        } else {
+          await writeFile(join(inputDir, path), "asset fixture");
+        }
+      }
+    }
+    const sourcesPath = join(inputDir, "sources.json");
+    await writeFile(sourcesPath, JSON.stringify(sources));
+    const { entry, signing } = ephemeralSigner();
+    const { manifest } = await buildPack({ inputDir, outDir, builtAt, signing });
+    const reader = createPackReader(source(outDir), { verifySignature: createEd25519Verifier(await loadTrustedPackKeys([entry])) });
+    await expect(reader.verifyFiles(await reader.readManifest())).resolves.toEqual({ ok: true });
+    const glyphFiles = manifest.files.filter(({ path }) => path.startsWith("glyphs/"));
+    expect(glyphFiles.map(({ path }) => path)).toEqual(glyphs);
+    expect(glyphFiles.every(({ license, licenseUrl }) => license === "OFL-1.1"
+      && licenseUrl === "https://openfontlicense.org/")).toBe(true);
+    const spriteFiles = manifest.files.filter(({ path }) => path.startsWith("sprites/"));
+    expect(spriteFiles.map(({ path }) => path)).toEqual(sprites);
+    expect(spriteFiles.every(({ license }) => license === "MIT AND Apache-2.0")).toBe(true);
+    for (const [path, pixelRatio] of [[sprites[0], 1], [sprites[2], 2]] as const) {
+      const index = await json(join(outDir, path));
+      for (const [offset, width] of [19, 24, 33, 38, 45].entries()) {
+        const length = offset + 1;
+        expect(index[`US:S-${length}char`]).toMatchObject({
+          pixelRatio, width: width * pixelRatio, height: 18 * pixelRatio,
+          content: [4, 3, width - 4, 15].map((coordinate) => coordinate * pixelRatio),
+        });
+        expect(index[`US:I-${length}char`]).toMatchObject({ pixelRatio });
+        expect(index[`generic_shield-${length}char`]).toMatchObject({ pixelRatio });
+      }
+      expect(index.school).toMatchObject({ pixelRatio, width: 19 * pixelRatio, height: 19 * pixelRatio });
+      for (const id of ["hospital", "fire", "police"]) {
+        expect(index[id]).toMatchObject({ pixelRatio, width: 17 * pixelRatio, height: 17 * pixelRatio });
+      }
+    }
+    const noticePath = "THIRD-PARTY-NOTICES";
+    expect(await readFile(join(outDir, noticePath))).toEqual(notices);
+    expect(notices.toString()).toMatch(/white "H" on a muted blue square\. Never use a red cross/);
+    expect(notices.toString()).toMatch(/\n$/);
+    expect(await readFile(join(outDir, "LICENSE"))).toEqual(await readFile(new URL("../../../LICENSE", import.meta.url)));
+    const noticeLicense = "Apache-2.0 AND BSD-3-Clause AND MIT AND ODbL-1.0 AND OFL-1.1";
+    expect(manifest.files).toContainEqual(expect.objectContaining({
+      path: noticePath, sourceId: "third-party-notices", license: noticeLicense,
+    }));
+    expect(manifest.attribution?.filter(({ files }) => files.includes(noticePath))).toEqual([
+      expect.objectContaining({ id: "third-party-notices", license: noticeLicense, files: [noticePath] }),
+    ]);
+    expect(manifest.sources).toContainEqual(expect.objectContaining({
+      id: "protomaps-style", license: "BSD-3-Clause", version: "9.8.7",
+    }));
+    expect(manifest.attribution).toContainEqual(expect.objectContaining({
+      id: "protomaps-style", license: "BSD-3-Clause", files: [], upstream: "@protomaps/basemaps light style 9.8.7",
+    }));
+
+    const incomplete = join(directory, "incomplete");
+    await editInput(sprites[2], (data) => { delete data.hospital; });
+    await expect(buildPack({ inputDir, outDir: incomplete })).rejects.toThrow(/light@2x.json requires a valid hospital entry/);
+    await copyFile(new URL("../assets/" + sprites[2], import.meta.url), join(inputDir, sprites[2]));
+    await editInput("sources.json", (data) => { data.inputs[sprites[0]].license = "MIT"; });
+    await expect(buildPack({ inputDir, outDir: incomplete })).rejects.toThrow(/requires an MIT AND Apache-2.0 source/);
+    await writeFile(sourcesPath, JSON.stringify(sources));
+
+    await editInput("sources.json", (data) => { delete data.inputs["glyphs/OFL.txt"]; });
+    await expect(buildPack({ inputDir, outDir: incomplete })).rejects.toThrow(/both Latin ranges.*font license/);
+    await editInput("sources.json", (data) => {
+      data.inputs["glyphs/OFL.txt"] = sources.inputs["glyphs/OFL.txt"];
+      delete data.inputs["sprites/light@2x.png"];
+    });
+    await expect(buildPack({ inputDir, outDir: incomplete })).rejects.toThrow(/JSON and PNG at both 1x and 2x/);
+
+    await writeFile(sourcesPath, JSON.stringify(sources));
+    await truncate(join(inputDir, sprites[3]), PACK_BUDGET_BYTES);
+    const trimmed = await buildPack({ inputDir, outDir: join(directory, "trimmed-sprite"), builtAt });
+    expect(trimmed.report.trimmed.map(({ path }) => path)).toEqual(sprites);
+    expect(trimmed.manifest.files.some(({ path }) => path.startsWith("sprites/"))).toBe(false);
+    expect(trimmed.manifest.files).toContainEqual(expect.objectContaining({ path: "THIRD-PARTY-NOTICES" }));
   });
 
   it("clips and converts all safety layers, audits all source IDs, and measures all download bytes", async () => {
@@ -330,7 +428,9 @@ describe("synthetic pack builds", () => {
       id: "esa-worldcover", landcoverDetected: true, license: "CC-BY-4.0",
     }));
     expect(report.pmtilesLayerChecks).toContainEqual(expect.objectContaining({
-      path, archiveLayers: expect.arrayContaining(["roads", "landcover"]), declaredLayers: ["roads"],
+      path, archiveLayers: expect.arrayContaining([
+        "boundaries", "buildings", "earth", "landcover", "landuse", "places", "pois", "roads", "water",
+      ]), declaredLayers: ["roads"],
       layerListMismatch: true, landcoverDetected: true,
     }));
     expect(await readFile(join(outDir, path))).toEqual(archive);
@@ -592,7 +692,7 @@ describe("synthetic pack builds", () => {
     expect(manifest.files.find(({ path }) => path === "graph.json")?.offer).toContain("graph.json");
     const sourceAudit = await json(join(auditDir, "source-manifest.json"));
     expect(sourceAudit.sources).toContainEqual(expect.objectContaining({
-      id: "synthetic-basemap", status: "trimmed: 25 MB budget",
+      id: "synthetic-basemap", status: "trimmed: pack budget",
     }));
     const reader = createPackReader(source(outDir));
     await expect(reader.verifyFiles(await reader.readManifest())).resolves.toEqual({ ok: true });

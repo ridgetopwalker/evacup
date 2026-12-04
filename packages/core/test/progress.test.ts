@@ -88,6 +88,39 @@ describe("route progress", () => {
     expect(progress.offRouteDistanceM).toBeCloseTo(0, 6);
   });
 
+  it("measures a legacy loop whose arrival shares the start coordinate", () => {
+    const route = {
+      ...initialRoute(),
+      coordinates: [[0, 0], [0, 0.001], [0.001, 0.001], [0, 0]] as const,
+      steps: [
+        { maneuver: "start", coordinates: [0, 0], distanceM: 200, instruction: "Start." },
+        { maneuver: "arrive", coordinates: [0, 0], distanceM: 0, instruction: "Arrive." },
+      ] as const,
+    };
+    const tracker = createRouteProgressTracker(route);
+    expect(tracker.update(fix(0, 0))).toMatchObject({ arrived: false, alongRouteDistanceM: 0 });
+    const turn = tracker.update(fix(0, 0.001));
+    expect(turn.alongRouteDistanceM).toBeCloseTo(58.58, 2);
+    expect(turn.offRouteDistanceM).toBe(0);
+    tracker.update(fix(0.0001, 0.0001));
+    expect(tracker.update(fix(0, 0)).arrived).toBe(true);
+  });
+
+  it("uses recent progress to select the nearest segment at a self-crossing", () => {
+    const route = {
+      ...initialRoute(),
+      coordinates: [[-0.001, -0.001], [0.001, 0.001], [-0.001, 0.001], [0.001, -0.001]] as const,
+      steps: [
+        { maneuver: "start", coordinates: [-0.001, -0.001], coordinateIndex: 0, distanceM: 200, instruction: "Start." },
+        { maneuver: "arrive", coordinates: [0.001, -0.001], coordinateIndex: 3, distanceM: 0, instruction: "Arrive." },
+      ] as const,
+    };
+    const tracker = createRouteProgressTracker(route);
+    expect(tracker.update(fix(0, 0)).alongRouteDistanceM).toBeLessThan(100);
+    tracker.update(fix(-0.001, 0.001));
+    expect(tracker.update(fix(0, 0)).alongRouteDistanceM).toBeGreaterThan(100);
+  });
+
   it("requires consecutive confident fixes to enter and clear off-route", () => {
     const tracker = createRouteProgressTracker(initialRoute());
     const far = fix(0.0005, 0.0005);
@@ -120,6 +153,19 @@ describe("route progress", () => {
       stepIndex: 2, arrived: true, distanceToNextManeuverM: 0, distanceRemainingM: 0,
       timeRemainingSeconds: 0, snappedPosition: [-0.001, 0.001],
     });
+    expect(tracker.update(fix(0, 0, 100))).toMatchObject({ arrived: true, offRoute: false });
+  });
+
+  it("requires three consecutive near-endpoint fixes when accuracy alone cannot confirm arrival", () => {
+    const tracker = createRouteProgressTracker(initialRoute());
+    const near = fix(-0.001, 0.001, 35);
+    for (let count = 0; count < 3; count++) {
+      expect(tracker.update({ ...near, accuracyM: 80 }).arrived).toBe(false);
+    }
+    expect(tracker.update(near).arrived).toBe(false);
+    expect(tracker.update(near).arrived).toBe(false);
+    expect(tracker.update(fix(-0.00085, 0.001, 35)).arrived).toBe(false);
+    expect([near, near, near].map((position) => tracker.update(position).arrived)).toEqual([false, false, true]);
     expect(tracker.update(fix(0, 0, 100))).toMatchObject({ arrived: true, offRoute: false });
   });
 

@@ -1,6 +1,6 @@
 import type { PackLicenseMetadata } from "@evacup/core";
 import type { InputArtifact } from "./inputs.js";
-import { licenseOf } from "./inputs.js";
+import { licenseOf, lightSpriteLicense } from "./inputs.js";
 
 const odblUrl = "https://opendatacommons.org/licenses/odbl/1-0/";
 const copyrightUrl = "https://www.openstreetmap.org/copyright";
@@ -22,11 +22,28 @@ export const worldCoverLicense = {
   attribution: "Land cover: © ESA WorldCover project 2020/2021 / Contains modified Copernicus Sentinel data (2020/2021) processed by ESA WorldCover consortium. Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/",
 } satisfies PackLicenseMetadata;
 
+export const thirdPartyNoticesPath = "THIRD-PARTY-NOTICES";
+export const thirdPartyNoticesSource = {
+  id: "third-party-notices",
+  dataset: "EvacUp third-party and sprite artwork notices",
+  version: "1",
+  license: "Apache-2.0 AND BSD-3-Clause AND MIT AND ODbL-1.0 AND OFL-1.1",
+  attribution: "Copyright, attribution and license notices reproduced in THIRD-PARTY-NOTICES.",
+};
+export const protomapsStyleCredit = {
+  id: "protomaps-style",
+  dataset: "@protomaps/basemaps light style",
+  license: "BSD-3-Clause",
+  licenseUrl: "https://spdx.org/licenses/BSD-3-Clause.html",
+  attribution: "Copyright 2019-2023 Protomaps LLC, Kelso Cartography",
+};
+
 const standardLicenseUrls: ReadonlyMap<string, string> = new Map([
   ["Apache-2.0", metadataLicense.licenseUrl],
   ["CC-BY-4.0", worldCoverLicense.licenseUrl],
   ["ODbL-1.0", odblUrl],
-  ["OFL-1.1", "https://openfontlicense.org/open-font-license-official-text/"],
+  ["OFL-1.1", "https://openfontlicense.org/"],
+  ["MIT", "https://spdx.org/licenses/MIT.html"],
 ]);
 
 function dogamiAttribution({ dataset, attribution }: InputArtifact["source"]): string {
@@ -79,6 +96,8 @@ export function sourceLicense(
   }
   const license = licenseOf(input.source);
   const licenseUrl = license.licenseUrl ?? standardLicenseUrls.get(license.license);
-  if (!licenseUrl) throw new Error(input.path + " requires a licenseUrl for " + license.license);
+  if (!licenseUrl && license.license !== lightSpriteLicense) {
+    throw new Error(input.path + " requires a licenseUrl for " + license.license);
+  }
   return { ...license, licenseUrl };
 }

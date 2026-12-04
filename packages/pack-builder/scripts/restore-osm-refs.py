@@ -28,7 +28,7 @@ def main():
     for way in osmium.FileProcessor(args.extract, osmium.osm.WAY):
         if way.id in tags_by_id:
             matched.add(way.id)
-            ref = way.tags.get("ref")
+            ref = (way.tags.get("ref") or "").strip()
             if ref:
                 refs[way.id] = ref
 

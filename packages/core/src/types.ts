@@ -615,7 +615,10 @@ export interface RouteProgressOptions {
   readonly offRouteEnterFixes?: number;
   /** Consecutive fixes inside the exit threshold. Defaults to 2. */
   readonly offRouteExitFixes?: number;
-  /** Defaults to 25 m. Arrival requires both remaining route distance and distance to the endpoint plus fix accuracy to fit. */
+  /**
+   * Defaults to 25 m. Within this remaining route distance, arrival needs a confident fix or
+   * three consecutive endpoint fixes within half the radius with accuracy at most twice the radius.
+   */
   readonly arrivalRadiusM?: number;
 }
 
