@@ -11,7 +11,11 @@ Findings from the Hydrogen review of `935e8eb`. Locations refer to the reviewed 
 | 5 | Nit | `packages/core/src/geo/index.ts:47,97,102` | Scale longitude consistently for boundary checks | FIXED | `packages/core/src/geo/index.ts`, `fixtures/vectors/geometry.v1.json` | 1 new vector checks high-latitude containment, zone classification, and zero boundary distance together. | Both boundary checks apply the query latitude's longitude scale. |
 | 6 | Nit | `packages/core/src/cap/index.ts:124–126` | Reject a missing CAP circle radius explicitly | FIXED | `packages/core/src/cap/index.ts`, `packages/core/test/cap.test.ts` | 1 new unit case expects an `area.circle` parse error when the radius is missing. | Checks for the radius token before testing its format. |
 | 7 | Nit | `packages/worker/src/index.ts:28–31` | Validate Worker timestamps strictly | FIXED | `packages/worker/src/index.ts`, `packages/worker/test/worker.test.ts` | 4 new unit cases cover February 30, omitted seconds, hour 24, and a valid leap-day timestamp with a fractional second and numeric offset. | The Worker mirrors the core timestamp checks for both stored and polled snapshots. |
-| 8 | Nit | `packages/core/package.json:15` | Run tests in a browser environment | DEFERRED | `docs/ARCHITECTURE.md` | The esbuild browser bundle and a Node smoke test cover the M0 check. | The brief's documentation option avoids adding a browser test dependency. An in-browser run is deferred to M1. |
+| 8 | Nit | `packages/core/package.json:15` | Run tests in a browser environment | DEFERRED | `docs/ARCHITECTURE.md` | At `5bb26e9`, Vitest ran under Node against the source, and esbuild used `--platform=browser` to produce `packages/core/dist/browser.js`. | An in-browser run is deferred to M1. |
+
+## Hydrogen re-review of `5bb26e9`
+
+**MINOR — FIXED.** The core build runs a Node smoke script immediately after esbuild emits `packages/core/dist/browser.js`. The script imports the bundle and checks geometry, CAP parsing, rules, and routing. After the build, `npm run smoke:browser` repeats the check from the repository root.
 
 ## Counts
 

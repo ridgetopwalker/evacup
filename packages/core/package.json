@@ -12,7 +12,8 @@
     }
   },
   "scripts": {
-    "build": "tsc -p . && esbuild src/index.ts --bundle --platform=browser --format=esm --outfile=dist/browser.js",
+    "build": "tsc -p . && esbuild src/index.ts --bundle --platform=browser --format=esm --outfile=dist/browser.js && npm run smoke:browser",
+    "smoke:browser": "node scripts/smoke-browser.mjs",
     "test": "vitest run",
     "typecheck": "tsc -p . --noEmit"
   },

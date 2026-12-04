@@ -2,7 +2,7 @@
 
 ## Core and alerts
 
-`packages/core/src/index.ts` exports the shared API. M0 checks browser parity by bundling that entry point with esbuild's browser platform and running a Node smoke test against `packages/core/dist/browser.js`. The bundle resolves browser dependencies, including the rules JSON, and the smoke test exercises exported behavior. The in-browser test run is deferred to M1. Node fixture adapters are test code.
+`packages/core/src/index.ts` exports the shared API. `npm test` runs Vitest under Node against the source. During `npm run build`, esbuild uses `--platform=browser` to bundle the core entry point and its dependencies, including the rules JSON, into `packages/core/dist/browser.js`. The core build then runs a Node smoke script that imports the bundle and checks geometry, CAP parsing, rules, and routing. Run `npm run smoke:browser` from the repository root to repeat the smoke check after building. An in-browser test run is deferred to M1. Node fixture adapters are test code.
 
 The geometry module uses longitude then latitude in decimal degrees. Polygon and hole boundaries count as inside. Hole interiors count as outside, with proximity measured to the nearest ring. The boundary calculation uses a local equirectangular projection suitable for local packs. Longitude unwrapping handles short antimeridian crossings. Bounding boxes report coordinate extrema in the input longitude frame. Haversine distance uses a mean Earth radius of 6,371,008.8 meters.
 
