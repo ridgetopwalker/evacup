@@ -927,37 +927,37 @@ html, body {
   height: 30px;
 }
 
-.acc-why, a.acc-why,
-.acc-pack, a.acc-pack,
-.acc-people, a.acc-people,
-.acc-maps, a.acc-maps,
-.acc-points, a.acc-points,
-.acc-source, a.acc-source,
-.acc-zone, a.acc-zone,
-.acc-route, a.acc-route,
-.acc-settings, a.acc-settings,
+.acc-why, :is(a, button).acc-why,
+.acc-pack, :is(a, button).acc-pack,
+.acc-people, :is(a, button).acc-people,
+.acc-maps, :is(a, button).acc-maps,
+.acc-points, :is(a, button).acc-points,
+.acc-source, :is(a, button).acc-source,
+.acc-zone, :is(a, button).acc-zone,
+.acc-route, :is(a, button).acc-route,
+.acc-settings, :is(a, button).acc-settings,
 .sheet-tap.acc-route {
   border-color: transparent;
 }
 
 /* Why / info — purple */
-.acc-why, a.acc-why { background: #4E3D8F; color: #ffffff; }
+.acc-why, :is(a, button).acc-why { background: #4E3D8F; color: #ffffff; }
 /* What to take / checklist — amber */
-.acc-pack, a.acc-pack { background: #7A4E00; color: #ffffff; }
+.acc-pack, :is(a, button).acc-pack { background: #7A4E00; color: #ffffff; }
 /* People — rose */
-.acc-people, a.acc-people { background: #8A3D5C; color: #ffffff; }
+.acc-people, :is(a, button).acc-people { background: #8A3D5C; color: #ffffff; }
 /* Maps — deep cyan */
-.acc-maps, a.acc-maps { background: #0A5E78; color: #ffffff; }
+.acc-maps, :is(a, button).acc-maps { background: #0A5E78; color: #ffffff; }
 /* Points — hill green */
-.acc-points, a.acc-points { background: #2F6B3C; color: #ffffff; }
+.acc-points, :is(a, button).acc-points { background: #2F6B3C; color: #ffffff; }
 /* Source — slate */
-.acc-source, a.acc-source { background: #3A5568; color: #ffffff; }
+.acc-source, :is(a, button).acc-source { background: #3A5568; color: #ffffff; }
 /* Zone / caution / route — gold, dark text */
-.acc-zone, a.acc-zone,
-.acc-route, a.acc-route,
+.acc-zone, :is(a, button).acc-zone,
+.acc-route, :is(a, button).acc-route,
 .sheet-tap.acc-route { background: #F5C518; color: #0B2C4B; }
 /* Settings / auto-download — teal */
-.acc-settings, a.acc-settings { background: #0A5F62; color: #ffffff; }
+.acc-settings, :is(a, button).acc-settings { background: #0A5F62; color: #ffffff; }
 
 .acc-why .acc-row,
 .acc-pack .acc-row,
@@ -966,53 +966,53 @@ html, body {
 .acc-points .acc-row,
 .acc-source .acc-row,
 .acc-settings .acc-row,
-a.acc-why, a.acc-pack, a.acc-people, a.acc-maps, a.acc-points, a.acc-source, a.acc-settings {
+:is(a, button).acc-why, :is(a, button).acc-pack, :is(a, button).acc-people, :is(a, button).acc-maps, :is(a, button).acc-points, :is(a, button).acc-source, :is(a, button).acc-settings {
   color: #ffffff;
 }
 
-.acc-why .row-sub, a.acc-why .row-sub,
-.acc-pack .row-sub, a.acc-pack .row-sub,
-.acc-people .row-sub, a.acc-people .row-sub,
-.acc-maps .row-sub, a.acc-maps .row-sub,
-.acc-points .row-sub, a.acc-points .row-sub,
-.acc-source .row-sub, a.acc-source .row-sub,
-.acc-settings .row-sub, a.acc-settings .row-sub {
+.acc-why .row-sub, :is(a, button).acc-why .row-sub,
+.acc-pack .row-sub, :is(a, button).acc-pack .row-sub,
+.acc-people .row-sub, :is(a, button).acc-people .row-sub,
+.acc-maps .row-sub, :is(a, button).acc-maps .row-sub,
+.acc-points .row-sub, :is(a, button).acc-points .row-sub,
+.acc-source .row-sub, :is(a, button).acc-source .row-sub,
+.acc-settings .row-sub, :is(a, button).acc-settings .row-sub {
   color: #f5f4f2;
 }
 
-.acc-why .chev, a.acc-why .chev,
-.acc-pack .chev, a.acc-pack .chev,
-.acc-people .chev, a.acc-people .chev,
-.acc-maps .chev, a.acc-maps .chev,
-.acc-points .chev, a.acc-points .chev,
-.acc-source .chev, a.acc-source .chev,
-.acc-settings .chev, a.acc-settings .chev {
+.acc-why .chev, :is(a, button).acc-why .chev,
+.acc-pack .chev, :is(a, button).acc-pack .chev,
+.acc-people .chev, :is(a, button).acc-people .chev,
+.acc-maps .chev, :is(a, button).acc-maps .chev,
+.acc-points .chev, :is(a, button).acc-points .chev,
+.acc-source .chev, :is(a, button).acc-source .chev,
+.acc-settings .chev, :is(a, button).acc-settings .chev {
   color: #ffffff;
 }
 
 .acc-zone .acc-row, .acc-route .acc-row,
-a.acc-zone, a.acc-route, .sheet-tap.acc-route {
+:is(a, button).acc-zone, :is(a, button).acc-route, .sheet-tap.acc-route {
   color: #0B2C4B;
 }
-.acc-zone .row-sub, a.acc-zone .row-sub,
-.acc-route .row-sub, a.acc-route .row-sub,
+.acc-zone .row-sub, :is(a, button).acc-zone .row-sub,
+.acc-route .row-sub, :is(a, button).acc-route .row-sub,
 .sheet-tap.acc-route .eta span {
   color: #0B2C4B;
 }
-.acc-zone .chev, a.acc-zone .chev,
-.acc-route .chev, a.acc-route .chev,
+.acc-zone .chev, :is(a, button).acc-zone .chev,
+.acc-route .chev, :is(a, button).acc-route .chev,
 .sheet-tap.acc-route .chev {
   color: #0B2C4B;
 }
 
 /* Icons sit on a matching translucent disc */
-.acc-why .icon-bubble, a.acc-why .icon-bubble,
-.acc-pack .icon-bubble, a.acc-pack .icon-bubble,
-.acc-people .icon-bubble, a.acc-people .icon-bubble,
-.acc-maps .icon-bubble, a.acc-maps .icon-bubble,
-.acc-points .icon-bubble, a.acc-points .icon-bubble,
-.acc-source .icon-bubble, a.acc-source .icon-bubble,
-.acc-settings .icon-bubble, a.acc-settings .icon-bubble,
+.acc-why .icon-bubble, :is(a, button).acc-why .icon-bubble,
+.acc-pack .icon-bubble, :is(a, button).acc-pack .icon-bubble,
+.acc-people .icon-bubble, :is(a, button).acc-people .icon-bubble,
+.acc-maps .icon-bubble, :is(a, button).acc-maps .icon-bubble,
+.acc-points .icon-bubble, :is(a, button).acc-points .icon-bubble,
+.acc-source .icon-bubble, :is(a, button).acc-source .icon-bubble,
+.acc-settings .icon-bubble, :is(a, button).acc-settings .icon-bubble,
 .acc-why .icon-bubble.warn, .acc-why .icon-bubble.info, .acc-why .icon-bubble.navy,
 .acc-pack .icon-bubble.warn, .acc-pack .icon-bubble.info,
 .acc-people .icon-bubble.navy, .acc-people .icon-bubble.info,
@@ -1022,8 +1022,8 @@ a.acc-zone, a.acc-route, .sheet-tap.acc-route {
   color: #ffffff;
 }
 
-.acc-zone .icon-bubble, a.acc-zone .icon-bubble,
-.acc-route .icon-bubble, a.acc-route .icon-bubble,
+.acc-zone .icon-bubble, :is(a, button).acc-zone .icon-bubble,
+.acc-route .icon-bubble, :is(a, button).acc-route .icon-bubble,
 .acc-zone .icon-bubble.warn, .acc-route .icon-bubble.warn {
   background: rgba(11, 44, 75, 0.14);
   color: #0B2C4B;
