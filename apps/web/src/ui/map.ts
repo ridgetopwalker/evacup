@@ -1,6 +1,12 @@
 import type { LngLat, MapLayerData, RouteView } from "../adapter/types";
 import { boundsFromCoordinates, isPackBounds, type PackBounds } from "../adapter/packGeo";
-import { BASEMAP_ARCHIVE_KEY, loadBasemapArchive } from "../map/pmtilesSource";
+import {
+  BASEMAP_ARCHIVE_KEY,
+  HILLSHADE_ARCHIVE_KEY,
+  TOPO_ARCHIVE_KEY,
+  loadBasemapArchive,
+  loadPmtilesArchive,
+} from "../map/pmtilesSource";
 import { DEFAULT_LAYER_VISIBILITY, enforceMustKeep, type LayerVisibility, type MapLayerId } from "../map/layers";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
@@ -128,6 +134,20 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
       baseOk = false;
     }
   }
+  if (opts.layers?.hillshadePmtilesUrl) {
+    try {
+      await loadPmtilesArchive(HILLSHADE_ARCHIVE_KEY, opts.layers.hillshadePmtilesUrl);
+    } catch {
+      // Hillshade is helpful (H), not required to show the map.
+    }
+  }
+  if (opts.layers?.topoPmtilesUrl) {
+    try {
+      await loadPmtilesArchive(TOPO_ARCHIVE_KEY, opts.layers.topoPmtilesUrl);
+    } catch {
+      // Contours are helpful (H).
+    }
+  }
   const style = offlineBaseStyle(bounds);
   const map = new maplibre.Map({
     container,
@@ -142,29 +162,59 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
   map.on("load", () => {
     const layers = opts.layers;
     if (layers) {
-      // Topo (H): synthetic hillshade image + contour lines, pending the T3 DEM/contour pack.
-      if (layers.hillshadeUrl) {
+      // Topo (H): raster hillshade (image or PMTiles) + contours (GeoJSON or PMTiles).
+      if (layers.hillshadePmtilesUrl) {
+        map.addSource("hillshade", { type: "raster", url: `pmtiles://${HILLSHADE_ARCHIVE_KEY}`, tileSize: 256 });
+        map.addLayer({ id: "topo-hillshade", type: "raster", source: "hillshade", paint: { "raster-opacity": 0.45 } });
+      } else if (layers.hillshadeUrl) {
         map.addSource("hillshade", { type: "image", url: layers.hillshadeUrl, coordinates: imageCorners(bounds) });
         map.addLayer({ id: "topo-hillshade", type: "raster", source: "hillshade", paint: { "raster-opacity": 0.45 } });
       }
-      map.addSource("contours", { type: "geojson", data: layers.contours as never });
-      map.addLayer({
-        id: "topo-contours",
-        type: "line",
-        source: "contours",
-        paint: { "line-color": "#9a7b4f", "line-width": 1.2, "line-dasharray": [3, 2] },
-      });
-      map.addLayer({
-        id: "topo-contour-labels",
-        type: "symbol",
-        source: "contours",
-        layout: {
-          "symbol-placement": "line",
-          "text-field": ["concat", ["to-string", ["get", "elevationM"]], " m"],
-          "text-size": 11,
-        },
-        paint: { "text-color": "#6b5230", "text-halo-color": "#ffffff", "text-halo-width": 1 },
-      });
+      if (layers.topoPmtilesUrl) {
+        map.addSource("contours", { type: "vector", url: `pmtiles://${TOPO_ARCHIVE_KEY}` });
+        map.addLayer({
+          id: "topo-contours",
+          type: "line",
+          source: "contours",
+          "source-layer": "contours",
+          paint: {
+            "line-color": "#9a7b4f",
+            "line-width": ["case", ["==", ["get", "index"], true], 1.6, 0.9],
+            "line-dasharray": [3, 2],
+          },
+        });
+        map.addLayer({
+          id: "topo-contour-labels",
+          type: "symbol",
+          source: "contours",
+          "source-layer": "contours",
+          layout: {
+            "symbol-placement": "line",
+            "text-field": ["concat", ["to-string", ["get", "ele"]], " m"],
+            "text-size": 11,
+          },
+          paint: { "text-color": "#6b5230", "text-halo-color": "#ffffff", "text-halo-width": 1 },
+        });
+      } else if (layers.contours) {
+        map.addSource("contours", { type: "geojson", data: layers.contours as never });
+        map.addLayer({
+          id: "topo-contours",
+          type: "line",
+          source: "contours",
+          paint: { "line-color": "#9a7b4f", "line-width": 1.2, "line-dasharray": [3, 2] },
+        });
+        map.addLayer({
+          id: "topo-contour-labels",
+          type: "symbol",
+          source: "contours",
+          layout: {
+            "symbol-placement": "line",
+            "text-field": ["concat", ["to-string", ["get", "elevationM"]], " m"],
+            "text-size": 11,
+          },
+          paint: { "text-color": "#6b5230", "text-halo-color": "#ffffff", "text-halo-width": 1 },
+        });
+      }
 
       // DOGAMI tsunami zones (S): local vs distant distinguished by color.
       map.addSource("zones", { type: "geojson", data: layers.zones as never });

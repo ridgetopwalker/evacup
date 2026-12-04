@@ -2,6 +2,8 @@ import { PMTiles, Protocol, type RangeResponse, type Source } from "pmtiles";
 
 /** Named archive registered with the pmtiles protocol. Style source url: pmtiles://evacup-basemap/{z}/{x}/{y} */
 export const BASEMAP_ARCHIVE_KEY = "evacup-basemap";
+export const HILLSHADE_ARCHIVE_KEY = "evacup-hillshade";
+export const TOPO_ARCHIVE_KEY = "evacup-topo";
 
 /**
  * PMTiles Source over an ArrayBuffer already in memory.
@@ -39,15 +41,20 @@ export async function ensurePmtilesProtocol(): Promise<Protocol> {
   return protocol;
 }
 
-/** Download the archive (same-origin pack file) and register it under BASEMAP_ARCHIVE_KEY. */
-export async function loadBasemapArchive(url: string): Promise<PMTiles> {
+/** Download a same-origin PMTiles archive and register it under `key`. */
+export async function loadPmtilesArchive(key: string, url: string): Promise<PMTiles> {
   const p = await ensurePmtilesProtocol();
-  const existing = p.get(BASEMAP_ARCHIVE_KEY);
+  const existing = p.get(key);
   if (existing) return existing;
   const res = await fetch(url);
-  if (!res.ok) throw new Error("Basemap archive failed: " + res.status);
+  if (!res.ok) throw new Error("PMTiles archive failed: " + res.status + " " + key);
   const buffer = await res.arrayBuffer();
-  const archive = new PMTiles(new MemorySource(BASEMAP_ARCHIVE_KEY, buffer));
+  const archive = new PMTiles(new MemorySource(key, buffer));
   p.add(archive);
   return archive;
+}
+
+/** Download the archive (same-origin pack file) and register it under BASEMAP_ARCHIVE_KEY. */
+export async function loadBasemapArchive(url: string): Promise<PMTiles> {
+  return loadPmtilesArchive(BASEMAP_ARCHIVE_KEY, url);
 }

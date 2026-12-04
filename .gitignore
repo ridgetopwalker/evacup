@@ -8,3 +8,4 @@ coverage/
 .dev.vars
 .dev.vars.*
 *.log
+apps/web/public/packs/seaside-or/

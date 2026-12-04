@@ -442,3 +442,29 @@ h1 {
 .phone.alert .guidance-label {
   color: #f4f7fa;
 }
+
+/* Always-on M1 preview banner. Fixed so it is visible on every screen. */
+.test-build-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10000;
+  background: #f5c518;
+  color: #0b2c4b;
+  text-align: center;
+  padding: 8px 16px;
+  padding-top: max(8px, env(safe-area-inset-top, 0px));
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+}
+body.has-test-banner #app {
+  box-sizing: border-box;
+  padding-top: 2.75rem;
+}
+body.has-test-banner #app > .phone,
+body.has-test-banner #app > .desktop {
+  height: 100%;
+}

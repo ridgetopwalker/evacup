@@ -1,15 +1,14 @@
-import type { PackManifest } from "@evacup/core";
+import { createEd25519Verifier, loadTrustedPackKeys, type PackManifest } from "@evacup/core";
 import { asset } from "../ui/html";
 import { createCoreAdapter } from "./coreAdapter";
 import { findPackFile, parseBundledPackIndex, packSizeBytesFromManifest, packSizePaths } from "./packAssets";
 import { httpPackSource } from "./packSource";
-import type { GeoJsonFeatureCollection } from "./types";
-import type { EvacCoreAdapter } from "./types";
+import type { EvacCoreAdapter, GeoJsonFeatureCollection } from "./types";
 
 /** Well-known pointer to the bundled pack directory. The directory name is data, not UI code. */
 export const PACKS_INDEX_PATH = "packs/index.json";
 
-/** Shared synthetic hillshade used only when the pack itself has no hillshade file. */
+/** Shared synthetic hillshade image used only when the pack itself has no hillshade file. */
 const FALLBACK_HILLSHADE = "packs/hillshade-synthetic.png";
 
 async function text(url: string): Promise<string> {
@@ -53,7 +52,8 @@ export async function createBrowserCoreAdapter(): Promise<EvacCoreAdapter> {
   const basemapFile = findPackFile(manifest.files, "basemap") ?? "basemap.pmtiles";
   const contoursFile = findPackFile(manifest.files, "contours");
   const hillshadeFile = findPackFile(manifest.files, "hillshade");
-  const [warningXml, advisoryXml, exerciseXml, flashFloodXml, contours, packSizeBytes] = await Promise.all([
+  const topoFile = findPackFile(manifest.files, "topo");
+  const [warningXml, advisoryXml, exerciseXml, flashFloodXml, contours, packSizeBytes, keys] = await Promise.all([
     text(asset("packs/alerts/warning.xml")),
     text(asset("packs/alerts/advisory.xml")),
     text(asset("packs/alerts/exercise.xml")),
@@ -62,13 +62,19 @@ export async function createBrowserCoreAdapter(): Promise<EvacCoreAdapter> {
       ? json<GeoJsonFeatureCollection>(asset(packDir + contoursFile))
       : Promise.resolve({ type: "FeatureCollection" as const, features: [] }),
     measurePackSize(packDir, manifest),
+    loadTrustedPackKeys(),
   ]);
+  const hillshadeIsPmtiles = Boolean(hillshadeFile && /\.pmtiles$/i.test(hillshadeFile));
   return createCoreAdapter({
     pack: httpPackSource(packBase),
     alerts: { warningXml, advisoryXml, exerciseXml, flashFloodXml },
     contours,
     pmtilesUrl: asset(packDir + basemapFile),
-    hillshadeUrl: hillshadeFile ? asset(packDir + hillshadeFile) : asset(FALLBACK_HILLSHADE),
+    hillshadeUrl: hillshadeFile && !hillshadeIsPmtiles ? asset(packDir + hillshadeFile) : asset(FALLBACK_HILLSHADE),
+    hillshadePmtilesUrl: hillshadeIsPmtiles && hillshadeFile ? asset(packDir + hillshadeFile) : undefined,
+    topoPmtilesUrl: topoFile ? asset(packDir + topoFile) : undefined,
     packSizeBytes,
+    verifySignature: createEd25519Verifier(keys),
+    allowUnsigned: false,
   });
 }

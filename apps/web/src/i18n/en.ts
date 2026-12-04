@@ -83,6 +83,8 @@ export const en = {
   officialSafePoint: "Official safe point",
   fromSamplePack: "from the synthetic sample pack",
   packUnsigned: "Unsigned synthetic sample",
+  packVerified: "Signed pack verified",
+  packVerifiedDetail: "Ed25519 signature verified with the bundled trusted key.",
   packBundled: "Bundled with the app",
   mapAriaPrefix: "Map showing the walking route to ",
   // Presentation copy moved from adapter/mockData.ts (decision rows, sources, points).

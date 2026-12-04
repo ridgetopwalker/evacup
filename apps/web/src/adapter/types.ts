@@ -237,8 +237,14 @@ export interface GeoJsonFeature {
 
 export interface MapLayerData {
   pmtilesUrl: string;
-  hillshadeUrl: string;
-  contours: GeoJsonFeatureCollection;
+  /** Raster image hillshade (synthetic sample pack). */
+  hillshadeUrl?: string;
+  /** Raster PMTiles hillshade (signed 5b94f74 pack). */
+  hillshadePmtilesUrl?: string;
+  /** GeoJSON contours (synthetic sample pack). */
+  contours?: GeoJsonFeatureCollection;
+  /** Vector PMTiles contours (signed 5b94f74 pack). */
+  topoPmtilesUrl?: string;
   zones: GeoJsonFeatureCollection;
   safePoints: GeoJsonFeatureCollection;
   bounds: readonly [west: number, south: number, east: number, north: number];
