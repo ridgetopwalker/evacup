@@ -516,7 +516,20 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       return {
         destinationName: target?.name ?? t("highGround"),
         placeName: place,
-        nextStep: { instruction: next?.instruction ?? t("continueToHighGround") },
+        nextStep: {
+          instruction: next?.instruction ?? t("continueToHighGround"),
+          maneuver: next?.maneuver,
+          distanceM: next?.distanceM,
+          edgeName: next?.edgeName,
+          coordinates: next?.coordinates,
+        },
+        steps: walk.steps.map((s) => ({
+          instruction: s.instruction,
+          maneuver: s.maneuver,
+          distanceM: s.distanceM,
+          edgeName: s.edgeName,
+          coordinates: s.coordinates,
+        })),
         walkMinutes: minutes(walk.etaSeconds),
         walkMiles: miles(walk.distanceM),
         driveMinutes: driveOk ? minutes(driveOk.etaSeconds) : 0,

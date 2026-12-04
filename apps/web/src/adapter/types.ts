@@ -155,12 +155,21 @@ export type IconName =
 
 export interface RouteStep {
   instruction: string;
+  /** Core maneuver when the wired router returned steps. */
+  maneuver?: "start" | "continue" | "turn-left" | "turn-right" | "u-turn" | "arrive";
+  /** Metres from this step to the next maneuver, from core. */
+  distanceM?: number;
+  /** OSM street name on the edge, when the graph has one. */
+  edgeName?: string;
+  coordinates?: LngLat;
 }
 
 export interface RouteView {
   destinationName: string;
   placeName: string;
   nextStep: RouteStep;
+  /** Full step list from the core router, when available. */
+  steps?: RouteStep[];
   walkMinutes: number;
   walkMiles: number;
   driveMinutes: number;

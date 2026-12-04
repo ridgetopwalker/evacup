@@ -12,6 +12,7 @@ import { navDesktopScreen, navPhoneScreen } from "./screens/nav";
 import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./screens/other";
 import type { FrameOpts } from "./screens/shell";
 import { mountAreaMap, mountMap, mountPointMiniMap } from "./ui/map";
+import { bindLiveNav, type LiveNavSession } from "./nav/liveNav";
 import { aboutScreen } from "./screens/credits";
 import { testBuildBannerHtml } from "./ui/testBanner";
 
@@ -252,13 +253,14 @@ function bindNavChrome(root: HTMLElement, store: KeyValueStore, resize?: () => v
   }
 }
 
-async function mountExpandedPointMap(acc: HTMLElement, core: EvacCoreAdapter): Promise<void> {
+async function mountExpandedPointMap(acc: HTMLElement, core: EvacCoreAdapter, miniMapDisposers: Array<() => void>): Promise<void> {
   const area = acc.querySelector<HTMLElement>("[data-area-map]");
   if (area && area.dataset.mapReady !== "1" && area.dataset.mapLoading !== "1") {
     area.dataset.mapLoading = "1";
     try {
       const layers = await core.getMapLayers();
-      await mountAreaMap(area, layers);
+      const areaHandle = await mountAreaMap(area, layers);
+      miniMapDisposers.push(() => areaHandle.destroy());
     } finally {
       delete area.dataset.mapLoading;
     }
@@ -271,7 +273,8 @@ async function mountExpandedPointMap(acc: HTMLElement, core: EvacCoreAdapter): P
   el.dataset.mapLoading = "1";
   try {
     const layers = await core.getMapLayers();
-    await mountPointMiniMap(el, [lng, lat], layers);
+    const pointHandle = await mountPointMiniMap(el, [lng, lat], layers);
+    miniMapDisposers.push(() => pointHandle.destroy());
   } finally {
     delete el.dataset.mapLoading;
   }
@@ -281,6 +284,8 @@ async function mountExpandedPointMap(acc: HTMLElement, core: EvacCoreAdapter): P
 export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { desktopMinWidth?: number }): AppHandle {
   const desktopMin = opts?.desktopMinWidth ?? DESKTOP_MIN_WIDTH;
   let unmountMap: (() => void) | null = null;
+  let liveNav: LiveNavSession | null = null;
+  const miniMapDisposers: Array<() => void> = [];
   let setMapVisibility: ((v: LayerVisibility) => void) | null = null;
   let renderSeq = 0;
   let lastDesktop = typeof window !== "undefined" && window.innerWidth >= desktopMin;
@@ -291,6 +296,11 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       unmountMap();
       unmountMap = null;
     }
+    while (miniMapDisposers.length) {
+      miniMapDisposers.pop()?.();
+    }
+    liveNav?.destroy();
+    liveNav = null;
     setMapVisibility = null;
   }
 
@@ -378,10 +388,23 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       core,
       render,
       onLayersChanged: (v) => setMapVisibility?.(v),
-      onAccordionOpen: (acc) => mountExpandedPointMap(acc, core),
+      onAccordionOpen: (acc) => mountExpandedPointMap(acc, core, miniMapDisposers),
       onDownloadMaps: async () => {
-        await saveOfflineMaps(core);
-        await render();
+        try {
+          await saveOfflineMaps(core);
+          await render();
+        } catch {
+          const note = root.querySelector<HTMLElement>("[data-download-maps]");
+          if (note) note.setAttribute("data-download-error", "1");
+          const host = root.querySelector<HTMLElement>(".acc-maps") ?? root;
+          if (!host.querySelector("[data-maps-save-error]")) {
+            const p = document.createElement("p");
+            p.className = "fineprint";
+            p.setAttribute("data-maps-save-error", "1");
+            p.textContent = "Maps could not be saved for offline use. Try again. Follow official instructions.";
+            host.appendChild(p);
+          }
+        }
       },
     });
 
@@ -391,6 +414,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       unmountMap = handle.destroy;
       setMapVisibility = handle.setVisibility;
       bindNavChrome(root, browserStore(), () => handle.resize?.());
+      liveNav = bindLiveNav(root, handle, routeView.start);
       if (seq !== renderSeq) {
         clearMap();
         return;
@@ -400,9 +424,10 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     } catch {
       if (seq !== renderSeq) return;
       clearMap();
+      document.body.classList.add("has-test-banner");
       root.innerHTML =
         testBuildBannerHtml() +
-        `<div class="body"><h1 class="h-status">${t("mapsCheckFailed")}</h1><p class="body-text">${t("followOfficials")}</p></div>`;
+        `<div class="phone"><div class="body"><h1 class="h-status">${t("mapsCheckFailed")}</h1></div></div>`;
       document.title = "Maps unavailable · EvacUp";
     }
   }

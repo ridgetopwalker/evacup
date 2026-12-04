@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createEd25519Verifier, loadTrustedPackKeys } from "@evacup/core";
@@ -32,7 +32,7 @@ function alerts() {
   };
 }
 
-describe("home maps card wording", () => {
+describe.skipIf(!existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public/packs/seaside-or")))("home maps card wording", () => {
   it("main screen shows no pack id or signed-pack text, before and after download", async () => {
     const keys = await loadTrustedPackKeys();
     const core = createCoreAdapter({
@@ -76,7 +76,7 @@ describe("home maps card wording", () => {
   });
 });
 
-describe("evacuation point expansion map", () => {
+describe.skipIf(!existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public/packs/seaside-or")))("evacuation point expansion map", () => {
   it("expanded point markup includes an offline mini-map container and OSM credit", async () => {
     const keys = await loadTrustedPackKeys();
     const core = createCoreAdapter({

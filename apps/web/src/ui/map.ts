@@ -99,6 +99,9 @@ export interface MapHandle {
   destroy: () => void;
   setVisibility: (visibility: LayerVisibility) => void;
   resize?: () => void;
+  setBearing?: (bearing: number) => void;
+  setPitch?: (pitch: number) => void;
+  easeToCenter?: (center: readonly [number, number]) => void;
 }
 
 /** Apply UI visibility to MapLibre layers. Must-keep (S) layers are forced on. */
@@ -294,6 +297,9 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
       visibility = applyVisibility(map, next);
     },
     resize: () => map.resize(),
+    setBearing: (bearing) => map.setBearing(bearing),
+    setPitch: (pitch) => map.setPitch(pitch),
+    easeToCenter: (center) => map.easeTo({ center: [center[0], center[1]], duration: 400 }),
   };
 }
 
@@ -423,13 +429,21 @@ export async function mountAreaMap(container: HTMLElement, layers?: MapLayerData
       });
     }
     map.resize();
-    map.fitBounds(
-      [
-        [bounds[0], bounds[1]],
-        [bounds[2], bounds[3]],
-      ],
-      { padding: 16, duration: 0 },
-    );
+    const box: [[number, number], [number, number]] = [
+      [bounds[0], bounds[1]],
+      [bounds[2], bounds[3]],
+    ];
+    map.fitBounds(box, { padding: 0, duration: 0 });
+    // fitBounds is contain: a wide card leaves side margins outside the pack.
+    // Zoom in so the pack bounds cover the card (no pale letterbox).
+    const fitted = map.getBounds();
+    const containerAspect = container.clientWidth / Math.max(1, container.clientHeight);
+    const fittedAspect = (fitted.getEast() - fitted.getWest()) / Math.max(1e-9, fitted.getNorth() - fitted.getSouth());
+    if (containerAspect > fittedAspect) {
+      map.setZoom(map.getZoom() + Math.log2(containerAspect / fittedAspect));
+    } else if (fittedAspect > containerAspect) {
+      map.setZoom(map.getZoom() + Math.log2(fittedAspect / containerAspect));
+    }
     container.dataset.mapReady = "1";
   });
 

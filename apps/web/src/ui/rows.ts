@@ -25,7 +25,7 @@ function areaMapHtml(row: DecisionRow): string {
     )}</button></div>`;
   }
   if (row.areaMap === "map") {
-    return `<div class="area-mini-map" data-area-map role="img" aria-label="${esc(row.label)}"></div><p class="map-credit point-map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a></p><p class="fineprint">${esc(
+    return `<div class="area-mini-map" data-area-map role="img" aria-label="${esc(row.label)}"></div><p class="point-map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">${esc(t("pointMapCredit").replace(/^©\s*/, ""))}</a></p><p class="fineprint">${esc(
       t("primaryEvacPointsNote"),
     )}</p>`;
   }

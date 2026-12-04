@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createEd25519Verifier, loadTrustedPackKeys } from "@evacup/core";
@@ -13,7 +13,7 @@ const packDir = path.resolve(here, "../public/packs/seaside-or");
 const alertsDir = path.resolve(here, "../public/packs/alerts");
 const plain = { frame: false, mockPill: false };
 
-describe("signed 5b94f74 Seaside pack", () => {
+describe.skipIf(!existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public/packs/seaside-or")))("signed 5b94f74 Seaside pack", () => {
   let core: ReturnType<typeof createCoreAdapter>;
 
   beforeAll(async () => {
