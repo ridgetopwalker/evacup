@@ -29,7 +29,7 @@ export const en = {
   practiceTitle: "Practice a tsunami",
   otherHazards: "Other hazards",
   otherHazardsBody:
-    "Flood, earthquake, tornado, hurricane, and volcano are coming later. In this first version, only tsunami has a finished decision and route.",
+    "This version covers tsunami (including distant warnings) and flash-flood decisions. Earthquake, tornado, hurricane, and volcano are coming later.",
   startTsunamiPractice: "Start tsunami practice",
   pointsTitle: "My evacuation points",
   nameThisPoint: "Name this point",
@@ -52,6 +52,8 @@ export const en = {
   layerLocked: "Always on",
   layerSafetyNote: "Safety layers stay visible.",
   osmCredit: "© OpenStreetMap contributors",
+  aboutOsmMark: "© OpenStreetMap",
+  aboutOsmAria: "© OpenStreetMap. Open About for data licences and credits.",
   topoCredit: "USGS 3DEP",
   dogamiCredit: "DOGAMI",
   syntheticPackNote: "Synthetic sample pack, not an official map.",
@@ -137,8 +139,9 @@ export const en = {
   copyReadyOffline: "Ready offline",
   copyReadyOfflineUpdatedToday914: "Ready offline. Updated today, 9:14 AM PT. Includes tsunami zones, roads, trails, and assembly areas from Seaside to the Washington coast. Always free. No account. No ads. Packs stay on this device. Example size for this mockup.",
   // Lawyer license memo 2026-12-04, drop-in text (D2 credits screen, B9 DOGAMI, C12 NWS/NTWC).
-  creditsTitle: "Credits and data licences",
-  creditsLink: "Credits",
+  aboutTitle: "About",
+  creditsTitle: "About",
+  creditsLink: "About",
   creditsMapHeading: "Map and routing data",
   creditsOsm:
     "Map data © OpenStreetMap contributors, available under the Open Database License (ODbL) 1.0.",
@@ -153,10 +156,12 @@ export const en = {
   creditsDogamiHeading: "Tsunami evacuation data",
   creditsDogami:
     "Tsunami evacuation zones, assembly areas, evacuation routes and wave-arrival times: Oregon Department of Geology and Mineral Industries (DOGAMI). DOGAMI data is for informational purposes and may not have been prepared for or be suitable for legal, engineering, surveying, or site-specific purposes. DOGAMI reserves the right to update data without notification as new information becomes available. Assembly areas were determined for emergency planning and preparedness. There is no guarantee of safety at temporary assembly areas, and some are on private property where access may not be granted outside a disaster.",
-  creditsDogamiHold: "Local build only: DOGAMI-derived packs are on hold until DOGAMI confirms in writing.",
+  creditsDogamiHold: "When a signed pack includes DOGAMI tsunami-evacuation data, the disclaimer above applies to that data.",
   creditsAlertsHeading: "Alerts and weather",
   creditsAlerts:
     "Alerts: National Weather Service (weather.gov) and NOAA National Tsunami Warning Center (tsunami.gov). Weather: National Weather Service.",
+  creditsEsa:
+    "ESA WorldCover land cover is not included in this pack's basemap (roads only), so no WorldCover credit is owed.",
   creditsAboutHeading: "About EvacUp",
   creditsAbout:
     "EvacUp is an independent project of RidgetopWalker LLC. It is not an official emergency information source and is not affiliated with or endorsed by DOGAMI, the State of Oregon, NOAA, the National Weather Service, or the National Tsunami Warning Center. Use it as a companion to Wireless Emergency Alerts, sirens, and instructions from emergency officials. Follow official instructions for your location.",

@@ -8,6 +8,7 @@ import {
   type AreaGeometry,
   type CapAlert,
   type LngLat,
+  type PackManifest,
   type PackSource,
   type SafePoint,
   type Zone,
@@ -15,7 +16,7 @@ import {
 } from "@evacup/core";
 import { officialSourceLabel } from "./sourceLabel";
 import { arrivalWindowInfo, DISTANT_WINDOW_MINUTES, presentDistantTsunami, presentFlashFlood } from "./floodDistant";
-import { formatPackSize } from "./packSize";
+import { loadPackAttribution, packSizeLabel, resolvePackCredits, type ResolvedPackCredits } from "./packCredits";
 import { ALERT_POLLER_STUB, PACK_BUILDER_STUB, WEATHER_STUB } from "./stubs";
 import { formatPtAsOf } from "../ui/time";
 import { MOCK_DECISIONS, MOCK_PACK } from "./mockData";
@@ -96,13 +97,14 @@ function featureCollection(features: GeoJsonFeatureCollection["features"]): GeoJ
 }
 
 /**
- * UI adapter wired to @evacup/core APIs that exist in M0:
+ * UI adapter wired to @evacup/core:
  * createPackReader, classifyZoneLocation, evaluateRules, createRouter, parseCapXml.
  *
- * STUB boundaries:
+ * Still stubbed (not core):
  * - alert poller / snapshot (T5): bundled CAP fixtures
  * - pack builder / signing (T3/T4): unsigned synthetic seaside-sample
  * - weather snapshot (T6): sample evacuation-relevant strip
+ * - live device GPS: review fixtures and the sample location only
  */
 export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
   const store = opts.store ?? browserStore();
@@ -117,6 +119,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     safePoints: readonly SafePoint[];
     graph: Awaited<ReturnType<typeof reader.loadGraph>>;
     packId: string;
+    manifest: PackManifest;
+    credits: ResolvedPackCredits;
   }> | null = null;
 
   function loadPack() {
@@ -125,9 +129,15 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const zones = await reader.loadZones();
       const safePoints = await reader.loadSafePoints();
       const graph = await reader.loadGraph();
-      return { zones: [...zones.zones], safePoints, graph, packId: manifest.packId };
+      const attribution = await loadPackAttribution(opts.pack);
+      const credits = resolvePackCredits(manifest, attribution);
+      return { zones: [...zones.zones], safePoints, graph, packId: manifest.packId, manifest, credits };
     })();
     return loaded;
+  }
+
+  async function regionName(): Promise<string> {
+    return (await loadPack()).credits.regionName;
   }
 
   async function zoneStatusAt(point: LngLat): Promise<ZoneStatus> {
@@ -199,6 +209,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
   /** The alerts fed to the rules for a scenario (bundled CAP fixtures; STUB for the T5 poller). */
   function alertsFor(scenario: ScenarioId, practice: boolean): CapAlert[] {
     if (scenario === "safe" || scenario === "no-data") return [];
+    if (scenario === "flash-flood") return flashFlood ? [flashFlood] : [];
     if (practice) return [exercise];
     if (scenario === "stay") return [advisory];
     return [warning];
@@ -229,21 +240,21 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     return alert ? `${t("issuedPrefix")}${formatPtAsOf(alert.sent)}.` : t("lastUpdateUnknown");
   }
 
-  function hazardTextFor(alert: CapAlert | undefined): string {
+  function hazardTextFor(alert: CapAlert | undefined, region: string): string {
     const event = alert?.info.find((i) => !i.language || i.language.toLowerCase().startsWith("en"))?.event ?? alert?.info[0]?.event;
-    return event ? `${t("hazardPrefix")}${event} · ${t("placeSeaside")}.` : "";
+    return event ? `${t("hazardPrefix")}${event} · ${region}.` : "";
   }
 
   function nearestHighGround(dest: string, walkMiles: number): string {
     return `${t("nearestHighGroundIs")}${dest}, ${formatMiles(walkMiles)}.`;
   }
 
-  function sourceFromAlert(alert: CapAlert | undefined) {
+  function sourceFromAlert(alert: CapAlert | undefined, region: string) {
     const label = alert ? officialSourceLabel(alert) : t("officialAlertGeneric");
     return {
       agency: label.replace(/:$/, "."),
       issuedText: issuedTextFor(alert),
-      hazardText: hazardTextFor(alert),
+      hazardText: hazardTextFor(alert, region),
       officialUrl: "https://www.tsunami.gov/",
       officialLabel: t("copyViewOfficialAlertOnTsunamiGov"),
     };
@@ -290,6 +301,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           hasGps,
           lowLyingAnswer,
           dismissFloodAsk: callOpts?.dismissFloodAsk,
+          placeName: await regionName(),
         });
       }
       if (scenario === "distant") {
@@ -306,7 +318,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           timeWindowMinutes: DISTANT_WINDOW_MINUTES,
         };
         const coreDecision = evaluateRules(rulesV1, situation);
-        return presentDistantTsunami(coreDecision, { practice });
+        return presentDistantTsunami(coreDecision, { practice, placeName: await regionName() });
       }
       const zoneStatus = await zoneStatusAt(SAMPLE_LOCATION);
       const situation = { ...situationFor(scenario, practice), zoneStatus };
@@ -315,6 +327,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const level = presentLevel(scenario, actionLevel, situation.dataFreshness.alerts);
       const inZone = zoneStatus === "inside";
       const inZoneText = inZone ? t("inZone") : t("outsideZone");
+      const place = await regionName();
       if (level === "safe") {
         const pack = await this.getMapPack();
         return {
@@ -323,14 +336,14 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           coreDecision,
           kicker: "",
           headline: t("copyYouReSafeRightNow"),
-          placeName: t("placeSeaside"),
+          placeName: place,
           inZone,
           inZoneText,
           rows: [
             {
               tone: "zone",
               icon: "pin",
-              label: t("placeSeaside"),
+              label: place,
               sublabel: inZoneText,
               paragraphs: [t("copyYouAreInsideTheTsunamiEvacuation")],
             },
@@ -342,6 +355,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
               href: "#/maps",
             },
             { tone: "points", icon: "pin", label: t("pointsTitle"), href: "#/points" },
+            { tone: "source", icon: "info", label: t("aboutTitle"), href: "#/about?from=home" },
           ],
           source: {
             agency: t("alertDetailSafeSource"),
@@ -363,18 +377,18 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         coreDecision,
         inZone,
         inZoneText,
-        placeName: t("placeSeaside"),
-        source: { ...template.source, ...sourceFromAlert(alert) },
+        placeName: place,
+        source: { ...template.source, ...sourceFromAlert(alert, place) },
       };
       if (coreDecision.action === "GO" && coreDecision.timeWindowMinutes) {
-        view.windowText = `${t("leaveWithinPrefix")}${Math.round(coreDecision.timeWindowMinutes / 60)} ${t("hr")} · ${t("placeSeaside")}`;
+        view.windowText = `${t("leaveWithinPrefix")}${Math.round(coreDecision.timeWindowMinutes / 60)} ${t("hr")} · ${place}`;
       }
       if (coreDecision.action === "GO_NOW" && coreDecision.timeWindowMinutes) {
         view.arrivalWindowText = arrivalWindowInfo(coreDecision.timeWindowMinutes);
         view.hazard = "tsunami";
       }
       if (level === "go-now") {
-        view.subline = `${t("withFamilyFriends")} · ${t("about")} ${route.walkMinutes} ${t("min")} · ${t("placeSeaside")}`;
+        view.subline = `${t("withFamilyFriends")} · ${t("about")} ${route.walkMinutes} ${t("min")} · ${place}`;
       }
       const destLine = nearestHighGround(route.destinationName, route.walkMiles);
       view.rows = view.rows.map((row) => {
@@ -385,12 +399,17 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           return { ...row, paragraphs: [para] };
         }
         if (row.tone === "why") {
-          const first = row.paragraphs?.[0];
           const sourceLine = `${view.source.agency} ${view.source.issuedText}`.trim();
           const paras: string[] = [];
-          if (first && !/Seaside Heights|0\.6 mile|December 3, 2026/i.test(first)) paras.push(first);
-          else if (level === "go" || level === "go-now") paras.push(t("alertDetailGoWhy"));
-          paras.push(sourceLine);
+          const reasons = (coreDecision.reasons ?? []).map((r) => r.trim()).filter(Boolean);
+          if (reasons.length) {
+            paras.push(...reasons);
+          } else {
+            const first = row.paragraphs?.[0];
+            if (first && !/Seaside Heights|0\.6 mile|December 3, 2026/i.test(first)) paras.push(first);
+            else if (level === "go" || level === "go-now") paras.push(t("alertDetailGoWhy"));
+          }
+          if (sourceLine && !paras.some((p) => p.includes(sourceLine))) paras.push(sourceLine);
           return { ...row, paragraphs: paras };
         }
         return row;
@@ -400,6 +419,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
 
     async getRoute(_scenario?: ScenarioId): Promise<RouteView> {
       const pack = await loadPack();
+      const place = pack.credits.regionName;
       const geometry = zoneGeometryUnion(pack.zones);
       // Plan §4.3.4: no planned or unbuilt vertical-evacuation structures. The synthetic
       // sample includes a "ves" point; the UI never offers it as a destination.
@@ -410,7 +430,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       if (walk.status !== "ok") {
         return {
           destinationName: t("highGround"),
-          placeName: t("placeSeaside"),
+          placeName: place,
           nextStep: { instruction: t("followOfficials") },
           walkMinutes: 0,
           walkMiles: 0,
@@ -429,7 +449,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const usesTrail = walk.steps.some((s) => /trail|footpath/i.test(s.edgeName ?? "") || /trail|footpath/i.test(s.instruction));
       return {
         destinationName: target?.name ?? t("highGround"),
-        placeName: t("placeSeaside"),
+        placeName: place,
         nextStep: { instruction: next?.instruction ?? t("continueToHighGround") },
         walkMinutes: minutes(walk.etaSeconds),
         walkMiles: miles(walk.distanceM),
@@ -485,10 +505,16 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const auto = readBoolean(store, AUTO_DL_KEY, MOCK_PACK.autoDownloadOnAlert);
       return {
         name: pack.packId,
-        sizeLabel: opts.packSizeBytes != null ? formatPackSize(opts.packSizeBytes) : t("packBundled"),
+        regionName: pack.credits.regionName,
+        sizeLabel: packSizeLabel(pack.manifest, opts.packSizeBytes) || t("packBundled"),
         statusText: t("packUnsigned"),
         detail: PACK_BUILDER_STUB,
         autoDownloadOnAlert: auto,
+        mapAttribution: pack.credits.mapAttribution,
+        credits: pack.credits.sections,
+        nonAffiliation: pack.credits.nonAffiliation,
+        contact: pack.credits.contact,
+        syntheticNote: pack.credits.syntheticNote,
       };
     },
 

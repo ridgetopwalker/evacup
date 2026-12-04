@@ -209,6 +209,14 @@ html, body {
   color: var(--ink-soft);
 }
 
+/* Not-low-lying flash-flood headline wraps; give the descender room above the subline. */
+.h-decision-flood {
+  line-height: 1.08;
+}
+.flood-lede {
+  margin-top: 10px;
+}
+
 .body-text {
   font-size: 17px;
   font-weight: 500;

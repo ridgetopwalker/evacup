@@ -7,13 +7,13 @@ import { loadLayerVisibility, toggleLayer } from "./map/layerPrefs";
 import type { LayerVisibility, MapLayerId } from "./map/layers";
 import { syncLayerToggles } from "./ui/mapOverlays";
 import { browserStore, type KeyValueStore } from "./adapter/storage";
-import { creditsBackHref, parseRoute } from "./router";
+import { aboutBackHref, parseRoute } from "./router";
 import { decisionScreen } from "./screens/decision";
 import { navDesktopScreen, navPhoneScreen } from "./screens/nav";
 import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./screens/other";
 import type { FrameOpts } from "./screens/shell";
 import { mountMap } from "./ui/map";
-import { creditsScreen } from "./screens/credits";
+import { aboutScreen } from "./screens/credits";
 
 const DESKTOP_MIN_WIDTH = 900;
 
@@ -105,7 +105,8 @@ function titleFor(name: string): string {
     points: "My evacuation points · EvacUp",
     maps: "Offline maps · EvacUp",
     "no-data": "Not enough data · EvacUp",
-    credits: "Credits · EvacUp",
+    about: "About · EvacUp",
+    credits: "About · EvacUp",
     flood: "Flash-flood warning · EvacUp",
     distant: "Distant tsunami warning · EvacUp",
   };
@@ -178,7 +179,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         layerData = await core.getMapLayers();
         weather = await core.getWeather();
         const desktop = route.desktop || window.innerWidth >= desktopMin;
-        const navOpts = { practice, scenario: route.scenario, desktop: route.desktop, layers: loadLayerVisibility(), weather };
+        const pack = await core.getMapPack();
+        const navOpts = { practice, scenario: route.scenario, desktop: route.desktop, layers: loadLayerVisibility(), weather, mapAttribution: pack.mapAttribution };
         html = desktop ? navDesktopScreen(routeView, frame, navOpts) : navPhoneScreen(routeView, frame, navOpts);
         break;
       }
@@ -194,8 +196,9 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       case "maps":
         html = mapsScreen(await core.getMapPack(), frame, { practice, scenario: route.scenario, desktop: route.desktop });
         break;
+      case "about":
       case "credits":
-        html = creditsScreen(frame, creditsBackHref(route));
+        html = aboutScreen(frame, aboutBackHref(route), await core.getMapPack());
         break;
       default:
         if (seq !== renderSeq) return;

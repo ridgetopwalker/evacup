@@ -16,7 +16,7 @@ const pub = path.resolve(here, "../public/packs");
 
 function packFiles(): Record<string, Uint8Array> {
   const out: Record<string, Uint8Array> = {};
-  for (const name of ["manifest.json", "zones.json", "safe-points.json", "graph.json"]) {
+  for (const name of ["manifest.json", "attribution.json", "zones.json", "safe-points.json", "graph.json"]) {
     out[name] = new Uint8Array(readFileSync(path.join(pub, "seaside-sample", name)));
   }
   return out;
@@ -66,6 +66,24 @@ describe("core-backed UI adapter", () => {
     expect(go.windowText).toBeUndefined();
     expect((await a.getDecision("go-now")).coreDecision?.action).toBe("GO_NOW");
     expect((await a.getDecision("stay")).coreDecision?.action).toBe("STAY");
+  });
+
+  it("#/go Why copy comes from the core distant-warning decision, not the mock nearby-earthquake text", async () => {
+    const a = adapter();
+    const go = await a.getDecision("go");
+    const why = go.rows.find((r) => r.tone === "why")?.paragraphs ?? [];
+    const blob = why.join(" ");
+    const reasons = go.coreDecision?.reasons ?? [];
+    expect(reasons.length).toBeGreaterThan(0);
+    for (const reason of reasons) {
+      expect(why).toContain(reason);
+    }
+    expect(blob).not.toMatch(/strong nearby earthquake/i);
+    const html = decisionScreen(go, { frame: false, mockPill: false });
+    expect(html).not.toMatch(/strong nearby earthquake/i);
+    for (const reason of reasons) {
+      expect(html).toContain(reason);
+    }
   });
 
   it("practice uses the exercise fixture and sets the practice flag", async () => {
@@ -182,7 +200,7 @@ describe("core-backed UI adapter", () => {
     const pack = await a.getMapPack();
     const bytes = bundledPackBytes();
     const sizeLabel = formatPackSize(bytes);
-    expect(bytes).toBe(43334);
+    expect(bytes).toBe(46335);
     expect(pack.name).toBe("seaside-sample");
     expect(pack.sizeLabel).toBe(sizeLabel);
     expect(pack.statusText).toBe(t("packUnsigned"));
@@ -205,6 +223,10 @@ describe("core-backed UI adapter", () => {
     expect(html).toContain("In the tsunami zone");
     expect(html).not.toContain("52 MB");
     expect(html).not.toMatch(/Oregon &amp; Washington coast|Oregon & Washington coast/);
+    const about = home.rows.find((r) => r.href === "#/about?from=home");
+    expect(about?.label).toBe("About");
+    expect(html).toContain(">About<");
+    expect(html).toContain('href="#/about?from=home"');
   });
 
   it("no-GPS flash-flood: unanswered and dismissed default to low-lying GO NOW; yes/no follow core", async () => {

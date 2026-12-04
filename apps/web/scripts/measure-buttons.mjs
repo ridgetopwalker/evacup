@@ -49,6 +49,13 @@ results.push({ name: "distant GO NOW", sel: "a.btn.go", want: 150, got: await he
 await goto("#/nav");
 await page.waitForSelector("[data-map]", { timeout: 15000 }).catch(() => {});
 results.push({ name: "I'm safe", sel: "a.btn.safe", want: 56, got: await height("a.btn.safe") });
+const osm = await page.evaluate(() => {
+  const el = document.querySelector("[data-map-credit]");
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return { w: Math.round(r.width), h: Math.round(r.height) };
+});
+results.push({ name: "map OSM About mark", sel: "[data-map-credit]", wantMin: 44, got: osm?.h ?? null, width: osm?.w ?? null });
 
 // Overflow: expand stay rows and check the last panel isn't clipped by .body
 await goto("#/stay");

@@ -1,9 +1,8 @@
 import type { RouteView, WeatherView } from "../adapter/types";
 import type { LayerVisibility } from "../map/layers";
 import { layerToggleHtml, mapCreditHtml, weatherStripHtml } from "../ui/mapOverlays";
-import { creditsHref, type CreditFlags } from "../router";
+import { type CreditFlags } from "../router";
 import type { ScenarioId } from "../adapter/types";
-import { dogamiShortHtml } from "./credits";
 import { asset, esc } from "../ui/html";
 import { t } from "../i18n/en";
 import { icon } from "../ui/icons";
@@ -29,6 +28,8 @@ export interface NavScreenOpts {
   layers?: LayerVisibility;
   /** NWS weather strip (STUB until T6). */
   weather?: WeatherView;
+  /** Short on-map attribution from the loaded pack. */
+  mapAttribution?: string;
 }
 
 const OLD_CREDIT =
@@ -39,8 +40,7 @@ function withMapOverlays(html: string, opts: NavScreenOpts): string {
   const overlays =
     (opts.layers ? layerToggleHtml(opts.layers) : "") + (opts.weather ? weatherStripHtml(opts.weather) : "");
   const flags: CreditFlags = { practice: opts.practice, scenario: opts.scenario, desktop: opts.desktop };
-  const credits = creditsHref("nav", flags);
-  return html.replace(OLD_CREDIT, () => overlays + `<div class="map-legal">${mapCreditHtml("nav", flags)}${dogamiShortHtml("", credits)}</div>`);
+  return html.replace(OLD_CREDIT, () => overlays + `<div class="map-legal">${mapCreditHtml("nav", flags, opts.mapAttribution)}</div>`);
 }
 
 /** Phone navigation: map first, next turn, 12 min walk control + I'm safe. */

@@ -9,8 +9,8 @@ const pub = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../publi
 describe("formatPackSize", () => {
   it("formats the bundled seaside-sample pack as the real on-disk size", () => {
     const bytes = BUNDLED_PACK_SIZE_PATHS.reduce((sum, rel) => sum + statSync(path.join(pub, rel)).size, 0);
-    expect(bytes).toBe(43334);
-    expect(formatPackSize(bytes)).toBe("42 KB");
+    expect(bytes).toBe(46335);
+    expect(formatPackSize(bytes)).toBe("45 KB");
     expect(formatPackSize(512)).toBe("512 B");
     expect(formatPackSize(1024 * 1024)).toBe("1 MB");
   });

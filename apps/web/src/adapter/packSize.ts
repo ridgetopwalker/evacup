@@ -15,6 +15,7 @@ export function formatPackSize(bytes: number): string {
 /** Bundled sample files whose bytes make up the displayed pack size. */
 export const BUNDLED_PACK_SIZE_PATHS = [
   "packs/seaside-sample/manifest.json",
+  "packs/seaside-sample/attribution.json",
   "packs/seaside-sample/zones.json",
   "packs/seaside-sample/safe-points.json",
   "packs/seaside-sample/graph.json",

@@ -12,6 +12,7 @@ export type RouteName =
   | "maps"
   | "no-data"
   | "credits"
+  | "about"
   | "flood"
   | "distant"
   | "not-found";
@@ -22,7 +23,7 @@ export interface ParsedRoute {
   practice: boolean;
   frame: boolean;
   desktop: boolean;
-  /** Screen the credits Back button should return to. */
+  /** Screen the About Back button should return to. */
   from?: RouteName;
   /** Flash-flood low-lying answer, when present. */
   lowLying?: LowLyingState;
@@ -46,6 +47,7 @@ const NAMES: RouteName[] = [
   "maps",
   "no-data",
   "credits",
+  "about",
   "flood",
   "distant",
 ];
@@ -61,12 +63,13 @@ function asScenario(value: string | null, fallback: ScenarioId): ScenarioId {
 export function parseRoute(hash: string, search = ""): ParsedRoute {
   const h = hash.replace(/^#\/?/, "");
   const [pathPart, hashQuery = ""] = h.split("?");
-  const name = (pathPart || "home") as RouteName;
+  let name = (pathPart || "home") as RouteName;
   const q = new URLSearchParams(search);
   for (const [k, v] of new URLSearchParams(hashQuery)) q.set(k, v);
   const fallback: ScenarioId =
     name === "go" ? "go" : name === "stay" ? "stay" : name === "flood" ? "flash-flood" : name === "distant" ? "distant" : name === "no-data" || name === "home" ? (name === "home" ? "safe" : "no-data") : "go-now";
   const scenario = asScenario(q.get("scenario"), name === "no-data" ? "no-data" : fallback);
+  if (name === "credits") name = "about";
   return {
     name: NAMES.includes(name) ? name : "not-found",
     scenario: name === "no-data" ? "no-data" : name === "flood" ? "flash-flood" : name === "distant" ? "distant" : scenario,
@@ -131,15 +134,15 @@ function queryFromRoute(route: Pick<ParsedRoute, "practice" | "frame" | "desktop
   return s ? `?${s}` : "";
 }
 
-/** Credits screen Back target. Unknown or missing `from` returns to Offline maps. */
-export function creditsBackHref(route: ParsedRoute): string {
-  const from = route.from ?? "maps";
+/** About screen Back target. Unknown or missing `from` returns to Home. */
+export function aboutBackHref(route: ParsedRoute): string {
+  const from = route.from ?? "home";
   const includeScenario = from === "nav" || from === "alert" || from === "go" || from === "go-now" || from === "stay" || from === "flood" || from === "distant";
   return `#/${from}${queryFromRoute(route, includeScenario, from)}`;
 }
 
-/** In-app credits link that records the caller screen so Back can return there. */
-export function creditsHref(from: RouteName, extras?: CreditFlags): string {
+/** In-app About link that records the caller screen so Back can return there. */
+export function aboutHref(from: RouteName, extras?: CreditFlags): string {
   const q = new URLSearchParams();
   q.set("from", from);
   if (extras?.scenario) q.set("scenario", extras.scenario);
@@ -149,5 +152,11 @@ export function creditsHref(from: RouteName, extras?: CreditFlags): string {
   else if (extras?.lowLying === false) q.set("lowLying", "no");
   else if (extras?.lowLying === "unknown") q.set("lowLying", "unknown");
   if (extras?.dismissFloodAsk) q.set("dismiss", "1");
-  return `#/credits?${q.toString()}`;
+  return `#/about?${q.toString()}`;
 }
+
+/** @deprecated Use aboutBackHref. Kept so existing imports keep working. */
+export const creditsBackHref = aboutBackHref;
+
+/** @deprecated Use aboutHref. Kept so existing imports keep working. */
+export const creditsHref = aboutHref;

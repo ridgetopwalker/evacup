@@ -9,8 +9,9 @@ import type { Decision, DecisionAction, FloodPackData, LngLat, RouteResult, Safe
  * below are UI-facing presentation shapes (copy, row colors, labels) derived from
  * them. No rules, CAP parsing, geometry, pack reading or routing logic lives here.
  *
- * STUB: `createMockAdapter` returns fixed example data until the core functions
- * (evaluateRules, createRouter, createPackReader) are implemented by Stream A.
+ * `createCoreAdapter` is the production adapter and calls those core functions.
+ * `createMockAdapter` is a test/preview stand-in that still goes through
+ * evaluateRules for flash-flood and distant-tsunami screens.
  */
 
 export type { Decision, DecisionAction, LngLat, RouteResult, SafePoint };
@@ -58,7 +59,7 @@ export interface AlertSource {
   agency: string;
   /** Plain-language issue time, e.g. "Issued 12:18 PM PT, December 3, 2026." */
   issuedText: string;
-  /** e.g. "Hazard: Tsunami warning · Seaside, Oregon." */
+  /** e.g. "Hazard: Tsunami warning · <region>." */
   hazardText: string;
   /** Official source link (tsunami.gov). */
   officialUrl: string;
@@ -176,12 +177,28 @@ export interface EvacPoint {
   location?: LngLat;
 }
 
+export interface PackCreditSection {
+  heading?: string;
+  paragraphs: string[];
+  urls?: string[];
+  fineprint?: string;
+}
+
 export interface MapPackStatus {
+  /** Pack id from the manifest. */
   name: string;
+  /** Display name of the pack region, from attribution.json or the manifest region. */
+  regionName: string;
   sizeLabel: string;
   statusText: string;
   detail: string;
   autoDownloadOnAlert: boolean;
+  /** Short on-map attribution mark from the pack (e.g. "© OpenStreetMap"). */
+  mapAttribution: string;
+  credits: PackCreditSection[];
+  nonAffiliation?: string;
+  contact?: string;
+  syntheticNote?: string;
 }
 
 export interface WeatherHour {

@@ -77,6 +77,28 @@ h1 {
   color: inherit;
 }
 
+/* Small OSM mark on the map: unobtrusive type, 44px tap target, links to About. */
+.map-osm-attr {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.88);
+  color: #0b2c4b;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  border-radius: 6px;
+}
+.map-osm-attr:focus-visible {
+  outline: 2px solid #0b2c4b;
+  outline-offset: 2px;
+}
+
 /* Toggle off state */
 .toggle.off {
   background: #8fa3ae;
@@ -191,7 +213,6 @@ h1 {
   grid-column: 2;
   grid-row: 1;
   z-index: 1;
-  flex: 0 0 60px;
 }
 
 .desktop .practice-bar { flex: 0 0 auto; }
@@ -341,33 +362,22 @@ h1 {
   font-weight: 700;
 }
 
-/* Bottom legal stack on the map: map credit on top, DOGAMI short note below, full width, no overlap. */
+/* Bottom-right OSM attribution on the map. Other credits live on About. */
 .map-legal {
   position: absolute;
-  left: 8px;
   right: 8px;
   bottom: 4px;
   z-index: 3;
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 3px;
+  justify-content: flex-end;
   pointer-events: none;
 }
 .map-legal a {
   pointer-events: auto;
 }
+.map-legal .map-osm-attr,
 .map-legal .map-credit {
   position: static;
-  align-self: flex-end;
-  text-align: right;
-}
-.map-legal .dogami-short {
-  margin: 0;
-  background: rgba(255, 255, 255, 0.88);
-  border-radius: 4px;
-  padding: 2px 6px;
-  font-size: 11px;
 }
 
 /* Official alert text vs EvacUp guidance */

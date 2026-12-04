@@ -8,6 +8,7 @@ import { alertDetailScreen, mapsScreen, practiceScreen } from "../src/screens/ot
 import { safeHref } from "../src/ui/html";
 
 const frame = { frame: true, mockPill: true };
+const osmMark = "© OpenStreetMap";
 const plain = { frame: false, mockPill: false };
 
 describe("screens", () => {
@@ -38,7 +39,7 @@ describe("screens", () => {
   it("bindInteractions expands the nav bottom sheet", async () => {
     const root = document.createElement("div");
     document.body.appendChild(root);
-    root.innerHTML = navPhoneScreen(await a.getRoute("go-now"), plain);
+    root.innerHTML = navPhoneScreen(await a.getRoute("go-now"), plain, { mapAttribution: osmMark });
     bindInteractions(root, { core: a, render: async () => {} });
     const sheet = root.querySelector("#nav-sheet")!;
     expect(sheet.classList.contains("open")).toBe(false);
@@ -48,23 +49,29 @@ describe("screens", () => {
 
   it("nav screens credit OpenStreetMap and use usesTrail copy", async () => {
     const r = await a.getRoute("go-now");
-    expect(navPhoneScreen(r, plain)).toContain("OpenStreetMap contributors");
-    expect(navDesktopScreen(r, plain)).toContain("OpenStreetMap contributors");
-    expect(navDesktopScreen(r, plain)).toContain('class="desktop"');
-    expect(navPhoneScreen(r, plain)).toContain("uses a trail");
-    expect(navPhoneScreen({ ...r, usesTrail: false }, plain)).not.toContain("uses a trail");
+    expect(navPhoneScreen(r, plain, { mapAttribution: osmMark })).toContain("© OpenStreetMap");
+    expect(navDesktopScreen(r, plain, { mapAttribution: osmMark })).toContain("© OpenStreetMap");
+    expect(navDesktopScreen(r, plain, { mapAttribution: osmMark })).toContain('class="desktop"');
+    expect(navPhoneScreen(r, plain, { mapAttribution: osmMark })).toContain("uses a trail");
+    expect(navPhoneScreen({ ...r, usesTrail: false }, plain, { mapAttribution: osmMark })).not.toContain("uses a trail");
   });
 
   it("practice mode stays on #/nav", async () => {
     const r = await a.getRoute("go-now");
-    expect(navPhoneScreen(r, plain, { practice: true })).toContain("PRACTICE</strong> · This is not a real emergency");
-    expect(navDesktopScreen(r, plain, { practice: true })).toContain("PRACTICE</strong> · This is not a real emergency");
+    expect(navPhoneScreen(r, plain, { mapAttribution: osmMark, practice: true })).toContain("PRACTICE</strong> · This is not a real emergency");
+    expect(navDesktopScreen(r, plain, { mapAttribution: osmMark, practice: true })).toContain("PRACTICE</strong> · This is not a real emergency");
     const go = decisionScreen(await a.getDecision("go-now", { practice: true }), plain);
     expect(go).toContain("#/nav?scenario=go-now&practice=1");
   });
 
   it("practice screen shows the persistent PRACTICE banner", () => {
     expect(practiceScreen(plain)).toContain("PRACTICE</strong> · This is not a real emergency");
+  });
+  it("practice Other hazards copy includes flash-flood and does not say only tsunami is finished", () => {
+    const html = practiceScreen(plain);
+    expect(html).toContain("flash-flood decisions");
+    expect(html).toContain("Earthquake, tornado, hurricane, and volcano are coming later");
+    expect(html).not.toContain("only tsunami has a finished decision and route");
   });
 
   it("alert detail uses adapter data and has no hardcoded official URL in the screen module", async () => {
@@ -205,15 +212,16 @@ describe("safeHref", () => {
 });
 
 
-describe("flood, distant, and credits flags", () => {
+describe("flood, distant, and About flags", () => {
   const a = createMockAdapter(memoryStore());
 
   it("nav credits links forward practice, scenario and desktop so Back can restore them", async () => {
     const r = await a.getRoute("go");
     const flags = { practice: true, scenario: "go" as const, desktop: true };
-    for (const html of [navPhoneScreen(r, plain, flags), navDesktopScreen(r, plain, flags)]) {
-      expect(html).toContain('href="#/credits?from=nav&amp;scenario=go&amp;practice=1&amp;desktop=1"');
-      expect(html).not.toContain('href="#/credits?from=nav"');
+    for (const html of [navPhoneScreen(r, plain, { ...flags, mapAttribution: osmMark }), navDesktopScreen(r, plain, { ...flags, mapAttribution: osmMark })]) {
+      expect(html).toContain('href="#/about?from=nav&amp;scenario=go&amp;practice=1&amp;desktop=1"');
+      expect(html).not.toContain('href="#/about?from=nav"');
+      expect(html).not.toContain("#/credits");
     }
   });
 
@@ -245,6 +253,8 @@ describe("flood, distant, and credits flags", () => {
 
     const no = decisionScreen(await a.getDecision("flash-flood", { lowLyingAnswer: "no" }), frame);
     expect(no).not.toContain("data-flood-ask");
+    expect(no).toContain("h-decision-flood");
+    expect(no).toContain("flood-lede");
     expect(no).toContain("Move to higher ground or a higher floor. Do not walk or drive through floodwater.");
     expect(no).toContain("data-guidance-label");
     expect(no).toContain("Got it");

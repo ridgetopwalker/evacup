@@ -67,6 +67,7 @@ export function presentFlashFlood(
     hasGps?: boolean;
     lowLyingAnswer?: "yes" | "no";
     dismissFloodAsk?: boolean;
+    placeName?: string;
   },
 ): DecisionView {
   const practice = Boolean(opts?.practice);
@@ -85,7 +86,7 @@ export function presentFlashFlood(
     kicker: t("floodKicker"),
     headline: goNow ? t("goNow") : t("floodNotLowLyingHeadline"),
     subline: goNow ? t("floodGoNowSub") : advice ?? t("floodNotLowLyingAdvice"),
-    placeName: t("placeSeaside"),
+    placeName: opts?.placeName ?? "",
     inZone: goNow,
     inZoneText: goNow ? t("floodLowLyingArea") : t("floodNotLowLyingArea"),
     rows: [
@@ -121,7 +122,7 @@ export function presentFlashFlood(
 /** Distant tsunami warning with a time window: GO NOW, window shown as information. */
 export function presentDistantTsunami(
   decision: Decision,
-  opts?: { practice?: boolean },
+  opts?: { practice?: boolean; placeName?: string },
 ): DecisionView {
   const practice = Boolean(opts?.practice);
   const advice = decision.firstActions?.[0] ?? t("distantGoNowAdvice");
@@ -132,7 +133,7 @@ export function presentDistantTsunami(
     kicker: t("copyTsunamiWarning"),
     headline: t("goNow"),
     subline: t("floodGoNowSub"),
-    placeName: t("placeSeaside"),
+    placeName: opts?.placeName ?? "",
     inZone: true,
     inZoneText: t("inZone"),
     arrivalWindowText: arrivalWindowInfo(decision.timeWindowMinutes),

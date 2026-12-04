@@ -230,9 +230,12 @@ export const MOCK_POINTS: EvacPoint[] = [
 
 export const MOCK_PACK: MapPackStatus = {
   name: t("copyOregonWashingtonCoast"),
+  regionName: t("placeSeaside"),
   sizeLabel: t("copy52Mb"),
   statusText: t("copyReadyOffline"),
   detail:
     t("copyReadyOfflineUpdatedToday914"),
   autoDownloadOnAlert: true,
+  mapAttribution: "© OpenStreetMap",
+  credits: [],
 };

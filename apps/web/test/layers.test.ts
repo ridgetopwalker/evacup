@@ -47,12 +47,12 @@ describe("layer policy (plan §4.2 must-keep)", () => {
     expect(html).toContain('data-layer-toggle="topo"');
   });
 
-  it("map credit shows ODbL OSM attribution plus USGS and DOGAMI", () => {
-    const html = mapCreditHtml();
-    // Map corner links to the in-app credits screen (works offline); the copyright/ODbL URLs are written out there.
-    expect(html).toContain('href="#/credits?from=nav"');
-    expect(html).toContain("USGS 3DEP");
-    expect(html).toContain("DOGAMI");
+  it("map mark is © OpenStreetMap linking to About, without USGS or DOGAMI lines", () => {
+    const html = mapCreditHtml("nav", undefined, "© OpenStreetMap");
+    expect(html).toContain('href="#/about?from=nav"');
+    expect(html).toContain("© OpenStreetMap");
+    expect(html).not.toContain("USGS 3DEP");
+    expect(html).not.toContain("DOGAMI");
   });
 
   it("weather strip marks the stub and shows as-of time", () => {

@@ -35,6 +35,10 @@ const screens = [
   { id: "10-flood-yes", mock: "", app: "#/flood?lowLying=yes", w: 390, h: 844 },
   { id: "11-flood-no", mock: "", app: "#/flood?lowLying=no", w: 390, h: 844 },
   { id: "12-distant-go-now", mock: "", app: "#/distant", w: 390, h: 844 },
+  { id: "15-no-data", mock: "", app: "#/no-data", w: 390, h: 844 },
+  { id: "16-flood-gps-low-lying", mock: "", app: "#/flood?demo=low-lying", w: 390, h: 844 },
+  { id: "17-flood-gps-not-low-lying", mock: "", app: "#/flood?demo=not-low-lying", w: 390, h: 844 },
+  { id: "18-about", mock: "", app: "#/about", w: 390, h: 844 },
 ];
 
 const browser = await chromium.launch({ channel: "chrome", args: ["--font-render-hinting=none", "--disable-lcd-text"] });
@@ -101,6 +105,47 @@ for (const s of screens) {
   await (await page.$("#stage")).screenshot({ path: join(outDir, "extra-go-now-practice-noframe-app.png"), type: "png" });
   await page.close();
   console.log("shot extra-go-now-practice-noframe");
+}
+
+{
+  const url = `${appBase}?frame=1#/about`;
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  await page.goto(url, { waitUntil: "load" });
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(200);
+  await page.evaluate(() => {
+    const body = document.querySelector(".credits-body") || document.querySelector(".phone .body");
+    if (body) body.scrollTop = body.scrollHeight;
+  });
+  await page.waitForTimeout(200);
+  await (await page.$("#stage")).screenshot({ path: join(outDir, "18b-about-bottom-app.png"), type: "png" });
+  await page.close();
+  console.log("shot 18b-about-bottom");
+}
+{
+  const url = `${appBase}?frame=1#/alert`;
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  await page.goto(url, { waitUntil: "load" });
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(200);
+  await page.evaluate(() => {
+    const el = document.querySelector("[data-official-alert]");
+    el?.scrollIntoView({ block: "start" });
+  });
+  await page.waitForTimeout(200);
+  await (await page.$("#stage")).screenshot({ path: join(outDir, "13-alert-detail-official-text-app.png"), type: "png" });
+  await page.close();
+  console.log("shot 13-alert-detail-official-text");
+}
+{
+  const url = `${appBase}?frame=1#/alert?scenario=no-data`;
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  await page.goto(url, { waitUntil: "load" });
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(200);
+  await (await page.$("#stage")).screenshot({ path: join(outDir, "14-alert-detail-no-data-app.png"), type: "png" });
+  await page.close();
+  console.log("shot 14-alert-detail-no-data");
 }
 
 // Side-by-side composites (mockup | app) rendered in an HTML page.

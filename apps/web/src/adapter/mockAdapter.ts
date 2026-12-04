@@ -60,6 +60,7 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
           hasGps,
           lowLyingAnswer: opts?.lowLyingAnswer,
           dismissFloodAsk: opts?.dismissFloodAsk,
+          placeName: MOCK_PACK.regionName,
         });
       }
       if (scenario === "distant") {
@@ -78,7 +79,7 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
           tsunamiSource: "distant",
           timeWindowMinutes: DISTANT_WINDOW_MINUTES,
         });
-        return presentDistantTsunami(coreDecision, { practice });
+        return presentDistantTsunami(coreDecision, { practice, placeName: MOCK_PACK.regionName });
       }
       const d = MOCK_DECISIONS[scenario as Exclude<ScenarioId, "flash-flood" | "distant">];
       return { ...structuredClone(d), practice: Boolean(opts?.practice) || d.practice };

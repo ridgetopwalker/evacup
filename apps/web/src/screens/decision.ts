@@ -41,10 +41,10 @@ export function decisionScreen(d: DecisionView, frame: FrameOpts): string {
       top: brandHeader(frame, goNow ? { light: true, pillText: t("mockupExample") } : undefined),
       body: `<div class="body">${practice}<div class="kicker${goNow ? "" : " kicker-advisory"}">${esc(
         d.kicker,
-      )}</div><h1 class="h-decision">${
+      )}</div><h1 class="h-decision${goNow ? "" : " h-decision-flood"}">${
         goNow ? `${t("go")} <span class="now">${t("nowWord")}</span>` : esc(d.headline)
       }</h1>${
-        d.subline ? `<p class="lede${goNow ? " go-now-lede" : ""}">${esc(d.subline)}</p>` : ""
+        d.subline ? `<p class="lede${goNow ? " go-now-lede" : " flood-lede"}">${esc(d.subline)}</p>` : ""
       }${floodAskHtml(d)}${guidanceLabel()}${rowsHtml(d.rows)}<div class="spacer"></div></div>`,
       bottom: goNow
         ? `<a class="btn go" href="${navHref("go-now", d.practice)}"><span class="go-main">${UP(

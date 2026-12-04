@@ -1,5 +1,5 @@
 import type { WeatherView } from "../adapter/types";
-import { creditsHref, type CreditFlags } from "../router";
+import { aboutHref, type CreditFlags } from "../router";
 import { MAP_LAYERS, layerDef, type LayerVisibility } from "../map/layers";
 import { t } from "../i18n/en";
 import { esc } from "./html";
@@ -55,12 +55,15 @@ export function weatherStripHtml(w: WeatherView): string {
   )} ${esc(w.asOfText)}${w.stale ? ` · ${esc(t("weatherCached"))}` : ""}</span>${stub}</div><ul class="wx-hours">${hours}</ul></section>`;
 }
 
-/** Map corner credit (Lawyer memo A5): "© OpenStreetMap contributors" on every map screen.
- * Tapping it opens the in-app credits screen, which works offline and writes out the ODbL URL.
- * USGS 3DEP and DOGAMI short credits follow; full text is on the credits screen.
+/** Small on-map OSM attribution (OSMF guideline + Sean 2026-12-04 09:30).
+ * Visible, unobtrusive mark; tapping it opens About (full ODbL text, offline).
+ * The control meets a 44px tap target. USGS, DOGAMI and other credits live on About only.
  */
-export function mapCreditHtml(from: "nav" = "nav", extras?: CreditFlags): string {
-  return `<div class="map-credit" data-map-credit><a href="${esc(creditsHref(from, extras))}">${esc(t("osmCredit"))}</a> · ${esc(
-    t("topoCredit"),
-  )} · ${esc(t("dogamiCredit"))}<br /><span class="map-credit-note">${esc(t("syntheticPackNote"))}</span></div>`;
+export function mapCreditHtml(from: "nav" = "nav", extras?: CreditFlags, mapAttribution?: string): string {
+  const mark = (mapAttribution ?? "").trim();
+  if (!mark) return "";
+  const aria = t("aboutOsmAria").includes("OpenStreetMap") && /openstreetmap/i.test(mark)
+    ? t("aboutOsmAria")
+    : `${mark}. Open About for data licences and credits.`;
+  return `<a class="map-osm-attr" data-map-credit href="${esc(aboutHref(from, extras))}" aria-label="${esc(aria)}">${esc(mark)}</a>`;
 }
