@@ -12,6 +12,7 @@ import { navDesktopScreen, navPhoneScreen } from "./screens/nav";
 import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./screens/other";
 import type { FrameOpts } from "./screens/shell";
 import { mountAreaMap, mountMap, mountPointMiniMap } from "./ui/map";
+import { bindDangerZoneToggles, registerDangerZoneMap, syncDangerZoneToggles, unregisterDangerZoneMap } from "./ui/dangerZoneToggle";
 import { bindLiveNav, type LiveNavSession } from "./nav/liveNav";
 import { getLastWalkRoute, noRouteView, rerouteWalk, routeViewFromCore } from "./adapter/coreAdapter";
 import { CoreNavProgress, setNavProgressProvider } from "./nav/navProgress";
@@ -58,6 +59,8 @@ export function bindInteractions(root: HTMLElement, opts: BindOpts): void {
   });
 
   const { core, render } = opts;
+  bindDangerZoneToggles(root);
+  syncDangerZoneToggles(root);
   root.querySelectorAll<HTMLButtonElement>("[data-layer-toggle]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.layerToggle as MapLayerId;
@@ -180,10 +183,15 @@ async function mountExpandedPointMap(acc: HTMLElement, core: EvacCoreAdapter, mi
     try {
       const layers = await core.getMapLayers();
       const areaHandle = await mountAreaMap(area, layers);
+      registerDangerZoneMap(areaHandle);
       if (!area.isConnected) {
+        unregisterDangerZoneMap(areaHandle);
         areaHandle.destroy();
       } else {
-        miniMapDisposers.push(() => areaHandle.destroy());
+        miniMapDisposers.push(() => {
+          unregisterDangerZoneMap(areaHandle);
+          areaHandle.destroy();
+        });
       }
     } finally {
       delete area.dataset.mapLoading;
@@ -198,10 +206,15 @@ async function mountExpandedPointMap(acc: HTMLElement, core: EvacCoreAdapter, mi
   try {
     const layers = await core.getMapLayers();
     const pointHandle = await mountPointMiniMap(el, [lng, lat], layers);
+    registerDangerZoneMap(pointHandle);
     if (!el.isConnected) {
+      unregisterDangerZoneMap(pointHandle);
       pointHandle.destroy();
     } else {
-      miniMapDisposers.push(() => pointHandle.destroy());
+      miniMapDisposers.push(() => {
+        unregisterDangerZoneMap(pointHandle);
+        pointHandle.destroy();
+      });
     }
   } finally {
     delete el.dataset.mapLoading;
@@ -347,7 +360,11 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     const mapEl = root.querySelector<HTMLElement>("[data-map]");
     if (mapEl && routeView) {
       const handle = await mountMap(mapEl, routeView, { layers: layerData, visibility: loadLayerVisibility() });
-      unmountMap = handle.destroy;
+      registerDangerZoneMap(handle);
+      unmountMap = () => {
+        unregisterDangerZoneMap(handle);
+        handle.destroy();
+      };
       setMapVisibility = handle.setVisibility;
       clearLegacyNavChrome();
       if (root.querySelector(".route-view")) {

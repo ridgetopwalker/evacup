@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { memoryStore } from "../src/adapter/storage";
+import {
+  DANGER_ZONE_FILL_OPACITY,
+  DANGER_ZONE_PREF_KEY,
+  applyDangerZoneVisibility,
+  loadDangerZoneShown,
+  saveDangerZoneShown,
+} from "../src/map/dangerZone";
+import { en } from "../src/i18n/en";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const src = (f: string) => readFileSync(path.resolve(here, "../src", f), "utf8");
+
+function fakeMap(ids: string[]) {
+  const state: Record<string, string> = {};
+  return {
+    state,
+    getLayer: (id: string) => (ids.includes(id) ? {} : undefined),
+    setLayoutProperty: (id: string, _n: "visibility", v: "visible" | "none") => {
+      state[id] = v;
+    },
+  };
+}
+
+describe("danger zone overlay toggle (Sean 1:34 PM PT)", () => {
+  it("is hidden by default and remembers the choice in local storage only", () => {
+    const store = memoryStore();
+    expect(loadDangerZoneShown(store)).toBe(false);
+    saveDangerZoneShown(true, store);
+    expect(store.get(DANGER_ZONE_PREF_KEY)).toBe("shown");
+    expect(loadDangerZoneShown(store)).toBe(true);
+    saveDangerZoneShown(false, store);
+    expect(loadDangerZoneShown(store)).toBe(false);
+  });
+
+  it("hides both the zone fill and the zone outline when off, shows both when on", () => {
+    const map = fakeMap(["zones-fill", "zones-line"]);
+    applyDangerZoneVisibility(map, false);
+    expect(map.state).toEqual({ "zones-fill": "none", "zones-line": "none" });
+    applyDangerZoneVisibility(map, true);
+    expect(map.state).toEqual({ "zones-fill": "visible", "zones-line": "visible" });
+  });
+
+  it("every map (route, Home area, point mini-map) applies the stored choice and draws an outline", () => {
+    const map = src("ui/map.ts");
+    expect(map.match(/applyDangerZoneVisibility\(map, loadDangerZoneShown\(\)\)/g)?.length).toBe(3);
+    expect(map.match(/id: "zones-line"/g)?.length).toBe(3);
+    expect(map).toContain('group === "zones" ? loadDangerZoneShown()');
+  });
+
+  it("uses a lighter fill so streets still read", () => {
+    expect(DANGER_ZONE_FILL_OPACITY).toBeLessThanOrEqual(0.2);
+    const map = src("ui/map.ts");
+    expect(map.match(/"fill-opacity": DANGER_ZONE_FILL_OPACITY/g)?.length).toBe(3);
+  });
+
+  it("labels are Show/Hide danger zone and never say safe", () => {
+    expect(en.showDangerZone).toBe("Show danger zone");
+    expect(en.hideDangerZone).toBe("Hide danger zone");
+    expect(`${en.showDangerZone} ${en.hideDangerZone}`).not.toMatch(/safe/i);
+  });
+
+  it("corner toggle exists on route maps and the Home/point mini-maps with aria-pressed", () => {
+    const nav = src("screens/nav.ts");
+    expect(nav.match(/data-danger-zone-toggle aria-pressed="false"/g)?.length).toBe(2);
+    expect(src("ui/rows.ts")).toContain("danger-zone-toggle compact");
+    expect(src("screens/other.ts")).toContain("danger-zone-toggle compact");
+  });
+});

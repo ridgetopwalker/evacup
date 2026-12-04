@@ -49,6 +49,9 @@ export const en = {
   layerBase: "OSM base (offline)",
   layerTopo: "Topo / hillshade",
   layerZones: "Tsunami zones",
+  // Sean 2026-12-04 1:34 PM PT: corner toggle for the hazard overlay.
+  showDangerZone: "Show danger zone",
+  hideDangerZone: "Hide danger zone",
   layerSafePoints: "Evacuation points",
   layerRoute: "Evacuation route",
   layerLocked: "Always on",

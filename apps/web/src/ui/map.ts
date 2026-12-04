@@ -9,6 +9,7 @@ import {
 } from "../map/pmtilesSource";
 import { DEFAULT_LAYER_VISIBILITY, enforceMustKeep, type LayerVisibility, type MapLayerId } from "../map/layers";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
+import { DANGER_ZONE_FILL_OPACITY, applyDangerZoneVisibility, loadDangerZoneShown } from "../map/dangerZone";
 
 /**
  * Offline map: the basemap is a PMTiles archive bundled in the pack (same origin,
@@ -348,6 +349,8 @@ export interface MapHandle {
   easeToCenter?: (center: readonly [number, number]) => void;
   /** Replace the drawn route after an on-device reroute. */
   setRouteGeometry?: (geometry: readonly LngLat[]) => void;
+  /** Show or hide the hazard zone fill and outline (display only). */
+  setDangerZoneShown?: (shown: boolean) => void;
 }
 
 /** Apply UI visibility to MapLibre layers. Must-keep (S) layers are forced on. */
@@ -359,7 +362,10 @@ export function applyVisibility(
   for (const [group, ids] of Object.entries(MAPLIBRE_LAYER_GROUPS) as [MapLayerId, readonly string[]][]) {
     for (const id of ids) {
       if (!map.getLayer(id)) continue;
-      map.setLayoutProperty(id, "visibility", safe[group] ? "visible" : "none");
+      // Danger zone display is controlled by the corner toggle (hidden by default),
+      // not by the locked layer list.
+      const visible = group === "zones" ? loadDangerZoneShown() : safe[group];
+      map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
     }
   }
   return safe;
@@ -487,7 +493,7 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
         source: "zones",
         paint: {
           "fill-color": ["match", ["get", "tsunamiSource"], "local", "#f2b134", "distant", "#f7d98a", "#f2b134"],
-          "fill-opacity": 0.35,
+          "fill-opacity": DANGER_ZONE_FILL_OPACITY,
         },
       });
       map.addLayer({
@@ -496,6 +502,7 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
         source: "zones",
         paint: { "line-color": "#b7791f", "line-width": 2 },
       });
+      applyDangerZoneVisibility(map, loadDangerZoneShown());
 
       map.addSource("safe-points", { type: "geojson", data: layers.safePoints as never });
       map.addLayer({
@@ -552,6 +559,7 @@ export async function mountMap(container: HTMLElement, route: RouteView, opts: M
   });
   return {
     destroy: () => map.remove(),
+    setDangerZoneShown: (shown) => applyDangerZoneVisibility(map, shown),
     setVisibility: (next) => {
       visibility = applyVisibility(map, next);
     },
@@ -615,9 +623,16 @@ export async function mountPointMiniMap(
         source: "zones",
         paint: {
           "fill-color": ["match", ["get", "tsunamiSource"], "local", "#f2b134", "distant", "#f7d98a", "#f2b134"],
-          "fill-opacity": 0.28,
+          "fill-opacity": DANGER_ZONE_FILL_OPACITY,
         },
       });
+      map.addLayer({
+        id: "zones-line",
+        type: "line",
+        source: "zones",
+        paint: { "line-color": "#b7791f", "line-width": 2 },
+      });
+      applyDangerZoneVisibility(map, loadDangerZoneShown());
     }
     map.addSource("point-marker", { type: "geojson", data: point(location) });
     map.addLayer({
@@ -632,6 +647,7 @@ export async function mountPointMiniMap(
 
   return {
     destroy: () => map.remove(),
+    setDangerZoneShown: (shown) => applyDangerZoneVisibility(map, shown),
     setVisibility: () => undefined,
   };
 }
@@ -679,9 +695,16 @@ export async function mountAreaMap(container: HTMLElement, layers?: MapLayerData
         source: "zones",
         paint: {
           "fill-color": ["match", ["get", "tsunamiSource"], "local", "#f2b134", "distant", "#f7d98a", "#f2b134"],
-          "fill-opacity": 0.28,
+          "fill-opacity": DANGER_ZONE_FILL_OPACITY,
         },
       });
+      map.addLayer({
+        id: "zones-line",
+        type: "line",
+        source: "zones",
+        paint: { "line-color": "#b7791f", "line-width": 2 },
+      });
+      applyDangerZoneVisibility(map, loadDangerZoneShown());
     }
     if (layers?.safePoints) {
       map.addSource("safe-points", { type: "geojson", data: layers.safePoints as never });
@@ -711,6 +734,7 @@ export async function mountAreaMap(container: HTMLElement, layers?: MapLayerData
 
   return {
     destroy: () => map.remove(),
+    setDangerZoneShown: (shown) => applyDangerZoneVisibility(map, shown),
     setVisibility: () => undefined,
     resize: () => map.resize(),
   };

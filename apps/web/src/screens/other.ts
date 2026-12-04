@@ -81,7 +81,7 @@ function pointMapHtml(p: EvacPoint): string {
     return `<p class="fineprint">${esc(t("pointNoLocation"))}</p>`;
   }
   const [lng, lat] = p.location;
-  return `<div class="point-mini-map" data-point-map data-lng="${esc(String(lng))}" data-lat="${esc(String(lat))}" role="img" aria-label="${esc(p.name)}"></div><p class="point-map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">${esc(t("pointMapCredit").replace(/^©\s*/, ""))}</a></p>`;
+  return `<div class="zone-toggle-host"><div class="point-mini-map" data-point-map data-lng="${esc(String(lng))}" data-lat="${esc(String(lat))}" role="img" aria-label="${esc(p.name)}"></div><button type="button" class="danger-zone-toggle compact" data-danger-zone-toggle aria-pressed="false"></button></div><p class="point-map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">${esc(t("pointMapCredit").replace(/^©\s*/, ""))}</a></p>`;
 }
 
 function pointRowHtml(p: EvacPoint): string {
