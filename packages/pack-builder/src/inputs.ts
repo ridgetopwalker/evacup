@@ -4,10 +4,12 @@ import { lstat, open } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isLngLat, isRecord, isTimestamp } from "@evacup/core";
 import type { BBox, LngLat, PackDatasetSource, PackInputProvenance, PackLicenseMetadata } from "@evacup/core";
+import { readPmtilesLayers } from "./pmtiles.js";
 
 export const inputPaths = [
   "zones.geojson", "safe-points.geojson", "ways.geojson", "elevation.json",
   "routes.geojson", "wave-arrival.geojson", "seaside-base.pmtiles", "topo.pmtiles",
+  "flood-zones.geojson", "waterways.geojson",
 ] as const;
 export type InputPath = typeof inputPaths[number];
 type Origin = "dogami" | "osm" | "elevation" | "synthetic" | "other";
@@ -18,6 +20,7 @@ export interface InputArtifact {
   origin: Origin;
   dogami: boolean;
   layers?: readonly string[];
+  archiveLayers?: readonly string[];
   data?: unknown;
 }
 
@@ -140,13 +143,20 @@ async function readInput(path: string, opaque = false) {
       }
       return { bytes: bytes.byteLength, sha256: digest(bytes), data };
     }
+    const before = await file.stat({ bigint: true });
+    const archiveLayers = await readPmtilesLayers(file);
     const hash = createHash("sha256");
     let bytes = 0;
     for await (const chunk of file.createReadStream({ autoClose: false })) {
       hash.update(chunk);
       bytes += chunk.length;
     }
-    return { bytes, sha256: hash.digest("hex") };
+    const after = await file.stat({ bigint: true });
+    if (BigInt(bytes) !== before.size || before.size !== after.size
+      || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs) {
+      throw new Error("Input changed during build: " + basename(path));
+    }
+    return { bytes, sha256: hash.digest("hex"), archiveLayers };
   } finally {
     await file.close();
   }
@@ -213,9 +223,10 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     const { source, provenance, origin, dogami, layers } = readSource(sources[path], path);
     if (seenIds.has(source.id)) throw new Error("Duplicate or reserved source ID " + source.id);
     seenIds.add(source.id);
-    const { data, bytes, sha256 } = await readInput(filePath, path.endsWith(".pmtiles"));
+    const { data, bytes, sha256, archiveLayers } = await readInput(filePath, path.endsWith(".pmtiles"));
     artifacts.push({
-      path, filePath, data, origin, dogami, layers,
+      path, filePath, data, origin, layers, archiveLayers,
+      dogami: dogami || (archiveLayers?.some((layer) => heldLayer.test(layer)) ?? false),
       source: { ...source, input: { ...provenance, bytes, sha256 } },
     });
   }

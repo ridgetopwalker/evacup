@@ -169,6 +169,14 @@ export interface DataFreshness {
   readonly pack: FreshnessStatus;
 }
 
+export interface FloodPackData {
+  readonly bounds?: BBox;
+  /** Supply flood-zone coverage for these bounds, which may contain zero mapped hazard polygons. */
+  readonly zones?: ZoneSet;
+  readonly graph?: Pick<RoutingGraph, "nodes">;
+  readonly waterways?: WaterwayCollection;
+}
+
 export interface Situation {
   readonly hazard: HazardType;
   readonly location?: LngLat;
@@ -184,6 +192,10 @@ export interface Situation {
   readonly mode?: EvaluationMode;
   readonly tsunamiSource?: TsunamiSource;
   readonly timeWindowMinutes?: number;
+  /** Evidence from an offline pack for evaluating a flash-flood warning with GPS. */
+  readonly floodPack?: FloodPackData;
+  /** Answer to "Are you in a low-lying area or near a creek or river?" when GPS is unavailable. */
+  readonly lowLyingAnswer?: "yes" | "no";
 }
 
 export type DecisionAction = "GO" | "GO_NOW" | "STAY" | "NO_DATA";
@@ -193,6 +205,7 @@ export interface Decision {
   readonly action: DecisionAction;
   /** Null when there is no travel or shelter recommendation. */
   readonly mode: DecisionMode | null;
+  /** Reported window for a matching timed evacuation rule, including a GO_NOW warning. */
   readonly timeWindowMinutes?: number;
   readonly reasons: readonly string[];
   readonly firstActions?: readonly string[];
@@ -223,6 +236,8 @@ export interface RuleConditions {
   readonly mode?: EvaluationMode;
   readonly tsunamiSource?: TsunamiSource;
   readonly hasTimeWindow?: boolean;
+  /** Matches the pack assessment or the fallback for a flash-flood warning. */
+  readonly lowLying?: boolean;
   /** All supplied alert conditions must match the same info block on one eligible alert. */
   readonly alert?: RuleAlertConditions;
 }
@@ -234,6 +249,8 @@ export interface RuleRow {
   readonly conditions: RuleConditions;
   readonly decision: RuleDecision;
   readonly citationId: string;
+  /** Additional guidance citations, after the primary citationId. */
+  readonly citationIds?: readonly string[];
 }
 
 export interface RulesTable {
@@ -353,9 +370,10 @@ export interface SafetyInventory {
   readonly layers: readonly SafetyInventoryLayer[];
 }
 
-export type SafetyGeometry = AreaGeometry
-  | { readonly type: "LineString"; readonly coordinates: readonly LngLat[] }
+export type LineGeometry = { readonly type: "LineString"; readonly coordinates: readonly LngLat[] }
   | { readonly type: "MultiLineString"; readonly coordinates: readonly (readonly LngLat[])[] };
+
+export type SafetyGeometry = AreaGeometry | LineGeometry;
 
 export interface SafetyGeometryCheck {
   readonly sourceId: string;
@@ -413,6 +431,17 @@ export interface Zone {
 
 export interface ZoneSet {
   readonly zones: readonly Zone[];
+  readonly _license?: PackLicenseMetadata;
+}
+
+export interface WaterwayCollection {
+  readonly type: "FeatureCollection";
+  readonly features: readonly {
+    readonly type: "Feature";
+    readonly id?: string | number;
+    readonly geometry: LineGeometry;
+    readonly properties: Readonly<Record<string, unknown>> | null;
+  }[];
   readonly _license?: PackLicenseMetadata;
 }
 
@@ -509,6 +538,8 @@ export interface PackReader {
   loadZones(): Promise<ZoneSet>;
   loadSafePoints(): Promise<readonly SafePoint[]>;
   loadGraph(): Promise<RoutingGraph>;
+  /** Available on readers returned by createPackReader. Absent flood layers are omitted. */
+  loadFloodPack?(): Promise<FloodPackData>;
 }
 
 export type CreatePackReader = (source: PackSource, options?: PackReaderOptions) => PackReader;

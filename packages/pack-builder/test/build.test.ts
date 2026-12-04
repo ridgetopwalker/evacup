@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { cp, mkdtemp, readFile, readdir, rm, truncate, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdtemp, readFile, readdir, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import type { PackManifest, PackRollbackStore, PackSource, TrustedPackKey } from
 import { buildPack, SEASIDE_BOUNDS } from "../src/index.js";
 
 const fixture = fileURLToPath(new URL("../../../fixtures/pack-builder/", import.meta.url));
+const pmtilesFixture = join(fixture, "pmtiles-metadata");
 const builtAt = "2026-12-03T00:00:00Z";
 const later = "2026-12-04T00:00:00Z";
 let directory: string;
@@ -160,6 +161,101 @@ describe("synthetic pack builds", () => {
       expect(manifest.attribution?.some(({ id }) => id === "esa-worldcover")).toBe(credited);
     },
   );
+
+  it.each([
+    [undefined, false],
+    [["roads"], false],
+    [["roads", "landcover"], true],
+    [["water"], true],
+  ] as const)("uses the roads-only archive for detection with declared layers %j", async (layers, mismatch) => {
+    const path = "seaside-base.pmtiles";
+    await copyFile(join(pmtilesFixture, "seaside-sample-basemap-roads-only.pmtiles"), join(inputDir, path));
+    await editInput("sources.json", (data) => { data.inputs[path].layers = layers; });
+    const { manifest, report, auditDir } = await buildPack({ inputDir, outDir, builtAt });
+    expect(manifest.files.find((file) => file.path === path)?.landcoverDetected).toBe(false);
+    expect(report.pmtilesLayerChecks).toContainEqual({
+      path, archiveLayers: ["roads"], declaredLayers: layers, layerListMismatch: mismatch, landcoverDetected: false,
+    });
+    const audit = await json(join(auditDir, "source-manifest.json"));
+    expect(audit.sources.find(({ id }: { id: string }) => id === "synthetic-basemap")).toMatchObject({
+      archiveLayers: ["roads"], layerListMismatch: mismatch, landcoverDetected: false,
+    });
+    const attribution = await json(join(outDir, "attribution.json"));
+    for (const entries of [manifest.attribution, report.attribution, attribution.sources]) {
+      expect(entries.some(({ id }: { id: string }) => id === "esa-worldcover")).toBe(mismatch);
+    }
+  });
+
+  it("reads the staged Protomaps gzip metadata from a relocated archive range", async () => {
+    const path = "seaside-base.pmtiles";
+    const header = await readFile(join(pmtilesFixture, "protomaps-20261203-header16k.bin"));
+    const metadata = await readFile(join(pmtilesFixture, "meta.bin"));
+    expect(header.readBigUInt64LE(24)).toBe(139762263402n);
+    expect(header.readBigUInt64LE(32)).toBe(BigInt(metadata.byteLength));
+    header.writeBigUInt64LE(BigInt(header.byteLength), 24);
+    const archive = Buffer.concat([header, metadata]);
+    await writeFile(join(inputDir, path), archive);
+    await editInput("sources.json", (data) => { data.inputs[path].layers = ["roads"]; });
+    const { manifest, report } = await buildPack({ inputDir, outDir, builtAt });
+    expect(manifest.files.find((file) => file.path === path)?.landcoverDetected).toBe(true);
+    expect(manifest.attribution).toContainEqual(expect.objectContaining({
+      id: "esa-worldcover", landcoverDetected: true, license: "CC-BY-4.0",
+    }));
+    expect(report.pmtilesLayerChecks).toContainEqual(expect.objectContaining({
+      path, archiveLayers: expect.arrayContaining(["roads", "landcover"]), declaredLayers: ["roads"],
+      layerListMismatch: true, landcoverDetected: true,
+    }));
+    expect(await readFile(join(outDir, path))).toEqual(archive);
+  });
+
+  it("falls back to declared layers when the PMTiles metadata range is unavailable", async () => {
+    const path = "seaside-base.pmtiles";
+    await copyFile(join(pmtilesFixture, "protomaps-20261203-header16k.bin"), join(inputDir, path));
+    const { manifest, report } = await buildPack({ inputDir, outDir, builtAt });
+    expect(manifest.files.find((file) => file.path === path)?.landcoverDetected).toBe(true);
+    expect(report.pmtilesLayerChecks).toContainEqual({
+      path, declaredLayers: ["roads", "water", "landcover"], archiveLayers: undefined,
+      layerListMismatch: false, landcoverDetected: true,
+    });
+  });
+
+  it("keeps flood zones and waterways in separate verified class-S files", async () => {
+    await editInput("sources.json", (data) => {
+      for (const path of ["flood-zones.geojson", "waterways.geojson"]) {
+        data.inputs[path] = {
+          ...data.inputs["zones.geojson"], id: path, dataset: "SYNTHETIC " + path,
+          pinnedUrl: "https://example.invalid/20261203/" + path,
+        };
+      }
+    });
+    await copyFile(join(inputDir, "zones.geojson"), join(inputDir, "flood-zones.geojson"));
+    await editInput("flood-zones.geojson", (data) => {
+      data.features = [{ ...data.features[0], id: "synthetic-flood", properties: {} }];
+    });
+    const waterways = {
+      type: "FeatureCollection", features: [{
+        type: "Feature", id: "synthetic-creek", properties: null,
+        geometry: { type: "LineString", coordinates: [[-124, 45.99], [-123.90, 45.99]] },
+      }],
+    };
+    await writeFile(join(inputDir, "waterways.geojson"), JSON.stringify(waterways));
+    const { manifest, report } = await buildPack({ inputDir, outDir, builtAt });
+    expect(report.invariants.ok).toBe(true);
+    for (const [path, sourceId] of [["flood-zones.json", "flood-zones.geojson"], ["waterways.geojson", "waterways.geojson"]]) {
+      expect(manifest.files.find((file) => file.path === path)).toMatchObject({ class: "S", sourceId });
+    }
+    const reader = createPackReader(source(outDir));
+    expect((await reader.loadZones()).zones.every(({ hazard }) => hazard !== "flood")).toBe(true);
+    const flood = await reader.loadFloodPack();
+    expect(flood.bounds).toEqual(SEASIDE_BOUNDS);
+    expect(flood.zones?.zones).toMatchObject([{ id: "synthetic-flood", hazard: "flood" }]);
+    expect(flood.waterways?.features).toMatchObject([{
+      id: "synthetic-creek", geometry: { coordinates: [[SEASIDE_BOUNDS[0], 45.99], [-123.90, 45.99]] },
+    }]);
+    expect(flood.graph?.nodes.length).toBeGreaterThan(1);
+    await writeFile(join(outDir, "waterways.geojson"), "{}");
+    await expect(reader.loadFloodPack()).rejects.toThrow(/waterways.geojson.*size-mismatch/);
+  });
 
   it("isolates held DOGAMI data in a local-only build and excludes it from the public pack", async () => {
     await editInput("sources.json", (data) => {

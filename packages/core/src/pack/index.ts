@@ -1,8 +1,8 @@
 import type {
-  CreatePackReader, PackDatasetSource, PackFile, PackFileError, PackLicenseMetadata, PackManifest, PackSignature,
-  PackSignatureVerifier, RoutingGraph, SafePoint, ZoneSet,
+  PackDatasetSource, PackFile, PackFileError, PackLicenseMetadata, PackManifest, PackReader, PackReaderOptions,
+  PackSignature, PackSignatureVerifier, PackSource, RoutingGraph, SafePoint, WaterwayCollection, ZoneSet,
 } from "../types.js";
-import { isAreaGeometry, isFiniteNumber, isLngLat, isRecord, isTimestamp } from "../validation.js";
+import { isAreaGeometry, isFiniteNumber, isLineGeometry, isLngLat, isRecord, isTimestamp } from "../validation.js";
 
 const digestPattern = /^[a-f0-9]{64}$/i;
 const hazards = new Set(["tsunami", "earthquake", "tornado", "flood", "hurricane", "volcano"]);
@@ -92,6 +92,13 @@ function isZones(value: unknown): value is ZoneSet {
     && (zone.tsunamiSource === undefined || zone.tsunamiSource === "local" || zone.tsunamiSource === "distant")
     && (zone.outsideHazard === undefined || typeof zone.outsideHazard === "boolean")
     && isAreaGeometry(zone.geometry)) && unique(value.zones, (zone) => zone.id);
+}
+
+function isWaterways(value: unknown): value is WaterwayCollection {
+  return isRecord(value) && value.type === "FeatureCollection" && Array.isArray(value.features)
+    && value.features.every((feature) => isRecord(feature) && feature.type === "Feature"
+      && (feature.id === undefined || nonempty(feature.id) || Number.isSafeInteger(feature.id))
+      && isLineGeometry(feature.geometry) && (feature.properties === null || isRecord(feature.properties)));
 }
 
 function parseSafePoints(value: unknown, schemaVersion: number): readonly SafePoint[] | null {
@@ -195,7 +202,9 @@ export class PackSignatureError extends Error {
   }
 }
 
-export const createPackReader: CreatePackReader = (source, options = {}) => {
+export function createPackReader(
+  source: PackSource, options: PackReaderOptions = {},
+): PackReader & Required<Pick<PackReader, "loadFloodPack">> {
   const { minimumBuiltAt: minimum, verifySignature: verifier, allowUnsigned, rollbackStore } = options;
   if (minimum !== undefined && !isTimestamp(minimum)) throw new Error("Invalid minimum pack build timestamp");
   async function tooOld(manifest: PackManifest): Promise<boolean> {
@@ -277,6 +286,17 @@ export const createPackReader: CreatePackReader = (source, options = {}) => {
     return errors.length ? { ok: false as const, errors } : { ok: true as const };
   }
 
+  async function loadZones(path: string, floodOnly = false): Promise<ZoneSet> {
+    const { value, sourceIds } = await loadFile(path, (data) => isZones(data)
+      && (!floodOnly || data.zones.every(({ hazard }) => hazard === "flood")) ? data : null);
+    if (value.zones.some(({ sourceId }) => !sourceIds.has(sourceId))) throw new Error("Unknown zone source");
+    return value;
+  }
+
+  async function loadGraph(): Promise<RoutingGraph> {
+    return (await loadFile("graph.json", (data) => isGraph(data) ? data : null)).value;
+  }
+
   return {
     async readManifest() {
       return structuredClone(await readManifest());
@@ -285,18 +305,27 @@ export const createPackReader: CreatePackReader = (source, options = {}) => {
       return isManifest(manifest) && !await tooOld(manifest) && checkSignature(manifest);
     },
     verifyFiles,
-    async loadZones() {
-      const { value, sourceIds } = await loadFile("zones.json", (data) => isZones(data) ? data : null);
-      if (value.zones.some(({ sourceId }) => !sourceIds.has(sourceId))) throw new Error("Unknown zone source");
-      return value;
-    },
+    loadZones: () => loadZones("zones.json"),
     async loadSafePoints() {
       const { value, sourceIds } = await loadFile("safe-points.json", parseSafePoints);
       if (value.some(({ sourceId }) => !sourceIds.has(sourceId))) throw new Error("Unknown safe point source");
       return value;
     },
-    async loadGraph() {
-      return (await loadFile("graph.json", (data) => isGraph(data) ? data : null)).value;
+    loadGraph,
+    async loadFloodPack() {
+      const { bounds, files } = await readManifest();
+      const listed = (path: string) => files.some((file) => file.path === path);
+      const [general, flood, graph, waterways] = await Promise.all([
+        loadZones("zones.json"),
+        listed("flood-zones.json") ? loadZones("flood-zones.json", true) : undefined,
+        loadGraph(),
+        listed("waterways.geojson")
+          ? loadFile("waterways.geojson", (data) => isWaterways(data) ? data : null).then(({ value }) => value)
+          : undefined,
+      ]);
+      const generalFloodZones = general.zones.filter(({ hazard }) => hazard === "flood");
+      return { bounds, graph, waterways, zones: flood || generalFloodZones.length
+        ? { zones: [...generalFloodZones, ...(flood?.zones ?? [])] } : undefined };
     },
   };
-};
+}

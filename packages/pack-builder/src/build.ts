@@ -11,7 +11,7 @@ import type {
   SafetyInvariantInput, SafetyInvariantResult, SafetyInventory,
 } from "@evacup/core";
 import {
-  convertGraph, convertOverlay, convertSafePoints, convertZones, elevationSampler, holdExclusion, snapForSafety,
+  convertGraph, convertOverlay, convertSafePoints, convertWaterways, convertZones, elevationSampler, holdExclusion, snapForSafety,
   verifyZoneClassification,
 } from "./convert.js";
 import { insideBounds } from "./geometry.js";
@@ -47,6 +47,7 @@ export interface PackBuildReport {
   attribution: readonly PackAttributionSource[];
   excluded: readonly { path: string; sourceId: string; reason: string }[];
   trimmed: readonly PackOutput[];
+  pmtilesLayerChecks?: readonly ReturnType<typeof describePmtiles>[];
   counts: { zones: number; safePoints: number; graphNodes: number; graphEdges: number; routes: number; waveArrival: number };
   invariants: SafetyInvariantResult;
   budget: { limitBytes: number; originalBytes: number; manifestBytes: number; totalBytes: number; ok: boolean };
@@ -72,15 +73,23 @@ function jsonOutput(path: string, sourceId: string, _license: PackLicenseMetadat
   return { file: { path, class: "S", sourceId, ..._license, bytes: content.length, sha256: digest(content) }, content };
 }
 
-function landcover(input: InputArtifact): boolean | null {
-  return input.layers?.some((layer) => layer.toLowerCase() === "landcover") ?? null;
+function describePmtiles({ path, layers, archiveLayers }: InputArtifact) {
+  const declared = layers && new Set(layers);
+  const archive = archiveLayers && new Set(archiveLayers);
+  return {
+    path, declaredLayers: layers, archiveLayers,
+    layerListMismatch: !!(declared && archive && (declared.size !== archive.size
+      || [...declared].some((name) => !archive.has(name)))),
+    landcoverDetected: (archiveLayers ?? layers)?.some((layer) => layer.toLowerCase() === "landcover") ?? null,
+  };
 }
 
-function pmtilesOutput(input: InputArtifact, license: PackLicenseMetadata): OutputArtifact {
+function pmtilesOutput(
+  input: InputArtifact, license: PackLicenseMetadata, landcoverDetected: boolean | null,
+): OutputArtifact {
   const { bytes, sha256 } = input.source.input;
   return {
-    file: { path: input.path, class: "H", sourceId: input.source.id, ...license, bytes, sha256,
-      landcoverDetected: landcover(input) },
+    file: { path: input.path, class: "H", sourceId: input.source.id, ...license, bytes, sha256, landcoverDetected },
     content: input,
   };
 }
@@ -217,9 +226,16 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const graph = convertGraph(ways, bounds, elevationSampler(elevation));
   const routesInput = byPath.get("routes.geojson");
   const waveInput = byPath.get("wave-arrival.geojson");
+  const floodZonesInput = byPath.get("flood-zones.geojson");
+  const waterwaysInput = byPath.get("waterways.geojson");
   const routes = routesInput && convertOverlay(routesInput, bounds, held(routesInput));
   const wave = waveInput && convertOverlay(waveInput, bounds, held(waveInput));
-  const layers = [zones, points, graph, ...(routes ? [routes] : []), ...(wave ? [wave] : [])];
+  const floodZones = floodZonesInput && convertZones(floodZonesInput, bounds, held(floodZonesInput));
+  const waterways = waterwaysInput && convertWaterways(waterwaysInput, bounds, held(waterwaysInput));
+  if (floodZones && floodZonesInput && !held(floodZonesInput)) {
+    verifyZoneClassification(floodZonesInput, floodZones.output, zoneTestPoints);
+  }
+  const layers = [zones, points, graph, routes, wave, floodZones, waterways].filter((layer) => layer !== undefined);
   const featureAudit = new Map(layers.map(({ audit, layer }) => [layer.sourceId, audit]));
   const snapped = snapForSafety(graph.output, points.output);
   const evacuationZones = zones.output.filter((zone) => !zone.outsideHazard);
@@ -249,23 +265,33 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   ];
   if (routes && routesInput && !held(routesInput)) outputs.push(outputFor(routesInput, "routes.json", { features: routes.output }));
   if (wave && waveInput && !held(waveInput)) outputs.push(outputFor(waveInput, "wave-arrival.json", { features: wave.output }));
+  if (floodZones && floodZonesInput && !held(floodZonesInput)) {
+    outputs.push(outputFor(floodZonesInput, "flood-zones.json", { zones: floodZones.output }));
+  }
+  if (waterways && waterwaysInput && !held(waterwaysInput)) {
+    outputs.push(outputFor(waterwaysInput, "waterways.geojson", { type: "FeatureCollection", features: waterways.output }));
+  }
 
-  const tiles = active.filter(({ path }) => path.endsWith(".pmtiles"));
+  const pmtilesLayerChecks = inputs.artifacts.filter(({ path }) => path.endsWith(".pmtiles")).map(describePmtiles);
+  const tileChecks = new Map(pmtilesLayerChecks.map((check) => [check.path, check]));
+  const tiles = active.filter(({ path }) => tileChecks.has(path));
   for (const tile of tiles) {
-    outputs.push(pmtilesOutput(tile, license(tile.path)));
+    outputs.push(pmtilesOutput(tile, license(tile.path), tileChecks.get(tile.path)!.landcoverDetected));
     fileForSource.set(tile.source.id, tile.path);
   }
-  const worldCoverTiles = tiles.filter((tile) => landcover(tile) !== false);
+  const worldCoverTiles = tiles.map(({ path }) => tileChecks.get(path)!)
+    .filter(({ landcoverDetected, layerListMismatch }) => landcoverDetected !== false || layerListMismatch);
   const attribution: PackAttributionSource[] = active.map((input) => ({
     id: input.source.id,
     files: fileForSource.has(input.source.id) ? [fileForSource.get(input.source.id)!] : ["graph.json (node elevations)"],
     ...license(input.path), upstream: input.source.dataset + " " + input.source.version,
-    landcoverDetected: input.path.endsWith(".pmtiles") ? landcover(input) : undefined,
+    landcoverDetected: tileChecks.get(input.path)?.landcoverDetected,
   }));
   if (worldCoverTiles.length) {
     attribution.push({
       id: worldCoverId, files: worldCoverTiles.map((tile) => tile.path + " (landcover layer)"), ...worldCoverLicense,
-      landcoverDetected: worldCoverTiles.some((tile) => landcover(tile) === true) ? true : null,
+      landcoverDetected: worldCoverTiles.some(({ landcoverDetected }) => landcoverDetected === true) ? true
+        : worldCoverTiles.some(({ landcoverDetected }) => landcoverDetected === null) ? null : false,
     });
   }
   attribution.push({
@@ -319,7 +345,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     manifest: { path: "manifest.json", class: "S", bytes: final.size.manifestBytes },
     files: final.manifest.files, attribution,
     excluded: excludedInputs.map(({ path, source }) => ({ path, sourceId: source.id, reason: holdExclusion })),
-    trimmed,
+    trimmed, pmtilesLayerChecks: pmtilesLayerChecks.length ? pmtilesLayerChecks : undefined,
     counts: {
       zones: zones.output.length, safePoints: points.output.length, graphNodes: graph.output.nodes.length,
       graphEdges: graph.output.edges.length, routes: routes?.output.length ?? 0, waveArrival: wave?.output.length ?? 0,
@@ -337,7 +363,9 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
       sources: inputs.artifacts.map((input) => ({
         ...input.source, ...license(input.path), status: held(input) ? holdExclusion
           : trimmed.some(({ path }) => path === input.path) ? "trimmed: 25 MB budget" : "used",
-        layers: input.layers, landcoverDetected: input.path.endsWith(".pmtiles") ? landcover(input) : undefined,
+        layers: input.layers, archiveLayers: input.archiveLayers,
+        landcoverDetected: tileChecks.get(input.path)?.landcoverDetected,
+        layerListMismatch: tileChecks.get(input.path)?.layerListMismatch,
         features: featureAudit.get(input.source.id),
       })),
     }));

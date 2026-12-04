@@ -1,6 +1,6 @@
 # Data licenses and development dependencies
 
-EvacUp code and synthetic fixtures use Apache-2.0. The sample pack contains original synthetic shapes, roads, and safe points. The development workspace carries no copies of official zone layers, live alerts, or OSM extracts.
+EvacUp code and original synthetic fixtures use Apache-2.0. The sample pack contains original synthetic shapes, roads, and safe points. The development workspace also has small staged PMTiles test fixtures for archive metadata and attribution. Their upstream data terms apply. [Fixture provenance](../fixtures/pack-builder/README.md)
 
 ## Sources for later packs
 
@@ -9,7 +9,7 @@ The terms below reflect the approved engineering plan dated December 3, 2026. Da
 | Source | Reuse and attribution |
 | --- | --- |
 | OpenStreetMap | Treat `graph.json` and `seaside-base.pmtiles` as ODbL 1.0 Derivative Databases. Carry the license URI, attribution and standalone download offer with each release. Keep the exact shipped derivatives, pinned inputs and build scripts available while the pack is offered. Display **© OpenStreetMap contributors** with the copyright link. [OSM attribution and copyright](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
-| Oregon DOGAMI evacuation zones | Credit Oregon Department of Geology and Mineral Industries (DOGAMI) and identify the zone layer and release. Keep DOGAMI-derived packs local until redistribution terms have been cleared. [DOGAMI tsunami information](https://www.oregon.gov/dogami/tsunami/Pages/default.aspx) |
+| Oregon DOGAMI evacuation zones | Credit Oregon Department of Geology and Mineral Industries (DOGAMI) and identify the zone layer and release. Keep DOGAMI-derived packs local until redistribution terms have been cleared. [Oregon Tsunami Clearinghouse FAQs](https://www.oregon.gov/dogami/tsuclearinghouse/pages/faq-tsunami.aspx) · [Steps for Residents](https://www.oregon.gov/dogami/tsuclearinghouse/pages/steps-residents.aspx) |
 | Washington Geological Survey (WGS) | The plan records reuse with citation. Credit Washington Geological Survey, Washington Department of Natural Resources, Digital Data Series 22 and the specific release. Carry the series disclaimer forward and avoid any suggestion of endorsement. [Washington DNR tsunami information](https://www.dnr.wa.gov/programs-and-services/geology/geologic-hazards/tsunamis) |
 | USGS 3DEP | USGS elevation products are U.S. government data. Keep **U.S. Geological Survey, 3D Elevation Program (3DEP)** credit and record the product and tile vintage. Check the metadata for any third-party material. [USGS 3DEP](https://www.usgs.gov/3d-elevation-program) |
 | Protomaps and PMTiles | Review the tooling license and the data sources and attribution for the specific basemap and style. PMTiles is a container format. An OSM-derived extract still carries ODbL obligations and any other sources retain their terms. [Protomaps basemap documentation](https://docs.protomaps.com/basemaps/) · [PMTiles documentation](https://docs.protomaps.com/pmtiles/) |

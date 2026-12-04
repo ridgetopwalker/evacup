@@ -8,7 +8,7 @@ node packages/pack-builder/dist/cli.js build \
   --input fixtures/pack-builder --out /tmp/evacup-seaside-synthetic
 ```
 
-The fixture is entirely **SYNTHETIC**. Use a new or empty directory for both `--out` and the adjacent `<out>.audit`. The CLI exits nonzero if input validation, a T2 invariant, signing, or output creation fails. It stages the pack in a sibling directory and publishes it to the requested local path only after successful validation and writing.
+The example build uses synthetic data. The staged PMTiles metadata fixtures in its subdirectory exercise archive parsing in tests. Use a new or empty directory for both `--out` and the adjacent `<out>.audit`. The CLI exits nonzero if input validation, a T2 invariant, signing, or output creation fails. It stages the pack in a sibling directory and publishes it to the requested local path only after successful validation and writing.
 
 ## Input directory
 
@@ -23,7 +23,9 @@ Give each data file one source. Use WGS84 longitude, latitude positions and stab
 | `elevation.json` | Required. JSON with `origin: [lng, lat]` for the southwest sample, `step: [lngDegrees, latDegrees]` with positive increments, and `rows` of elevation samples in meters from south to north and west to east. At least two samples are needed on each axis. `null` indicates missing elevation. The builder samples each routing node by bilinear interpolation and fails on an uncovered node or a missing sample needed for interpolation. |
 | `routes.geojson` | Optional. LineString or MultiLineString with optional `name` and `scenario`, for example `bridges-intact`. |
 | `wave-arrival.geojson` | Optional. Point, line, or area features with nonnegative `minutes` and an optional `scenario` from a single prepared wave-arrival layer. |
-| `seaside-base.pmtiles`, `topo.pmtiles` | Optional. Prepared extracts covering the same bbox. Copy the layer names from the extract's metadata to its `layers` source field when available. |
+| `flood-zones.geojson` | Optional. Polygon or MultiPolygon for a single flood-zone source, with `hazard: "flood"` by default. Use this file to supply flood polygons alongside separately sourced tsunami zones. A source that covers the bbox may provide an empty collection when it maps no flood polygons there. |
+| `waterways.geojson` | Optional. LineString or MultiLineString mapped waterways from a source covering the bbox. |
+| `seaside-base.pmtiles`, `topo.pmtiles` | Optional. Prepared extracts covering the same bbox. Declare layer names in `layers` when available. The builder checks the archive's PMTiles v3 metadata. |
 
 Each source entry supplies `id`, `dataset`, `version`, `origin` (`osm`, `elevation`, `dogami`, `synthetic`, or `other`), `license`, `attribution`, ISO 8601 `retrievedAt`, `pinnedUrl`, and `archivePath`. Supply `licenseUrl` for the dataset unless the builder uses a fixed notice or recognizes its standard license URL. Use pinned URLs for exact versions. For example, use the dated Protomaps build `https://build.protomaps.com/20261203.pmtiles` and a dated Geofabrik Oregon extract such as `oregon-261203.osm.pbf`. Mutable `latest` URLs fail validation. The builder records the prepared input's SHA-256 and byte length. When the archived upstream file is separate from the prepared input, record its SHA-256 and size as `archiveSha256` and `archiveBytes` too. `archivePath` is a provenance reference to the retained archive. The builder uses only files in the input directory for data and makes no network requests.
 
@@ -36,10 +38,11 @@ The builder clips polygons, points, and lines to the bbox, including routing seg
 | `manifest.json` | Schema v2, pack identity, build time, bounds, distribution, pinned sources, attribution, file class, byte length and SHA-256, safety inventory path, and Ed25519 signature when signed. |
 | `zones.json`, `safe-points.json`, `graph.json` | Class-S zone polygons, safe points, and directed graph. Each JSON file contains top-level `_license` metadata. V2 wraps safe points in a `safePoints` field. Core's `loadSafePoints()` still returns the array for both pack schemas. |
 | `routes.json`, `wave-arrival.json` | Class-S optional geometry overlays, retained in separate files. |
+| `flood-zones.json`, `waterways.geojson` | Class-S optional flood layers, clipped to the pack bbox and validated by `loadFloodPack()`. The reader also recognizes flood polygons in `zones.json`. |
 | `safety-inventory.json`, `attribution.json` | Class-S conservation records, reachability findings and source notices. |
-| PMTiles | Class-H copies of the input bytes. A `landcoverDetected` value of `true` includes ESA WorldCover credit. `null` records an unavailable layer list and also includes the credit. An explicit layer list without `landcover` records `false`. |
-| `<out>.audit/source-manifest.json` | Local build provenance and per-source feature IDs, including IDs outside the bbox and features excluded from the pack. PMTiles are opaque to the builder and audited at file level. |
-| `<out>.audit/build-report.json` | Classes and sizes, counts, attribution, legal exclusions, budget trims, and results from T2. Pass `--previous-manifest <path>` to add file changes since a previous pack. The audit is separate from the download budget. |
+| PMTiles | Class-H copies of the input bytes. `landcoverDetected` records whether the archive's `vector_layers` contains `landcover`. If metadata is unreadable, the builder uses the declared list or records `null` when neither is available. ESA WorldCover credit is included for detected land cover, an unknown result, or a mismatch between the layer lists. |
+| `<out>.audit/source-manifest.json` | Local build provenance and per-source feature IDs, including IDs outside the bbox and features excluded from the pack. PMTiles entries record the declared `layers`, the `archiveLayers`, and whether they disagree. |
+| `<out>.audit/build-report.json` | Classes and sizes, counts, attribution, legal exclusions, budget trims, PMTiles layer checks, and results from T2. Pass `--previous-manifest <path>` to add file changes since a previous pack. The audit is separate from the download budget. |
 
 The builder checks zone classification against the source at the fixed test points and runs the T2 conservation, geometry, reachability, built-VES and budget checks. A reachability failure for an official point is recorded with the reason, such as no directed walking or driving route from an in-zone node. A class-S record with an unexplained loss fails the build. The 25 MB limit is 25,000,000 bytes including the serialized manifest and signature. If the candidate is over budget, it omits the largest class-H file first and retains source credits for the prepared inputs. It fails if mandatory content still exceeds the limit. T2 invariant failures leave an audit for inspection.
 

@@ -33,7 +33,7 @@ const standardLicenseUrls: ReadonlyMap<string, string> = new Map([
 export function sourceLicense(input: InputArtifact, elevation: InputArtifact): PackLicenseMetadata {
   if (input.dogami) {
     return {
-      license: dogamiHold, licenseUrl: "https://www.oregon.gov/dogami/tsunami/Pages/default.aspx",
+      license: dogamiHold, licenseUrl: "https://www.oregon.gov/dogami/tsuclearinghouse/pages/faq-tsunami.aspx",
       attribution: dogamiCredit, disclaimer: dogamiDisclaimer,
     };
   }

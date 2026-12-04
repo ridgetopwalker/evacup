@@ -1,7 +1,7 @@
 import { haversineDistance, isAreaGeometry, isLngLat, isRecord, pointInPolygon } from "@evacup/core";
 import type {
-  AreaGeometry, BBox, EdgeFlag, HazardType, LngLat, RouteMode, RoutingEdge, RoutingGraph, RoutingNode,
-  SafePoint, SafePointKind, SafetyGeometry, SafetyGeometryCheck, SafetyInventoryLayer, Zone,
+  AreaGeometry, BBox, EdgeFlag, HazardType, LineGeometry, LngLat, RouteMode, RoutingEdge, RoutingGraph, RoutingNode,
+  SafePoint, SafePointKind, SafetyGeometry, SafetyGeometryCheck, SafetyInventoryLayer, WaterwayCollection, Zone,
 } from "@evacup/core";
 import { areaTouchesBounds, clipArea, clipSegment, insideBounds, lineGeometry, mergeSegments, positionKey } from "./geometry.js";
 import { assertIndependentFeature, featureId, readFeatures, requiredText } from "./inputs.js";
@@ -89,10 +89,12 @@ export function convertZones(input: InputArtifact, bounds: BBox, held: boolean):
     if (!isAreaGeometry(geometry)) throw new Error("Expected Polygon or MultiPolygon");
     const clipped = clipArea(geometry, bounds);
     if (!clipped) return areaTouchesBounds(geometry, bounds) ? boundaryOnly : outside;
-    const hazard = (properties.hazard ?? "tsunami") as HazardType;
+    const floodZones = input.path === "flood-zones.geojson";
+    const hazard = (properties.hazard ?? (floodZones ? "flood" : "tsunami")) as HazardType;
     const tsunamiSource = properties.tsunamiSource;
     const outsideHazard = properties.outsideHazard;
-    if (!hazards.has(hazard) || (tsunamiSource !== undefined && tsunamiSource !== "local" && tsunamiSource !== "distant")
+    if (!hazards.has(hazard) || (floodZones && hazard !== "flood")
+      || (tsunamiSource !== undefined && tsunamiSource !== "local" && tsunamiSource !== "distant")
       || (outsideHazard !== undefined && typeof outsideHazard !== "boolean")) {
       throw new Error("Invalid zone hazard, tsunamiSource or outsideHazard");
     }
@@ -162,6 +164,25 @@ function segments(path: readonly LngLat[], bounds: BBox) {
   return path.slice(1).map((end, index) => clipSegment([path[index], end], bounds));
 }
 
+function clipLines(geometry: unknown, bounds: BBox): Retained<LineGeometry> {
+  const clippedLines = readPaths(geometry).map((path) => segments(path, bounds));
+  const paths = clippedLines.flatMap(mergeSegments);
+  if (paths.length) return { intersects: true, value: lineGeometry(paths) };
+  return clippedLines.some((line) => line.some(Boolean))
+    ? { intersects: true, reason: "Only touches the bbox at a point" } : outside;
+}
+
+export function convertWaterways(input: InputArtifact, bounds: BBox, held: boolean) {
+  return convertLayer<WaterwayCollection["features"][number]>(input, held, ({ id, geometry }) => {
+    const { value: clipped, ...outcome } = clipLines(geometry, bounds);
+    if (!clipped) return outcome;
+    return {
+      ...outcome, value: { type: "Feature", id, geometry: clipped, properties: null },
+      geometry: { source: clipped, output: clipped },
+    };
+  });
+}
+
 export function convertOverlay(input: InputArtifact, bounds: BBox, held: boolean): LayerConversion<Overlay[]> {
   return convertLayer(input, held, ({ id, geometry, properties }) => {
     const wave = input.path === "wave-arrival.geojson";
@@ -172,12 +193,9 @@ export function convertOverlay(input: InputArtifact, bounds: BBox, held: boolean
     } else if (wave && isRecord(geometry) && geometry.type === "Point" && isLngLat(geometry.coordinates)) {
       clipped = insideBounds(geometry.coordinates, bounds) ? { type: "Point", coordinates: geometry.coordinates } : null;
     } else {
-      const clippedLines = readPaths(geometry).map((path) => segments(path, bounds));
-      const paths = clippedLines.flatMap(mergeSegments);
-      if (paths.length === 0 && clippedLines.some((line) => line.some(Boolean))) {
-        return { intersects: true, reason: "Only touches the bbox at a point" };
-      }
-      clipped = paths.length ? lineGeometry(paths) : null;
+      const { value, ...outcome } = clipLines(geometry, bounds);
+      if (!value) return outcome;
+      clipped = value;
     }
     if (!clipped) return outside;
     const minutes = properties.minutes;

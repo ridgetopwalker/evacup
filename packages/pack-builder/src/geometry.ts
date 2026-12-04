@@ -1,5 +1,5 @@
 import { pointInPolygon } from "@evacup/core";
-import type { AreaGeometry, BBox, LinearRing, LngLat, Polygon, SafetyGeometry } from "@evacup/core";
+import type { AreaGeometry, BBox, LinearRing, LineGeometry, LngLat, Polygon } from "@evacup/core";
 
 type Segment = readonly [LngLat, LngLat];
 const epsilon = 1e-10;
@@ -168,7 +168,7 @@ export function areaTouchesBounds(geometry: AreaGeometry, bounds: BBox): boolean
     ring.slice(1).some((end, index) => clipSegment([ring[index], end], bounds) !== null)));
 }
 
-export function lineGeometry(paths: readonly (readonly LngLat[])[]): SafetyGeometry {
+export function lineGeometry(paths: readonly (readonly LngLat[])[]): LineGeometry {
   return paths.length === 1 ? { type: "LineString", coordinates: paths[0] }
     : { type: "MultiLineString", coordinates: paths };
 }
