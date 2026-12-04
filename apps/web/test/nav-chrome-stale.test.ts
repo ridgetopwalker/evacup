@@ -27,6 +27,6 @@ describe("no collapsible route chrome", () => {
       expect(html).not.toContain("data-collapse-weather");
     }
     expect(phone).toContain("data-instr-card");
-    expect(phone).toContain("data-more-open");
+    expect(phone).toContain("data-details-link");
   });
 });

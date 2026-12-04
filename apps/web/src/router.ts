@@ -16,6 +16,10 @@ export type RouteName =
   | "settings"
   | "flood"
   | "distant"
+  | "map"
+  | "more"
+  | "start"
+  | "details"
   | "not-found";
 
 export interface ParsedRoute {
@@ -34,6 +38,8 @@ export interface ParsedRoute {
   gps?: boolean;
   /** Optional synthetic GPS flood-pack fixture, for review and tests only. */
   floodDemo?: "low-lying" | "not-low-lying";
+  /** Screenshot / review helper: show the Stop directions confirm on Details. */
+  confirmStop?: boolean;
 }
 
 const NAMES: RouteName[] = [
@@ -52,6 +58,10 @@ const NAMES: RouteName[] = [
   "settings",
   "flood",
   "distant",
+  "map",
+  "more",
+  "start",
+  "details",
 ];
 
 function asScenario(value: string | null, fallback: ScenarioId): ScenarioId {
@@ -69,7 +79,11 @@ export function parseRoute(hash: string, search = ""): ParsedRoute {
   const q = new URLSearchParams(search);
   for (const [k, v] of new URLSearchParams(hashQuery)) q.set(k, v);
   const fallback: ScenarioId =
-    name === "go" ? "go" : name === "stay" ? "stay" : name === "flood" ? "flash-flood" : name === "distant" ? "distant" : name === "no-data" || name === "home" ? (name === "home" ? "safe" : "no-data") : "go-now";
+    name === "go" ? "go" : name === "stay" ? "stay" : name === "flood" ? "flash-flood" : name === "distant" ? "distant" : name === "no-data"
+      ? "no-data"
+      : ["nav", "about", "credits", "settings"].includes(name)
+        ? "go-now"
+        : "safe";
   const scenario = asScenario(q.get("scenario"), name === "no-data" ? "no-data" : fallback);
   if (name === "credits") name = "about";
   return {
@@ -83,6 +97,7 @@ export function parseRoute(hash: string, search = ""): ParsedRoute {
     dismissFloodAsk: q.get("dismiss") === "1",
     gps: q.get("gps") === "1",
     floodDemo: q.get("demo") === "not-low-lying" ? "not-low-lying" : q.get("demo") === "low-lying" ? "low-lying" : undefined,
+    confirmStop: q.get("confirm") === "stop",
   };
 }
 
@@ -106,6 +121,8 @@ const CREDITS_FROM: RouteName[] = [
   "no-data",
   "flood",
   "distant",
+  "map",
+  "more",
 ];
 
 function asFrom(value: string | null): RouteName | undefined {

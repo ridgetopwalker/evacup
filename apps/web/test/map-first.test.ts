@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { bindMoreSheet } from "../src/nav/moreSheet";
 import { navPhoneScreen, instructionCardFor } from "../src/screens/nav";
 import type { RouteView } from "../src/adapter/types";
 
@@ -65,47 +64,11 @@ describe("map-first route view", () => {
   });
 });
 
-describe("More sheet opens only on demand", () => {
-  function open() {
+describe("Details replaces the More sheet (tabs layout)", () => {
+  it("has no More sheet or More button; the Details button is in the bottom bar", () => {
     document.body.innerHTML = navPhoneScreen(route, { frame: false, mockPill: false });
-    bindMoreSheet(document.body);
-    const sheet = document.querySelector<HTMLElement>("#nav-sheet")!;
-    expect(sheet.hidden).toBe(true);
-    (document.querySelector("[data-more-open]") as HTMLButtonElement).click();
-    expect(sheet.hidden).toBe(false);
-    return sheet;
-  }
-
-  it("does not open from a swipe up on the bottom bar", () => {
-    document.body.innerHTML = navPhoneScreen(route, { frame: false, mockPill: false });
-    bindMoreSheet(document.body);
-    const bar = document.querySelector<HTMLElement>("#nav-bar")!;
-    bar.dispatchEvent(new PointerEvent("pointerdown", { clientY: 200 }));
-    bar.dispatchEvent(new PointerEvent("pointerup", { clientY: 80 }));
-    expect(document.querySelector<HTMLElement>("#nav-sheet")!.hidden).toBe(true);
-  });
-
-  it("closes on map pan, map zoom gesture, layer pick, reroute and arrival", () => {
-    let sheet = open();
-    const map = document.querySelector<HTMLElement>("[data-map]")!;
-    map.dispatchEvent(new PointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
-    map.dispatchEvent(new PointerEvent("pointermove", { clientX: 40, clientY: 0 }));
-    expect(sheet.hidden).toBe(true);
-
-    sheet = open();
-    document.querySelector<HTMLElement>("[data-map]")!.dispatchEvent(new Event("evacup:map-user-gesture"));
-    expect(document.querySelector<HTMLElement>("#nav-sheet")!.hidden).toBe(true);
-
-    sheet = open();
-    sheet.querySelector<HTMLElement>("[data-layer-toggle]")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(sheet.hidden).toBe(true);
-
-    sheet = open();
-    document.querySelector(".route-view")!.dispatchEvent(new Event("evacup:reroute"));
-    expect(sheet.hidden).toBe(true);
-
-    sheet = open();
-    document.querySelector(".route-view")!.dispatchEvent(new Event("evacup:arrived"));
-    expect(sheet.hidden).toBe(true);
+    expect(document.querySelector("#nav-sheet")).toBeNull();
+    expect(document.querySelector("[data-more-open]")).toBeNull();
+    expect(document.querySelector("#nav-bar a.details-btn")?.getAttribute("href")).toBe("#/details");
   });
 });

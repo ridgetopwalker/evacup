@@ -37,8 +37,10 @@ describe("lawyer navigation copy", () => {
     const html = navPhoneScreen(route, { frame: false, mockPill: false });
     expect(html).toContain("data-compass-toggle");
     expect(html).toContain('aria-label="Compass"');
-    expect(html).toContain("data-step-list");
-    expect(html).toContain(navCopy.directionsDisclaimer);
+    // Tabs layout: the step list moved to the Details screen; the start card shows the full disclaimer.
+    expect(html).toContain("data-details-link");
+    const start = navPhoneScreen(route, { frame: false, mockPill: false }, { startCard: true });
+    expect(start).toContain(navCopy.directionsDisclaimer);
     expect(html).not.toContain("data-map-only");
   });
 

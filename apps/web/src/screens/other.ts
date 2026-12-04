@@ -93,21 +93,21 @@ function pointRowHtml(p: EvacPoint): string {
   )}</button><div class="acc-panel"><p>${esc(p.detail)}</p>${pointMapHtml(p)}</div></div>`;
 }
 
-export function pointsScreen(points: EvacPoint[], frame: FrameOpts, _flags?: CreditFlags): string {
+export function pointsScreen(points: EvacPoint[], frame: FrameOpts, _flags?: CreditFlags, opts: { tab?: boolean } = {}): string {
   const rows = points.map(pointRowHtml).join("");
   return phoneShell({
     frame,
-    top: backHeader("#/home", frame),
+    top: opts.tab ? "" : backHeader("#/home", frame),
     body: `<div class="body"><h1 class="h-status page-title-tight">${t("pointsTitle")}</h1><div class="acc-stack">${rows}</div><form class="add-point" id="add-point-form" hidden><label for="add-point-name">${t("nameThisPoint")}</label><input id="add-point-name" name="name" maxlength="80" autocomplete="off" required /><div class="add-point-actions"><button class="btn primary" type="submit">${t("saveOnDevice")}</button><button class="btn ghost" type="button" data-cancel-add>${t("cancel")}</button></div><p class="fineprint">${t("pointsFineprint")}</p></form><div class="spacer"></div></div>`,
     bottom: `<button class="btn primary" type="button" data-add-point>${icon("plus")} ${t("addPoint")}</button>`,
   });
 }
 
-export function mapsScreen(pack: MapPackStatus, frame: FrameOpts, flags?: CreditFlags): string {
+export function mapsScreen(pack: MapPackStatus, frame: FrameOpts, flags?: CreditFlags, backHref = "#/home"): string {
   const on = pack.autoDownloadOnAlert;
   return phoneShell({
     frame,
-    top: backHeader("#/home", frame),
+    top: backHeader(backHref, frame),
     body: `<div class="body"><h1 class="h-status page-title-tight">${t("offlineMaps")}</h1><div class="acc-stack"><div class="acc acc-settings"><div class="acc-header"><button class="acc-row" type="button" aria-expanded="false"><span class="label label-flex">${t("autoDownload")}</span>${icon(
       "chevron",
     )}</button><button class="toggle${on ? "" : " off"}" type="button" role="switch" aria-checked="${on}" aria-label="${t("autoDownloadState")}, ${

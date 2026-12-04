@@ -40,7 +40,9 @@ export const navCopy = {
 } as const;
 
 /** Flip to false only if a start card is added that shows the full disclaimer every time. */
-export const SHOW_DEFAULT_VIEW_GUIDE_LINE = true;
+// Tabs layout (spec v2 §4.1, Lawyer L6): the start card shows the full disclaimer at every
+// navigation start, so the default-view guide line is removed.
+export const SHOW_DEFAULT_VIEW_GUIDE_LINE = false;
 
 export function fillCopy(template: string, vars: Record<string, string>): string {
   return template.replace(/\{([^}]+)\}/g, (_, key: string) => vars[key] ?? `{${key}}`);

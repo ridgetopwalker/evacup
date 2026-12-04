@@ -40,7 +40,7 @@ function adapter(store = memoryStore()) {
 }
 
 describe("route screen collapse", () => {
-  it("drops Map only and uses one More sheet on the Designer route view", async () => {
+  it("drops Map only and uses the Details screen (tabs layout) on the route view", async () => {
     const route = await adapter().getRoute("go-now");
     const html = navPhoneScreen(route, plain, {
       mapAttribution: "© OpenStreetMap",
@@ -58,9 +58,10 @@ describe("route screen collapse", () => {
     expect(html).not.toContain("Map only");
     expect(html).not.toContain("data-collapse-turn");
     expect(html).not.toContain("data-next-turn-chip");
-    expect(html).toContain("data-more-open");
-    expect(html).toContain(" More</button>");
-    expect(html).toContain(route.nextStep.instruction.replace(/.$/, ""));
+    expect(html).toContain("data-details-link");
+    expect(html).toContain(">Details</a>");
+    // Instruction is split into lead + street spans in the card; the full phrase is the accessible name.
+    expect(html).toContain("Turn right</span><span class=\"instr-street\" data-instr-street>onto Synthetic Flooded Sho");
     expect(html).toContain("I've arrived");
     expect(html).not.toContain("I'm safe");
     expect(html).toContain("OpenStreetMap");

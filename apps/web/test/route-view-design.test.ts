@@ -41,13 +41,16 @@ describe("designer route view", () => {
     expect(html).not.toContain(">Heading up<");
   });
 
-  it("keeps the Lawyer short guide line on the default view because there is no start card", () => {
-    expect(SHOW_DEFAULT_VIEW_GUIDE_LINE).toBe(true);
-    const html = navPhoneScreen(route, { frame: false, mockPill: false });
-    expect(html).toContain("Guide only. Roads may be blocked. Follow official instructions.");
-    expect(html).toContain("data-default-guide-line");
-    const more = html.slice(html.indexOf('id="nav-sheet"'));
-    expect(more).toContain(navCopy.directionsDisclaimer);
+  it("drops the short guide line: the start card shows the full disclaimer at every navigation start", () => {
+    expect(SHOW_DEFAULT_VIEW_GUIDE_LINE).toBe(false);
+    const steady = navPhoneScreen(route, { frame: false, mockPill: false });
+    expect(steady).not.toContain("data-default-guide-line");
+    const start = navPhoneScreen(route, { frame: false, mockPill: false }, { startCard: true });
+    expect(start).toContain("data-start-card");
+    expect(start).toContain(navCopy.directionsDisclaimer);
+    const el = document.createElement("div");
+    el.innerHTML = start;
+    expect(el.querySelector("[data-start-card]")?.textContent).toContain(navCopy.drivingAddon);
   });
 
   it("drops Map only, header, layers panel and weather strip from the default map", () => {

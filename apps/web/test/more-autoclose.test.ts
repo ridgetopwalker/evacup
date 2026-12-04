@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { bindMoreSheet } from "../src/nav/moreSheet";
 import { navPhoneScreen } from "../src/screens/nav";
+import { detailsScreen } from "../src/tabs/detailsScreen";
 import type { RouteView } from "../src/adapter/types";
 
 const route: RouteView = {
@@ -18,38 +18,30 @@ const route: RouteView = {
   nextStep: { instruction: "Continue", maneuver: "continue" },
 };
 
-function setup() {
-  document.body.innerHTML = navPhoneScreen(route, { frame: false, mockPill: false });
-  bindMoreSheet(document.body);
-  const sheet = document.querySelector<HTMLElement>("#nav-sheet")!;
-  (document.querySelector("[data-more-open]") as HTMLButtonElement).click();
-  return sheet;
-}
+const detailsOpts = {
+  scenario: "safe" as const,
+  practice: false,
+  alert: { kind: "none-fresh" as const, fresh: true, alertId: null, eventName: "", issuerLine: "" },
+};
 
-describe("More sheet auto-close", () => {
-  it("starts closed and closes on map pan, zoom, layer pick, reroute and arrival", () => {
+describe("Details screen replaces the More sheet (tabs layout)", () => {
+  it("the route view has no More sheet and links to Details", () => {
     const fresh = document.createElement("div");
     fresh.innerHTML = navPhoneScreen(route, { frame: false, mockPill: false });
-    expect(fresh.querySelector<HTMLElement>("#nav-sheet")!.hidden).toBe(true);
+    expect(fresh.querySelector("#nav-sheet")).toBeNull();
+    expect(fresh.querySelector("[data-more-open]")).toBeNull();
+    const link = fresh.querySelector<HTMLAnchorElement>("a.details-btn[data-details-link]");
+    expect(link?.getAttribute("href")).toBe("#/details");
+    expect(link?.textContent?.trim()).toBe("Details");
+  });
 
-    let sheet = setup();
-    expect(sheet.hidden).toBe(false);
-    const map = document.querySelector<HTMLElement>("[data-map]")!;
-    map.dispatchEvent(new PointerEvent("pointerdown", { clientX: 0, clientY: 0 }));
-    map.dispatchEvent(new PointerEvent("pointermove", { clientX: 30, clientY: 0 }));
-    expect(sheet.hidden).toBe(true);
-
-    sheet = setup();
-    document.querySelector<HTMLElement>("[data-map]")!.dispatchEvent(new WheelEvent("wheel"));
-    expect(document.querySelector<HTMLElement>("#nav-sheet")!.hidden).toBe(true);
-
-    sheet = setup();
-    const layer = sheet.querySelector<HTMLElement>("[data-layer-toggle]");
-    layer?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(sheet.hidden).toBe(true);
-
-    sheet = setup();
-    document.querySelector(".route-view")!.dispatchEvent(new Event("evacup:more-close"));
-    expect(sheet.hidden).toBe(true);
+  it("Details lists destination, steps, drive, spoken directions, layers, units and Stop directions last", () => {
+    const el = document.createElement("div");
+    el.innerHTML = detailsScreen(route, { frame: false, mockPill: false }, detailsOpts);
+    expect(el.textContent).toContain("Destination");
+    const stop = el.querySelector<HTMLElement>("[data-stop-open]");
+    expect(stop?.textContent?.trim()).toBe("Stop directions");
+    const body = el.querySelector<HTMLElement>(".details-body")!;
+    expect(body.lastElementChild?.previousElementSibling).toBe(stop);
   });
 });

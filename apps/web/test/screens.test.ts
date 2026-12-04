@@ -5,6 +5,7 @@ import { bindInteractions, createApp } from "../src/app";
 import { decisionScreen } from "../src/screens/decision";
 import { navDesktopScreen, navPhoneScreen } from "../src/screens/nav";
 import { alertDetailScreen, mapsScreen, practiceScreen } from "../src/screens/other";
+import { detailsScreen } from "../src/tabs/detailsScreen";
 import { safeHref } from "../src/ui/html";
 
 const frame = { frame: true, mockPill: true };
@@ -36,15 +37,11 @@ describe("screens", () => {
     expect(acc.querySelector(".acc-row")!.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("bindInteractions expands the nav bottom sheet", async () => {
-    const root = document.createElement("div");
-    document.body.appendChild(root);
-    root.innerHTML = navPhoneScreen(await a.getRoute("go-now"), plain, { mapAttribution: osmMark });
-    bindInteractions(root, { core: a, render: async () => {} });
-    const sheet = root.querySelector<HTMLElement>("#nav-sheet")!;
-    expect(sheet.hidden).toBe(true);
-    (root.querySelector("[data-more-open]") as HTMLButtonElement).click();
-    expect(sheet.hidden).toBe(false);
+  it("route view links to the Details screen instead of a More sheet", async () => {
+    const html = navPhoneScreen(await a.getRoute("go-now"), plain, { mapAttribution: osmMark });
+    expect(html).not.toContain('id="nav-sheet"');
+    expect(html).toContain('href="#/details"');
+    expect(html).toContain(">Details</a>");
   });
 
   it("nav screens credit OpenStreetMap and use usesTrail copy", async () => {
@@ -52,8 +49,9 @@ describe("screens", () => {
     expect(navPhoneScreen(r, plain, { mapAttribution: osmMark })).toContain("© OpenStreetMap");
     expect(navDesktopScreen(r, plain, { mapAttribution: osmMark })).toContain("© OpenStreetMap");
     expect(navDesktopScreen(r, plain, { mapAttribution: osmMark })).toContain('class="desktop"');
-    expect(navPhoneScreen(r, plain, { mapAttribution: osmMark })).toContain("uses a trail");
-    expect(navPhoneScreen({ ...r, usesTrail: false }, plain, { mapAttribution: osmMark })).not.toContain("uses a trail");
+    const d = { scenario: "safe" as const, practice: false, alert: { kind: "none-fresh" as const, fresh: true, alertId: null, eventName: "", issuerLine: "" } };
+    expect(detailsScreen(r, plain, d)).toContain("uses a trail");
+    expect(detailsScreen({ ...r, usesTrail: false }, plain, d)).not.toContain("uses a trail");
   });
 
   it("practice mode stays on #/nav", async () => {
@@ -99,7 +97,10 @@ describe("screens", () => {
     const app = createApp(root, a);
     history.replaceState(null, "", "#/no-data");
     await app.render();
-    expect(root.textContent).toContain("The alert feed is stale or unavailable. This is not an all-clear.");
+    // Tabs layout Home (Lawyer 2:15 PM stale wording).
+    expect(root.textContent).toContain("Alert status unknown");
+    expect(root.textContent).toContain("Can't check for official alerts right now. If you felt a strong earthquake, go now. Follow official instructions.");
+    expect(root.textContent).not.toContain("No active official alert");
     app.destroy();
   });
 

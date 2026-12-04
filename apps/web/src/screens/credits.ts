@@ -2,6 +2,7 @@ import { t } from "../i18n/en";
 import type { MapPackStatus } from "../adapter/types";
 import { esc } from "../ui/html";
 import { backHeader, phoneShell, type FrameOpts } from "./shell";
+import { TEST_BUILD_BANNER_TEXT } from "../ui/testBanner";
 
 /**
  * About screen. Data-licence and attribution lines come from the loaded pack
@@ -50,7 +51,9 @@ export function aboutScreen(frame: FrameOpts, backHref = "#/home", pack?: MapPac
   return phoneShell({
     frame,
     top: backHeader(backHref, frame),
-    body: `<div class="body credits-body"><h1 class="h-status page-title-tight">${esc(t("aboutTitle"))}</h1>${packSections}${section(
+    body: `<div class="body credits-body"><h1 class="h-status page-title-tight">${esc(t("aboutTitle"))}</h1><p class="fineprint about-test-notice" data-notice-text>${esc(
+      TEST_BUILD_BANNER_TEXT,
+    )}</p>${packSections}${section(
       t("creditsAboutHeading"),
       aboutParas,
     )}${packDetails}${synthetic ? `<p class="fineprint" data-synthetic-note>${esc(synthetic)}</p>` : ""}<div class="spacer"></div></div>`,

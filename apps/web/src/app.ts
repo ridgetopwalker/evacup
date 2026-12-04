@@ -16,12 +16,22 @@ import { bindDangerZoneToggles, registerDangerZoneMap, syncDangerZoneToggles, un
 import { bindLiveNav, type LiveNavSession } from "./nav/liveNav";
 import { getLastWalkRoute, noRouteView, rerouteWalk, routeViewFromCore } from "./adapter/coreAdapter";
 import { CoreNavProgress, setNavProgressProvider } from "./nav/navProgress";
-import { bindMoreSheet } from "./nav/moreSheet";
 import { aboutScreen } from "./screens/credits";
 import { settingsScreen } from "./screens/settings";
 import { instructionCardFor, stepRowsHtml } from "./screens/nav";
 import { writeUnitsPreference, type UnitsPreference } from "./nav/units";
-import { testBuildBannerHtml } from "./ui/testBanner";
+import { homeTabScreen, withTabChrome } from "./tabs/homeTabs";
+import { mapTabScreen } from "./tabs/mapTab";
+import { moreTabScreen } from "./tabs/moreTab";
+import { goNowStartScreen } from "./tabs/startScreen";
+import { detailsScreen } from "./tabs/detailsScreen";
+import type { AlertState } from "./tabs/alertState";
+import { allowHideTestNotice, bannerVisible, loadShowTestNotice } from "./tabs/testNotice";
+import { arrivalApplies, clearArrival, loadArrival } from "./tabs/arrival";
+import { ensureNavSession, isStartCardOpen, startNavSession } from "./tabs/navSession";
+import { goNowBarHtml, officialAlertBannerHtml, scenarioQuery, tabBarHtml, testBannerFlowHtml } from "./tabs/shellChrome";
+import { backHeaderHtml, bindTabsInteractions, loadAlertState, maybeCloseStartCardByDistance, previousTabHref, type ChromeSpec } from "./tabs/appTabs";
+import { bindNavNoticeControls, isDemoLocation, isOutsidePackBounds, syncNoRouteControls, updateOutsideNotice } from "./nav/navNotices";
 
 const DESKTOP_MIN_WIDTH = 900;
 
@@ -84,7 +94,6 @@ export function bindInteractions(root: HTMLElement, opts: BindOpts): void {
       void opts.onDownloadMaps?.();
     });
   });
-  if (root.querySelector(".route-view #nav-sheet.more-sheet")) bindMoreSheet(root);
   root.querySelectorAll<HTMLElement>("[data-sheet-toggle]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const sheet = btn.closest(".sheet-slim");
@@ -231,6 +240,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
   let renderSeq = 0;
   let lastDesktop = typeof window !== "undefined" && window.innerWidth >= desktopMin;
   let destroyed = false;
+  let tabsCleanup: (() => void) | null = null;
+  let packBounds: readonly [number, number, number, number] | undefined;
 
   function clearMap() {
     if (unmountMap) {
@@ -254,20 +265,81 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     try {
 
     let html = "";
+    let alert: AlertState = { kind: "none-fresh", fresh: true, alertId: null, eventName: "", issuerLine: "" };
+    let chrome: ChromeSpec = { kind: "none" };
     let routeView: RouteView | undefined;
     let layerData: MapLayerData | undefined;
     let weather: WeatherView | undefined;
     const practice = route.practice;
     switch (route.name) {
       case "home":
-        html = decisionScreen(await core.getDecision("safe"), frame);
-        break;
       case "go":
       case "go-now":
       case "stay":
-      case "no-data":
-        html = decisionScreen(await core.getDecision(route.name as ScenarioId, { practice }), frame);
+      case "no-data": {
+        // Tabs layout: these hashes all show the Home tab for their preview alert scenario.
+        const scenario: ScenarioId = route.name === "home" ? route.scenario : (route.name as ScenarioId);
+        alert = await loadAlertState(core, scenario, practice);
+        const homeDecision = await core.getDecision("safe", { practice });
+        const warningDecision = alert.kind === "warning" ? await core.getDecision("go-now", { practice }) : undefined;
+        const stored = loadArrival();
+        const arrival = arrivalApplies(stored, alert) ? stored : null;
+        // Warning ended (cancelled or downgraded to no alert): clear the stored arrival.
+        if (stored && !arrival && alert.kind === "none-fresh") clearArrival();
+        html = homeTabScreen(frame, { alert, arrival, scenario, practice, homeRows: homeDecision.rows, warningDecision });
+        chrome = { kind: "tab", tab: "home", scenario };
         break;
+      }
+      case "map": {
+        alert = await loadAlertState(core, route.scenario, practice);
+        layerData = await core.getMapLayers();
+        html = mapTabScreen(frame, { scenario: route.scenario, practice, alert });
+        chrome = { kind: "tab", tab: "map", scenario: route.scenario };
+        break;
+      }
+      case "more": {
+        alert = await loadAlertState(core, route.scenario, practice);
+        html = moreTabScreen(frame, {
+          alert,
+          scenario: route.scenario,
+          practice,
+          showSwitch: allowHideTestNotice(),
+          switchOn: loadShowTestNotice(),
+        });
+        chrome = { kind: "tab", tab: "more", scenario: route.scenario };
+        break;
+      }
+      case "start": {
+        alert = await loadAlertState(core, route.scenario, practice);
+        if (alert.kind === "warning") {
+          // During a Warning the GO NOW bar starts directions directly; no start screen.
+          location.replace(`#/home${scenarioQuery(route.scenario, practice)}`);
+          return;
+        }
+        html = goNowStartScreen(frame, {
+          alert,
+          scenario: route.scenario,
+          practice,
+          backHref: previousTabHref(route.scenario, practice),
+        });
+        chrome = { kind: "takeover", startScreen: true };
+        break;
+      }
+      case "details": {
+        alert = await loadAlertState(core, route.scenario, practice);
+        routeView = await core.getRoute(route.scenario);
+        weather = await core.getWeather();
+        html = detailsScreen(routeView, frame, {
+          scenario: route.scenario,
+          practice,
+          layers: loadLayerVisibility(),
+          weather,
+          alert,
+          confirmStop: route.confirmStop,
+        });
+        chrome = { kind: "takeover" };
+        break;
+      }
       case "flood": {
         const demo = route.floodDemo;
         const hasGps = Boolean(route.gps) || demo !== undefined;
@@ -297,25 +369,66 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         weather = await core.getWeather();
         const desktop = route.desktop || window.innerWidth >= desktopMin;
         const pack = await core.getMapPack();
-        const navOpts = { practice, scenario: route.scenario, desktop: route.desktop, layers: loadLayerVisibility(), weather, mapAttribution: pack.mapAttribution };
+        alert = await loadAlertState(core, route.scenario, practice);
+        // Review/screenshot helper: simulate the no-route fallback inside the pack.
+        if (/[?&]sim=noroute/.test(location.hash)) routeView = noRouteView(routeView);
+        if (location.hash.includes("start=1")) {
+          startNavSession();
+          // Consume the flag so a re-render (Got it, layer toggle) does not reopen the start card.
+          const cleaned = location.hash.replace(/([?&])start=1(&|$)/, (_m, a: string, b: string) => (b ? a : "")).replace(/[?&]$/, "");
+          history.replaceState(history.state, "", cleaned || "#/nav");
+        } else ensureNavSession();
+        const navOpts = {
+          practice,
+          scenario: route.scenario,
+          desktop: route.desktop,
+          layers: loadLayerVisibility(),
+          weather,
+          mapAttribution: pack.mapAttribution,
+          startCard: isStartCardOpen(),
+          detailsHref: `#/details${scenarioQuery(route.scenario, practice)}`,
+        };
         html = desktop ? navDesktopScreen(routeView, frame, navOpts) : navPhoneScreen(routeView, frame, navOpts);
+        chrome = { kind: "takeover", navStartCard: !desktop && isStartCardOpen() };
         break;
       }
       case "alert":
-        html = alertDetailScreen(await core.getAlertDetail(route.scenario, { practice }), frame);
+        alert = await loadAlertState(core, route.scenario, practice);
+        html = withTabChrome(
+          alertDetailScreen(await core.getAlertDetail(route.scenario, { practice }), frame, previousTabHref(route.scenario, practice)),
+          goNowBarHtml(alert, route.scenario, practice) + tabBarHtml(null, route.scenario, practice),
+        );
         break;
-      case "practice":
-        html = practiceScreen(frame);
+      case "practice": {
+        alert = await loadAlertState(core, route.scenario, false);
+        const back = previousTabHref(route.scenario, false);
+        html = withTabChrome(
+          practiceScreen(frame).replace('<div class="tape" aria-hidden="true"></div>', backHeaderHtml(back)),
+          goNowBarHtml(alert, route.scenario, false) + tabBarHtml("home", route.scenario, false),
+        );
         break;
+      }
       case "points":
-        html = pointsScreen(await core.listPoints(), frame, { practice, scenario: route.scenario, desktop: route.desktop });
+        alert = await loadAlertState(core, route.scenario, practice);
+        html = withTabChrome(
+          pointsScreen(await core.listPoints(), frame, { practice, scenario: route.scenario, desktop: route.desktop }, { tab: true }),
+          goNowBarHtml(alert, route.scenario, practice) + tabBarHtml("points", route.scenario, practice),
+        );
         break;
       case "maps":
-        html = mapsScreen(await core.getMapPack(), frame, { practice, scenario: route.scenario, desktop: route.desktop });
+        alert = await loadAlertState(core, route.scenario, practice);
+        html = withTabChrome(
+          mapsScreen(await core.getMapPack(), frame, { practice, scenario: route.scenario, desktop: route.desktop }, `#/more${scenarioQuery(route.scenario, practice)}`),
+          goNowBarHtml(alert, route.scenario, practice) + tabBarHtml("more", route.scenario, practice),
+        );
         break;
       case "about":
       case "credits":
-        html = aboutScreen(frame, aboutBackHref(route), await core.getMapPack());
+        alert = await loadAlertState(core, route.scenario, practice);
+        html = withTabChrome(
+          aboutScreen(frame, aboutBackHref(route), await core.getMapPack()),
+          goNowBarHtml(alert, route.scenario, practice) + tabBarHtml(route.from === "more" ? "more" : null, route.scenario, practice),
+        );
         break;
       case "settings":
         html = settingsScreen(frame, route.from === "nav" ? "#/nav" : "#/home");
@@ -327,8 +440,17 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     }
     if (seq !== renderSeq) return;
     clearMap();
-    root.innerHTML = testBuildBannerHtml() + html;
-    document.body.classList.add("has-test-banner");
+    const alertState: AlertState = alert ?? { kind: "none-fresh", fresh: true, alertId: null, eventName: "", issuerLine: "" };
+    const showBanner = bannerVisible({
+      alertKind: alertState.kind,
+      startScreen: chrome.kind === "takeover" && chrome.startScreen,
+      navStartCard: chrome.kind === "takeover" && chrome.navStartCard,
+    });
+    const officialBanner = officialAlertBannerHtml(alertState, route.scenario, practice, { compact: route.name === "nav" || route.name === "details" });
+    root.innerHTML = testBannerFlowHtml(showBanner) + officialBanner + html;
+    document.body.classList.toggle("has-test-banner", showBanner);
+    tabsCleanup?.();
+    tabsCleanup = bindTabsInteractions(root, { render, routeName: route.name, scenario: route.scenario, practice, alert: alertState, routeView, releaseWakeLock: () => liveNav?.releaseWakeLock() });
     bindInteractions(root, {
       core,
       render,
@@ -357,6 +479,19 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       },
     });
 
+    const tabMap = root.querySelector<HTMLElement>(".tab-map [data-area-map]");
+    if (tabMap) {
+      try {
+        const tabHandle = await mountAreaMap(tabMap, layerData ?? (await core.getMapLayers()));
+        registerDangerZoneMap(tabHandle);
+        miniMapDisposers.push(() => {
+          unregisterDangerZoneMap(tabHandle);
+          tabHandle.destroy();
+        });
+      } catch {
+        /* map unavailable: the tab still shows GO NOW and the tab bar */
+      }
+    }
     const mapEl = root.querySelector<HTMLElement>("[data-map]");
     if (mapEl && routeView) {
       const handle = await mountMap(mapEl, routeView, { layers: layerData, visibility: loadLayerVisibility() });
@@ -367,6 +502,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       };
       setMapVisibility = handle.setVisibility;
       clearLegacyNavChrome();
+      packBounds = layerData?.bounds;
       if (root.querySelector(".route-view")) {
         liveNav = bindLiveNav(root, handle, routeView.start);
         const view = root.querySelector<HTMLElement>(".route-view");
@@ -375,6 +511,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
           if (rerouteBusy || !routeView) return;
           const detail = (event as CustomEvent<{ lat: number; lon: number; accuracyM: number }>).detail;
           if (!detail) return;
+          // Outside the loaded pack: do not route and do not show "No route found" (Sean 2:46 PM PT).
+          if (isDemoLocation() || isOutsidePackBounds(detail.lat, detail.lon, packBounds)) return;
           rerouteBusy = true;
           try {
             const result = rerouteWalk({ lat: detail.lat, lon: detail.lon, accuracyM: detail.accuracyM });
@@ -405,6 +543,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
             const dist = root.querySelector<HTMLElement>("[data-instr-distance]");
             if (dist) dist.textContent = card.distance;
             view?.setAttribute("data-route-state", card.state);
+            syncNoRouteControls(root, card.state === "no-route");
             const steps = root.querySelector<HTMLElement>("ol.steps");
             if (steps) steps.innerHTML = routeView.noRoute ? "" : stepRowsHtml(routeView);
           } finally {
@@ -412,6 +551,17 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
           }
         };
         view?.addEventListener("evacup:reroute", onReroute);
+        view?.addEventListener("evacup:nav-fix", (event: Event) => {
+          const d = (event as CustomEvent<{ lat: number; lon: number; accuracyM: number }>).detail;
+          if (!d || !view) return;
+          maybeCloseStartCardByDistance(root, d.lat, d.lon, d.accuracyM, () => void render());
+          updateOutsideNotice(root, isOutsidePackBounds(d.lat, d.lon, packBounds) && !isDemoLocation());
+        });
+        bindNavNoticeControls(root, {
+          onDemoLocation: () => {
+            if (routeView?.start) handle.easeToCenter?.(routeView.start);
+          },
+        });
       }
       if (seq !== renderSeq) {
         clearMap();
@@ -424,7 +574,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       clearMap();
       document.body.classList.add("has-test-banner");
       root.innerHTML =
-        testBuildBannerHtml() +
+        testBannerFlowHtml(true) +
         `<div class="phone route-view" data-route-state="maps-check-failed"><section class="instr-card msg"><div class="instr-txt"><div class="instr-main">${t("mapsCheckFailed")}</div></div></section><div class="map-wrap route-map"></div><div class="route-bar"><div class="bar-row"><a class="btn safe route-safe-action" href="#/home">${t("imSafe")}</a></div></div></div>`;
       document.title = "Maps unavailable · EvacUp";
     }
@@ -438,6 +588,12 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       void render();
     }
   };
+  const syncTextScale = () => {
+    const px = parseFloat(getComputedStyle(document.documentElement).fontSize || "16");
+    document.documentElement.dataset.textScale = px >= 24 ? "large" : "normal";
+  };
+  syncTextScale();
+  window.addEventListener("resize", syncTextScale);
   window.addEventListener("hashchange", onHash);
   window.addEventListener("resize", onResize);
 
@@ -447,6 +603,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       destroyed = true;
       renderSeq += 1;
       window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("resize", syncTextScale);
       window.removeEventListener("resize", onResize);
       clearMap();
     },

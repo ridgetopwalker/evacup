@@ -156,6 +156,12 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
         lastPos = progress.snappedPosition ? [progress.snappedPosition[0], progress.snappedPosition[1]] : raw;
         if (follow) handle.easeToCenter?.(lastPos);
         const view = root.querySelector(".route-view");
+        // Start-card 50 m auto-close (tabs layout). Coordinates stay in the browser.
+        view?.dispatchEvent(
+          new CustomEvent("evacup:nav-fix", {
+            detail: { lat: raw[1], lon: raw[0], accuracyM: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 0 },
+          }),
+        );
         if (progress.arrived) view?.dispatchEvent(new Event("evacup:arrived"));
         if (progress.offRoute) {
           view?.dispatchEvent(

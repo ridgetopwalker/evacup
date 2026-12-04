@@ -308,6 +308,8 @@ export interface OfficialAlertText {
   instruction?: string;
   /** Exercise/Test alerts are labeled practice. */
   practice: boolean;
+  /** CAP info.event, verbatim (e.g. "Tsunami Advisory"). */
+  event?: string;
 }
 
 /** Official-alert detail shown on #/alert. Comes from the adapter, never hardcoded in the screen. */

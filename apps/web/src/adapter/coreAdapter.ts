@@ -370,6 +370,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       asOfText: `${t("asOf")} ${formatPtAsOf(alert.sent)}`,
       practice: alert.status === "Exercise" || alert.status === "Test",
     };
+    if (info.event) text.event = info.event;
     if (info.headline !== undefined) text.headline = info.headline;
     if (info.description !== undefined) text.description = info.description;
     if (info.instruction !== undefined) text.instruction = info.instruction;
