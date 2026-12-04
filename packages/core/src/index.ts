@@ -9,5 +9,6 @@ export {
   pointInPolygon,
 } from "./geo/index.js";
 export { createEd25519Verifier, createPackReader, PackSignatureError, packSignaturePayload } from "./pack/index.js";
+export { checkSafetyInvariants, SAFETY_GEOMETRY_TOLERANCE_M, SEASIDE_PACK_BUDGET_BYTES } from "./pack/safety.js";
 export { createRouter } from "./router/index.js";
 export { evaluateRules, rulesV1 } from "./rules/index.js";

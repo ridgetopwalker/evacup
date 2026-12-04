@@ -248,13 +248,19 @@ export interface PackDatasetSource {
   readonly version: string;
   readonly license: string;
   readonly attribution: string;
+  /** Schema v2. ISO 8601 timestamp with an offset or Z. */
+  readonly retrievedAt?: string;
 }
+
+export type PackFileClass = "S" | "H";
 
 export interface PackFile {
   readonly path: string;
   /** SHA-256 digest encoded as hexadecimal. */
   readonly sha256: string;
   readonly bytes: number;
+  /** Schema v2. S is safety-critical, H is helpful. */
+  readonly class?: PackFileClass;
 }
 
 export interface PackSignature {
@@ -272,8 +278,90 @@ export interface PackManifest {
   readonly builtAt: string;
   readonly sources: readonly PackDatasetSource[];
   readonly files: readonly PackFile[];
+  /** Schema v2. Path of the class-S inventory entry in files. */
+  readonly safetyInventory?: string;
   readonly signature: PackSignature;
 }
+
+export interface SafetyInventoryExclusion {
+  readonly featureId: string;
+  readonly reason: string;
+}
+
+export interface SafetyInventorySafePoint {
+  readonly featureId: string;
+  readonly safePointId: string;
+  /** True only with an official source record confirming that the VES is built. */
+  readonly builtVes?: boolean;
+  readonly unreachableReason?: string;
+}
+
+export interface SafetyInventoryLayer {
+  /** ID of the class-S layer in the pack's source metadata. */
+  readonly sourceId: string;
+  readonly dataset: string;
+  readonly version: string;
+  /** Stable source feature IDs after selecting features intersecting the pack area. */
+  readonly inputFeatureIds: readonly string[];
+  /** Stable source feature IDs represented in the output, counted once per source feature. */
+  readonly outputFeatureIds: readonly string[];
+  readonly exclusions: readonly SafetyInventoryExclusion[];
+  /** Source IDs of retained polygon and line features that require geometry comparisons. */
+  readonly geometryFeatureIds?: readonly string[];
+  readonly officialSafePoints?: readonly SafetyInventorySafePoint[];
+}
+
+export interface SafetyInventory {
+  readonly layers: readonly SafetyInventoryLayer[];
+}
+
+export type SafetyGeometry = AreaGeometry
+  | { readonly type: "LineString"; readonly coordinates: readonly LngLat[] }
+  | { readonly type: "MultiLineString"; readonly coordinates: readonly (readonly LngLat[])[] };
+
+export interface SafetyGeometryCheck {
+  readonly sourceId: string;
+  readonly featureId: string;
+  /** Source geometry clipped to the pack area before simplification. */
+  readonly source: SafetyGeometry;
+  /** Final geometry for the same source feature, or null when missing. */
+  readonly output: SafetyGeometry | null;
+}
+
+export interface SafetyPackSize {
+  readonly files: readonly (PackFile & { readonly class: PackFileClass })[];
+  readonly manifestBytes: number;
+}
+
+export interface SafetyInvariantInput {
+  readonly inventory: SafetyInventory;
+  /** One comparison for each retained class-S polygon or line. */
+  readonly geometryChecks: readonly SafetyGeometryCheck[];
+  readonly zoneTestPoints: readonly LngLat[];
+  readonly safePoints: readonly SafePoint[];
+  readonly graph: RoutingGraph;
+  /** Nodes inside the evacuation area from which connectivity is checked. */
+  readonly evacuationStartNodeIds: readonly string[];
+  readonly pack: SafetyPackSize;
+  readonly trimmedPack?: SafetyPackSize;
+}
+
+export type SafetyInvariantFailureCode =
+  | "conservation" | "geometry-fidelity" | "zone-classification"
+  | "safe-point-reachability" | "unbuilt-ves"
+  | "budget-input" | "budget-exceeded" | "safety-file-changed";
+
+export interface SafetyInvariantFailure {
+  readonly code: SafetyInvariantFailureCode;
+  readonly message: string;
+  readonly sourceId?: string;
+  readonly featureId?: string;
+  readonly path?: string;
+}
+
+export type SafetyInvariantResult =
+  | { readonly ok: true; readonly failures: readonly [] }
+  | { readonly ok: false; readonly failures: readonly SafetyInvariantFailure[] };
 
 export interface Zone {
   readonly id: string;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRouter, evaluateRules, parseCapXml, pointInPolygon, rulesV1 } from "../dist/browser.js";
+import { checkSafetyInvariants, createRouter, evaluateRules, parseCapXml, pointInPolygon, rulesV1 } from "../dist/browser.js";
 
 const polygon = {
   type: "Polygon",
@@ -28,4 +28,11 @@ assert.equal(decision.mode, null);
 const router = createRouter({ nodes: [], edges: [] }, []);
 assert.deepEqual(router.route({ start: [0, 0], mode: "walk" }), { status: "unreachable" });
 
-console.log("Browser bundle smoke OK (geometry, CAP, rules, routing)");
+const safetyVectors = JSON.parse(readFileSync(new URL("../../../fixtures/vectors/safety.v1.json", import.meta.url), "utf8"));
+assert.ok(safetyVectors.cases.length > 0);
+for (const { id, input, expected } of safetyVectors.cases) {
+  const { ok, failures } = checkSafetyInvariants(input);
+  assert.deepEqual({ ok, failureCodes: failures.map(({ code }) => code) }, expected, id);
+}
+
+console.log("Browser bundle smoke OK (geometry, CAP, rules, routing, safety)");

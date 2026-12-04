@@ -1,0 +1,447 @@
+{
+  "version": 1,
+  "area": "safety",
+  "cases": [
+    {
+      "id": "unexplained-s-feature-loss",
+      "input": {
+        "inventory": {
+          "layers": [
+            {
+              "sourceId": "synthetic-wave-arrival",
+              "dataset": "Synthetic wave-arrival records",
+              "version": "1",
+              "inputFeatureIds": ["west", "east"],
+              "outputFeatureIds": ["west"],
+              "exclusions": []
+            }
+          ]
+        },
+        "geometryChecks": [],
+        "zoneTestPoints": [],
+        "safePoints": [],
+        "graph": { "nodes": [], "edges": [] },
+        "evacuationStartNodeIds": [],
+        "pack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "wave-arrival.json",
+              "bytes": 1000,
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "class": "S"
+            }
+          ]
+        }
+      },
+      "expected": { "ok": false, "failureCodes": ["conservation"] }
+    },
+    {
+      "id": "itemized-duplicate-exclusion",
+      "input": {
+        "inventory": {
+          "layers": [
+            {
+              "sourceId": "synthetic-wave-arrival",
+              "dataset": "Synthetic wave-arrival records",
+              "version": "1",
+              "inputFeatureIds": ["west", "east"],
+              "outputFeatureIds": ["west"],
+              "exclusions": [
+                {
+                  "featureId": "east",
+                  "reason": "Duplicate source record of west"
+                }
+              ]
+            }
+          ]
+        },
+        "geometryChecks": [],
+        "zoneTestPoints": [],
+        "safePoints": [],
+        "graph": { "nodes": [], "edges": [] },
+        "evacuationStartNodeIds": [],
+        "pack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "wave-arrival.json",
+              "bytes": 1000,
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "class": "S"
+            }
+          ]
+        }
+      },
+      "expected": { "ok": true, "failureCodes": [] }
+    },
+    {
+      "id": "blank-exclusion-reason",
+      "input": {
+        "inventory": {
+          "layers": [
+            {
+              "sourceId": "synthetic-wave-arrival",
+              "dataset": "Synthetic wave-arrival records",
+              "version": "1",
+              "inputFeatureIds": ["west", "east"],
+              "outputFeatureIds": ["west"],
+              "exclusions": [
+                {
+                  "featureId": "east",
+                  "reason": " "
+                }
+              ]
+            }
+          ]
+        },
+        "geometryChecks": [],
+        "zoneTestPoints": [],
+        "safePoints": [],
+        "graph": { "nodes": [], "edges": [] },
+        "evacuationStartNodeIds": [],
+        "pack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "wave-arrival.json",
+              "bytes": 1000,
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "class": "S"
+            }
+          ]
+        }
+      },
+      "expected": { "ok": false, "failureCodes": ["conservation"] }
+    },
+    {
+      "id": "same-count-feature-substitution",
+      "input": {
+        "inventory": {
+          "layers": [
+            {
+              "sourceId": "synthetic-wave-arrival",
+              "dataset": "Synthetic wave-arrival records",
+              "version": "1",
+              "inputFeatureIds": ["west", "east"],
+              "outputFeatureIds": ["west", "unrelated"],
+              "exclusions": []
+            }
+          ]
+        },
+        "geometryChecks": [],
+        "zoneTestPoints": [],
+        "safePoints": [],
+        "graph": { "nodes": [], "edges": [] },
+        "evacuationStartNodeIds": [],
+        "pack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "wave-arrival.json",
+              "bytes": 1000,
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "class": "S"
+            }
+          ]
+        }
+      },
+      "expected": { "ok": false, "failureCodes": ["conservation", "conservation"] }
+    },
+    {
+      "id": "download-at-limit-including-manifest",
+      "input": {
+        "inventory": {
+          "layers": [
+            {
+              "sourceId": "synthetic-wave-arrival",
+              "dataset": "Synthetic wave-arrival records",
+              "version": "1",
+              "inputFeatureIds": ["west", "east"],
+              "outputFeatureIds": ["west", "east"],
+              "exclusions": []
+            }
+          ]
+        },
+        "geometryChecks": [],
+        "zoneTestPoints": [],
+        "safePoints": [],
+        "graph": { "nodes": [], "edges": [] },
+        "evacuationStartNodeIds": [],
+        "pack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "wave-arrival.json",
+              "bytes": 24999500,
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "class": "S"
+            }
+          ]
+        }
+      },
+      "expected": { "ok": true, "failureCodes": [] }
+    },
+    {
+      "id": "over-budget-resolved-by-h-simplification",
+      "input": {
+        "inventory": {
+          "layers": [
+            {
+              "sourceId": "synthetic-wave-arrival",
+              "dataset": "Synthetic wave-arrival records",
+              "version": "1",
+              "inputFeatureIds": ["west", "east"],
+              "outputFeatureIds": ["west", "east"],
+              "exclusions": []
+            }
+          ]
+        },
+        "geometryChecks": [],
+        "zoneTestPoints": [],
+        "safePoints": [],
+        "graph": { "nodes": [], "edges": [] },
+        "evacuationStartNodeIds": [],
+        "pack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "wave-arrival.json",
+              "bytes": 20000000,
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "class": "S"
+            },
+            {
+              "path": "basemap.pmtiles",
+              "bytes": 6000000,
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "class": "H"
+            }
+          ]
+        },
+        "trimmedPack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "wave-arrival.json",
+              "bytes": 20000000,
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "class": "S"
+            },
+            {
+              "path": "basemap.pmtiles",
+              "bytes": 4999500,
+              "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "class": "H"
+            }
+          ]
+        }
+      },
+      "expected": { "ok": true, "failureCodes": [] }
+    },
+    {
+      "id": "over-budget-resolved-by-h-removal",
+      "input": {
+        "inventory": {
+          "layers": [
+            {
+              "sourceId": "synthetic-wave-arrival",
+              "dataset": "Synthetic wave-arrival records",
+              "version": "1",
+              "inputFeatureIds": ["west", "east"],
+              "outputFeatureIds": ["west", "east"],
+              "exclusions": []
+            }
+          ]
+        },
+        "geometryChecks": [],
+        "zoneTestPoints": [],
+        "safePoints": [],
+        "graph": { "nodes": [], "edges": [] },
+        "evacuationStartNodeIds": [],
+        "pack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "wave-arrival.json",
+              "bytes": 20000000,
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "class": "S"
+            },
+            {
+              "path": "basemap.pmtiles",
+              "bytes": 6000000,
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "class": "H"
+            }
+          ]
+        },
+        "trimmedPack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "wave-arrival.json",
+              "bytes": 20000000,
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "class": "S"
+            }
+          ]
+        }
+      },
+      "expected": { "ok": true, "failureCodes": [] }
+    },
+    {
+      "id": "h-removal-alone-still-over-budget",
+      "input": {
+        "inventory": {
+          "layers": [
+            {
+              "sourceId": "synthetic-wave-arrival",
+              "dataset": "Synthetic wave-arrival records",
+              "version": "1",
+              "inputFeatureIds": ["west", "east"],
+              "outputFeatureIds": ["west", "east"],
+              "exclusions": []
+            }
+          ]
+        },
+        "geometryChecks": [],
+        "zoneTestPoints": [],
+        "safePoints": [],
+        "graph": { "nodes": [], "edges": [] },
+        "evacuationStartNodeIds": [],
+        "pack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "wave-arrival.json",
+              "bytes": 24999501,
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "class": "S"
+            },
+            {
+              "path": "basemap.pmtiles",
+              "bytes": 2000,
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "class": "H"
+            }
+          ]
+        },
+        "trimmedPack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "wave-arrival.json",
+              "bytes": 24999501,
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "class": "S"
+            }
+          ]
+        }
+      },
+      "expected": { "ok": false, "failureCodes": ["budget-exceeded"] }
+    },
+    {
+      "id": "over-budget-trim-would-drop-s",
+      "input": {
+        "inventory": {
+          "layers": [
+            {
+              "sourceId": "synthetic-wave-arrival",
+              "dataset": "Synthetic wave-arrival records",
+              "version": "1",
+              "inputFeatureIds": ["west", "east"],
+              "outputFeatureIds": ["west", "east"],
+              "exclusions": []
+            }
+          ]
+        },
+        "geometryChecks": [],
+        "zoneTestPoints": [],
+        "safePoints": [],
+        "graph": { "nodes": [], "edges": [] },
+        "evacuationStartNodeIds": [],
+        "pack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "wave-arrival.json",
+              "bytes": 24999501,
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "class": "S"
+            },
+            {
+              "path": "basemap.pmtiles",
+              "bytes": 2000,
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "class": "H"
+            }
+          ]
+        },
+        "trimmedPack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "basemap.pmtiles",
+              "bytes": 2000,
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "class": "H"
+            }
+          ]
+        }
+      },
+      "expected": { "ok": false, "failureCodes": ["safety-file-changed"] }
+    },
+    {
+      "id": "same-size-s-replacement-is-a-change",
+      "input": {
+        "inventory": {
+          "layers": [
+            {
+              "sourceId": "synthetic-wave-arrival",
+              "dataset": "Synthetic wave-arrival records",
+              "version": "1",
+              "inputFeatureIds": ["west", "east"],
+              "outputFeatureIds": ["west", "east"],
+              "exclusions": []
+            }
+          ]
+        },
+        "geometryChecks": [],
+        "zoneTestPoints": [],
+        "safePoints": [],
+        "graph": { "nodes": [], "edges": [] },
+        "evacuationStartNodeIds": [],
+        "pack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "wave-arrival.json",
+              "bytes": 20000000,
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "class": "S"
+            },
+            {
+              "path": "basemap.pmtiles",
+              "bytes": 6000000,
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "class": "H"
+            }
+          ]
+        },
+        "trimmedPack": {
+          "manifestBytes": 500,
+          "files": [
+            {
+              "path": "wave-arrival.json",
+              "bytes": 20000000,
+              "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "class": "S"
+            }
+          ]
+        }
+      },
+      "expected": { "ok": false, "failureCodes": ["safety-file-changed"] }
+    }
+  ]
+}

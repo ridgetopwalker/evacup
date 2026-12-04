@@ -39,10 +39,17 @@ function isSignature(value: unknown): value is PackSignature {
 }
 
 function isManifest(value: unknown): value is PackManifest {
-  return isRecord(value) && value.schemaVersion === 1 && nonempty(value.packId)
-    && nonempty(value.region) && isTimestamp(value.builtAt) && isSignature(value.signature)
-    && Array.isArray(value.sources) && value.sources.every(isDataset) && unique(value.sources, (source) => source.id)
-    && Array.isArray(value.files) && value.files.every(isPackFile) && unique(value.files, (file) => file.path);
+  if (!isRecord(value) || (value.schemaVersion !== 1 && value.schemaVersion !== 2)
+    || !nonempty(value.packId) || !nonempty(value.region) || !isTimestamp(value.builtAt) || !isSignature(value.signature)
+    || !Array.isArray(value.sources) || !value.sources.every(isDataset) || !unique(value.sources, (source) => source.id)
+    || !Array.isArray(value.files) || !value.files.every(isPackFile) || !unique(value.files, (file) => file.path)) {
+    return false;
+  }
+  if (value.schemaVersion === 1) return true;
+  return value.sources.every(({ retrievedAt }) => retrievedAt === undefined || isTimestamp(retrievedAt))
+    && value.files.every((file) => file.class === undefined || file.class === "S" || file.class === "H")
+    && (value.safetyInventory === undefined || value.files.some((file) =>
+      file.path === value.safetyInventory && file.class === "S"));
 }
 
 function isZones(value: unknown): value is ZoneSet {
@@ -82,15 +89,19 @@ function parseJson(bytes: Uint8Array): unknown {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
 
-/** Encodes the signed schema-v1 fields in fixed field order, excluding the signature value. */
+/** Encodes the signed fields for the manifest's schema version in fixed field order. */
 export function packSignaturePayload(manifest: PackManifest): Uint8Array {
-  const { schemaVersion, packId, region, builtAt, sources, files, signature } = manifest;
+  const { schemaVersion, packId, region, builtAt, sources, files, safetyInventory, signature } = manifest;
+  const v2 = schemaVersion === 2;
   return new TextEncoder().encode(JSON.stringify({
     schemaVersion, packId, region, builtAt,
-    sources: sources.map(({ id, dataset, version, license, attribution }) => ({
-      id, dataset, version, license, attribution,
+    sources: sources.map(({ id, dataset, version, license, attribution, retrievedAt }) => ({
+      id, dataset, version, license, attribution, retrievedAt: v2 ? retrievedAt : undefined,
     })),
-    files: files.map(({ path, sha256, bytes }) => ({ path, sha256, bytes })),
+    files: files.map(({ path, sha256, bytes, class: fileClass }) => ({
+      path, sha256, bytes, class: v2 ? fileClass : undefined,
+    })),
+    safetyInventory: v2 ? safetyInventory : undefined,
     signature: { algorithm: signature.algorithm, keyId: signature.keyId },
   }));
 }
