@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "packId": "seaside-sample",
+  "region": "SYNTHETIC coastal strip inspired by Seaside, OR",
+  "builtAt": "2026-01-02T00:00:00Z",
+  "sources": [
+    {
+      "id": "synthetic-m0",
+      "dataset": "SYNTHETIC EvacUp test geometry and graph",
+      "version": "1",
+      "license": "Apache-2.0",
+      "attribution": "EvacUp synthetic fixtures"
+    }
+  ],
+  "files": [
+    {
+      "path": "zones.json",
+      "sha256": "7a11733c4d95f71ce9bb10798fe66134f05f1a46c9685f4dd07d990b7462d8e2",
+      "bytes": 1280
+    },
+    {
+      "path": "safe-points.json",
+      "sha256": "fea6ba157a70d5e677c87e2321f5f701d29687a2cbf800ee7a06829f1d6cc630",
+      "bytes": 852
+    },
+    {
+      "path": "graph.json",
+      "sha256": "9cf70a4c1bfcffc997e8e1898e2242e469d7916800bf75b1b0b6bbf7e1adc8f8",
+      "bytes": 18118
+    }
+  ],
+  "signature": {
+    "algorithm": "Ed25519",
+    "keyId": "unsigned-synthetic",
+    "value": ""
+  }
+}

@@ -1,3 +1,4 @@
+import { t } from "../i18n/en";
 import type { DecisionRow, RowTone } from "../adapter/types";
 import { ROW_TONES } from "../adapter/types";
 import { esc, safeHref } from "./html";
@@ -37,4 +38,4 @@ export function rowsHtml(rows: DecisionRow[]): string {
   return `<div class="acc-stack">${rows.map(rowHtml).join("")}</div>`;
 }
 
-export const PRACTICE_BANNER = `<div class="practice-bar" role="status"><strong>PRACTICE</strong> · This is not a real emergency</div>`;
+export const PRACTICE_BANNER = `<div class="practice-bar" role="status"><strong>${t("practiceBannerStrong")}</strong>${t("practiceBannerRest")}</div>`;

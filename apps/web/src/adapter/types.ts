@@ -153,19 +153,81 @@ export interface MapPackStatus {
   autoDownloadOnAlert: boolean;
 }
 
+export interface WeatherHour {
+  label: string;
+  tempF: number;
+  wind: string;
+  summary: string;
+}
+
+/** Evacuation-relevant NWS weather strip. Live snapshot is a T6 stub until the poller lands. */
+export interface WeatherView {
+  source: string;
+  asOfText: string;
+  /** True when this strip is cached/sample and must not be shown as current live weather. */
+  stale: boolean;
+  stub: boolean;
+  stubNote: string;
+  hours: WeatherHour[];
+  /** Evacuation-relevant alerts only (tsunami, flood/coastal flood, evacuation order). */
+  alerts: string[];
+}
+
+export interface GeoJsonFeatureCollection {
+  type: "FeatureCollection";
+  features: GeoJsonFeature[];
+}
+
+export interface GeoJsonFeature {
+  type: "Feature";
+  properties: Record<string, string | number | boolean | null>;
+  geometry: {
+    type: string;
+    coordinates: unknown;
+  };
+}
+
+export interface MapLayerData {
+  pmtilesUrl: string;
+  hillshadeUrl: string;
+  contours: GeoJsonFeatureCollection;
+  zones: GeoJsonFeatureCollection;
+  safePoints: GeoJsonFeatureCollection;
+  bounds: readonly [west: number, south: number, east: number, north: number];
+}
+
 export interface EvacCoreAdapter {
-  /** Current decision for a scenario. Mock data in M0. */
+  /** Current decision for a scenario. Uses @evacup/core evaluateRules when wired. */
   getDecision(scenario: ScenarioId, opts?: { practice?: boolean }): Promise<DecisionView>;
   getRoute(scenario: ScenarioId): Promise<RouteView>;
   listPoints(): Promise<EvacPoint[]>;
   addCustomPoint(input: { name: string }): Promise<EvacPoint>;
   getMapPack(): Promise<MapPackStatus>;
   setAutoDownload(on: boolean): Promise<void>;
-  getAlertDetail(scenario?: ScenarioId): Promise<AlertDetailView>;
+  getAlertDetail(scenario?: ScenarioId, opts?: { practice?: boolean }): Promise<AlertDetailView>;
+  getWeather(): Promise<WeatherView>;
+  getMapLayers(): Promise<MapLayerData>;
+}
+
+/** Official alert text, verbatim from the parsed CAP alert (never paraphrased). */
+export interface OfficialAlertText {
+  /** e.g. "National Tsunami Warning Center alert:" */
+  sourceLabel: string;
+  /** "As of" time in local time (PT), from the CAP sent time. */
+  asOfText: string;
+  headline?: string;
+  description?: string;
+  instruction?: string;
+  /** Exercise/Test alerts are labeled practice. */
+  practice: boolean;
 }
 
 /** Official-alert detail shown on #/alert. Comes from the adapter, never hardcoded in the screen. */
 export interface AlertDetailView {
+  /** Verbatim official alert text, when an alert applies. Absent on the no-data state. */
+  officialAlert?: OfficialAlertText;
+  /** True when the alert feed is stale or failed: show "follow local officials", never an all-clear. */
+  feedStale?: boolean;
   /** Presentation level used to style the heading (e.g. red NOW). */
   headingLevel: DecisionLevel;
   heading: string;

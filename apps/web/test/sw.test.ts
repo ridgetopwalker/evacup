@@ -84,7 +84,8 @@ describe("injectCsp", () => {
     const html = `<!doctype html><html><head><meta charset="UTF-8" /><title>EvacUp</title></head></html>`;
     const out = injectCsp(html);
     expect(out).toContain("Content-Security-Policy");
-    expect(out).toContain("img-src 'self' data: blob: https://tile.openstreetmap.org");
+    expect(out).toContain("img-src 'self' data: blob:;");
+    expect(out).not.toContain("tile.openstreetmap.org");
     expect(CSP).toContain("blob:");
     expect(injectCsp(out)).toBe(out);
   });

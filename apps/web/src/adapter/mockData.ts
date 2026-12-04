@@ -1,21 +1,22 @@
+import { t } from "../i18n/en";
 import type { DecisionView, MapPackStatus, RouteView, ScenarioId, EvacPoint } from "./types";
 
 /** STUB: example data from the approved mockups (Seaside, OR) until @evacup/core is implemented. */
 
 const SOURCE = {
-  agency: "National Weather Service, National Tsunami Warning Center.",
-  issuedText: "Issued 12:18 PM PT, December 3, 2026.",
-  hazardText: "Hazard: Tsunami warning · Seaside, Oregon.",
+  agency: t("copyNationalWeatherServiceNationalTsunamiWarning"),
+  issuedText: t("copyIssued1218PmPtDecember"),
+  hazardText: t("copyHazardTsunamiWarningSeasideOregon"),
   officialUrl: "https://www.tsunami.gov/",
-  officialLabel: "View official alert on tsunami.gov",
+  officialLabel: t("copyViewOfficialAlertOnTsunamiGov"),
 };
 
 const KIT = [
-  { label: "Medications" },
-  { label: "Phone and charger" },
-  { label: "IDs and cash" },
-  { label: "Pets and leashes" },
-  { label: "Radio or flashlight" },
+  { label: t("copyMedications") },
+  { label: t("copyPhoneAndCharger") },
+  { label: t("copyIdsAndCash") },
+  { label: t("copyPetsAndLeashes") },
+  { label: t("copyRadioOrFlashlight") },
 ];
 
 export const MOCK_DECISIONS: Record<ScenarioId, DecisionView> = {
@@ -23,54 +24,54 @@ export const MOCK_DECISIONS: Record<ScenarioId, DecisionView> = {
     level: "safe",
     practice: false,
     kicker: "",
-    headline: "You're safe\nright now",
-    placeName: "Seaside, OR",
+    headline: t("copyYouReSafeRightNow"),
+    placeName: t("placeSeaside"),
     inZone: true,
-    inZoneText: "In the tsunami zone",
+    inZoneText: t("inZone"),
     rows: [
       {
         tone: "zone",
         icon: "pin",
-        label: "Seaside, OR",
-        sublabel: "In the tsunami zone",
+        label: t("placeSeaside"),
+        sublabel: t("inZone"),
         paragraphs: [
-          "You are inside the tsunami evacuation zone. This is expected here. If an alert is issued, EvacUp will tell you to GO (leave within the time shown) or GO NOW (leave immediately with family and friends).",
+          t("copyYouAreInsideTheTsunamiEvacuation"),
         ],
       },
       {
         tone: "maps",
         icon: "download",
-        label: "Maps ready · 52 MB",
-        sublabel: "Oregon & Washington coast",
+        label: t("copyMapsReady52Mb"),
+        sublabel: t("copyOregonWashingtonCoast"),
         href: "#/maps",
       },
-      { tone: "points", icon: "pin", label: "My evacuation points", href: "#/points" },
+      { tone: "points", icon: "pin", label: t("pointsTitle"), href: "#/points" },
     ],
     source: SOURCE,
   },
   go: {
     level: "go",
     practice: false,
-    kicker: "Tsunami warning",
-    headline: "GO",
-    windowText: "Leave within ~1 hr · Seaside, OR",
-    placeName: "Seaside, OR",
+    kicker: t("copyTsunamiWarning"),
+    headline: t("go"),
+    windowText: t("copyLeaveWithin1HrSeasideOr"),
+    placeName: t("placeSeaside"),
     inZone: true,
-    inZoneText: "In the tsunami zone",
+    inZoneText: t("inZone"),
     rows: [
       {
         tone: "pack",
         icon: "download",
-        label: "What to take",
+        label: t("copyWhatToTake"),
         paragraphs: ["You have about an hour, so pack a short kit, then leave for high ground."],
         checklist: KIT,
       },
       {
         tone: "people",
         icon: "people",
-        label: "Who to bring",
+        label: t("copyWhoToBring"),
         paragraphs: [
-          "Gather family, friends, and pets now, then leave together. Nearest high ground is Seaside Heights assembly area, 0.6 mile east.",
+          t("copyGatherFamilyFriendsAndPetsNow"),
         ],
       },
     ],
@@ -79,29 +80,29 @@ export const MOCK_DECISIONS: Record<ScenarioId, DecisionView> = {
   "go-now": {
     level: "go-now",
     practice: false,
-    kicker: "Tsunami warning",
-    headline: "GO NOW",
-    subline: "With family & friends · about 20 min · Seaside, OR",
-    placeName: "Seaside, OR",
+    kicker: t("copyTsunamiWarning"),
+    headline: t("goNow"),
+    subline: t("copyWithFamilyFriendsAbout20Min"),
+    placeName: t("placeSeaside"),
     inZone: true,
-    inZoneText: "In the tsunami zone",
+    inZoneText: t("inZone"),
     rows: [
       {
         tone: "people",
         icon: "people",
-        label: "Grab family and friends",
-        sublabel: "Don't pack — leave now",
+        label: t("copyGrabFamilyAndFriends"),
+        sublabel: t("copyDonTPackLeaveNow"),
         paragraphs: [
-          "Take family and friends with you and leave now. Nearest high ground is Seaside Heights assembly area, 0.6 mile east. Do not take time to pack.",
+          t("copyTakeFamilyAndFriendsWithYou"),
         ],
       },
       {
         tone: "why",
         icon: "info",
-        label: "Why this decision",
+        label: t("copyWhyThisDecision"),
         paragraphs: [
-          "A tsunami warning is in effect for the Oregon coast after a strong nearby earthquake. You are in the evacuation zone. Official guidance is to go to high ground immediately, and take family and friends with you.",
-          "Source: NWS / tsunami.gov. Issued 12:18 PM PT, December 3, 2026.",
+          t("copyATsunamiWarningIsInEffect"),
+          t("copySourceNwsTsunamiGovIssued12"),
         ],
       },
     ],
@@ -110,46 +111,46 @@ export const MOCK_DECISIONS: Record<ScenarioId, DecisionView> = {
   stay: {
     level: "stay",
     practice: false,
-    kicker: "Tsunami advisory",
-    headline: "STAY",
-    subline: "Stay away from the beach",
-    placeName: "Seaside, OR",
+    kicker: t("copyTsunamiAdvisory"),
+    headline: t("stay"),
+    subline: t("copyStayAwayFromTheBeach"),
+    placeName: t("placeSeaside"),
     inZone: true,
-    inZoneText: "In the tsunami zone",
+    inZoneText: t("inZone"),
     rows: [
       {
         tone: "why",
         icon: "info",
-        label: "Why this advisory",
+        label: t("copyWhyThisAdvisory"),
         paragraphs: [
-          "A distant earthquake in the Aleutian Islands triggered this advisory. There is no evacuation order here. Waves may be stronger at the shore, so stay off the beach and out of the water.",
-          "Source: NWS / tsunami.gov.",
+          t("copyADistantEarthquakeInTheAleutian"),
+          t("copySourceNwsTsunamiGov"),
         ],
       },
       {
         tone: "pack",
         icon: "download",
-        label: "What to take if you leave",
+        label: t("copyWhatToTakeIfYouLeave"),
         checklist: KIT,
       },
     ],
-    source: { ...SOURCE, hazardText: "Hazard: Tsunami advisory · Seaside, Oregon." },
+    source: { ...SOURCE, hazardText: t("copyHazardTsunamiAdvisorySeasideOregon") },
   },
   "no-data": {
     level: "no-data",
     practice: false,
     kicker: "",
-    headline: "We don't have enough data",
-    placeName: "Seaside, OR",
+    headline: t("copyWeDonTHaveEnoughData"),
+    placeName: t("placeSeaside"),
     inZone: true,
-    inZoneText: "In the tsunami zone",
+    inZoneText: t("inZone"),
     rows: [
       {
         tone: "why",
         icon: "info",
-        label: "Why",
+        label: t("why"),
         paragraphs: [
-          "EvacUp could not make a stay-or-go decision from the data on this device. Listen for official alerts, and use Practice to walk through a sample tsunami.",
+          t("copyEvacupCouldNotMakeAStay"),
         ],
       },
     ],
@@ -158,32 +159,32 @@ export const MOCK_DECISIONS: Record<ScenarioId, DecisionView> = {
 };
 
 export const ALERT_DETAIL = {
-  heading: "GO NOW to high ground",
+  heading: t("copyGoNowToHighGround"),
   why: [
-    "A tsunami warning is in effect for the Oregon coast after a strong nearby earthquake. You are in the Seaside evacuation zone. This is a GO NOW alert: leave immediately, and take family and friends with you. Official guidance is to go to high ground or far inland at once. Do not take time to pack.",
-    "Walking is recommended. After a long coastal earthquake, roads may be damaged or jammed, and the first waves can arrive in about 15 to 20 minutes here.",
+    t("copyATsunamiWarningIsInEffect2"),
+    t("copyWalkingIsRecommendedAfterALong"),
   ],
   source: [
-    "National Weather Service, National Tsunami Warning Center.",
-    "Issued 12:18 PM PT, December 3, 2026.",
-    "Hazard: Tsunami warning · Seaside, Oregon.",
-    "EvacUp is a companion to official alerts, not a replacement for Wireless Emergency Alerts, sirens, or local officials. Example data for this mockup.",
+    t("copyNationalWeatherServiceNationalTsunamiWarning"),
+    t("copyIssued1218PmPtDecember"),
+    t("copyHazardTsunamiWarningSeasideOregon"),
+    t("copyEvacupIsACompanionToOfficial"),
   ],
 };
 
 /** Approximate Seaside, OR coordinates (example data). */
 export const MOCK_ROUTE: RouteView = {
-  destinationName: "Seaside Heights",
-  placeName: "Seaside, OR",
-  nextStep: { instruction: "Turn right onto the trail" },
+  destinationName: t("copySeasideHeights"),
+  placeName: t("placeSeaside"),
+  nextStep: { instruction: t("copyTurnRightOntoTheTrail") },
   walkMinutes: 12,
   walkMiles: 0.6,
   driveMinutes: 25,
   driveMiles: 1.1,
   usesTrail: true,
   notes: [
-    "0.6 mile · uses a trail. Driving is 25 min for 1.1 miles.",
-    "Roads may jam. Walking is faster here. US 101 is a chokepoint. The dashed line is a foot trail up the hill.",
+    t("copy06MileUsesATrail"),
+    t("copyRoadsMayJamWalkingIsFaster"),
   ],
   // Example geometry only (UI mock). The core router (Stream A) will supply the real polyline.
   start: [-123.9235, 45.9932],
@@ -204,34 +205,34 @@ export const MOCK_ROUTE: RouteView = {
 export const MOCK_POINTS: EvacPoint[] = [
   {
     id: "official-seaside-heights",
-    name: "Seaside Heights assembly area",
+    name: t("copySeasideHeightsAssemblyArea"),
     kind: "official",
     inZone: false,
     detail:
-      "Official high ground, 0.6 mile east, about 80 feet. Recommended for a tsunami. Stored as an official point, not only on this device.",
+      t("copyOfficialHighGround06Mile"),
   },
   {
     id: "custom-wahanna",
-    name: "Friend's house on Wahanna Road",
+    name: t("copyFriendSHouseOnWahannaRoad"),
     kind: "custom",
     inZone: false,
-    detail: "Your point. Outside the tsunami zone, 1.4 miles. Usable in a tsunami. Stored only on this device.",
+    detail: t("copyYourPointOutsideTheTsunamiZone"),
   },
   {
     id: "custom-avenue-u",
-    name: "Avenue U parking lot",
+    name: t("copyAvenueUParkingLot"),
     kind: "custom",
     inZone: true,
     detail:
-      "1.0 mile south, near the beach. Inside the tsunami zone — EvacUp will not route here during a tsunami. Stored only on this device.",
+      t("copy10MileSouthNearThe"),
   },
 ];
 
 export const MOCK_PACK: MapPackStatus = {
-  name: "Oregon & Washington coast",
-  sizeLabel: "52 MB",
-  statusText: "Ready offline",
+  name: t("copyOregonWashingtonCoast"),
+  sizeLabel: t("copy52Mb"),
+  statusText: t("copyReadyOffline"),
   detail:
-    "Ready offline. Updated today, 9:14 AM PT. Includes tsunami zones, roads, trails, and assembly areas from Seaside to the Washington coast. Always free. No account. No ads. Packs stay on this device. Example size for this mockup.",
+    t("copyReadyOfflineUpdatedToday914"),
   autoDownloadOnAlert: true,
 };

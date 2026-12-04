@@ -1,0 +1,89 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "elevationM": 10,
+        "kind": "contour",
+        "stub": true
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -123.9602,
+            45.9792
+          ],
+          [
+            -123.9602,
+            45.9876
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "elevationM": 20,
+        "kind": "contour",
+        "stub": true
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -123.9588,
+            45.9792
+          ],
+          [
+            -123.9588,
+            45.9876
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "elevationM": 30,
+        "kind": "contour",
+        "stub": true
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -123.9574,
+            45.9792
+          ],
+          [
+            -123.9574,
+            45.9876
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "elevationM": 40,
+        "kind": "contour",
+        "stub": true
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -123.956,
+            45.9792
+          ],
+          [
+            -123.956,
+            45.9876
+          ]
+        ]
+      }
+    }
+  ]
+}

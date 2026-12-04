@@ -64,6 +64,27 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
     async setAutoDownload(on: boolean) {
       store.set(AUTO_DL_KEY, JSON.stringify(on));
     },
+    async getWeather() {
+      return {
+        source: "National Weather Service",
+        asOfText: "Sample",
+        stale: true,
+        stub: true,
+        stubNote: "STUB",
+        hours: [],
+        alerts: [],
+      };
+    },
+    async getMapLayers() {
+      return {
+        pmtilesUrl: "",
+        hillshadeUrl: "",
+        contours: { type: "FeatureCollection" as const, features: [] },
+        zones: { type: "FeatureCollection" as const, features: [] },
+        safePoints: { type: "FeatureCollection" as const, features: [] },
+        bounds: [-123.961, 45.979, -123.955, 45.988] as const,
+      };
+    },
     async getAlertDetail(scenario: ScenarioId = "go-now"): Promise<AlertDetailView> {
       const d = MOCK_DECISIONS[scenario] ?? MOCK_DECISIONS["go-now"];
       const level = d.level === "go" || d.level === "stay" ? d.level : "go-now";

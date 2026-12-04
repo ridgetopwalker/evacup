@@ -11,6 +11,7 @@ export type RouteName =
   | "points"
   | "maps"
   | "no-data"
+  | "credits"
   | "not-found";
 
 export interface ParsedRoute {
@@ -32,6 +33,7 @@ const NAMES: RouteName[] = [
   "points",
   "maps",
   "no-data",
+  "credits",
 ];
 
 function asScenario(value: string | null, fallback: ScenarioId): ScenarioId {

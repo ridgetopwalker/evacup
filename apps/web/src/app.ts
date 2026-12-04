@@ -1,10 +1,16 @@
-import type { EvacCoreAdapter, RouteView, ScenarioId } from "./adapter/types";
+import { t } from "./i18n/en";
+import type { EvacCoreAdapter, MapLayerData, RouteView, ScenarioId, WeatherView } from "./adapter/types";
+import { loadLayerVisibility, toggleLayer } from "./map/layerPrefs";
+import type { LayerVisibility, MapLayerId } from "./map/layers";
+import { syncLayerToggles } from "./ui/mapOverlays";
+import { browserStore, type KeyValueStore } from "./adapter/storage";
 import { parseRoute } from "./router";
 import { decisionScreen } from "./screens/decision";
 import { navDesktopScreen, navPhoneScreen } from "./screens/nav";
 import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./screens/other";
 import type { FrameOpts } from "./screens/shell";
 import { mountMap } from "./ui/map";
+import { creditsScreen } from "./screens/credits";
 
 const DESKTOP_MIN_WIDTH = 900;
 
@@ -16,6 +22,9 @@ export interface AppHandle {
 export interface BindOpts {
   core: EvacCoreAdapter;
   render: () => Promise<void>;
+  /** Called after a layer toggle changes; applies visibility to the mounted map. */
+  onLayersChanged?: (visibility: LayerVisibility) => void;
+  store?: KeyValueStore;
 }
 
 function setOpen(el: Element, open: boolean) {
@@ -27,6 +36,14 @@ function setOpen(el: Element, open: boolean) {
 /** Row expand, sheet, settings toggle, and add-point form. Exported for tests. */
 export function bindInteractions(root: HTMLElement, opts: BindOpts): void {
   const { core, render } = opts;
+  root.querySelectorAll<HTMLButtonElement>("[data-layer-toggle]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.layerToggle as MapLayerId;
+      const next = toggleLayer(id, opts.store ?? browserStore());
+      syncLayerToggles(root, next);
+      opts.onLayersChanged?.(next);
+    });
+  });
   root.querySelectorAll<HTMLButtonElement>(".acc-row").forEach((btn) => {
     btn.addEventListener("click", () => {
       const acc = btn.closest(".acc");
@@ -45,7 +62,7 @@ export function bindInteractions(root: HTMLElement, opts: BindOpts): void {
       e.stopPropagation();
       const on = toggle.getAttribute("aria-checked") !== "true";
       toggle.setAttribute("aria-checked", String(on));
-      toggle.setAttribute("aria-label", `Auto-download on alert, ${on ? "on" : "off"}`);
+      toggle.setAttribute("aria-label", `${t("autoDownloadState")}, ${on ? t("on") : t("off")}`);
       toggle.classList.toggle("off", !on);
       await core.setAutoDownload(on);
     };
@@ -85,6 +102,7 @@ function titleFor(name: string): string {
     points: "My evacuation points · EvacUp",
     maps: "Offline maps · EvacUp",
     "no-data": "Not enough data · EvacUp",
+    credits: "Credits · EvacUp",
   };
   return t[name] ?? "EvacUp";
 }
@@ -93,6 +111,7 @@ function titleFor(name: string): string {
 export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { desktopMinWidth?: number }): AppHandle {
   const desktopMin = opts?.desktopMinWidth ?? DESKTOP_MIN_WIDTH;
   let unmountMap: (() => void) | null = null;
+  let setMapVisibility: ((v: LayerVisibility) => void) | null = null;
   let renderSeq = 0;
   let lastDesktop = typeof window !== "undefined" && window.innerWidth >= desktopMin;
   let destroyed = false;
@@ -102,6 +121,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       unmountMap();
       unmountMap = null;
     }
+    setMapVisibility = null;
   }
 
   async function render(): Promise<void> {
@@ -113,6 +133,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
 
     let html = "";
     let routeView: RouteView | undefined;
+    let layerData: MapLayerData | undefined;
+    let weather: WeatherView | undefined;
     const practice = route.practice;
     switch (route.name) {
       case "home":
@@ -126,12 +148,15 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         break;
       case "nav": {
         routeView = await core.getRoute(route.scenario);
+        layerData = await core.getMapLayers();
+        weather = await core.getWeather();
         const desktop = route.desktop || window.innerWidth >= desktopMin;
-        html = desktop ? navDesktopScreen(routeView, frame, { practice }) : navPhoneScreen(routeView, frame, { practice });
+        const navOpts = { practice, layers: loadLayerVisibility(), weather };
+        html = desktop ? navDesktopScreen(routeView, frame, navOpts) : navPhoneScreen(routeView, frame, navOpts);
         break;
       }
       case "alert":
-        html = alertDetailScreen(await core.getAlertDetail(route.scenario), frame);
+        html = alertDetailScreen(await core.getAlertDetail(route.scenario, { practice }), frame);
         break;
       case "practice":
         html = practiceScreen(frame);
@@ -142,6 +167,9 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       case "maps":
         html = mapsScreen(await core.getMapPack(), frame);
         break;
+      case "credits":
+        html = creditsScreen(frame);
+        break;
       default:
         if (seq !== renderSeq) return;
         location.replace("#/home");
@@ -150,11 +178,17 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     if (seq !== renderSeq) return;
     clearMap();
     root.innerHTML = html;
-    bindInteractions(root, { core, render });
+    bindInteractions(root, {
+      core,
+      render,
+      onLayersChanged: (v) => setMapVisibility?.(v),
+    });
 
     const mapEl = root.querySelector<HTMLElement>("[data-map]");
     if (mapEl && routeView) {
-      unmountMap = await mountMap(mapEl, routeView);
+      const handle = await mountMap(mapEl, routeView, { layers: layerData, visibility: loadLayerVisibility() });
+      unmountMap = handle.destroy;
+      setMapVisibility = handle.setVisibility;
       if (seq !== renderSeq) {
         clearMap();
         return;

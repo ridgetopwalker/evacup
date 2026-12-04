@@ -1,24 +1,63 @@
-import type { LngLat, RouteView } from "../adapter/types";
+import type { LngLat, MapLayerData, RouteView } from "../adapter/types";
+import { BASEMAP_ARCHIVE_KEY, loadBasemapArchive } from "../map/pmtilesSource";
+import { DEFAULT_LAYER_VISIBILITY, enforceMustKeep, type LayerVisibility, type MapLayerId } from "../map/layers";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
 /**
- * MapLibre map with free OpenStreetMap raster tiles (no key, no paid service).
- * Credit "© OpenStreetMap contributors" is rendered by the screen (see .map-credit).
- * Route geometry comes from the adapter (mock in M0; core router later).
+ * Offline map: the basemap is a PMTiles archive bundled in the pack (same origin,
+ * precached by the service worker) and read through the pmtiles protocol from memory.
+ * No online tile server, no key. Overlay layers (topo, DOGAMI zones, safe points,
+ * route) come from the pack through the adapter.
+ *
+ * Credit "© OpenStreetMap contributors" (ODbL) is rendered by the screen (see .map-credit).
  */
-export const OSM_TILE_STYLE = {
-  version: 8 as const,
-  sources: {
-    osm: {
-      type: "raster" as const,
-      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-      tileSize: 256,
-      maxzoom: 19,
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
-    },
-  },
-  layers: [{ id: "osm", type: "raster" as const, source: "osm" }],
+
+/** MapLibre layer ids grouped by UI layer toggle. */
+export const MAPLIBRE_LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
+  base: ["base-background", "base-roads"],
+  topo: ["topo-hillshade", "topo-contours", "topo-contour-labels"],
+  zones: ["zones-fill", "zones-line"],
+  "safe-points": ["safe-points-dot"],
+  route: ["route-casing", "route-line", "start-dot", "end-dot"],
 };
+
+type Bounds = readonly [west: number, south: number, east: number, north: number];
+
+function imageCorners(b: Bounds) {
+  const [w, s, e, n] = b;
+  return [
+    [w, n],
+    [e, n],
+    [e, s],
+    [w, s],
+  ] as [[number, number], [number, number], [number, number], [number, number]];
+}
+
+export function offlineBaseStyle(bounds: Bounds) {
+  return {
+    version: 8 as const,
+    sources: {
+      basemap: {
+        type: "vector" as const,
+        url: `pmtiles://${BASEMAP_ARCHIVE_KEY}`,
+        attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+      },
+    },
+    layers: [
+      { id: "base-background", type: "background" as const, paint: { "background-color": "#eef2e6" } },
+      {
+        id: "base-roads",
+        type: "line" as const,
+        source: "basemap",
+        "source-layer": "roads",
+        paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 12, 2, 16, 7] as unknown as number },
+        layout: { "line-cap": "round" as const, "line-join": "round" as const },
+      },
+    ],
+    // Keep the initial view inside the pack; fitBounds on load frames the route.
+    center: [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2] as [number, number],
+  };
+}
 
 function line(coords: readonly LngLat[]) {
   return {
@@ -36,20 +75,112 @@ function point(c: LngLat) {
   };
 }
 
-export async function mountMap(container: HTMLElement, route: RouteView): Promise<() => void> {
+export interface MountMapOptions {
+  layers?: MapLayerData;
+  visibility?: LayerVisibility;
+}
+
+export interface MapHandle {
+  destroy: () => void;
+  setVisibility: (visibility: LayerVisibility) => void;
+}
+
+/** Apply UI visibility to MapLibre layers. Must-keep (S) layers are forced on. */
+export function applyVisibility(
+  map: { getLayer: (id: string) => unknown; setLayoutProperty: (id: string, name: "visibility", value: "visible" | "none") => unknown },
+  visibility: LayerVisibility,
+): LayerVisibility {
+  const safe = enforceMustKeep(visibility);
+  for (const [group, ids] of Object.entries(MAPLIBRE_LAYER_GROUPS) as [MapLayerId, readonly string[]][]) {
+    for (const id of ids) {
+      if (!map.getLayer(id)) continue;
+      map.setLayoutProperty(id, "visibility", safe[group] ? "visible" : "none");
+    }
+  }
+  return safe;
+}
+
+export async function mountMap(container: HTMLElement, route: RouteView, opts: MountMapOptions = {}): Promise<MapHandle> {
   const maplibre = await import("maplibre-gl");
   // MapLibre 6 ships its tile worker as a separate module; bundle it so Vite emits it as an asset.
   maplibre.setWorkerUrl(workerUrl);
   await import("maplibre-gl/dist/maplibre-gl.css");
+
+  const bounds: Bounds = opts.layers?.bounds ?? [-123.961, 45.979, -123.955, 45.988];
+  let baseOk = false;
+  if (opts.layers?.pmtilesUrl) {
+    try {
+      await loadBasemapArchive(opts.layers.pmtilesUrl);
+      baseOk = true;
+    } catch {
+      baseOk = false;
+    }
+  }
+  const style = offlineBaseStyle(bounds);
   const map = new maplibre.Map({
     container,
-    style: OSM_TILE_STYLE,
-    center: [(route.start[0] + route.end[0]) / 2, (route.start[1] + route.end[1]) / 2],
+    style: baseOk ? style : { version: 8, sources: {}, layers: [style.layers[0]] },
+    center: style.center,
     zoom: 14.5,
     attributionControl: false,
   });
+  let visibility = enforceMustKeep(opts.visibility ?? DEFAULT_LAYER_VISIBILITY);
+  container.dataset.basemap = baseOk ? "pmtiles" : "missing";
 
   map.on("load", () => {
+    const layers = opts.layers;
+    if (layers) {
+      // Topo (H): synthetic hillshade image + contour lines, pending the T3 DEM/contour pack.
+      if (layers.hillshadeUrl) {
+        map.addSource("hillshade", { type: "image", url: layers.hillshadeUrl, coordinates: imageCorners(bounds) });
+        map.addLayer({ id: "topo-hillshade", type: "raster", source: "hillshade", paint: { "raster-opacity": 0.45 } });
+      }
+      map.addSource("contours", { type: "geojson", data: layers.contours as never });
+      map.addLayer({
+        id: "topo-contours",
+        type: "line",
+        source: "contours",
+        paint: { "line-color": "#9a7b4f", "line-width": 1.2, "line-dasharray": [3, 2] },
+      });
+      map.addLayer({
+        id: "topo-contour-labels",
+        type: "symbol",
+        source: "contours",
+        layout: {
+          "symbol-placement": "line",
+          "text-field": ["concat", ["to-string", ["get", "elevationM"]], " m"],
+          "text-size": 11,
+        },
+        paint: { "text-color": "#6b5230", "text-halo-color": "#ffffff", "text-halo-width": 1 },
+      });
+
+      // DOGAMI tsunami zones (S): local vs distant distinguished by color.
+      map.addSource("zones", { type: "geojson", data: layers.zones as never });
+      map.addLayer({
+        id: "zones-fill",
+        type: "fill",
+        source: "zones",
+        paint: {
+          "fill-color": ["match", ["get", "tsunamiSource"], "local", "#f2b134", "distant", "#f7d98a", "#f2b134"],
+          "fill-opacity": 0.35,
+        },
+      });
+      map.addLayer({
+        id: "zones-line",
+        type: "line",
+        source: "zones",
+        paint: { "line-color": "#b7791f", "line-width": 2 },
+      });
+
+      map.addSource("safe-points", { type: "geojson", data: layers.safePoints as never });
+      map.addLayer({
+        id: "safe-points-dot",
+        type: "circle",
+        source: "safe-points",
+        paint: { "circle-radius": 7, "circle-color": "#2c5034", "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 },
+      });
+    }
+
     map.addSource("route", { type: "geojson", data: line(route.geometry) });
     map.addLayer({
       id: "route-casing",
@@ -65,16 +196,6 @@ export async function mountMap(container: HTMLElement, route: RouteView): Promis
       paint: { "line-color": "#0b2c4b", "line-width": 6 },
       layout: { "line-cap": "round", "line-join": "round" },
     });
-    if (route.trailGeometry?.length) {
-      map.addSource("trail", { type: "geojson", data: line(route.trailGeometry) });
-      map.addLayer({
-        id: "trail-line",
-        type: "line",
-        source: "trail",
-        paint: { "line-color": "#2c5034", "line-width": 5, "line-dasharray": [1.2, 1.4] },
-        layout: { "line-cap": "round" },
-      });
-    }
     map.addSource("start", { type: "geojson", data: point(route.start) });
     map.addLayer({
       id: "start-dot",
@@ -89,7 +210,7 @@ export async function mountMap(container: HTMLElement, route: RouteView): Promis
       source: "end",
       paint: { "circle-radius": 10, "circle-color": "#2c5034", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
     });
-    const all = [...route.geometry, ...(route.trailGeometry ?? [])];
+    const all = [...route.geometry];
     if (all.length) {
       const lons = all.map((c) => c[0]);
       const lats = all.map((c) => c[1]);
@@ -101,7 +222,13 @@ export async function mountMap(container: HTMLElement, route: RouteView): Promis
         { padding: 60, duration: 0 },
       );
     }
+    visibility = applyVisibility(map, visibility);
     container.dataset.mapReady = "1";
   });
-  return () => map.remove();
+  return {
+    destroy: () => map.remove(),
+    setVisibility: (next) => {
+      visibility = applyVisibility(map, next);
+    },
+  };
 }
