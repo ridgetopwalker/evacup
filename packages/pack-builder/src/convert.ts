@@ -23,9 +23,6 @@ export interface LayerConversion<T> {
   audit: { id: string; intersects: boolean; status: string }[];
 }
 
-const holdExclusion = "excluded: DOGAMI licence HOLD";
-export { holdExclusion };
-
 type Outcome = { intersects: boolean; reason?: string };
 type Retained<T> = Outcome & { value?: T; geometry?: { source: SafetyGeometry; output: SafetyGeometry } };
 const outside: Outcome = { intersects: false };
@@ -33,8 +30,7 @@ const boundaryOnly: Outcome = { intersects: true, reason: "Intersection has no p
 
 function convertLayer<T>(
   input: InputArtifact,
-  held: boolean,
-  convert: (feature: Feature, held: boolean) => Retained<T>,
+  convert: (feature: Feature) => Retained<T>,
 ): LayerConversion<T[]> {
   const { id: sourceId, dataset, version } = input.source;
   const output: T[] = [];
@@ -47,16 +43,15 @@ function convertLayer<T>(
     try {
       if (input.dogami) assertIndependentFeature(feature, "osm");
       else {
-        if (input.path === "ways.geojson") assertIndependentFeature(feature, "dogami");
+        if (input.origin === "osm") assertIndependentFeature(feature, "dogami");
         if (hasDogamiMarker(feature)) throw new Error("DOGAMI data found without a DOGAMI source declaration");
       }
-      const { intersects, value, geometry, reason } = convert(feature, held);
+      const { intersects, value, geometry, reason } = convert(feature);
       if (!intersects) return { id, intersects, status: "outside bbox" };
       inputFeatureIds.push(id);
-      if (held || reason) {
-        const exclusion = held ? holdExclusion : reason!;
-        exclusions.push({ featureId: id, reason: exclusion });
-        return { id, intersects, status: exclusion };
+      if (reason) {
+        exclusions.push({ featureId: id, reason });
+        return { id, intersects, status: reason };
       }
       if (value !== undefined) {
         output.push(value);
@@ -84,8 +79,8 @@ function hasDogamiMarker(feature: Feature): boolean {
 
 const hazards = new Set<HazardType>(["tsunami", "earthquake", "tornado", "flood", "hurricane", "volcano"]);
 
-export function convertZones(input: InputArtifact, bounds: BBox, held: boolean): LayerConversion<Zone[]> {
-  return convertLayer(input, held, ({ id, geometry, properties }) => {
+export function convertZones(input: InputArtifact, bounds: BBox): LayerConversion<Zone[]> {
+  return convertLayer(input, ({ id, geometry, properties }) => {
     if (!isAreaGeometry(geometry)) throw new Error("Expected Polygon or MultiPolygon");
     const clipped = clipArea(geometry, bounds);
     if (!clipped) return areaTouchesBounds(geometry, bounds) ? boundaryOnly : outside;
@@ -121,16 +116,15 @@ export function verifyZoneClassification(
 
 const safePointKinds = new Set<SafePointKind>(["assembly-area", "route-high-end", "ves", "computed-boundary-node"]);
 
-export function convertSafePoints(input: InputArtifact, bounds: BBox, held: boolean): LayerConversion<SafePoint[]> {
+export function convertSafePoints(input: InputArtifact, bounds: BBox): LayerConversion<SafePoint[]> {
   const officialSafePoints: NonNullable<SafetyInventoryLayer["officialSafePoints"]>[number][] = [];
-  const result = convertLayer<SafePoint>(input, held, ({ id, geometry, properties }) => {
+  const result = convertLayer<SafePoint>(input, ({ id, geometry, properties }) => {
     if (!isRecord(geometry) || geometry.type !== "Point" || !isLngLat(geometry.coordinates)) {
       throw new Error("Expected Point with WGS84 coordinates");
     }
     if (!insideBounds(geometry.coordinates, bounds)) return outside;
     const kind = (properties.kind ?? "assembly-area") as SafePointKind;
     if (!safePointKinds.has(kind)) throw new Error("Invalid safe point kind");
-    if (held) return { intersects: true };
     if ((input.dogami && properties.nodeId !== undefined) || properties.wayId !== undefined) {
       throw new Error("Stored OSM cross-reference on safe point");
     }
@@ -172,8 +166,8 @@ function clipLines(geometry: unknown, bounds: BBox): Retained<LineGeometry> {
     ? { intersects: true, reason: "Only touches the bbox at a point" } : outside;
 }
 
-export function convertWaterways(input: InputArtifact, bounds: BBox, held: boolean) {
-  return convertLayer<WaterwayCollection["features"][number]>(input, held, ({ id, geometry }) => {
+export function convertWaterways(input: InputArtifact, bounds: BBox) {
+  return convertLayer<WaterwayCollection["features"][number]>(input, ({ id, geometry }) => {
     const { value: clipped, ...outcome } = clipLines(geometry, bounds);
     if (!clipped) return outcome;
     return {
@@ -183,8 +177,8 @@ export function convertWaterways(input: InputArtifact, bounds: BBox, held: boole
   });
 }
 
-export function convertOverlay(input: InputArtifact, bounds: BBox, held: boolean): LayerConversion<Overlay[]> {
-  return convertLayer(input, held, ({ id, geometry, properties }) => {
+export function convertOverlay(input: InputArtifact, bounds: BBox): LayerConversion<Overlay[]> {
+  return convertLayer(input, ({ id, geometry, properties }) => {
     const wave = input.path === "wave-arrival.geojson";
     let clipped: Overlay["geometry"] | null;
     if (wave && isAreaGeometry(geometry)) {
@@ -302,7 +296,10 @@ export function convertGraph(
   input: InputArtifact, bounds: BBox, sampleElevation: (point: LngLat) => number,
 ): LayerConversion<RoutingGraph> {
   const nodes = new Map<string, RoutingNode>();
-  const result = convertLayer<RoutingEdge[]>(input, false, ({ id, geometry, properties }) => {
+  const result = convertLayer<RoutingEdge[]>(input, (feature) => {
+    // The graph also accepts synthetic ways and preserves their source IDs.
+    if (input.origin !== "osm") assertIndependentFeature(feature, "dogami");
+    const { id, geometry, properties } = feature;
     const paths = readPaths(geometry);
     const clipped = paths.map((path) => segments(path, bounds));
     if (!clipped.some((parts) => parts.some(Boolean))) return outside;
