@@ -14,6 +14,7 @@ describe("user-facing copy never says safe", () => {
     expect(en.imSafe).toBe("I've arrived");
     expect(en.layerSafePoints).toBe("Evacuation points");
     expect(en.officialSafePoint).toBe("Official assembly area");
+    expect(tabsCopy.startCustomAdvice).toBe("If this point isn't higher or farther inland, pick another.");
     const hits: string[] = [];
     for (const [key, value] of Object.entries(en)) {
       if (typeof value !== "string") continue;

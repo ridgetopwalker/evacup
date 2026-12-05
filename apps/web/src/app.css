@@ -1686,6 +1686,7 @@ html[data-text-scale="large"] .dir-ico { flex-basis: 44px; width: 44px; height: 
 .start-dest-kicker { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: #d7e3ee; }
 .start-dest-name { margin: 2px 0; font-size: min(1.25rem, 24px); font-weight: 800; line-height: 1.2; overflow-wrap: anywhere; }
 .start-dest-sub { margin: 0; font-size: min(0.9375rem, 18px); font-weight: 600; color: #d7e3ee; line-height: 1.25; }
+.start-dest-advice { margin-top: 4px; font-size: clamp(14px, 0.9375rem, 18px); overflow-wrap: anywhere; }
 .start-dest .dest-tag { color: #0b2c4b; }
 .start-dest .dest-change { border-color: #f5f4f2; background: transparent; color: #f5f4f2; }
 

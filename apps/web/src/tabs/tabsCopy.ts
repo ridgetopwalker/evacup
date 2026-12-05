@@ -94,6 +94,9 @@ export const tabsCopy = {
   startKickerStale: "Alert status unknown",
   staleLine:
     "Can't check for official alerts right now. If you felt a strong earthquake, go now. Follow official instructions.",
+  // Lawyer 08:41 AM PT: GO NOW start screen with a chosen destination.
+  startGoToPoint: "to {point name}",
+  startCustomAdvice: "If this point isn't higher or farther inland, pick another.",
 
   // Warning takeover kicker (Lawyer wording "Official Tsunami Warning").
   officialTsunamiWarning: "Official Tsunami Warning",

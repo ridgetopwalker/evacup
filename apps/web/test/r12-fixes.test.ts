@@ -11,6 +11,7 @@ import { browserStore, memoryStore } from "../src/adapter/storage";
 import { MOCK_POINTS } from "../src/adapter/mockData";
 import type { LngLat } from "../src/adapter/types";
 import { goNowStartScreen } from "../src/tabs/startScreen";
+import { tabsCopy } from "../src/tabs/tabsCopy";
 import { buildAlertState, isOfficialAlert, isTsunamiAlert } from "../src/tabs/alertState";
 import { getChosenId, isPassed, markPassed, setChooseDestinationFlag, setChosenId } from "../src/tabs/destination";
 import { ALERT_START_EVENT, chooseWithConfirm, confirmPick, pointTagsHtml } from "../src/tabs/destinationUi";
@@ -164,42 +165,55 @@ describe("active routing during a Warning", () => {
   });
 });
 
-describe("Finding 1: start screen never says 'to high ground' for a custom destination", () => {
-  it("custom destination keeps the official-instructions line and omits 'high ground' across the whole screen", async () => {
-    setChosenId(custom.id);
-    const { root, app } = await renderAt("#/start");
-    const ctaText = text(root.querySelector("a.start-go"));
-    const destText = text(root.querySelector("[data-start-dest]"));
-    expect(text(root)).not.toMatch(/high ground/i);
-    expect(ctaText).toContain(`To ${custom.name}`);
-    expect(destText).toContain("My point · Not official");
-    expect(text(root.querySelector("[data-start-shaking]"))).toBe("Follow official instructions.");
+describe("Lawyer 08:41 GO NOW start-screen copy", () => {
+  const shakingLine = "If the shaking was strong or lasted a long time, go to high ground or inland now. Follow official instructions.";
+  const freshStatus = "No official alert has been issued.";
+
+  it.each([
+    { label: "custom outside the zone", point: custom, goSub: `to ${custom.name}`, customAdvice: true },
+    { label: "custom in the zone", point: hazardCustom, goSub: `to ${hazardCustom.name}`, customAdvice: true },
+    { label: "official in the zone", point: { ...official, inZone: true }, goSub: `to ${official.name}`, customAdvice: false },
+    { label: "official outside the zone", point: { ...official, inZone: false }, goSub: "to high ground", customAdvice: false },
+    { label: "official with unknown zone", point: { ...official, inZone: undefined }, goSub: "to high ground", customAdvice: false },
+    { label: "default nearest", point: undefined, goSub: "to high ground", customAdvice: false },
+  ])("shows the shaking sentence and GO NOW sub for $label", async ({ point, goSub, customAdvice }) => {
+    const adapter = createMockAdapter(memoryStore());
+    if (point) {
+      vi.spyOn(adapter, "listPoints").mockResolvedValue([point]);
+      setChosenId(point.id);
+    }
+    const { root, app } = await renderAt("#/start", adapter);
+    const go = root.querySelector("a.start-go")!;
+    expect(text(go.querySelector(".go-main"))).toBe("GO NOW");
+    expect(text(go.querySelector(".sub"))).toBe(goSub);
+    expect(go.getAttribute("aria-label")).toBe(`GO NOW ${goSub}`);
+    expect(text(root.querySelector("[data-start-shaking]"))).toBe(shakingLine);
+    expect(text(root.querySelector("[data-start-status=fresh]"))).toBe(freshStatus);
+
+    const dest = root.querySelector("[data-start-dest]")!;
+    expect(dest.getAttribute("data-dest-chosen")).toBe(point ? "1" : "0");
+    const advice = dest.querySelector("[data-start-dest-advice]");
+    if (customAdvice) {
+      const sub = dest.querySelector("[data-start-dest-sub]")!;
+      expect(text(sub)).toBe("My point · Not official");
+      expect(sub.nextElementSibling).toBe(advice);
+      expect(text(advice)).toBe(tabsCopy.startCustomAdvice);
+      expect(advice?.closest("[hidden], [aria-hidden=true]")).toBeNull();
+    } else {
+      expect(advice).toBeNull();
+    }
     app.destroy();
   });
 
   it("keeps the exact stale-feed line on the custom start screen", async () => {
     setChosenId(custom.id);
     const { root, app } = await renderAt("#/start?scenario=no-data");
-    expect(text(root)).not.toMatch(/high ground/i);
+    expect(text(root.querySelector("[data-start-shaking]"))).toBe(shakingLine);
+    expect(text(root)).not.toContain(freshStatus);
     expect(text(root.querySelector("[data-start-status=stale]"))).toBe(
       "Can't check for official alerts right now. If you felt a strong earthquake, go now. Follow official instructions.",
     );
     app.destroy();
-  });
-
-  it("official destination (and default nearest) still says 'to high ground' on the start screen", async () => {
-    const def = await renderAt("#/start");
-    expect(text(def.root.querySelector("a.start-go"))).toContain("to high ground");
-    def.app.destroy();
-    document.body.innerHTML = "";
-
-    setChosenId(official.id);
-    const off = await renderAt("#/start");
-    expect(text(off.root.querySelector("a.start-go"))).toContain("to high ground");
-    expect(text(off.root.querySelector("[data-start-shaking]"))).toBe(
-      "If the shaking was strong or lasted a long time, go to high ground or inland now. Follow official instructions.",
-    );
-    off.app.destroy();
   });
 });
 

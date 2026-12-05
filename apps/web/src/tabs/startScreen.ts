@@ -5,7 +5,7 @@ import type { DecisionRow, ScenarioId } from "../adapter/types";
 import { rowsHtml } from "../ui/rows";
 import { phoneShell, type FrameOpts } from "../screens/shell";
 import { scenarioQuery } from "./shellChrome";
-import { tabsCopy } from "./tabsCopy";
+import { fillTemplate, tabsCopy } from "./tabsCopy";
 import type { AlertState } from "./alertState";
 import type { EvacPoint } from "../adapter/types";
 import { destinationSub, isCustom } from "./destination";
@@ -29,6 +29,9 @@ export interface StartDestination {
 
 function destinationBlockHtml(d: StartDestination, o: { scenario: ScenarioId; practice: boolean }): string {
   const sub = destinationSub(d.point, d.chosen, d.distanceText);
+  const advice = isCustom(d.point)
+    ? `<p class="start-dest-sub start-dest-advice" data-start-dest-advice>${esc(tabsCopy.startCustomAdvice)}</p>`
+    : "";
   const change = d.canChange
     ? `<a class="dest-change" data-dest-change href="#/choose${esc(scenarioQuery(o.scenario, o.practice, { from: "start" }))}" aria-label="${esc(
         `${tabsCopy.change}. ${tabsCopy.changeDestination}`,
@@ -36,7 +39,7 @@ function destinationBlockHtml(d: StartDestination, o: { scenario: ScenarioId; pr
     : "";
   return `<section class="start-dest" data-start-dest data-dest-id="${esc(d.point.id)}" data-dest-chosen="${d.chosen ? "1" : "0"}"><div class="start-dest-text"><p class="start-dest-kicker">${esc(
     tabsCopy.goingTo,
-  )}</p><p class="start-dest-name" data-start-dest-name>${esc(d.point.name)}</p><p class="start-dest-sub" data-start-dest-sub>${esc(sub)}</p>${
+  )}</p><p class="start-dest-name" data-start-dest-name>${esc(d.point.name)}</p><p class="start-dest-sub" data-start-dest-sub>${esc(sub)}</p>${advice}${
     d.point.inZone === true ? pointTagsHtml({ ...d.point, kind: "official" }, {}) : ""
   }</div>${change}</section>`;
 }
@@ -68,14 +71,14 @@ export function goNowStartScreen(
     sublabel: t("copyDonTPackLeaveNow"),
   };
   const navHref = `#/nav${scenarioQuery(o.scenario, o.practice, { start: "1" })}`;
-  const customPoint = o.destination && isCustom(o.destination.point) ? o.destination.point : undefined;
-  const goSub = customPoint ? `${t("toPrefix")}${customPoint.name}` : t("goNowToHighGround").trim();
-  const shakingLine = customPoint ? (stale ? "" : tabsCopy.advisoryLine) : tabsCopy.startShakingLine;
+  const point = o.destination?.point;
+  const goSub = point && (isCustom(point) || point.inZone === true)
+    ? fillTemplate(tabsCopy.startGoToPoint, { "point name": point.name })
+    : t("goNowToHighGround").trim();
+  const goLabel = `${t("goNow")} ${goSub}`;
   const body = `<div class="body start-body"><p class="kicker" data-start-kicker>${esc(kicker)}</p><p class="h-decision start-headline" aria-hidden="true">${t(
     "go",
-  )} <span class="now">${t("nowWord")}</span></p>${
-    shakingLine ? `<p class="lede start-shaking" data-start-shaking>${esc(shakingLine)}</p>` : ""
-  }<p class="start-status" data-start-status="${stale ? "stale" : "fresh"}">${esc(status)}</p>${
+  )} <span class="now">${t("nowWord")}</span></p><p class="lede start-shaking" data-start-shaking>${esc(tabsCopy.startShakingLine)}</p><p class="start-status" data-start-status="${stale ? "stale" : "fresh"}">${esc(status)}</p>${
     o.destination ? destinationBlockHtml(o.destination, o) : ""
   }<div class="start-rows">${rowsHtml([grab])}</div><div class="spacer"></div></div>`;
   return phoneShell({
@@ -84,7 +87,7 @@ export function goNowStartScreen(
     lightChrome: true,
     top: `<header class="header start-header">${back}<h1 class="start-title">${esc(tabsCopy.startTitle)}</h1></header>`,
     body,
-    bottom: `<a class="btn go start-go" data-start-nav="1" href="${esc(navHref)}"><span class="go-main">${UP(
+    bottom: `<a class="btn go start-go" data-start-nav="1" href="${esc(navHref)}" aria-label="${esc(goLabel)}"><span class="go-main">${UP(
       32,
     )} ${t("go")} <span class="now-on-light">${t("nowWord")}</span></span><span class="sub">${esc(goSub)}</span></a>`,
   });
