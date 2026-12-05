@@ -39,7 +39,7 @@
 .drive-panel-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 1rem; line-height: 1.14; }
 .drive-panel-heading > span { font-size: .875rem; color: #3a5570; }
 .drive-controls { display: flex; gap: 6px; margin-top: 5px; }
-.drive-controls > button { flex: 1 1 0; padding: 3px 5px; }
+.drive-controls > button { flex: 1 1 0; padding: 3px 5px; overflow-wrap: normal; word-break: normal; }
 .drive-panel-compact { padding: 0; }
 .drive-panel-compact .drive-controls { gap: 3px; margin-top: 0; }
 .drive-speeds { display: flex; margin: 5px 0 0; padding: 0; border: 2px solid #0b2c4b; border-radius: 10px; min-width: 0; }
@@ -56,17 +56,29 @@
 .drive-legend > div::before { content: ""; display: inline-block; width: 20px; border-top: 4px dotted #472679; margin-right: 4px; vertical-align: middle; }
 .drive-legend > div + div::before { border-top-style: solid; }
 .route-map .drive-legend { display: none; }
-[data-drive-toast]:not(:empty) { z-index: 5; }
-.tab-map [data-drive-toast]:not(:empty),
-.route-map [data-drive-toast]:not(:empty),
-.desk-map-full [data-drive-toast]:not(:empty) {
-  position: absolute; top: 65px; left: 9px; right: 68px;
+.drive-toast { flex: 0 0 auto; }
+.drive-toast:has([data-drive-stopped]:not(:empty), [data-drive-alert]:not(:empty)) {
+  padding: 9px 10px; border-radius: 13px; background: #0b2c4b; color: #fff;
+  font-size: min(.9375rem, 18px); line-height: 1.25;
 }
-.tab-map:has([data-map-area] .area-suggestion) [data-drive-toast]:not(:empty) { top: auto; bottom: 88px; }
-.drive-toast { margin-top: 0; }
+.drive-toast > button { margin-top: 8px; }
+.drive-toast > button[hidden] { display: none; }
+.body > .drive-toast:has([data-drive-alert]:not(:empty)) { margin-block: 8px; }
+.tab-map .drive-toast,
+.route-map .drive-toast,
+.desk-map-full .drive-toast {
+  position: absolute; z-index: 5; top: 65px; left: 9px; right: 68px; pointer-events: none;
+}
+.drive-toast > button { pointer-events: auto; }
+.tab-map:has(.map-area-top .area-suggestion) .drive-toast { top: auto; bottom: 88px; }
 html[data-text-scale="large"] .drive-panel-heading { font-size: 21px; }
 html[data-text-scale="large"] .drive-panel-heading > span { font-size: 17px; }
 html[data-text-scale="large"] .drive-speeds { font-size: 18px; }
+html[data-text-scale="large"] .drive-tools-card,
+html[data-text-scale="large"] .drive-tools-row,
+html[data-text-scale="large"] .drive-controls > button { font-size: 20px; }
+html[data-text-scale="large"] .drive-tools-card h2,
+html[data-text-scale="large"] .drive-tools-row small { font-size: 17px; }
 
 .practice-drive-marker {
   display: grid;

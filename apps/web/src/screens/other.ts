@@ -85,6 +85,7 @@ function pointRowHtml(p: EvacPoint, distanceText: string, flags: CreditFlags | u
   const bubble = `<div class="icon-bubble">${icon(p.inZone ? "warning" : "pin")}</div>`;
   const lines = [
     p.detail ? `<span class="row-sub point-row-detail">${esc(p.detail)}</span>` : "",
+    p.kind === "custom" && !p.location ? `<span class="row-sub">${esc(t("pointNoLocation"))}</span>` : "",
     distanceText ? `<span class="row-sub point-row-distance" data-point-row-distance>${esc(distanceText)}</span>` : "",
   ].join("");
   return `<a class="row-link point-row acc-${tone}" data-point-row="${esc(p.id)}" href="${esc(href)}">${bubble}<span class="label"><span class="point-row-name">${esc(

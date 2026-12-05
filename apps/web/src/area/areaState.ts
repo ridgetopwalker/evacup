@@ -117,7 +117,7 @@ export function createAreaState(pack: AreaPack) {
     lastFix = fix;
     if (source !== fix.source && !(source === "demo" && fix.source === "sim")) {
       live = undefined;
-      suggestion = undefined;
+      clearSuggestion();
       next = undefined;
       streak = 0;
     }
@@ -136,7 +136,7 @@ export function createAreaState(pack: AreaPack) {
     );
     live = { ...options.find((option) => sameArea(option, { ...named, packId: pack.packId })),
       ...named, packId: pack.packId };
-    if (!selected || sameArea(live, selected) || kept.has(key(live))) {
+    if (!selected || sameArea(live, selected) || (kept.has(key(live)) && !sameArea(live, suggestion))) {
       next = undefined;
       streak = 0;
       clearSuggestion();
@@ -153,8 +153,12 @@ export function createAreaState(pack: AreaPack) {
     selected: () => selected,
     live: () => live,
     suggestion: () => suggestion,
+    suggestLive() {
+      if (live && selected && !sameArea(live, selected)) suggestion = live;
+    },
     select,
     accept,
+    isOfficial: () => official,
     setOfficial(active: boolean) { official = active; },
     keep() {
       if (suggestion) {

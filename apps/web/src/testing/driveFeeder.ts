@@ -50,10 +50,14 @@ export function createDriveFeeder(
     emit(fakePosition(point, time.now(), heading, meters < total ? speed * MPH_TO_MPS : 0));
   }
 
-  function tick() {
+  function advanceDistance() {
     const now = time.now();
     meters = Math.min(total, meters + (now - lastTick) * speed * MPH_TO_MPS / 1000);
     lastTick = now;
+  }
+
+  function tick() {
+    advanceDistance();
     if (meters >= total) stop();
     emitFix();
   }
@@ -84,7 +88,7 @@ export function createDriveFeeder(
     stop,
     status: () => status,
     setSpeed(next: DriveSpeed) {
-      if (status === "running") lastTick = time.now();
+      if (status === "running") advanceDistance();
       speed = next;
     },
     progress: () => ({ meters, total, speed }),

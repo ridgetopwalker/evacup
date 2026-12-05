@@ -13,7 +13,8 @@ export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?
   const x = `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`;
   const source = p.kind === "official" ? t("dogamiSourceLine") : "";
   const detailText = source ? p.detail.split(source).join("").replace(/\s{2,}/g, " ").trim() : p.detail;
-  const ariaParts = [p.name, detailText, source].map((s) => s.trim()).filter(Boolean);
+  const locationNote = p.kind === "custom" && !p.location ? t("pointNoLocation") : "";
+  const ariaParts = [p.name, detailText, locationNote, source].map((s) => s.trim()).filter(Boolean);
   const ariaLabel = ariaParts.map((s, i) => (i < ariaParts.length - 1 && !/[.!?]$/.test(s) ? `${s}.` : s)).join(" ");
   return `<aside class="poi-card map-point-card" data-map-point-card data-point-id="${esc(p.id)}" data-warning="${opts.warning ? "1" : "0"}" role="dialog" aria-label="${esc(
     ariaLabel,
@@ -21,6 +22,8 @@ export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?
     p.name,
   )}</strong></div><button type="button" class="poi-card-x" data-point-card-close aria-label="${esc(poiCopy.close)}">${x}</button></div>${
     detailText ? `<p class="point-card-detail" data-point-detail>${esc(detailText)}</p>` : ""
+  }${
+    locationNote ? `<p class="point-card-detail">${esc(locationNote)}</p>` : ""
   }${
     distanceText
       ? `<p class="point-card-distance" data-point-distance>${esc(distanceText)} · ${esc(tabsCopy.straightLine)}</p>`

@@ -1,5 +1,5 @@
 import { t } from "./i18n/en";
-import type { EvacCoreAdapter, EvacPoint, MapLayerData, RouteView, ScenarioId, WeatherView } from "./adapter/types";
+import type { EvacCoreAdapter, EvacPoint, LngLat, MapLayerData, RouteView, ScenarioId, WeatherView } from "./adapter/types";
 import { GPS_FLOOD_FIXTURE_LOCATION, GPS_FLOOD_ZONE_PACK, GPS_NOT_LOW_LYING_PACK } from "./adapter/floodFixtures";
 import { toLowLyingAnswer } from "./adapter/floodDistant";
 import { loadLayerVisibility, toggleLayer } from "./map/layerPrefs";
@@ -34,7 +34,7 @@ import { distanceDirectionText, sortNearestFirst } from "./tabs/pointsFix";
 import { coordinates, createLocationSource, type DeviceFix, type LocationStatus } from "./location/locationSource";
 import { areaCopy } from "./area/areaCopy";
 import { createAreaState, sameArea, type AreaPack, type AreaState } from "./area/areaState";
-import { areaPickerScreen, areaResultsHtml, areaSuggestionHtml, homeAreaHtml, mapAreaHtml, mapLocateHtml, showLocationInstructions } from "./area/areaUi";
+import { areaPickerScreen, areaResults, areaSuggestionHtml, closeLocationInstructions, homeAreaHtml, mapAreaHtml, mapLocateHtml, navAreaSuggestion, showLocationInstructions } from "./area/areaUi";
 import type { PracticeTools } from "./testing/practiceTools";
 import { bindDangerZoneToggles, registerDangerZoneMap, syncDangerZoneToggles, unregisterDangerZoneMap } from "./ui/dangerZoneToggle";
 import { bindLiveNav, bindVoiceToggle, type LiveNavSession, type NavFixDetail } from "./nav/liveNav";
@@ -73,6 +73,7 @@ export interface BindOpts {
   store?: KeyValueStore;
   onAccordionOpen?: (acc: HTMLElement) => void | Promise<void>;
   onDownloadMaps?: () => void | Promise<void>;
+  getPointLocation?: () => Promise<LngLat | undefined>;
 }
 
 function setOpen(el: Element, open: boolean) {
@@ -140,6 +141,7 @@ export function bindInteractions(root: HTMLElement, opts: BindOpts): void {
   const addBtn = root.querySelector<HTMLElement>("[data-add-point]");
   const form = root.querySelector<HTMLFormElement>("#add-point-form");
   if (addBtn && form) {
+    let saving = false;
     addBtn.addEventListener("click", () => {
       form.hidden = false;
       form.querySelector<HTMLInputElement>("input")?.focus();
@@ -152,9 +154,15 @@ export function bindInteractions(root: HTMLElement, opts: BindOpts): void {
       e.preventDefault();
       const input = form.querySelector<HTMLInputElement>("input");
       const name = input?.value.trim() ?? "";
-      if (!name) return;
-      await core.addCustomPoint({ name });
-      await render();
+      if (!name || saving) return;
+      saving = true;
+      try {
+        const location = await opts.getPointLocation?.();
+        await core.addCustomPoint(location ? { name, location } : { name });
+        await render();
+      } finally {
+        saving = false;
+      }
     });
   }
 }
@@ -251,6 +259,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
   let startingRoute = false;
   let navArrived = false;
   let navWatchBound = false;
+  let stopNavigationWatch: (() => void) | undefined;
   let refreshAreaUi = () => {};
   let refreshToolsUi = () => {};
 
@@ -325,12 +334,19 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     }
     if (result.status === "granted") {
       const live = area?.live();
-      if (intent === "tap" && live && (!area?.selected() || sameArea(live, area.selected()))) {
-        area!.select(live, result.fix.source === "device" ? "detected" : "demo");
+      const different = Boolean(live && area?.selected() && !sameArea(live, area.selected()));
+      if (intent === "tap" && live && area) {
+        if (different) area.suggestLive();
+        else area.select(live, result.fix.source === "device" ? "detected" : "demo");
       }
-      if (route.name === "area" && area?.selected()) {
-        skipNextQuietRead = true;
-        closePicker();
+      if (route.name === "area") {
+        if (different) {
+          areaReason = undefined;
+          void render();
+        } else if (area?.selected()) {
+          skipNextQuietRead = true;
+          closePicker();
+        }
       } else {
         refreshAreaUi();
         if (locate) centerOnFix(result.fix);
@@ -338,7 +354,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     } else if (intent === "tap" || requested) {
       areaReason = result.status;
       if (route.name === "area") void render();
-      else if (!isNavActive()) {
+      else if (!isNavActive() && (intent === "tap" || !area?.isOfficial())) {
         openPicker(result.status, route);
         if (locate && result.status === "denied") showInstructionsOnRender = true;
       }
@@ -377,8 +393,12 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       case "switch": {
         const suggestion = area.suggestion();
         if (!suggestion || (isNavActive() && !navArrived)) break;
-        area.select(suggestion, currentFix()?.source === "device" ? "detected" : "demo");
-        if (currentRoute.name === "map" && currentRoute.focus) navigateHash(withoutMapFocus(location.hash), true);
+        const source = currentFix()?.source;
+        area.select(suggestion, tools?.active() || source === "demo" || source === "sim" ? "demo" : "detected");
+        if (currentRoute.name === "area") {
+          skipNextQuietRead = true;
+          closePicker();
+        } else if (currentRoute.name === "map" && currentRoute.focus) navigateHash(withoutMapFocus(location.hash), true);
         else void render();
         break;
       }
@@ -386,16 +406,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         area.keep();
         refreshAreaUi();
         break;
-      case "instructions": showLocationInstructions(root); break;
-      case "close-instructions": {
-        const sheet = target.closest("dialog")!;
-        if (typeof sheet.close === "function") sheet.close();
-        else {
-          sheet.remove();
-          root.querySelector<HTMLElement>('[data-area-action="instructions"]')?.focus();
-        }
-        break;
-      }
+      case "instructions": showLocationInstructions(root, target); break;
+      case "close-instructions": closeLocationInstructions(target.closest("dialog")!); break;
       case "clear": {
         const input = root.querySelector<HTMLInputElement>("[data-area-search]");
         if (input) {
@@ -433,6 +445,11 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     liveNav = null;
     setMapVisibility = null;
     mapHandle = undefined;
+  }
+
+  function clearNavigationWatch() {
+    stopNavigationWatch?.();
+    stopNavigationWatch = undefined;
   }
 
   function clearDestinationDialog() {
@@ -529,7 +546,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       handle!.destroy();
     };
     host.querySelector<HTMLElement>("[data-map-compass]")?.addEventListener("click", () => handle?.setBearing?.(0));
-    if (focus?.location) {
+    if (focus) {
       // The camera focus is applied by mountMap on load (opts.focus).
       host.querySelector("[data-point-card-close]")?.addEventListener("click", closeCard);
       host.querySelector<HTMLElement>("[data-point-name]")?.focus({ preventScroll: true });
@@ -574,6 +591,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         window.addEventListener("popstate", guardArea);
       }
     }
+    if (import.meta.env.VITE_TEST_TOOLS === "1" && currentRoute?.name !== route.name) tools?.screenChanged();
     currentRoute = route;
     const practice = route.practice;
     const scenario: ScenarioId = route.name === "go" || route.name === "go-now" || route.name === "stay"
@@ -600,7 +618,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
           area?.clearFix();
           locationZone = undefined;
           refreshAreaUi();
-          if (!liveNav) void locationSource.read("granted-only");
+          if (!stopNavigationWatch) void locationSource.read("granted-only");
         },
         showDrive: (navigating) => {
           const name = navigating ? "nav" : "map";
@@ -632,6 +650,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     };
     const mapHref = `#/map${scenarioQuery(scenario, practice, { from: "home" })}`;
     let homeZone: string | undefined;
+    let warningTakeover = false;
     let html = "";
     let chrome: ChromeSpec = { kind: "none" };
     let routeView: RouteView | undefined;
@@ -662,12 +681,13 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         const warningDecision = alert.kind === "warning" ? await core.getDecision("go-now", { location: routingStart() }) : undefined;
         const stored = loadArrival();
         const arrival = arrivalApplies(stored, alert) ? stored : null;
+        warningTakeover = alert.kind === "warning" && !arrival;
         // Warning ended (cancelled or downgraded to no alert): clear the stored arrival.
         if (stored && !arrival && alert.kind === "none-fresh") clearArrival();
         const ac = areaChrome();
         html = homeTabScreen(frame, { alert, arrival, scenario, practice, homeRows: homeDecision.rows, warningDecision,
           areaName: ac?.area.display,
-          areaHtml: ac ? homeAreaHtml({ ...ac, zone: locationZone ?? homeZone }, mapHref, alert.kind === "warning") : undefined,
+          areaHtml: ac ? homeAreaHtml({ ...ac, zone: locationZone ?? homeZone }, mapHref, warningTakeover) : undefined,
         });
         chrome = { kind: "tab", tab: "home", scenario };
         break;
@@ -787,6 +807,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       case "nav": {
         const startingNew = location.hash.includes("start=1");
         if (startingNew) {
+          clearNavigationWatch();
           activeRoute = null;
           activeRouteHasFix = false;
           navArrived = false;
@@ -799,6 +820,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
           history.replaceState(history.state, "", cleaned || "#/nav");
         } else {
           if (!isNavActive()) {
+            clearNavigationWatch();
             activeRoute = null;
             activeRouteHasFix = false;
             navArrived = false;
@@ -978,6 +1000,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     if (seq !== renderSeq || destroyed) return;
     clearDestinationDialog();
     clearMap();
+    if (route.name !== "nav" && (!isNavActive() || !["details", "choose"].includes(route.name))) clearNavigationWatch();
     const alertState: AlertState = alert ?? { kind: "none-fresh", fresh: true, alertId: null, eventName: "", issuerLine: "" };
     area.setOfficial(isOfficialAlert(alertState.kind));
     const showBanner = bannerVisible({
@@ -988,15 +1011,16 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     const officialBanner = route.name === "start"
       ? ""
       : officialAlertBannerHtml(alertState, route.scenario, practice, { compact: route.name === "nav" || route.name === "details" });
-    root.innerHTML = testBannerFlowHtml(showBanner) + (import.meta.env.VITE_TEST_TOOLS === "1" && tools ? '<div data-practice-demo></div>' : "") + officialBanner + html;
+    root.innerHTML = testBannerFlowHtml(showBanner) + (import.meta.env.VITE_TEST_TOOLS === "1" && tools ? '<div data-practice-demo></div>' : "") + officialBanner + html
+      + '<div class="sr-only" role="status" aria-live="polite" data-area-suggestion-status></div>';
     const phone = root.querySelector<HTMLElement>("#stage");
     const mapChrome = root.querySelector<HTMLElement>(".tab-map");
     const navChrome = root.querySelector<HTMLElement>(".route-map, .desk-map-full");
     const mapOverlay = mapChrome ?? navChrome;
-    mapOverlay?.insertAdjacentHTML("beforeend", '<div data-area-nav-info></div>');
+    mapOverlay?.insertAdjacentHTML("beforeend", '<div class="area-suggestion area-map-toast nav-area-toast" role="status" aria-live="polite" data-area-nav-info></div>');
     if (import.meta.env.VITE_TEST_TOOLS === "1" && tools) {
-      mapOverlay?.insertAdjacentHTML("beforeend", '<div data-drive-legend></div><div data-drive-toast></div>');
-      if (!mapOverlay) phone?.insertAdjacentHTML("beforeend", '<div data-drive-toast></div>');
+      mapOverlay?.insertAdjacentHTML("beforeend", '<div data-drive-legend></div>' + tools.toastShell());
+      if (!mapOverlay) (phone?.querySelector(".body") ?? phone)?.insertAdjacentHTML("afterbegin", tools.toastShell());
       if (mapChrome || navChrome) {
         const bottom = mapChrome ?? navChrome;
         bottom?.insertAdjacentHTML("afterend", '<div data-drive-panel></div>');
@@ -1010,35 +1034,57 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         slot.innerHTML = markup;
       }
     };
+    const setText = (selector: string, value: string) => {
+      const slot = root.querySelector(selector);
+      if (slot && slot.textContent !== value) slot.textContent = value;
+    };
     refreshAreaUi = () => {
       const ac = areaChrome();
       if (!ac) return;
       const navOngoing = isNavActive() && !navArrived;
       const ownSurface = navOngoing && route.name !== "nav" ? { ...ac, setup: { ...ac.setup, suggestion: () => undefined } } : ac;
-      setHtml("[data-home-area]", homeAreaHtml({ ...ownSurface, zone: locationZone ?? homeZone }, mapHref, alertState.kind === "warning" && !loadArrival()));
+      setHtml("[data-home-area]", homeAreaHtml({ ...ownSurface, zone: locationZone ?? homeZone }, mapHref, warningTakeover));
+      setHtml("[data-area-picker-suggestion]", areaSuggestionHtml(ownSurface, "home"));
       setHtml("[data-map-area]", mapAreaHtml(ownSurface));
       setHtml("[data-map-locate]", mapLocateHtml(ac));
-      setHtml("[data-area-nav-info]", navOngoing ? areaSuggestionHtml(ac, "nav", activeRoute?.destinationName) : "");
+      setText("[data-area-suggestion-status]", root.querySelector("[data-area-suggestion-copy]")?.textContent ?? "");
+      setText("[data-area-nav-info]", navOngoing && route.name === "nav" ? navAreaSuggestion(ac, activeRoute?.destinationName) : "");
       mapHandle?.showPosition?.(tools?.driveState() ? undefined : coordinates(inPackFix()));
     };
+    let alertToastPending = false;
     refreshToolsUi = () => {
       if (import.meta.env.VITE_TEST_TOOLS !== "1" || !tools) return;
       setHtml("[data-practice-demo]", tools.demoLine());
-      setHtml("[data-drive-toast]", tools.toast());
+      setText("[data-drive-stopped]", tools.stoppedToast());
+      const alertToast = root.querySelector<HTMLElement>("[data-drive-alert]");
+      const closeAlertToast = root.querySelector<HTMLButtonElement>('[data-drive-action="dismiss-alert"]');
+      if (alertToast && closeAlertToast) {
+        const message = tools.alertToast();
+        if (!message) {
+          alertToast.textContent = "";
+          closeAlertToast.hidden = true;
+        } else if (!alertToast.textContent && !alertToastPending) {
+          // Give assistive technology time to register the empty region before announcing C66.
+          alertToastPending = true;
+          setTimeout(() => {
+            alertToastPending = false;
+            if (destroyed || !alertToast.isConnected || tools?.alertToast() !== message) return;
+            alertToast.textContent = message;
+            closeAlertToast.hidden = false;
+          }, 0);
+        }
+      }
       setHtml("[data-drive-legend]", tools.legend());
       setHtml("[data-practice-tools]", tools.card(isOfficialAlert(alertState.kind)));
       const state = tools.driveState() ?? "";
       const panel = root.querySelector<HTMLElement>("[data-drive-panel]");
       if (panel) {
         const compact = Boolean(navChrome);
-        const markup = tools.panel(compact);
-        const identity = compact ? markup : state;
-        if (panel.dataset.state !== identity) {
-          panel.dataset.state = identity;
-          panel.innerHTML = markup;
+        if (panel.dataset.state !== state) {
+          panel.dataset.state = state;
+          panel.innerHTML = tools.panel(compact);
         }
-        const progress = panel.querySelector("[data-drive-progress]");
-        if (progress) progress.textContent = tools.progressText();
+        tools.syncPanel(panel);
       }
       refreshAreaUi();
     };
@@ -1049,7 +1095,9 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       areaInput.value = areaQuery;
       const updateResults = () => {
         areaQuery = areaInput.value;
-        setHtml("[data-area-results]", areaResultsHtml(area!, areaQuery));
+        const results = areaResults(area!, areaQuery);
+        setHtml("[data-area-results]", results.html);
+        setText("[data-area-search-status]", results.announcement);
         const clear = root.querySelector<HTMLElement>('.area-search [data-area-action="clear"]');
         if (clear) clear.hidden = !areaQuery;
       };
@@ -1072,6 +1120,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       routeView,
       getRouteView: () => activeRoute ?? routeView,
       onEndNav: () => {
+        clearNavigationWatch();
         activeRoute = null;
         activeRouteHasFix = false;
         tools?.leaveNavigation();
@@ -1086,6 +1135,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     bindInteractions(root, {
       core,
       render,
+      getPointLocation: locationSource.pointLocation,
       onLayersChanged: (v) => setMapVisibility?.(v),
       onDownloadMaps: async () => {
         try {
@@ -1307,8 +1357,11 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
           refreshAreaUi();
         });
         if (routeView.outsideArea) updateOutsideNotice(root, true);
-        liveNav = bindLiveNav(root, handle, routeView.start, locationSource, navArrived, !navWatchBound && !interruptedDemo);
-        navWatchBound = true;
+        liveNav = bindLiveNav(root, handle, routeView.start, locationSource, navArrived, locationSource.subscribe);
+        if (!stopNavigationWatch) {
+          stopNavigationWatch = locationSource.startNavigationWatch(!navWatchBound && !interruptedDemo);
+          navWatchBound = true;
+        }
       }
     }
     document.title = titleFor(route.name);
@@ -1316,6 +1369,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       if (seq !== renderSeq) return;
       clearDestinationDialog();
       clearMap();
+      clearNavigationWatch();
       document.body.classList.add("has-test-banner");
       root.innerHTML =
         testBannerFlowHtml(true) +
@@ -1367,6 +1421,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       tabsCleanup = null;
       clearDestinationDialog();
       clearMap();
+      clearNavigationWatch();
     },
   };
 }

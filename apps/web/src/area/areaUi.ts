@@ -40,11 +40,11 @@ export function areaPickerScreen(frame: FrameOpts, o: {
   return phoneShell({
     frame,
     top: `<header class="area-heading">${o.back ? `<a class="area-back" href="${esc(o.back)}" aria-label="${esc(t("back"))}">${icon("back")}</a>` : ""}<h1>${esc(c.C1)}</h1></header>`,
-    body: `<div class="body area-picker">${reason
+    body: `<div class="body area-picker"><div data-area-picker-suggestion></div>${reason
       ? `<div class="area-reason" role="status">${icon("info")}<div><strong>${esc(reason[0])}</strong><div>${esc(reason[1])}</div></div></div>`
       : o.first ? `<p class="area-intro">${esc(c.C2)}</p>` : ""}<div class="area-actions">${o.reason === "denied" ? button("instructions", c.C14, false, icon("info")) : ""}${retry}</div>${
       o.first && !reason && !o.busy ? `<p class="area-note">${icon("info", 18)}<span>${esc(c.C4)}</span></p>` : ""
-    }<div class="area-search">${searchIcon}<input type="text" role="searchbox" data-area-search aria-label="${esc(c.C17)}" placeholder="${esc(c.C17)}" autocomplete="off"><button type="button" data-area-action="clear" aria-label="${esc(c.C25)}" hidden>×</button></div><p class="area-note">${lockIcon}<span>${esc(c.C18)}</span></p><div data-area-results></div></div>`,
+    }<div class="area-search">${searchIcon}<input type="text" role="searchbox" data-area-search aria-label="${esc(c.C17)}" placeholder="${esc(c.C17)}" autocomplete="off"><button type="button" data-area-action="clear" aria-label="${esc(c.C25)}" hidden>×</button></div><p class="area-note">${lockIcon}<span>${esc(c.C18)}</span></p><div class="sr-only" role="status" aria-live="polite" data-area-search-status></div><div data-area-results></div></div>`,
   });
 }
 
@@ -63,30 +63,42 @@ function highlight(value: string, query: string): string {
   }).join("").replaceAll("</mark><mark>", "");
 }
 
-export function areaResultsHtml(state: AreaState, value: string): string {
+export function areaResults(state: AreaState, value: string) {
   const query = normalize(value.trim());
   const results = state.options.map((option, index) => ({ option, index })).filter(({ option }) =>
     normalize(option.display + " " + (option.detail ?? "")).includes(query));
   if (!results.length) {
-    return `<div class="area-empty" role="status"><strong>${esc(fillTemplate(c.C23, { query: value.trim() }))}</strong><p>${esc(c.C24)}</p>${button("clear", c.C25)}</div>`;
+    const title = fillTemplate(c.C23, { query: value.trim() });
+    return { announcement: `${title}. ${c.C24}`, html: `<div class="area-empty"><strong>${esc(title)}</strong><p>${esc(c.C24)}</p>${button("clear", c.C25)}</div>` };
   }
-  const title = query ? c.C20.split(" / ")[results.length === 1 ? 0 : 1]! : c.C19;
-  return `<p class="area-list-title" role="status">${esc(fillTemplate(title, { n: String(results.length) }))}</p>${results.map(({ option, index }) => {
+  const title = query ? fillTemplate(c.C20.split(" / ")[results.length === 1 ? 0 : 1]!, { n: String(results.length) }) : c.C19;
+  const html = `<p class="area-list-title">${esc(title)}</p>${results.map(({ option, index }) => {
     const current = sameArea(option, state.selected());
     const detail = option.kind === "county" ? c.C22 : option.detail;
     return `<button type="button" class="area-option${current ? " area-current" : ""}" data-area-pick="${index}">${mapIcon}<span class="area-option-name">${highlight(option.display, query)}${detail ? `<small>${highlight(detail, query)}</small>` : ""}${current ? `<small class="area-current-tag">${esc(c.C21)}</small>` : ""}</span>${icon("chevron")}</button>`;
   }).join("")}`;
+  return { announcement: title, html };
 }
 
-export function showLocationInstructions(host: HTMLElement): void {
+export function closeLocationInstructions(sheet: HTMLDialogElement): void {
+  if (typeof sheet.close === "function") sheet.close();
+  else sheet.dispatchEvent(new Event("close"));
+}
+
+export function showLocationInstructions(host: HTMLElement, opener = host.querySelector<HTMLElement>('[data-area-action="instructions"]')): void {
   if (host.querySelector("[data-area-instructions]")) return;
-  const previous = document.activeElement as HTMLElement | null;
-  host.insertAdjacentHTML("beforeend", `<dialog class="area-sheet" data-area-instructions aria-labelledby="location-instructions-title"><h2 id="location-instructions-title">${esc(c.C26)}</h2><ul>${[c.C27, c.C28, c.C29].map((line) => `<li>${esc(line)}</li>`).join("")}</ul><p>${esc(c.C30)}</p><div class="area-actions">${button("read", c.C15, true, locateIcon())}${button("close-instructions", c.C31)}</div></dialog>`);
+  host.insertAdjacentHTML("beforeend", `<dialog class="area-sheet" data-area-instructions aria-labelledby="location-instructions-title"><h2 id="location-instructions-title" tabindex="-1" autofocus>${esc(c.C26)}</h2><ul>${[c.C27, c.C28, c.C29].map((line) => `<li>${esc(line)}</li>`).join("")}</ul><p>${esc(c.C30)}</p><div class="area-actions">${button("read", c.C15, true, locateIcon())}${button("close-instructions", c.C31)}</div></dialog>`);
   const sheet = host.querySelector<HTMLDialogElement>("[data-area-instructions]")!;
-  sheet.addEventListener("close", () => { sheet.remove(); previous?.focus(); }, { once: true });
+  sheet.addEventListener("close", () => { sheet.remove(); opener?.focus(); }, { once: true });
   if (typeof sheet.showModal === "function") sheet.showModal();
-  else sheet.setAttribute("open", "");
-  sheet.querySelector<HTMLElement>("[data-area-action=read]")?.focus();
+  else {
+    sheet.setAttribute("open", "");
+    sheet.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") closeLocationInstructions(sheet);
+    });
+  }
+  sheet.querySelector("h2")?.focus({ preventScroll: true });
+  sheet.scrollTop = 0;
 }
 
 interface ChromeArea {
@@ -110,16 +122,20 @@ function actions(o: ChromeArea): string {
   return `<div class="area-actions area-home-actions${manual ? "" : " area-home-links"}">${manual ? button("read", c.C3, false, locateIcon()) : ""}${button("open", c.C39)}</div>`;
 }
 
-export function areaSuggestionHtml(o: ChromeArea, surface: "home" | "map" | "nav", destination?: string): string {
+const withState = (template: string, state: string) => state ? template : template.replaceAll(", {State}", "");
+
+export function navAreaSuggestion(o: ChromeArea, destination?: string): string {
+  const next = o.setup.suggestion();
+  if (!next || !destination) return "";
+  const values = { New: next.name, State: next.state ?? o.area.state ?? "", point: destination };
+  return fillTemplate(withState(c.C46, values.State), values) + (o.official ? ` ${t("followOfficials")}` : "");
+}
+
+export function areaSuggestionHtml(o: ChromeArea, surface: "home" | "map"): string {
   const next = o.setup.suggestion();
   if (!next) return "";
   const { area: old } = o;
-  const values = { New: next.name, Old: old.name, State: next.state ?? old.state ?? "", point: destination ?? "" };
-  const withState = (template: string, state: string) => state ? template : template.replaceAll(", {State}", "");
-  if (surface === "nav") {
-    if (!destination) return "";
-    return `<div class="area-suggestion area-map-toast nav-area-toast" role="status">${esc(fillTemplate(withState(c.C46, values.State), values))}${o.official ? ` ${esc(t("followOfficials"))}` : ""}</div>`;
-  }
+  const values = { New: next.name, Old: old.name, State: next.state ?? old.state ?? "" };
   const title = fillTemplate(withState(c.C42, values.State), values);
   const oldValues = { ...values, State: old.state ?? "" };
   const oldArea = withState(c.C43, oldValues.State);
@@ -127,7 +143,7 @@ export function areaSuggestionHtml(o: ChromeArea, surface: "home" | "map" | "nav
     ? fillTemplate(oldArea, oldValues)
     : (o.official ? fillTemplate(c.alertSuggestion, values) + " " : "")
       + fillTemplate(oldArea.split(". ")[0]! + ".", oldValues);
-  return `<section class="area-suggestion${surface === "map" ? " area-map-toast" : ""}"><div role="status"><strong>${esc(title)}${surface === "map" ? "." : ""}</strong> <p>${esc(body)}</p></div><div class="area-actions">${button("switch", fillTemplate(c.C44, values), true)}${button("keep", fillTemplate(c.C45, values))}</div></section>`;
+  return `<section class="area-suggestion${surface === "map" ? " area-map-toast" : ""}"><div data-area-suggestion-copy><strong>${esc(title)}${surface === "map" ? "." : ""}</strong> <p>${esc(body)}</p></div><div class="area-actions">${button("switch", fillTemplate(c.C44, values), true)}${button("keep", fillTemplate(c.C45, values))}</div></section>`;
 }
 
 export function homeAreaHtml(o: ChromeArea, mapHref: string, warning = false): string {

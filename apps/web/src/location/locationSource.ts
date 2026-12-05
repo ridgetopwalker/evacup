@@ -33,6 +33,7 @@ export function coordinates(fix: DeviceFix | null | undefined): LngLat | undefin
 export function createLocationSource(isOutside: (fix: LocationFix) => boolean = () => false) {
   let override: { geo: GeoProvider; source: "demo" | "sim" } | undefined;
   let latest: LocationResult | undefined;
+  let deviceFix: LocationFix | undefined;
   const listeners = new Set<Listener>();
   let watcherCount = 0;
   let stopWatch: (() => void) | undefined;
@@ -68,7 +69,10 @@ export function createLocationSource(isOutside: (fix: LocationFix) => boolean = 
       const status = await permission();
       if (start !== revision) return latest ?? { status: "prompt" };
       if (status !== "granted") {
-        if (status === "denied" && latest?.fix) latest = undefined;
+        if (status === "denied") {
+          deviceFix = undefined;
+          if (latest?.fix) latest = undefined;
+        }
         return { status };
       }
     }
@@ -76,13 +80,20 @@ export function createLocationSource(isOutside: (fix: LocationFix) => boolean = 
     if (!provider?.getCurrentPosition) return { status: "unsupported" };
     const source = override?.source ?? "device";
     onRequest?.();
+    const result = await readPosition(provider, source);
+    if (start !== revision) return latest ?? { status: "prompt" };
+    if (source === "device") deviceFix = result.fix;
+    return publish(result);
+  }
+
+  function readPosition(provider: GeoProvider, source: LocationFix["source"]): Promise<LocationResult> {
     return new Promise((resolve) => {
       let done = false;
       const finish = (result: LocationResult) => {
         if (done) return;
         done = true;
         clearTimeout(timer);
-        resolve(start === revision ? publish(result) : latest ?? { status: "prompt" });
+        resolve(result);
       };
       const timer = setTimeout(() => finish({ status: "timeout" }), LOCATION_OPTIONS.timeout);
       try {
@@ -95,6 +106,17 @@ export function createLocationSource(isOutside: (fix: LocationFix) => boolean = 
         finish({ status: "unavailable" });
       }
     });
+  }
+
+  /** A point's own location can only come from the browser with an existing grant. */
+  async function pointLocation(): Promise<LngLat | undefined> {
+    if (await permission() !== "granted") return undefined;
+    if (deviceFix && Date.now() - deviceFix.timestamp <= LOCATION_OPTIONS.maximumAge) return coordinates(deviceFix);
+    if (override) return undefined;
+    const provider = geo();
+    if (!provider) return undefined;
+    const { fix } = await readPosition(provider, "device");
+    return coordinates(fix);
   }
 
   let watchRevision = 0;
@@ -116,8 +138,17 @@ export function createLocationSource(isOutside: (fix: LocationFix) => boolean = 
     let active = true;
     try {
       const id = provider.watchPosition(
-        (position) => { if (active) publish(interpret(position, source)); },
-        (error) => { if (active) publish({ status: statusFor(error) }); },
+        (position) => {
+          if (!active) return;
+          const result = interpret(position, source);
+          if (source === "device") deviceFix = result.fix;
+          publish(result);
+        },
+        (error) => {
+          if (!active) return;
+          if (source === "device") deviceFix = undefined;
+          publish({ status: statusFor(error) });
+        },
         LOCATION_OPTIONS,
       );
       stopWatch = () => {
@@ -129,22 +160,33 @@ export function createLocationSource(isOutside: (fix: LocationFix) => boolean = 
     }
   }
 
+  function subscribe(listener: Listener) {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }
+
+  function startNavigationWatch(allowPrompt = true) {
+    watcherCount += 1;
+    if (watcherCount === 1) syncWatch(allowPrompt);
+    return () => {
+      watcherCount -= 1;
+      if (!watcherCount) syncWatch();
+    };
+  }
+
   return {
     permission,
     read,
+    pointLocation,
     current: () => latest,
-    subscribe(listener: Listener) {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
+    subscribe,
+    startNavigationWatch,
     watchNavigation(listener: Listener, allowPrompt = true) {
-      listeners.add(listener);
-      watcherCount += 1;
-      if (watcherCount === 1) syncWatch(allowPrompt);
+      const unsubscribe = subscribe(listener);
+      const stop = startNavigationWatch(allowPrompt);
       return () => {
-        listeners.delete(listener);
-        watcherCount -= 1;
-        if (!watcherCount) syncWatch();
+        unsubscribe();
+        stop();
       };
     },
     setOverride(provider?: { geo: GeoProvider; source: "demo" | "sim" }) {

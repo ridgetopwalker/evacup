@@ -109,7 +109,7 @@ export interface LiveNavSession {
  * Heading-up / follow-me for the route map.
  * Location and orientation stay in the browser. Nothing is sent to a server.
  */
-export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: readonly [number, number], locationSource: LocationSource = createLocationSource(), initiallyArrived = false, allowPrompt = true): LiveNavSession {
+export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: readonly [number, number], locationSource: LocationSource = createLocationSource(), initiallyArrived = false, subscribe = locationSource.watchNavigation): LiveNavSession {
   let headingUp = false;
   let deviceHeading: number | null = null;
   let gpsCourse: number | null = null;
@@ -203,7 +203,7 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   recenter?.addEventListener("click", onRecenter);
   cleanups.push(() => recenter?.removeEventListener("click", onRecenter));
 
-  cleanups.push(locationSource.watchNavigation(({ fix, status }) => {
+  cleanups.push(subscribe(({ fix, status }) => {
     if (destroyed || !fix) return;
     if (typeof fix.heading === "number" && Number.isFinite(fix.heading)) {
       gpsCourse = fix.heading;
@@ -228,7 +228,7 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
     }
     if (!progress.arrived) arrivalAnnounced = false;
     if (progress.offRoute && !progress.arrived) view?.dispatchEvent(new CustomEvent("evacup:reroute", { detail }));
-  }, allowPrompt));
+  }));
 
   if (typeof navigator !== "undefined" && navigator.wakeLock?.request) {
     void navigator.wakeLock

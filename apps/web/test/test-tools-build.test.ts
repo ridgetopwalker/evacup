@@ -17,7 +17,7 @@ it("compiles drive UI, CSS, feeder and fake GPS out of production and includes t
   try {
     for (const test of [false, true]) {
       const dir = join(folder, test ? "test" : "production");
-      vi.stubEnv("VITE_TEST_TOOLS", test ? "1" : "0");
+      vi.stubEnv("VITE_TEST_TOOLS", test ? "1" : undefined);
       vi.stubEnv("VITE_PACK_DIR", "packs/seaside-sample/");
       await build({ logLevel: "silent", build: { outDir: dir, sourcemap: "hidden" } });
       const assets = join(dir, "assets");

@@ -119,7 +119,7 @@
 }
 .area-suggestion strong { font-weight: 850; }
 .area-suggestion p { margin: 4px 0 0; }
-.area-suggestion .area-button { flex-basis: 46%; }
+.area-suggestion .area-button { flex-basis: 100%; overflow-wrap: normal; word-break: normal; }
 .area-spinner { flex: 0 0 auto; width: 21px; height: 21px; border: 3px solid #a8b7c4; border-top-color: currentColor; border-radius: 50%; animation: area-spin .85s linear infinite; }
 @keyframes area-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .area-spinner { animation: none; } }
@@ -129,14 +129,19 @@
   position: absolute;
   z-index: 4;
   inset: 9px 68px auto 9px;
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: flex-start;
   gap: 5px;
   pointer-events: none;
 }
 .map-area-top > a, .map-area-top button, .map-area-top .area-suggestion { pointer-events: auto; }
-.map-area-top .map-back-chip { position: static; flex: 0 0 auto; padding: 0 8px; min-width: 48px; }
-[data-map-area] { min-width: 0; }
+.map-area-top .map-back-chip { position: static; padding: 0 8px; min-width: 48px; }
+[data-map-area] { display: contents; }
+.map-area-top .area-chip { justify-self: start; }
+.map-area-top:not(:has(.map-back-chip)) .area-chip,
+.map-area-top .area-map-toast { grid-column: 1 / -1; }
+.map-area-top .area-map-toast { margin-top: 3px; max-width: 320px; }
 .area-chip {
   display: flex; align-items: center; gap: 7px; text-align: left;
   min-width: 48px; min-height: 48px; max-width: 100%; padding: 4px 10px;
@@ -151,6 +156,7 @@
 .area-map-toast .area-button:not(.area-primary) { background: transparent; color: white; }
 .area-map-toast .area-primary { background: white; color: var(--navy); }
 .nav-area-toast { position: absolute; z-index: 5; left: 8px; right: 68px; bottom: 44px; }
+.nav-area-toast:empty { margin: 0; padding: 0; border: 0; }
 html[data-text-scale="large"] .area-heading h1 { font-size: 28px; }
 html[data-text-scale="large"] .area-picker { font-size: 20px; }
 html[data-text-scale="large"] .area-intro,
@@ -163,6 +169,7 @@ html[data-text-scale="large"] .area-chip small { font-size: 16px; }
 html[data-text-scale="large"] .area-home-row { font-size: 24px; }
 html[data-text-scale="large"] .area-home-row small { font-size: 19px; }
 html[data-text-scale="large"] .area-home-actions .area-button { font-size: 20px; }
+html[data-text-scale="large"] .area-suggestion .area-button { font-size: 20px; }
 html[data-text-scale="large"] .area-map-toast { font-size: 18px; }
 
 .area-home-links > .area-button, .alert .area-home-actions > .area-button {

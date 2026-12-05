@@ -42,6 +42,8 @@ export function createPracticeTools(o: {
     const [imperial, other] = c.C62.split(" (metric: ");
     return (metric() ? other!.slice(0, -1) : imperial!).split(" · ");
   };
+  const speedLabel = () => speedLabels()[DRIVE_SPEEDS.indexOf(speed)]!;
+  const speedButtonLabel = () => c.C61 + ", " + speedLabel();
 
   function move(fix: GeolocationPosition) {
     provider?.move(fix);
@@ -135,12 +137,11 @@ export function createPracticeTools(o: {
     const summary = status === "stopped" ? c.C55 : status === "paused" ? c.C54 : "";
     const title = c.C53 + (summary ? ` · ${summary}` : "");
     const labels = speedLabels();
-    const activeSpeed = labels[DRIVE_SPEEDS.indexOf(speed)]!;
     const controls = status === "stopped"
       ? control("start", c.C60) + control("close", areaCopy.C31)
       : (status === "paused" ? control("resume", c.C58) : control("pause", c.C57)) + control("stop", c.C59);
     const speeds = compact && status !== "stopped"
-      ? `<button type="button" class="area-button" aria-label="${esc(c.C61 + ", " + activeSpeed)}" data-drive-action="cycle">${esc(activeSpeed)}</button>`
+      ? `<button type="button" class="area-button" aria-label="${esc(speedButtonLabel())}" data-drive-action="cycle">${esc(speedLabel())}</button>`
       : "";
     return `<section class="drive-panel${compact ? " drive-panel-compact" : ""}" aria-label="${esc(title)}">${compact ? "" :
       `<div class="drive-panel-heading"><strong>${esc(title)}</strong><span data-drive-progress>${esc(progressText())}</span></div>`}
@@ -159,6 +160,11 @@ export function createPracticeTools(o: {
   }
 
   function action(action: string) {
+    if (action === "dismiss-alert") {
+      if (message === c.C66) message = "";
+      o.refresh();
+      return;
+    }
     if (!allowed) return;
     switch (action) {
       case "demo": if (provider) demoOff(); else void turnOnDemo(); break;
@@ -193,16 +199,28 @@ export function createPracticeTools(o: {
   document.addEventListener("visibilitychange", pauseInBackground);
 
   return {
-    reconcile, turnOnDemo, card, panel, action, setSpeed, progressText, followNavigation,
+    reconcile, turnOnDemo, card, panel, action, setSpeed, followNavigation,
+    syncPanel(panel: HTMLElement) {
+      const progress = panel.querySelector("[data-drive-progress]");
+      if (progress) progress.textContent = progressText();
+      const cycle = panel.querySelector('[data-drive-action="cycle"]');
+      if (cycle && cycle.textContent !== speedLabel()) {
+        cycle.textContent = speedLabel();
+        cycle.setAttribute("aria-label", speedButtonLabel());
+      }
+    },
     active: () => Boolean(provider),
     driveState: () => drive?.status(),
     leaveNavigation() {
       if (drive && drive.status() !== "stopped") action("stop");
     },
     demoLine: () => provider ? demoLineHtml(true) : "",
-    toast: () => message
-      ? `<div class="area-suggestion area-map-toast drive-toast" role="${message === c.C66 ? "alert" : "status"}" aria-live="${message === c.C66 ? "assertive" : "polite"}">${esc(message)}</div>`
-      : "",
+    screenChanged() {
+      if (message === c.C66) message = "";
+    },
+    toastShell: () => `<div data-drive-toast class="drive-toast"><div role="status" aria-live="polite" data-drive-stopped></div><div role="alert" data-drive-alert aria-live="assertive"></div><button type="button" class="area-button" data-drive-action="dismiss-alert" hidden>${esc(areaCopy.C31)}</button></div>`,
+    stoppedToast: () => message === c.C65 ? message : "",
+    alertToast: () => message === c.C66 ? message : "",
     legend: () => drive ? `<div class="drive-legend"><div>${esc(c.C63)}</div><div>${esc(c.C64)}</div></div>` : "",
     attachMap(handle: MapHandle) {
       return handle.onReady?.((map, Marker) => {

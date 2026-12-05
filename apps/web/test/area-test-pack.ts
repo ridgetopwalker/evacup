@@ -71,9 +71,9 @@ export function areaFixture(names: AreaNames | undefined = places) {
   return { files, manifest };
 }
 
-export function fixtureAdapter(names?: AreaNames) {
+export function fixtureAdapter(names?: AreaNames, store = memoryStore()) {
   return createCoreAdapter({
     pack: memoryPackSource(areaFixture(names).files),
-    alerts: alertFixtures, pmtilesUrl: "/packs/fixture/base.pmtiles", store: memoryStore(),
+    alerts: alertFixtures, pmtilesUrl: "/packs/fixture/base.pmtiles", store,
   });
 }
