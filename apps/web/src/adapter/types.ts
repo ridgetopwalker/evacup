@@ -195,7 +195,8 @@ export interface EvacPoint {
   id: string;
   name: string;
   kind: "official" | "custom";
-  inZone: boolean;
+  /** True when inside the hazard zone, false when outside, undefined when unknown (e.g. unlocated). */
+  inZone?: boolean;
   detail: string;
   location?: LngLat;
 }

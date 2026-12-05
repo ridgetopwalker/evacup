@@ -15,7 +15,7 @@ import { phoneShell, type FrameOpts } from "./screens/shell";
 import { esc } from "./ui/html";
 import { mountMap, type MapHandle } from "./ui/map";
 import { pointCardHtml } from "./map/pointCard";
-import { bindNavToast, bindNavViewSwitch, updateNavCard } from "./nav/navDom";
+import { bindNavToast, bindNavViewSwitch, showNavToast, updateNavCard, updateNavDestination } from "./nav/navDom";
 import {
   chooseDestinationEnabled,
   choosablePoints,
@@ -23,7 +23,6 @@ import {
   getChosenId,
   getPendingChange,
   setChosenId,
-  setDestToast,
   setPendingChange,
   takeDestToast,
 } from "./tabs/destination";
@@ -33,7 +32,7 @@ import { getNavView } from "./tabs/navSession";
 import type { NavToast } from "./screens/nav";
 import { distanceDirectionText, readFixIfGranted, sortNearestFirst, type DeviceFix } from "./tabs/pointsFix";
 import { bindDangerZoneToggles, registerDangerZoneMap, syncDangerZoneToggles, unregisterDangerZoneMap } from "./ui/dangerZoneToggle";
-import { bindLiveNav, type LiveNavSession } from "./nav/liveNav";
+import { bindLiveNav, bindVoiceToggle, type LiveNavSession } from "./nav/liveNav";
 import { getLastWalkRoute, noRouteView, rerouteWalk, routeViewFromCore } from "./adapter/coreAdapter";
 import { CoreNavProgress, navProgress, setNavProgressProvider } from "./nav/navProgress";
 import { aboutScreen } from "./screens/credits";
@@ -48,11 +47,11 @@ import { detailsScreen } from "./tabs/detailsScreen";
 import type { AlertState } from "./tabs/alertState";
 import { allowHideTestNotice, bannerVisible, loadShowTestNotice } from "./tabs/testNotice";
 import { arrivalApplies, clearArrival, loadArrival } from "./tabs/arrival";
-import { ensureNavSession, isStartCardOpen, startNavSession } from "./tabs/navSession";
+import { ensureNavSession, isNavActive, isStartCardOpen, startNavSession } from "./tabs/navSession";
 import { chromeBarsHtml, fitTabLabels, officialAlertBannerHtml, scenarioQuery, testBannerFlowHtml } from "./tabs/shellChrome";
 import { backHeaderHtml, bindTabsInteractions, loadAlertState, maybeCloseStartCardByDistance, previousTabHref, type ChromeSpec } from "./tabs/appTabs";
 import { bindNavNoticeControls, isOutsidePackBounds, isDemoLocation, reconcileDemoLocation, reexpandNoRoute, setDemoLocation, setNoRouteCollapsed, syncNoRouteControls, updateOutsideNotice } from "./nav/navNotices";
-import { isOfficialAlert } from "./tabs/alertState";
+import { isOfficialAlert, isTsunamiAlert } from "./tabs/alertState";
 
 const DESKTOP_MIN_WIDTH = 900;
 
@@ -221,6 +220,13 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
   let destroyed = false;
   let tabsCleanup: (() => void) | null = null;
   let packBounds: readonly [number, number, number, number] | undefined;
+  /** Active route view held for the current navigation trip (including GPS-start reroutes). */
+  let activeRoute: RouteView | null = null;
+
+  const navigateHash = (hash: string, replace?: boolean) => {
+    if (replace) location.replace(hash);
+    else location.hash = hash;
+  };
 
   function clearMap() {
     if (unmountMap) {
@@ -240,6 +246,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     focus: EvacPoint | undefined,
     layers: MapLayerData,
     ctx: { warning: boolean; alertActive: boolean; nearestId?: string; scenario: ScenarioId; practice: boolean },
+    seq: number,
   ): Promise<void> {
     const host = el.closest<HTMLElement>(".tab-map") ?? el.parentElement!;
     const custom = points.filter((p) => p.kind === "custom" && p.location);
@@ -263,11 +270,14 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       if (!btn || !chooseDestinationEnabled()) return;
       const p = points.find((x) => x.id === btn.dataset.pointGoId);
       if (!p) return;
-      confirmPick(root, p, { alertActive: ctx.alertActive, nearestId: ctx.nearestId, currentId: getChosenId() ?? ctx.nearestId }, () => {
+      confirmPick(root, p, { alertActive: ctx.alertActive, nearestId: ctx.nearestId, currentId: getChosenId() ?? ctx.nearestId }, (usedHistory) => {
         setChosenId(p.id);
-        location.hash = ctx.warning
-          ? `#/nav${scenarioQuery(ctx.scenario, ctx.practice, { start: "1" })}`
-          : `#/start${scenarioQuery(ctx.scenario, ctx.practice)}`;
+        navigateHash(
+          ctx.warning
+            ? `#/nav${scenarioQuery(ctx.scenario, ctx.practice, { start: "1" })}`
+            : `#/start${scenarioQuery(ctx.scenario, ctx.practice)}`,
+          usedHistory,
+        );
       });
     });
     handle = await mountMap(el, undefined, {
@@ -289,6 +299,10 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         if (p.location) handle?.focusPoint?.(p.location, p.name);
       },
     });
+    if (seq !== renderSeq || destroyed) {
+      handle.destroy();
+      return;
+    }
     registerDangerZoneMap(handle);
     unmountMap = () => {
       unregisterDangerZoneMap(handle!);
@@ -304,17 +318,16 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
 
   /**
    * The route for this trip: the chosen destination when there is one (this trip only), else the
-   * nearest official assembly area. A chosen point that cannot be routed is dropped.
+   * nearest official assembly area. Never clears a chosen destination while a live route exists.
    */
   async function resolveRoute(scenario: ScenarioId): Promise<RouteView> {
-    let rv = await core.getRoute(scenario);
     const chosen = getChosenId();
-    if (chosen && chosen !== rv.destinationId) {
+    if (chosen) {
       const alt = await core.getRouteTo(chosen);
-      if (alt.noRoute) clearChosen();
-      else rv = alt;
+      if (!alt.noRoute) return alt;
+      if (!activeRoute) clearChosen();
     }
-    return rv;
+    return core.getRoute(scenario);
   }
 
   async function render(): Promise<void> {
@@ -421,7 +434,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       }
       case "details": {
         alert = await loadAlertState(core, route.scenario, practice);
-        routeView = await resolveRoute(route.scenario);
+        if (!isNavActive()) activeRoute = null;
+        routeView = activeRoute ?? (await resolveRoute(route.scenario));
         weather = await core.getWeather();
         const detailsChosen = getChosenId() === routeView.destinationId;
         html = detailsScreen(routeView, frame, {
@@ -461,16 +475,9 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         html = decisionScreen(await core.getDecision("distant", { practice }), frame);
         break;
       case "nav": {
-        routeView = await resolveRoute(route.scenario);
-        setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
-        layerData = await core.getMapLayers();
-        weather = await core.getWeather();
-        const desktop = route.desktop || window.innerWidth >= desktopMin;
-        const pack = await core.getMapPack();
-        alert = await loadAlertState(core, route.scenario, practice);
-        // Review/screenshot helper: simulate the no-route fallback inside the pack.
-        if (/[?&]sim=noroute/.test(location.hash)) routeView = noRouteView(routeView);
-        if (location.hash.includes("start=1")) {
+        const startingNew = location.hash.includes("start=1");
+        if (startingNew) {
+          activeRoute = null;
           startNavSession();
           // A new navigation start is a new route attempt: show the full fallback again.
           setNoRouteCollapsed(false);
@@ -478,7 +485,24 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
           // Consume the flag so a re-render (Got it, layer toggle) does not reopen the start card.
           const cleaned = location.hash.replace(/([?&])start=1(&|$)/, (_m, a: string, b: string) => (b ? a : "")).replace(/[?&]$/, "");
           history.replaceState(history.state, "", cleaned || "#/nav");
-        } else ensureNavSession();
+        } else {
+          if (!isNavActive()) activeRoute = null;
+          ensureNavSession();
+        }
+        if (activeRoute) {
+          routeView = activeRoute;
+        } else {
+          routeView = await resolveRoute(route.scenario);
+          activeRoute = routeView;
+          setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
+        }
+        layerData = await core.getMapLayers();
+        weather = await core.getWeather();
+        const desktop = route.desktop || window.innerWidth >= desktopMin;
+        const pack = await core.getMapPack();
+        alert = await loadAlertState(core, route.scenario, practice);
+        // Review/screenshot helper: simulate the no-route fallback inside the pack.
+        if (/[?&]sim=noroute/.test(location.hash)) routeView = noRouteView(routeView);
         // Mid-trip change (from the chooser): show "Finding a way to …" while the new route is computed.
         const pendingId = chooseDestinationEnabled() ? getPendingChange() : null;
         const pendingPoint = pendingId ? (await core.listPoints()).find((p) => p.id === pendingId) : undefined;
@@ -584,7 +608,13 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         const all = choosablePoints(await core.listPoints());
         const chooserFix = await readFixIfGranted(1500);
         const nearestPoint = await core.getNearestPoint();
-        const activeId = from === "start" ? (getChosenId() ?? nearestPoint?.id) : (await resolveRoute(route.scenario)).destinationId;
+        if (!isNavActive()) activeRoute = null;
+        const activeId =
+          from === "start"
+            ? (getChosenId() ?? nearestPoint?.id)
+            : activeRoute
+              ? activeRoute.destinationId
+              : (await resolveRoute(route.scenario)).destinationId;
         const ordered = sortNearestFirst(all, chooserFix);
         const rows: ChooserRow[] = ordered.map((p) => ({
           point: p,
@@ -594,8 +624,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         }));
         const back = from === "start" ? "#/start" : from === "details" ? "#/details" : "#/nav";
         html = chooserScreen(frame, { rows, backHref: `${back}${scenarioQuery(route.scenario, practice)}`, scenario: route.scenario, practice });
-        chrome = { kind: "takeover" };
-        chooser = { points: all, from, alertActive: isOfficialAlert(alert.kind), nearestId: nearestPoint?.id, activeId, scenario: route.scenario, practice };
+        chrome = { kind: "takeover", startScreen: from === "start" };
+        chooser = { points: all, from, alertActive: isTsunamiAlert(alert), nearestId: nearestPoint?.id, activeId, scenario: route.scenario, practice };
         break;
       }
       case "layers":
@@ -619,7 +649,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         location.replace("#/home");
         return;
     }
-    if (seq !== renderSeq) return;
+    if (seq !== renderSeq || destroyed) return;
     clearMap();
     const alertState: AlertState = alert ?? { kind: "none-fresh", fresh: true, alertId: null, eventName: "", issuerLine: "" };
     const showBanner = bannerVisible({
@@ -632,7 +662,24 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     document.body.classList.toggle("has-test-banner", showBanner);
     fitTabLabels(root);
     tabsCleanup?.();
-    tabsCleanup = bindTabsInteractions(root, { render, routeName: route.name, scenario: route.scenario, practice, alert: alertState, routeView, releaseWakeLock: () => liveNav?.releaseWakeLock() });
+    const unbindTabs = bindTabsInteractions(root, {
+      render,
+      routeName: route.name,
+      scenario: route.scenario,
+      practice,
+      alert: alertState,
+      routeView,
+      getRouteView: () => activeRoute ?? routeView,
+      onEndNav: () => {
+        activeRoute = null;
+      },
+      releaseWakeLock: () => liveNav?.releaseWakeLock(),
+    });
+    const unbindVoice = route.name === "details" ? bindVoiceToggle(root) : null;
+    tabsCleanup = () => {
+      unbindVoice?.();
+      unbindTabs();
+    };
     bindInteractions(root, {
       core,
       render,
@@ -666,14 +713,14 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         btn.addEventListener("click", () => {
           const p = c.points.find((x) => x.id === btn.dataset.chooseId);
           if (!p) return;
-          confirmPick(root, p, { alertActive: c.alertActive, nearestId: c.nearestId, currentId: c.activeId }, () => {
+          confirmPick(root, p, { alertActive: c.alertActive, nearestId: c.nearestId, currentId: c.activeId }, (usedHistory) => {
             if (c.from === "start") {
               setChosenId(p.id);
-              location.hash = `#/start${scenarioQuery(c.scenario, c.practice)}`;
+              navigateHash(`#/start${scenarioQuery(c.scenario, c.practice)}`, usedHistory);
             } else {
               // During the trip: pick reroutes at once, no stop and no restart. Same point = just go back.
               if (p.id !== c.activeId) setPendingChange(p.id);
-              location.hash = `#/nav${scenarioQuery(c.scenario, c.practice)}`;
+              navigateHash(`#/nav${scenarioQuery(c.scenario, c.practice)}`, usedHistory);
             }
           });
         });
@@ -683,13 +730,25 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     const screenMapEl = root.querySelector<HTMLElement>("[data-map-screen]");
     if (screenMapEl) {
       try {
-        await mountMapScreen(screenMapEl, mapPoints, mapFix, mapFocus, layerData ?? (await core.getMapLayers()), {
-          warning: alert.kind === "warning",
-          alertActive: isOfficialAlert(alert.kind),
-          nearestId: (await core.getNearestPoint())?.id,
-          scenario: route.scenario,
-          practice,
-        });
+        const layers = layerData ?? (await core.getMapLayers());
+        if (seq !== renderSeq || destroyed) return;
+        const nearest = await core.getNearestPoint();
+        if (seq !== renderSeq || destroyed) return;
+        await mountMapScreen(
+          screenMapEl,
+          mapPoints,
+          mapFix,
+          mapFocus,
+          layers,
+          {
+            warning: alert.kind === "warning",
+            alertActive: isTsunamiAlert(alert),
+            nearestId: nearest?.id,
+            scenario: route.scenario,
+            practice,
+          },
+          seq,
+        );
       } catch {
         /* map unavailable: the screen still shows the tab bar */
       }
@@ -697,6 +756,10 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     const mapEl = root.querySelector<HTMLElement>("[data-map]");
     if (mapEl && routeView) {
       const handle = await mountMap(mapEl, routeView, { layers: layerData, visibility: loadLayerVisibility() });
+      if (seq !== renderSeq || destroyed) {
+        handle.destroy();
+        return;
+      }
       registerDangerZoneMap(handle);
       unmountMap = () => {
         unregisterDangerZoneMap(handle);
@@ -709,11 +772,17 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         liveNav = bindLiveNav(root, handle, routeView.start);
         const view = root.querySelector<HTMLElement>(".route-view");
         const unbindSwitch = bindNavViewSwitch(root, () => handle.resize?.());
-        const unbindToast = bindNavToast(root);
+        let unbindToast = bindNavToast(root);
+        const unbindNotices = bindNavNoticeControls(root, {
+          onDemoLocation: () => {
+            if (routeView?.start) handle.easeToCenter?.(routeView.start);
+          },
+        });
         const prevUnmount = unmountMap;
         unmountMap = () => {
           unbindSwitch();
           unbindToast();
+          unbindNotices();
           prevUnmount?.();
         };
         if (finding) {
@@ -726,20 +795,39 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
           setTimeout(async () => {
             if (mySeq !== renderSeq || destroyed) return;
             const fix = await readFixIfGranted(1500);
+            if (mySeq !== renderSeq || destroyed) return;
             const next = await core.getRouteTo(target.id, fix ? [fix.lon, fix.lat] : undefined);
             if (mySeq !== renderSeq || destroyed) return;
             setPendingChange(null);
+            view?.removeAttribute("data-finding");
+            unbindToast();
             if (next.noRoute) {
-              setDestToast({ kind: "failed", text: fillTemplate(tabsCopy.toastFailed, { "point name": target.name, "current point name": currentName }) });
+              // Keep the current route, router, and destination untouched; show failure toast in place.
+              updateNavCard(root, routeView!);
+              unbindToast = showNavToast(root, {
+                kind: "failed",
+                text: fillTemplate(tabsCopy.toastFailed, { "point name": target.name, "current point name": currentName }),
+              });
             } else {
+              routeView = next;
+              activeRoute = next;
               setChosenId(target.id);
-              setDestToast({
+              handle.setRouteGeometry?.(next.geometry);
+              setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
+              const isHazard =
+                next.destinationInHazardZone === true || (next.destinationInHazardZone === undefined && target.inZone === true);
+              updateNavCard(root, next, undefined, { scrollTop: true });
+              updateNavDestination(root, next, {
+                destinationTag: next.destinationCustom ? tabsCopy.tagCustom : undefined,
+                destinationHazardLine: isHazard ? tabsCopy.toastHazard : undefined,
+              });
+              syncNoRouteControls(root, false, isOfficialAlert(alert.kind));
+              unbindToast = showNavToast(root, {
                 kind: "changed",
                 text: fillTemplate(tabsCopy.toastChanged, { "point name": target.name }),
-                ...(target.inZone === true ? { hazard: tabsCopy.toastHazard } : {}),
+                ...(isHazard ? { hazard: tabsCopy.toastHazard } : {}),
               });
             }
-            void render();
           }, 0);
         }
         let rerouteBusy = false;
@@ -762,6 +850,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
               handle.setRouteGeometry?.(routeView.geometry);
               setNavProgressProvider(new CoreNavProgress(result));
             }
+            activeRoute = routeView;
             const wasOff = view?.getAttribute("data-route-state") === "off-route";
             updateNavCard(root, routeView, undefined, { announceNewRoute: wasOff && !routeView.noRoute, scrollTop: true });
             syncNoRouteControls(root, routeView.noRoute === true, isOfficialAlert(alert.kind));
@@ -785,15 +874,6 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
           }
           updateOutsideNotice(root, isOutsidePackBounds(d.lat, d.lon, packBounds) && !isDemoLocation());
         });
-        bindNavNoticeControls(root, {
-          onDemoLocation: () => {
-            if (routeView?.start) handle.easeToCenter?.(routeView.start);
-          },
-        });
-      }
-      if (seq !== renderSeq) {
-        clearMap();
-        return;
       }
     }
     document.title = titleFor(route.name);
@@ -831,9 +911,12 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     destroy() {
       destroyed = true;
       renderSeq += 1;
+      activeRoute = null;
       window.removeEventListener("hashchange", onHash);
       window.removeEventListener("resize", syncTextScale);
       window.removeEventListener("resize", onResize);
+      tabsCleanup?.();
+      tabsCleanup = null;
       clearMap();
     },
   };

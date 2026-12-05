@@ -18,12 +18,12 @@ export function parseCustomPoints(raw: unknown): EvacPoint[] {
     const p = item as Record<string, unknown>;
     if (typeof p.id !== "string" || typeof p.name !== "string") continue;
     if (p.kind !== "official" && p.kind !== "custom") continue;
-    if (typeof p.inZone !== "boolean" || typeof p.detail !== "string") continue;
+    if ((p.inZone !== undefined && typeof p.inZone !== "boolean") || typeof p.detail !== "string") continue;
     const point: EvacPoint = {
       id: p.id,
       name: p.name,
       kind: p.kind,
-      inZone: p.inZone,
+      ...(typeof p.inZone === "boolean" ? { inZone: p.inZone } : {}),
       detail: p.detail,
     };
     const loc = p.location;
@@ -112,9 +112,8 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
         id: `custom-${Date.now().toString(36)}`,
         name: clean,
         kind: "custom",
-        inZone: false,
+        ...(location ? { inZone: false, location } : {}),
         detail: "Your point. Stored only on this device.",
-        ...(location ? { location } : {}),
       };
       const custom = parseCustomPoints(readJson(store, POINTS_KEY));
       custom.push(point);

@@ -29,11 +29,25 @@ export interface AlertState {
   /** "{issuer} · {issued time}", from the adapter. */
   issuerLine: string;
   official?: OfficialAlertText;
+  /** True when an active official alert is specifically a tsunami alert (Warning, Watch or Advisory). */
+  tsunami?: boolean;
 }
 
 /** Any official alert (Warning, Advisory, Watch, other) forces the test-build banner on. */
 export function isOfficialAlert(kind: AlertKind): boolean {
   return kind === "warning" || kind === "advisory" || kind === "other";
+}
+
+/**
+ * Official tsunami Warning, Watch or Advisory only (spec 6.5 / AC 18).
+ * Non-tsunami "other" notices such as flash flood return false so destination confirms
+ * run the no-alert 3/2/1 checks while `isOfficialAlert` still forces the test banner on.
+ */
+export function isTsunamiAlert(alert: Pick<AlertState, "kind" | "eventName" | "tsunami">): boolean {
+  if (alert.kind === "warning" || alert.kind === "advisory") return true;
+  if (alert.kind !== "other") return false;
+  if (alert.tsunami !== undefined) return alert.tsunami;
+  return /\btsunami\b/i.test(alert.eventName);
 }
 
 export function alertKindFor(scenario: ScenarioId, decision: Pick<DecisionView, "level">, practice = false): AlertKind {
@@ -78,5 +92,6 @@ export function buildAlertState(
     eventName: active ? official?.event || eventFromHazardText(decision.source.hazardText) || decision.kicker : "",
     issuerLine: active ? [issuer, issued].filter(Boolean).join(" · ") : "",
     official,
+    tsunami: active && scenario !== "flash-flood" && decision.hazard !== "flood",
   };
 }

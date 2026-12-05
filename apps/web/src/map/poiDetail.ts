@@ -88,11 +88,15 @@ export function poiCardHtml(poi: PoiInfo): string {
 export function showPoiCard(host: HTMLElement, poi: PoiInfo): HTMLElement {
   closePoiCard(host);
   host.insertAdjacentHTML("beforeend", poiCardHtml(poi));
+  host.dataset.cardOpen = "1";
   const card = host.querySelector<HTMLElement>("[data-poi-card]")!;
-  card.querySelector<HTMLElement>("[data-poi-close]")?.addEventListener("click", () => card.remove());
+  card.querySelector<HTMLElement>("[data-poi-close]")?.addEventListener("click", () => closePoiCard(host));
   return card;
 }
 
 export function closePoiCard(host: ParentNode): void {
   host.querySelectorAll("[data-poi-card]").forEach((el) => el.remove());
+  if (host instanceof HTMLElement && !host.querySelector("[data-map-point-card]")) {
+    host.dataset.cardOpen = "0";
+  }
 }

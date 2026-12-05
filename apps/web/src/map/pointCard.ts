@@ -11,20 +11,24 @@ import { tabsCopy } from "../tabs/tabsCopy";
  */
 export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?: boolean; warning?: boolean } = {}): string {
   const x = `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`;
+  const source = p.kind === "official" ? t("dogamiSourceLine") : "";
+  const detailText = source ? p.detail.replace(source, "").replace(/\s{2,}/g, " ").trim() : p.detail;
+  const ariaParts = [p.name, detailText, source].map((s) => s.trim()).filter(Boolean);
+  const ariaLabel = ariaParts.map((s, i) => (i < ariaParts.length - 1 && !/[.!?]$/.test(s) ? `${s}.` : s)).join(" ");
   return `<aside class="poi-card map-point-card" data-map-point-card data-point-id="${esc(p.id)}" data-warning="${opts.warning ? "1" : "0"}" role="dialog" aria-label="${esc(
-    p.detail ? `${p.name}. ${p.detail}` : p.name,
+    ariaLabel,
   )}"><div class="poi-card-head"><div class="poi-card-title"><strong class="point-card-name" data-point-name tabindex="-1">${esc(
     p.name,
   )}</strong></div><button type="button" class="poi-card-x" data-point-card-close aria-label="${esc(poiCopy.close)}">${x}</button></div>${
-    p.detail ? `<p class="point-card-detail" data-point-detail>${esc(p.detail)}</p>` : ""
+    detailText ? `<p class="point-card-detail" data-point-detail>${esc(detailText)}</p>` : ""
   }${
     distanceText
       ? `<p class="point-card-distance" data-point-distance>${esc(distanceText)} · ${esc(tabsCopy.straightLine)}</p>`
       : ""
   }${
-    p.inZone ? `<p class="poi-card-hazard point-card-hazard" data-point-hazard>${icon("warning", 18)}<span>${esc(poiCopy.hazard)}</span></p>` : ""
+    p.inZone === true ? `<p class="poi-card-hazard point-card-hazard" data-point-hazard>${icon("warning", 18)}<span>${esc(poiCopy.hazard)}</span></p>` : ""
   }${
-    p.kind === "official" ? `<p class="poi-card-source point-card-source" data-point-source>${esc(t("dogamiSourceLine"))}</p>` : ""
+    source ? `<p class="poi-card-source point-card-source" data-point-source>${esc(source)}</p>` : ""
   }${
     p.kind === "custom" ? `<p class="point-card-custom" data-tag-custom>${esc(tabsCopy.tagCustom)}</p>` : ""
   }${

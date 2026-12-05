@@ -33,6 +33,70 @@ export function localVoices(): SpeechSynthesisVoice[] {
   return speechSynthesis.getVoices().filter((voice) => voice.localService === true);
 }
 
+/**
+ * Spoken-directions toggle (local voices only). Hides the control and row when no
+ * `localService === true` voice exists. Works on both nav and Details. Returns cleanup.
+ */
+export function bindVoiceToggle(root: HTMLElement): () => void {
+  const voiceBtn = root.querySelector<HTMLButtonElement>("[data-voice-toggle]");
+  const voiceRow = root.querySelector<HTMLElement>("[data-voice-row]");
+  if (!voiceBtn) return () => undefined;
+
+  const isSwitch = () => voiceBtn.getAttribute("role") === "switch";
+  const syncState = (on: boolean) => {
+    if (isSwitch()) {
+      voiceBtn.setAttribute("aria-checked", on ? "true" : "false");
+      voiceBtn.classList.toggle("off", !on);
+    } else {
+      voiceBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  };
+
+  const refreshVoice = () => {
+    const voices = localVoices();
+    if (!voices.length) {
+      voiceBtn.hidden = true;
+      if (voiceRow) voiceRow.hidden = true;
+      return;
+    }
+    voiceBtn.hidden = false;
+    if (voiceRow) voiceRow.hidden = false;
+    let on = false;
+    try {
+      on = localStorage.getItem(VOICE_KEY) === "1";
+    } catch {
+      on = false;
+    }
+    syncState(on);
+  };
+
+  const onVoice = () => {
+    const voices = localVoices();
+    if (!voices.length) return;
+    let next = true;
+    try {
+      next = localStorage.getItem(VOICE_KEY) !== "1";
+      localStorage.setItem(VOICE_KEY, next ? "1" : "0");
+    } catch {
+      const curr = isSwitch() ? voiceBtn.getAttribute("aria-checked") === "true" : voiceBtn.getAttribute("aria-pressed") === "true";
+      next = !curr;
+    }
+    syncState(next);
+  };
+
+  const cleanups: Array<() => void> = [];
+  if (typeof speechSynthesis !== "undefined") {
+    speechSynthesis.addEventListener("voiceschanged", refreshVoice);
+    cleanups.push(() => speechSynthesis.removeEventListener("voiceschanged", refreshVoice));
+  }
+  voiceBtn.addEventListener("click", onVoice);
+  cleanups.push(() => voiceBtn.removeEventListener("click", onVoice));
+  refreshVoice();
+  return () => {
+    for (const fn of cleanups) fn();
+  };
+}
+
 export interface LiveNavSession {
   destroy: () => void;
   releaseWakeLock: () => void;
@@ -57,8 +121,6 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   const compassBtn = root.querySelector<HTMLButtonElement>("[data-compass-toggle]");
   const prompt = root.querySelector<HTMLElement>("[data-compass-prompt]");
   const recenter = root.querySelector<HTMLButtonElement>("[data-recenter]");
-  const voiceBtn = root.querySelector<HTMLButtonElement>("[data-voice-toggle]");
-  const voiceRow = root.querySelector<HTMLElement>("[data-voice-row]");
 
   if (compassBtn && typeof DeviceOrientationEvent === "undefined") compassBtn.hidden = true;
   if (recenter) recenter.hidden = true;
@@ -138,7 +200,7 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   recenter?.addEventListener("click", onRecenter);
   cleanups.push(() => recenter?.removeEventListener("click", onRecenter));
 
-  if (typeof navigator !== "undefined" && "geolocation" in navigator) {
+  if (typeof navigator !== "undefined" && navigator.geolocation?.watchPosition) {
     geoId = navigator.geolocation.watchPosition(
       (pos) => {
         if (destroyed) return;
@@ -180,7 +242,7 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
     );
   }
 
-  if (typeof navigator !== "undefined" && "wakeLock" in navigator) {
+  if (typeof navigator !== "undefined" && navigator.wakeLock?.request) {
     void navigator.wakeLock
       .request("screen")
       .then((lock) => {
@@ -193,43 +255,7 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
       .catch(() => undefined);
   }
 
-  const refreshVoice = () => {
-    const voices = localVoices();
-    if (!voiceBtn) return;
-    if (!voices.length) {
-      voiceBtn.hidden = true;
-      if (voiceRow) voiceRow.hidden = true;
-      return;
-    }
-    voiceBtn.hidden = false;
-    if (voiceRow) voiceRow.hidden = false;
-    let on = false;
-    try {
-      on = localStorage.getItem(VOICE_KEY) === "1";
-    } catch {
-      on = false;
-    }
-    voiceBtn.setAttribute("aria-pressed", on ? "true" : "false");
-  };
-  if (typeof speechSynthesis !== "undefined") {
-    speechSynthesis.addEventListener("voiceschanged", refreshVoice);
-    cleanups.push(() => speechSynthesis.removeEventListener("voiceschanged", refreshVoice));
-  }
-  const onVoice = () => {
-    const voices = localVoices();
-    if (!voices.length) return;
-    let next = true;
-    try {
-      next = localStorage.getItem(VOICE_KEY) !== "1";
-      localStorage.setItem(VOICE_KEY, next ? "1" : "0");
-    } catch {
-      next = voiceBtn?.getAttribute("aria-pressed") !== "true";
-    }
-    voiceBtn?.setAttribute("aria-pressed", next ? "true" : "false");
-  };
-  voiceBtn?.addEventListener("click", onVoice);
-  cleanups.push(() => voiceBtn?.removeEventListener("click", onVoice));
-  refreshVoice();
+  cleanups.push(bindVoiceToggle(root));
 
   const releaseWakeLock = () => {
     void wake?.release().catch(() => undefined);

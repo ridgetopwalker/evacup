@@ -185,9 +185,9 @@ export function syncNoRouteControls(root: ParentNode, noRoute: boolean, alertAct
   }
 }
 
-/** X / chip / outside-notice / demo-location buttons on the phone nav screen. */
-export function bindNavNoticeControls(root: HTMLElement, o: { onDemoLocation?: () => void } = {}): void {
-  root.addEventListener("click", (event) => {
+/** X / chip / outside-notice / demo-location buttons on the phone nav screen. Returns a cleanup function. */
+export function bindNavNoticeControls(root: HTMLElement, o: { onDemoLocation?: () => void } = {}): () => void {
+  const onClick = (event: Event) => {
     const target = event.target as HTMLElement | null;
     if (!target) return;
     const view = root.querySelector<HTMLElement>(".route-view");
@@ -223,5 +223,7 @@ export function bindNavNoticeControls(root: HTMLElement, o: { onDemoLocation?: (
       if (line) line.hidden = false;
       o.onDemoLocation?.();
     }
-  });
+  };
+  root.addEventListener("click", onClick);
+  return () => root.removeEventListener("click", onClick);
 }

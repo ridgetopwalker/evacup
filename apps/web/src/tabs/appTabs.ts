@@ -114,6 +114,9 @@ export interface TabsBindOpts {
   practice: boolean;
   alert: AlertState;
   routeView?: RouteView;
+  /** Returns the latest active route view (including after in-place mid-trip destination changes). */
+  getRouteView?: () => RouteView | undefined;
+  onEndNav?: () => void;
   releaseWakeLock?: () => void;
 }
 
@@ -159,15 +162,17 @@ export function bindTabsInteractions(root: HTMLElement, o: TabsBindOpts): () => 
   // "I've arrived": ends navigation, lands on Home, stores the arrival on the device.
   root.querySelectorAll<HTMLElement>("[data-arrived]").forEach((btn) => {
     on(btn, "click", () => {
-      const pointName = o.routeView?.destinationName ?? "";
+      const rv = o.getRouteView?.() ?? o.routeView;
+      const pointName = rv?.destinationName ?? "";
       saveArrival({
-        pointId: o.routeView?.destinationId ?? pointName,
+        pointId: rv?.destinationId ?? pointName,
         warningId: isOfficialAlert(o.alert.kind) ? o.alert.alertId : null,
         pointName,
-        inHazardZone: Boolean(o.routeView?.destinationInHazardZone),
+        inHazardZone: Boolean(rv?.destinationInHazardZone),
         alertKind: o.alert.kind,
       });
       endNavSession();
+      o.onEndNav?.();
       o.releaseWakeLock?.();
       go(`#/home${scenarioQuery(o.scenario, o.practice)}`);
     });
@@ -199,6 +204,7 @@ export function bindTabsInteractions(root: HTMLElement, o: TabsBindOpts): () => 
     }
     if (target.closest("[data-stop-confirm]")) {
       endNavSession();
+      o.onEndNav?.();
       o.releaseWakeLock?.();
       go(`#/map${scenarioQuery(o.scenario, o.practice)}`);
     }

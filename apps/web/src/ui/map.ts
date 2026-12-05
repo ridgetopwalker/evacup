@@ -396,8 +396,8 @@ function roadPair(
  * zone (where the official assembly areas are) reads at a glance. Assembly-area markers
  * are added after this, so they stay on top.
  */
-export const ZONE_HAZARD_FILTER = ["!=", ["get", "outsideHazard"], true] as const;
-export const ZONE_OUTSIDE_FILTER = ["==", ["get", "outsideHazard"], true] as const;
+export const ZONE_HAZARD_FILTER = ["all", ["==", ["get", "hazard"], "tsunami"], ["!=", ["get", "outsideHazard"], true]] as const;
+export const ZONE_OUTSIDE_FILTER = ["all", ["==", ["get", "hazard"], "tsunami"], ["==", ["get", "outsideHazard"], true]] as const;
 
 type ZoneLayerMap = {
   addSource: (id: string, source: never) => unknown;

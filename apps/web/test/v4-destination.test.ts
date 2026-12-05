@@ -408,7 +408,7 @@ describe("small phone + Warning point card (Lawyer 3:32 PM)", () => {
     const css = fs.readFileSync("src/app.css", "utf8");
     expect(css).toMatch(/\.map-point-card\[data-warning="1"\] \.point-card-detail \{ display: none; \}/);
     expect(css).not.toMatch(/\.poi-card-source[^{]*\{[^}]*display: none/);
-    expect(css).toMatch(/\.poi-card:not\(\.map-point-card\) \.poi-card-source \{ font-size: 13px/);
+    expect(css).toMatch(/\.poi-card:not\(\.map-point-card\) \.poi-card-source \{ font-size: 14px/);
   });
 });
 

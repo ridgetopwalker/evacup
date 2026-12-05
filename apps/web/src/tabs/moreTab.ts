@@ -34,7 +34,7 @@ export function unitsOptionsHtml(name = "distance-units"): string {
     .join("");
 }
 
-/** More tab: test-build notice switch (private-test flag), Distance units, Offline maps, About. */
+/** More tab: test-build notice switch (private-test flag), Distance units, Offline maps, Layers, About. */
 export function moreTabScreen(
   frame: FrameOpts,
   o: { alert: AlertState; scenario: ScenarioId; practice: boolean; showSwitch: boolean; switchOn: boolean },
@@ -58,6 +58,11 @@ export function moreTabScreen(
       icon: "download",
       label: t("offlineMaps"),
       href: `#/maps${scenarioQuery(o.scenario, o.practice)}`,
+    })}${rowHtml({
+      tone: "zone",
+      icon: "pin",
+      label: tabsCopy.layers,
+      href: `#/layers${scenarioQuery(o.scenario, o.practice)}`,
     })}${rowHtml({
       tone: "source",
       icon: "info",

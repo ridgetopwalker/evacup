@@ -1,9 +1,14 @@
 import type { RouteView } from "../adapter/types";
-import { directionRowsHtml, instructionCardFor } from "../screens/nav";
-import type { NavProgress } from "./navProgress";
+import { directionRowsHtml, instructionCardFor, routeHasSteps, toastHtml, type NavToast } from "../screens/nav";
+import { formatDistance, type NavProgress } from "./navProgress";
 import { navCopy } from "./navCopy";
 import { setNavView, type NavView } from "../tabs/navSession";
 import { tabsCopy } from "../tabs/tabsCopy";
+import { t } from "../i18n/en";
+import { esc } from "../ui/html";
+import { icon } from "../ui/icons";
+
+const METERS_PER_MILE = 1609.344;
 
 /**
  * Update the pinned turn card, the route state and the Directions list in place (no re-render, so the
@@ -12,6 +17,8 @@ import { tabsCopy } from "../tabs/tabsCopy";
 export function updateNavCard(root: ParentNode, r: RouteView, live?: NavProgress, opts: { announceNewRoute?: boolean; scrollTop?: boolean } = {}): void {
   const view = root.querySelector<HTMLElement>(".route-view");
   const card = instructionCardFor(r, undefined, live);
+  const cardEl = root.querySelector<HTMLElement>("[data-instr-card]");
+  if (cardEl) cardEl.setAttribute("aria-label", `${card.spoken || card.text}. ${tabsCopy.details}`);
   const main = root.querySelector<HTMLElement>("[data-instr-text]");
   if (main) {
     main.replaceChildren();
@@ -41,11 +48,45 @@ export function updateNavCard(root: ParentNode, r: RouteView, live?: NavProgress
     // No route: the Directions segment is hidden and the view is Map.
     view?.setAttribute("data-nav-view", "map");
     root.querySelector<HTMLElement>("[data-view-switch]")?.setAttribute("hidden", "");
+  } else if (routeHasSteps(r)) {
+    root.querySelector<HTMLElement>("[data-view-switch]")?.removeAttribute("hidden");
   }
   if (opts.announceNewRoute) {
     const live2 = root.querySelector<HTMLElement>("[data-nav-live]");
     if (live2) live2.textContent = navCopy.newRouteFound;
   }
+}
+
+/** Update the Directions destination row and map aria-label in place after a mid-trip destination change. */
+export function updateNavDestination(
+  root: ParentNode,
+  r: RouteView,
+  opts: { destinationTag?: string; destinationHazardLine?: string } = {},
+): void {
+  const mapEl = root.querySelector<HTMLElement>("[data-map]");
+  if (mapEl) mapEl.setAttribute("aria-label", `${t("mapAriaPrefix")}${r.destinationName}`);
+  const destText = root.querySelector<HTMLElement>("[data-dir-dest] .dir-dest-text");
+  if (!destText) return;
+  const walk =
+    r.walkMinutes > 0
+      ? `${esc(t("walk"))} ${esc(String(r.walkMinutes))} min · ${esc(formatDistance(r.walkMiles * METERS_PER_MILE))}`
+      : "";
+  destText.innerHTML = `<div class="dir-dest-name" data-dir-dest-name>${t("toPrefix")}${esc(r.destinationName)}</div>${
+    walk ? `<div class="dir-dest-sub">${walk}</div>` : ""
+  }${opts.destinationTag ? `<div class="dir-dest-tag" data-tag-custom>${esc(opts.destinationTag)}</div>` : ""}${
+    opts.destinationHazardLine
+      ? `<div class="dir-dest-hazard" data-dest-hazard>${icon("warning", 18)}<span>${esc(opts.destinationHazardLine)}</span></div>`
+      : ""
+  }`;
+}
+
+/** Replace any current nav toast in place and bind its dismiss button and 5 s timer. */
+export function showNavToast(root: ParentNode, toast: NavToast, ms = 5000): () => void {
+  root.querySelectorAll("[data-nav-toast]").forEach((el) => el.remove());
+  const host = root.querySelector<HTMLElement>(".route-map") ?? root.querySelector<HTMLElement>(".route-view");
+  if (!host) return () => undefined;
+  host.insertAdjacentHTML("beforeend", toastHtml(toast));
+  return bindNavToast(root, ms);
 }
 
 /** Map | Directions switch. The choice is kept for the trip (navSession) and announced once. */

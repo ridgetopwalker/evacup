@@ -263,7 +263,7 @@ function viewSwitchHtml(view: NavViewMode): string {
   )}</div><div class="sr-only" role="status" aria-live="polite" data-view-live></div>`;
 }
 
-function toastHtml(toast: NavToast | undefined): string {
+export function toastHtml(toast: NavToast | undefined): string {
   if (!toast) return "";
   return `<div class="nav-toast" data-nav-toast data-toast-kind="${toast.kind}" role="status" aria-live="polite"><div class="nav-toast-text"><span data-toast-main>${esc(
     toast.text,

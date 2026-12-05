@@ -1,20 +1,36 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // jsdom has no canvas: stand in for the one map so the nav screen (and its flows) can render.
+const mapSpy = vi.hoisted(() => ({
+  mountImpl: null as null | (() => Promise<Record<string, unknown>>),
+  lastHandle: null as null | Record<string, unknown>,
+  geometries: [] as unknown[],
+  destroyedCount: 0,
+}));
 vi.mock("../src/ui/map", () => {
-  const handle = {
-    destroy() {},
-    setVisibility() {},
-    resize() {},
-    setBearing() {},
-    setPitch() {},
-    easeToCenter() {},
-    setRouteGeometry() {},
-    setDangerZoneShown() {},
-    focusPoint() {},
-    clearFocus() {},
+  const makeHandle = () => {
+    const h = {
+      destroy: vi.fn(() => {
+        mapSpy.destroyedCount += 1;
+      }),
+      setVisibility: vi.fn(),
+      resize: vi.fn(),
+      setBearing: vi.fn(),
+      setPitch: vi.fn(),
+      easeToCenter: vi.fn(),
+      setRouteGeometry: vi.fn((g: unknown) => {
+        mapSpy.geometries.push(g);
+      }),
+      setDangerZoneShown: vi.fn(),
+      focusPoint: vi.fn(),
+      clearFocus: vi.fn(),
+    };
+    mapSpy.lastHandle = h;
+    return h;
   };
-  return { mountMap: async () => handle };
+  return {
+    mountMap: async () => (mapSpy.mountImpl ? mapSpy.mountImpl() : makeHandle()),
+  };
 });
 
 import { createMockAdapter } from "../src/adapter/mockAdapter";
@@ -67,6 +83,10 @@ beforeEach(async () => {
   localStorage.clear();
   sessionStorage.clear();
   setChooseDestinationFlag(null);
+  mapSpy.mountImpl = null;
+  mapSpy.lastHandle = null;
+  mapSpy.geometries = [];
+  mapSpy.destroyedCount = 0;
 });
 
 describe("nav flows (map stubbed)", () => {
@@ -174,6 +194,253 @@ describe("nav flows (map stubbed)", () => {
     const saved = JSON.stringify(Object.entries(sessionStorage)) + JSON.stringify(Object.entries(localStorage));
     expect(saved).toContain(custom.id);
     expect(getChosenId()).toBeNull();
+    app.destroy();
+  });
+
+  it("Finding 2: mid-trip change keeps the GPS-start route in place without calling getRoute or re-routing from default", async () => {
+    const gpsFix: [number, number] = [-123.9255, 45.9911];
+    const hasPerms = "permissions" in navigator;
+    const hasGeo = "geolocation" in navigator;
+    const origPerms = navigator.permissions;
+    const origGeo = navigator.geolocation;
+    Object.defineProperty(navigator, "permissions", {
+      configurable: true,
+      value: { query: async () => ({ state: "granted" }) },
+    });
+    Object.defineProperty(navigator, "geolocation", {
+      configurable: true,
+      value: {
+        getCurrentPosition: (ok: PositionCallback) =>
+          ok({ coords: { latitude: gpsFix[1], longitude: gpsFix[0], accuracy: 10 } } as GeolocationPosition),
+        watchPosition: () => 1,
+        clearWatch: () => undefined,
+      },
+    });
+    try {
+      startNavSession();
+      sessionStorage.setItem("evacup.nav.startCard.v1", "closed");
+      sessionStorage.setItem("evacup.dest.pending.v1", custom.id);
+      const adapter = adapterWithSteps(10);
+      const getRouteSpy = vi.spyOn(adapter, "getRoute");
+      const origTo = adapter.getRouteTo.bind(adapter);
+      const gpsGeom: [number, number][] = [gpsFix, [-123.928, 45.985], [custom.location![0], custom.location![1]]];
+      const getRouteToSpy = vi.spyOn(adapter, "getRouteTo").mockImplementation(async (id, start) => {
+        const r = await origTo(id, start);
+        return { ...r, start: start ?? r.start, geometry: start ? gpsGeom : r.geometry };
+      });
+      const { root, app } = await renderAt("#/nav", adapter);
+      expect(getRouteSpy).toHaveBeenCalledTimes(1);
+      await new Promise((r) => setTimeout(r, 80));
+      // getRouteTo called once with the live GPS fix, never again without a fix; getRoute never called again.
+      expect(getRouteToSpy).toHaveBeenCalledTimes(1);
+      expect(getRouteToSpy).toHaveBeenCalledWith(custom.id, gpsFix);
+      expect(getRouteSpy).toHaveBeenCalledTimes(1);
+      expect(mapSpy.geometries).toContainEqual(gpsGeom);
+      expect(text(root.querySelector("[data-toast-main]"))).toBe(`Going to ${custom.name}. New route found.`);
+      expect(text(root.querySelector("[data-dir-dest-name]"))).toBe(`To ${custom.name}`);
+      // Visiting Details and Chooser mid-trip reads activeRoute without re-routing.
+      history.replaceState(null, "", "#/details");
+      await app.render();
+      expect(getRouteSpy).toHaveBeenCalledTimes(1);
+      expect(getRouteToSpy).toHaveBeenCalledTimes(1);
+      expect(text(root.querySelector(".details-body .v"))).toBe(`To ${custom.name}`);
+      history.replaceState(null, "", "#/choose?from=details");
+      await app.render();
+      expect(getRouteSpy).toHaveBeenCalledTimes(1);
+      expect(getRouteToSpy).toHaveBeenCalledTimes(1);
+      // Returning to nav and tapping "I've arrived" records the in-place chosen destination.
+      history.replaceState(null, "", "#/nav");
+      await app.render();
+      expect(getRouteSpy).toHaveBeenCalledTimes(1);
+      expect(getRouteToSpy).toHaveBeenCalledTimes(1);
+      root.querySelector<HTMLElement>("[data-arrived]")!.click();
+      expect(JSON.stringify(Object.entries(localStorage))).toContain(custom.id);
+      app.destroy();
+    } finally {
+      if (hasPerms) Object.defineProperty(navigator, "permissions", { configurable: true, value: origPerms });
+      else delete (navigator as unknown as Record<string, unknown>).permissions;
+      if (hasGeo) Object.defineProperty(navigator, "geolocation", { configurable: true, value: origGeo });
+      else delete (navigator as unknown as Record<string, unknown>).geolocation;
+    }
+  });
+
+  it("Finding 2: failed mid-trip getRouteTo leaves route, map, and chosen destination untouched without re-rendering", async () => {
+    setChosenId(custom.id);
+    startNavSession();
+    sessionStorage.setItem("evacup.nav.startCard.v1", "closed");
+    sessionStorage.setItem("evacup.dest.pending.v1", hazardCustom.id);
+    const adapter = adapterWithSteps(10);
+    const origTo = adapter.getRouteTo.bind(adapter);
+    const getRouteSpy = vi.spyOn(adapter, "getRoute");
+    const getRouteToSpy = vi.spyOn(adapter, "getRouteTo").mockImplementation(async (id, start) => {
+      if (id === hazardCustom.id) return { ...(await origTo(id, start)), noRoute: true };
+      return origTo(id, start);
+    });
+    const { root, app } = await renderAt("#/nav", adapter);
+    const callsBefore = getRouteSpy.mock.calls.length;
+    const destroyedBefore = mapSpy.destroyedCount;
+    await new Promise((r) => setTimeout(r, 80));
+    expect(getRouteToSpy).toHaveBeenCalledWith(hazardCustom.id, undefined);
+    // Failure did NOT call core.getRoute, did NOT destroy/remount map, and kept chosen destination intact.
+    expect(getRouteSpy.mock.calls.length).toBe(callsBefore);
+    expect(mapSpy.destroyedCount).toBe(destroyedBefore);
+    expect(getChosenId()).toBe(custom.id);
+    expect(text(root.querySelector("[data-dir-dest-name]"))).toBe(`To ${custom.name}`);
+    expect(text(root.querySelector("[data-toast-main]"))).toBe(
+      `Couldn't find a route to ${hazardCustom.name}. Still going to ${custom.name}.`,
+    );
+    app.destroy();
+  });
+
+  it("Finding 7: repeated nav renders do not leak root click listeners and destroy removes tab listeners", async () => {
+    startNavSession();
+    sessionStorage.setItem("evacup.nav.startCard.v1", "closed");
+    const root = document.createElement("div");
+    root.id = "app";
+    document.body.appendChild(root);
+    let rootClicks = 0;
+    const origAdd = root.addEventListener.bind(root);
+    const origRemove = root.removeEventListener.bind(root);
+    vi.spyOn(root, "addEventListener").mockImplementation((type, fn, opts) => {
+      if (type === "click") rootClicks += 1;
+      return origAdd(type, fn as EventListenerOrEventListenerObject, opts);
+    });
+    vi.spyOn(root, "removeEventListener").mockImplementation((type, fn, opts) => {
+      if (type === "click") rootClicks -= 1;
+      return origRemove(type, fn as EventListenerOrEventListenerObject, opts);
+    });
+    let docKeydowns = 0;
+    const docAdd = document.addEventListener.bind(document);
+    const docRem = document.removeEventListener.bind(document);
+    const docAddSpy = vi.spyOn(document, "addEventListener").mockImplementation((type, fn, opts) => {
+      if (type === "keydown") docKeydowns += 1;
+      return docAdd(type, fn as EventListenerOrEventListenerObject, opts);
+    });
+    const docRemSpy = vi.spyOn(document, "removeEventListener").mockImplementation((type, fn, opts) => {
+      if (type === "keydown") docKeydowns -= 1;
+      return docRem(type, fn as EventListenerOrEventListenerObject, opts);
+    });
+    let winPopstates = 0;
+    const winAdd = window.addEventListener.bind(window);
+    const winRem = window.removeEventListener.bind(window);
+    const winAddSpy = vi.spyOn(window, "addEventListener").mockImplementation((type, fn, opts) => {
+      if (String(type) === "popstate") winPopstates += 1;
+      return winAdd(type, fn as EventListenerOrEventListenerObject, opts);
+    });
+    const winRemSpy = vi.spyOn(window, "removeEventListener").mockImplementation((type, fn, opts) => {
+      if (String(type) === "popstate") winPopstates -= 1;
+      return winRem(type, fn as EventListenerOrEventListenerObject, opts);
+    });
+    try {
+      const app = createApp(root, adapterWithSteps(5), { desktopMinWidth: 10_000 });
+      history.replaceState(null, "", "#/nav");
+      await app.render();
+      const afterFirst = rootClicks;
+      await app.render();
+      await app.render();
+      expect(rootClicks).toBe(afterFirst);
+      expect(docKeydowns).toBe(1);
+      expect(winPopstates).toBe(1);
+      app.destroy();
+      // Both bindTabsInteractions and bindNavNoticeControls click listeners are removed (only the one-time dangerZoneBound remains).
+      expect(rootClicks).toBe(afterFirst - 2);
+      expect(docKeydowns).toBe(0);
+      expect(winPopstates).toBe(0);
+    } finally {
+      docAddSpy.mockRestore();
+      docRemSpy.mockRestore();
+      winAddSpy.mockRestore();
+      winRemSpy.mockRestore();
+    }
+  });
+
+  it("Finding 7: a superseded async map mount destroys its stale handle and leaves the newer handle active", async () => {
+    let resolveFirst!: (h: Record<string, unknown>) => void;
+    let resolveSecond!: (h: Record<string, unknown>) => void;
+    const staleHandle = {
+      destroy: vi.fn(),
+      setVisibility: vi.fn(),
+      resize: vi.fn(),
+      setBearing: vi.fn(),
+      setPitch: vi.fn(),
+      easeToCenter: vi.fn(),
+      setRouteGeometry: vi.fn(),
+      setDangerZoneShown: vi.fn(),
+      focusPoint: vi.fn(),
+      clearFocus: vi.fn(),
+    };
+    const freshHandle = {
+      destroy: vi.fn(),
+      setVisibility: vi.fn(),
+      resize: vi.fn(),
+      setBearing: vi.fn(),
+      setPitch: vi.fn(),
+      easeToCenter: vi.fn(),
+      setRouteGeometry: vi.fn(),
+      setDangerZoneShown: vi.fn(),
+      focusPoint: vi.fn(),
+      clearFocus: vi.fn(),
+    };
+    let count = 0;
+    mapSpy.mountImpl = () => {
+      count += 1;
+      return new Promise((res) => {
+        if (count === 1) resolveFirst = res;
+        else resolveSecond = res;
+      });
+    };
+    startNavSession();
+    sessionStorage.setItem("evacup.nav.startCard.v1", "closed");
+    const root = document.createElement("div");
+    root.id = "app";
+    document.body.appendChild(root);
+    const app = createApp(root, adapterWithSteps(5), { desktopMinWidth: 10_000 });
+    history.replaceState(null, "", "#/nav");
+    const r1 = app.render();
+    await new Promise((r) => setTimeout(r, 10));
+    const r2 = app.render();
+    await new Promise((r) => setTimeout(r, 10));
+    resolveSecond(freshHandle);
+    await r2;
+    resolveFirst(staleHandle);
+    await r1;
+    expect(staleHandle.destroy).toHaveBeenCalledTimes(1);
+    expect(freshHandle.destroy).toHaveBeenCalledTimes(0);
+    app.destroy();
+    expect(freshHandle.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("Finding 7: a superseded async Map-tab mount destroys its stale handle", async () => {
+    let resolveStale!: (h: Record<string, unknown>) => void;
+    const staleHandle = {
+      destroy: vi.fn(),
+      setVisibility: vi.fn(),
+      resize: vi.fn(),
+      setBearing: vi.fn(),
+      setPitch: vi.fn(),
+      easeToCenter: vi.fn(),
+      setRouteGeometry: vi.fn(),
+      setDangerZoneShown: vi.fn(),
+      focusPoint: vi.fn(),
+      clearFocus: vi.fn(),
+    };
+    mapSpy.mountImpl = () =>
+      new Promise((res) => {
+        resolveStale = res;
+      });
+    const root = document.createElement("div");
+    root.id = "app";
+    document.body.appendChild(root);
+    const app = createApp(root, adapterWithSteps(5), { desktopMinWidth: 10_000 });
+    history.replaceState(null, "", "#/map");
+    const rMap = app.render();
+    await new Promise((r) => setTimeout(r, 15));
+    // Navigate away before mountMap resolves.
+    history.replaceState(null, "", "#/home");
+    await app.render();
+    resolveStale(staleHandle);
+    await rMap;
+    expect(staleHandle.destroy).toHaveBeenCalledTimes(1);
     app.destroy();
   });
 });

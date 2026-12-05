@@ -638,22 +638,24 @@ button.handle::before {
   padding: 0;
 }
 .route-view .mapbtn[hidden] { display: none; }
-.route-credit {
+.map-legal.route-credit {
   position: absolute;
   left: 8px;
-  bottom: 6px;
+  right: auto;
+  bottom: 0;
   z-index: 3;
+  justify-content: flex-start;
 }
 .route-credit .map-osm-attr {
   display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  padding: 2px 6px;
-  background: rgba(255, 255, 255, 0.9);
+  align-items: flex-end;
+  min-height: 48px;
+  padding: 0 6px 6px;
+  background: transparent;
   color: #0b2c4b;
   font-size: 12px;
   font-weight: 600;
-  border-radius: 4px;
+  border-radius: 0;
   text-decoration: none;
 }
 .route-guide-line {
@@ -1064,6 +1066,7 @@ body.framed #app > .phone {
 .start-header { gap: 12px; }
 .back.back-light { color: #d7e3ee; min-height: 48px; min-width: 48px; }
 .start-title { color: #f5f4f2; font-size: min(1.375rem, 26px); font-weight: 800; }
+.start-advisory-headline { color: #f5f4f2; font-size: min(1.625rem, 30px); font-weight: 800; line-height: 1.2; margin: 4px 0 8px; }
 .start-headline { margin: 4px 0 8px; }
 .start-shaking { color: #f5f4f2; font-weight: 600; }
 .start-status {
@@ -1112,6 +1115,8 @@ body.framed #app > .phone {
   position: relative;
   min-height: 0;
   background: #efe6cf;
+  margin-left: 0;
+  margin-right: 0;
 }
 
 /* Home arrival (neutral info style: no green, no checkmark). */
@@ -1180,6 +1185,7 @@ a.instr-card { text-decoration: none; color: #f5f4f2; }
   list-style: none;
   cursor: pointer;
 }
+.details-body .row[hidden] { display: none; }
 .details-body summary.row::-webkit-details-marker { display: none; }
 .details-body .row .r { display: flex; align-items: center; gap: 6px; color: #3a5570; font-size: 1rem; font-weight: 600; }
 .details-body ol.steps { list-style: none; margin: 6px 0 0; padding: 0; }
@@ -1530,13 +1536,13 @@ html[data-text-scale="large"] .point-card-source { display: none; }
    accessible name); the hazard line stays. POI cards never hide their disclaimer: it shrinks. */
 @media (max-height: 780px) { .map-point-card[data-warning="1"] .point-card-detail { display: none; } }
 html[data-text-scale="large"] .map-point-card[data-warning="1"] .point-card-detail { display: none; }
-@media (max-height: 780px) { .poi-card:not(.map-point-card) .poi-card-source { font-size: 13px; line-height: 1.25; margin-top: 2px; } }
+@media (max-height: 780px) { .poi-card:not(.map-point-card) .poi-card-source { font-size: 14px; line-height: 1.25; margin-top: 2px; } }
 .risk-dialog { max-height: calc(100% - 32px); display: flex; flex-direction: column; }
 .risk-dialog .risk-scroll { overflow-y: auto; min-height: 0; }
 .risk-step { margin: 0 0 4px; font-size: min(0.9375rem, 18px); font-weight: 700; color: #3d4c58; }
-.risk-check { display: flex; gap: 12px; align-items: flex-start; margin: 14px 0 4px; font-size: min(1.0625rem, 20px); line-height: 1.3; color: #0b1f33; }
+.risk-check { display: flex; gap: 12px; align-items: center; min-height: 48px; margin: 14px 0 4px; font-size: min(1.0625rem, 20px); line-height: 1.3; color: #0b1f33; cursor: pointer; }
 .risk-check input { width: 28px; height: 28px; flex: none; margin: 0; accent-color: #0b2c4b; }
-.risk-next[aria-disabled="true"] { opacity: 0.5; }
+.risk-next[aria-disabled="true"] { border-style: dashed; border-color: #8fa3ae; color: #5a6e7c; background: #f3f6f8; opacity: 1; }
 
 /* Points list rows. */
 .point-row { min-height: 72px; }
@@ -1611,7 +1617,8 @@ html[data-text-scale="large"] .map-point-card[data-warning="1"] .point-card-deta
 .dir-dest-name { font-size: min(1.25rem, 24px); font-weight: 800; color: #0b2c4b; line-height: 1.2; overflow-wrap: anywhere; }
 .dir-dest-sub { font-size: min(0.9375rem, 18px); font-weight: 600; color: #3d4c58; }
 .dir-dest-tag, .details-dest-tag { font-size: min(0.9375rem, 18px); font-weight: 800; color: #0b2c4b; }
-.dir-dest-hazard, .details-dest-hazard { display: flex; align-items: flex-start; gap: 6px; font-size: min(0.9375rem, 18px); font-weight: 800; color: #7a4e00; margin-top: 2px; }
+.dir-dest-hazard, .details-dest-hazard, .details-body .details-dest-hazard { display: flex; align-items: flex-start; gap: 6px; font-size: min(0.9375rem, 18px); font-weight: 800; color: #7a4e00; margin-top: 2px; }
+.dir-dest-hazard svg, .details-dest-hazard svg { flex: none; }
 .dir-change, .details-change, .dest-change {
   display: inline-flex;
   align-items: center;

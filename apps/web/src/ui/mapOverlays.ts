@@ -63,5 +63,5 @@ export function mapCreditHtml(from: "nav" = "nav", extras?: CreditFlags, mapAttr
   const mark = (mapAttribution ?? "").trim();
   if (!mark) return "";
   const aria = `${mark}. Open About for data licences and credits.`;
-  return `<a class="map-osm-attr" data-map-credit href="${esc(aboutHref(from, extras))}" aria-label="${esc(aria)}">${esc(mark)}</a>`;
+  return `<a class="map-osm-attr" data-map-credit href="${esc(aboutHref(from, extras))}" aria-label="${esc(aria)}"><span class="credit-text">${esc(mark)}</span></a>`;
 }

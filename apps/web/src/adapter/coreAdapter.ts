@@ -87,11 +87,10 @@ export interface CoreAdapterOptions {
 /** Directory URL/path that contains the pack's basemap file. */
 function officialPointDetail(_kind: string, credits: Pick<ResolvedPackCredits, "syntheticNote">): string {
   // Do not show the raw pack kind slug (e.g. "assembly-area"). The label is already
-  // "Official assembly area".
+  // "Official assembly area". The DOGAMI source line is rendered once in its own slot.
   const base = t("officialSafePoint");
-  const source = t("dogamiSourceLine");
-  if (credits.syntheticNote) return `${base}. ${source} ${t("fromSamplePack")}.`;
-  return `${base}. ${source}`;
+  if (credits.syntheticNote) return `${base}. ${t("fromSamplePack")}.`;
+  return `${base}.`;
 }
 
 /** Licence and notice files listed in the pack manifest (full texts shown in About). */
@@ -128,7 +127,7 @@ function parseAlert(xml: string): CapAlert {
  * never be merged in: they cover the high ground where the official assembly areas are.
  */
 export function zoneGeometryUnion(zones: readonly Zone[]): AreaGeometry | undefined {
-  return unionAreas(zones.filter((z) => z.hazard === "tsunami" && !z.outsideHazard).map((z) => z.geometry));
+  return unionAreas(zones.filter((z) => z.hazard === "tsunami" && z.outsideHazard !== true).map((z) => z.geometry));
 }
 
 function miles(distanceM: number): number {
@@ -760,18 +759,30 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           location: p.coordinates,
         });
       }
-      const custom = parseCustomPoints(readJson(store, POINTS_KEY));
+      const storedCustom = parseCustomPoints(readJson(store, POINTS_KEY));
+      const custom: EvacPoint[] = [];
+      for (const p of storedCustom) {
+        if (p.location) {
+          const status = await zoneStatusAt(p.location);
+          const { inZone: _stale, ...rest } = p;
+          custom.push(status === "unknown" ? rest : { ...rest, inZone: status === "inside" });
+        } else {
+          const { inZone: _stale, ...rest } = p;
+          custom.push(rest);
+        }
+      }
       return [...official, ...custom];
     },
 
     async addCustomPoint({ name, location }) {
       const clean = name.trim().slice(0, 80);
+      const status = location ? await zoneStatusAt(location) : "unknown";
       const point: EvacPoint = {
         id: `custom-${Date.now().toString(36)}`,
         name: clean,
         kind: "custom",
-        // Zone status from the pack for a located point; unknown stays false and shows no tag.
-        inZone: location ? (await zoneStatusAt(location)) === "inside" : false,
+        // Zone status from the pack for a located point; unknown stays undefined and shows no tag.
+        ...(location && status !== "unknown" ? { inZone: status === "inside" } : {}),
         detail: t("customPointDetail"),
         ...(location ? { location } : {}),
       };

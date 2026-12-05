@@ -1,6 +1,7 @@
 import { esc } from "../ui/html";
 import { t } from "../i18n/en";
 import type { ScenarioId } from "../adapter/types";
+import { aboutHref } from "../router";
 import { dangerZoneLegendHtml, dangerZoneToggleInner } from "../ui/dangerZoneToggle";
 import { phoneShell, type FrameOpts } from "../screens/shell";
 import type { AlertState } from "./alertState";
@@ -34,15 +35,17 @@ export function mapTabScreen(frame: FrameOpts, o: MapTabOpts): string {
         o.returnTo === "points" ? tabsCopy.backToPoints : tabsCopy.backToHome,
       )}">${BACK_ICON}<span>${esc(tabsCopy.backChipLabel)}</span></a>`
     : "";
+  const creditHref = aboutHref("map", { scenario: o.scenario, practice: o.practice });
+  const creditAria = `${t("osmCredit")}. Open About for data licences and credits.`;
   const html = phoneShell({
     frame,
     body: `<div class="map-wrap tab-map" data-card-open="${o.cardHtml ? "1" : "0"}"><div class="evac-map" data-map-screen role="region" aria-label="${esc(
       tabsCopy.mapAria,
     )}"></div>${back}<button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(
       t("showDangerZone"),
-    )}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml()}<div class="route-map-buttons"><button type="button" class="mapbtn" data-map-compass aria-pressed="false" aria-label="Compass">${COMPASS_ICON}</button></div><div class="map-legal route-credit"><a class="map-osm-attr" data-map-credit href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"><span class="credit-text">${esc(
-      t("osmCredit"),
-    )}</span></a></div>${o.cardHtml ?? ""}</div>`,
+    )}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml()}<div class="route-map-buttons"><button type="button" class="mapbtn" data-map-compass aria-pressed="false" aria-label="Compass">${COMPASS_ICON}</button></div><div class="map-legal route-credit"><a class="map-osm-attr" data-map-credit href="${esc(
+      creditHref,
+    )}" aria-label="${esc(creditAria)}"><span class="credit-text">${esc(t("osmCredit"))}</span></a></div>${o.cardHtml ?? ""}</div>`,
   });
   return withTabChrome(html, chromeBarsHtml("map", o.alert, o.scenario, o.practice));
 }

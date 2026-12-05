@@ -29,9 +29,9 @@ describe("tsunami zone overlay data (Sean 1:56 PM PT)", () => {
     expect(classifyZoneLocation([0.5, 0.5], union!, 0)).toBe("inside");
   });
 
-  it("map filters split hazard tiers from outside-hazard land", () => {
-    expect(ZONE_HAZARD_FILTER).toEqual(["!=", ["get", "outsideHazard"], true]);
-    expect(ZONE_OUTSIDE_FILTER).toEqual(["==", ["get", "outsideHazard"], true]);
+  it("map filters split tsunami hazard tiers from outside-hazard land", () => {
+    expect(ZONE_HAZARD_FILTER).toEqual(["all", ["==", ["get", "hazard"], "tsunami"], ["!=", ["get", "outsideHazard"], true]]);
+    expect(ZONE_OUTSIDE_FILTER).toEqual(["all", ["==", ["get", "hazard"], "tsunami"], ["==", ["get", "outsideHazard"], true]]);
   });
 
   it("legend says Tsunami hazard zone / Outside hazard zone / Official assembly area, never safe", () => {
