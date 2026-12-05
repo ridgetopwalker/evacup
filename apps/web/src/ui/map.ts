@@ -578,6 +578,26 @@ export interface MountMapOptions {
   customPoints?: GeoJsonFeatureCollection;
   /** Tap on an evacuation point (official or saved). */
   onPointTap?: (id: string) => void;
+  /** Open focused on one point (Points row, Home point row, point tap): centred at about z16, above the card. */
+  focus?: { location: LngLat; name: string };
+}
+
+/** Zoom used when the Map opens focused on a point (spec v4.2: about z16). */
+export const FOCUS_ZOOM = 16;
+
+/**
+ * Camera for a focused point. The bottom padding is the height of the point card over the map (plus a
+ * margin), so the point sits in the visible part above the card, not under it.
+ */
+export function focusCamera(
+  location: LngLat,
+  cardHeight: number,
+  mapHeight: number,
+): { center: [number, number]; zoom: number; padding: { top: number; bottom: number; left: number; right: number } } {
+  const top = 72; // Back chip and eye row
+  // Never pad more than leaves 120px of map visible.
+  const bottom = Math.max(0, Math.min(cardHeight > 0 ? cardHeight + 24 : 0, Math.max(0, mapHeight - top - 120)));
+  return { center: [location[0], location[1]], zoom: FOCUS_ZOOM, padding: { top, bottom, left: 0, right: 0 } };
 }
 
 export interface MapHandle {
@@ -661,6 +681,21 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
     attributionControl: false,
   });
   let visibility = enforceMustKeep(opts.visibility ?? DEFAULT_LAYER_VISIBILITY);
+  // Focus asked for before the style has loaded is kept and applied on load, after the area fit
+  // (applying it earlier was overridden by the load-time fitBounds: the "general map" bug).
+  let loaded = false;
+  let pendingFocus: { location: LngLat; name: string } | null = opts.focus ?? null;
+  const cardHeight = () =>
+    container.parentElement?.querySelector<HTMLElement>("[data-map-point-card]")?.getBoundingClientRect().height ?? 0;
+  const applyFocus = (f: { location: LngLat; name: string }, animate: boolean) => {
+    const source = map.getSource("focus-point") as { setData?: (data: unknown) => void } | undefined;
+    source?.setData?.({ type: "Feature", properties: { name: f.name }, geometry: { type: "Point", coordinates: [f.location[0], f.location[1]] } });
+    const cam = focusCamera(f.location, cardHeight(), container.clientHeight);
+    const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (animate && !reduce) map.flyTo({ ...cam, duration: 600 });
+    else map.jumpTo(cam);
+    container.dataset.mapFocus = "1";
+  };
   container.dataset.basemap = baseOk ? "pmtiles" : "missing";
   const onUserCamera = (e: { originalEvent?: unknown }) => {
     if (!e.originalEvent) return;
@@ -813,8 +848,14 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         container.clientHeight / Math.max(1, Math.abs(ne.y - sw.y)),
       );
       if (scale > 1.01) map.setZoom(map.getZoom() + Math.log2(scale));
+      if (pendingFocus) {
+        // Focused open: no flight from the area view, jump straight to the point.
+        applyFocus(pendingFocus, false);
+        pendingFocus = null;
+      }
     }
     visibility = applyVisibility(map, visibility);
+    loaded = true;
     container.dataset.mapReady = "1";
   });
   return {
@@ -832,10 +873,11 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
       source?.setData?.(line(geometry));
     },
     focusPoint: (location, name) => {
-      const source = map.getSource("focus-point") as { setData?: (data: unknown) => void } | undefined;
-      source?.setData?.({ type: "Feature", properties: { name }, geometry: { type: "Point", coordinates: [location[0], location[1]] } });
-      const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-      map.flyTo({ center: [location[0], location[1]], zoom: Math.max(map.getZoom(), 15.5), duration: reduce ? 0 : 600 });
+      if (!loaded) {
+        pendingFocus = { location, name };
+        return;
+      }
+      applyFocus({ location, name }, true);
     },
     clearFocus: () => {
       const source = map.getSource("focus-point") as { setData?: (data: unknown) => void } | undefined;

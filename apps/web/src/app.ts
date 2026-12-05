@@ -272,6 +272,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     });
     handle = await mountMap(el, undefined, {
       layers,
+      ...(focus?.location ? { focus: { location: focus.location, name: focus.name } } : {}),
       visibility: loadLayerVisibility(),
       customPoints: {
         type: "FeatureCollection",
@@ -295,7 +296,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     };
     host.querySelector<HTMLElement>("[data-map-compass]")?.addEventListener("click", () => handle?.setBearing?.(0));
     if (focus?.location) {
-      handle.focusPoint?.(focus.location, focus.name);
+      // The camera focus is applied by mountMap on load (opts.focus).
       host.querySelector("[data-point-card-close]")?.addEventListener("click", closeCard);
       host.querySelector<HTMLElement>("[data-point-name]")?.focus({ preventScroll: true });
     }
