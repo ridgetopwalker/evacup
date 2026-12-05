@@ -12,7 +12,7 @@ import { tabsCopy } from "../tabs/tabsCopy";
 export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?: boolean; warning?: boolean } = {}): string {
   const x = `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`;
   const source = p.kind === "official" ? t("dogamiSourceLine") : "";
-  const detailText = source ? p.detail.replace(source, "").replace(/\s{2,}/g, " ").trim() : p.detail;
+  const detailText = source ? p.detail.split(source).join("").replace(/\s{2,}/g, " ").trim() : p.detail;
   const ariaParts = [p.name, detailText, source].map((s) => s.trim()).filter(Boolean);
   const ariaLabel = ariaParts.map((s, i) => (i < ariaParts.length - 1 && !/[.!?]$/.test(s) ? `${s}.` : s)).join(" ");
   return `<aside class="poi-card map-point-card" data-map-point-card data-point-id="${esc(p.id)}" data-warning="${opts.warning ? "1" : "0"}" role="dialog" aria-label="${esc(

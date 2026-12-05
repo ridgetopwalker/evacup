@@ -15,6 +15,7 @@ import { ALERT_START_EVENT, chooseWithConfirm, confirmPick, pointTagsHtml } from
 import { pointCardHtml } from "../src/map/pointCard";
 import { closePoiCard, showPoiCard } from "../src/map/poiDetail";
 import { mapTabScreen } from "../src/tabs/mapTab";
+import { pointsScreen } from "../src/screens/other";
 import { t } from "../src/i18n/en";
 import * as testNotice from "../src/tabs/testNotice";
 
@@ -337,6 +338,61 @@ describe("Finding 12: DOGAMI source line appears exactly once on official point 
     expect(text(card.querySelector(".point-card-source"))).toBe(source);
     const aria = card.getAttribute("aria-label") ?? "";
     expect(aria.split(source).length - 1).toBe(1);
+  });
+
+  it("non-synthetic official points show the DOGAMI line in Points rows, once on the map card (visible + aria-label), and never on custom points", async () => {
+    const files: Record<string, Uint8Array> = {};
+    for (const name of ["manifest.json", "zones.json", "safe-points.json", "graph.json"]) {
+      files[name] = new Uint8Array(readFileSync(path.join(samplePackDir, name)));
+    }
+    const attr = JSON.parse(readFileSync(path.join(samplePackDir, "attribution.json"), "utf8")) as Record<string, unknown>;
+    delete attr.syntheticNote;
+    files["attribution.json"] = new TextEncoder().encode(JSON.stringify(attr));
+
+    const core = createCoreAdapter({
+      pack: memoryPackSource(files),
+      alerts: {
+        warningXml: readFileSync(path.join(alertsDir, "warning.xml"), "utf8"),
+        advisoryXml: readFileSync(path.join(alertsDir, "advisory.xml"), "utf8"),
+        exerciseXml: readFileSync(path.join(alertsDir, "exercise.xml"), "utf8"),
+        flashFloodXml: readFileSync(path.join(alertsDir, "flash-flood-warning.xml"), "utf8"),
+      },
+      pmtilesUrl: "/packs/seaside-sample/basemap.pmtiles",
+      store: memoryStore(),
+      allowUnsigned: true,
+    });
+    const addedCustom = await core.addCustomPoint({ name: "Hilltop meeting spot", location: [-123.95, 45.982] });
+    const pts = await core.listPoints();
+    const off = pts.find((p) => p.kind === "official")!;
+    const cust = pts.find((p) => p.id === addedCustom.id)!;
+    const source = t("dogamiSourceLine");
+
+    // Official point detail and Points list row contain the DOGAMI line.
+    expect(off.detail).toContain(source);
+    const pointsHost = document.createElement("div");
+    pointsHost.innerHTML = pointsScreen(pts, { frame: false, mockPill: false });
+    const offRow = pointsHost.querySelector<HTMLElement>(`[data-point-row="${off.id}"]`)!;
+    expect(text(offRow)).toContain(source);
+
+    // Official map point card shows the DOGAMI line once in visible text and once in aria-label.
+    const cardHost = document.createElement("div");
+    cardHost.innerHTML = pointCardHtml(off, "0.2 mi east", { canGo: true });
+    const card = cardHost.querySelector<HTMLElement>("[data-map-point-card]")!;
+    expect((card.textContent ?? "").split(source).length - 1).toBe(1);
+    expect(text(card.querySelector(".point-card-detail"))).toBe(`${t("officialSafePoint")}.`);
+    expect(text(card.querySelector(".point-card-source"))).toBe(source);
+    const aria = card.getAttribute("aria-label") ?? "";
+    expect(aria.split(source).length - 1).toBe(1);
+
+    // Custom point never shows the DOGAMI line in Points list or map point card.
+    const custRow = pointsHost.querySelector<HTMLElement>(`[data-point-row="${cust.id}"]`)!;
+    expect(text(custRow)).not.toContain(source);
+    const custHost = document.createElement("div");
+    custHost.innerHTML = pointCardHtml(cust, "0.3 mi east", { canGo: true });
+    const custCard = custHost.querySelector<HTMLElement>("[data-map-point-card]")!;
+    expect(custCard.textContent ?? "").not.toContain(source);
+    expect(custCard.querySelector(".point-card-source")).toBeNull();
+    expect(custCard.getAttribute("aria-label") ?? "").not.toContain(source);
   });
 });
 

@@ -87,10 +87,11 @@ export interface CoreAdapterOptions {
 /** Directory URL/path that contains the pack's basemap file. */
 function officialPointDetail(_kind: string, credits: Pick<ResolvedPackCredits, "syntheticNote">): string {
   // Do not show the raw pack kind slug (e.g. "assembly-area"). The label is already
-  // "Official assembly area". The DOGAMI source line is rendered once in its own slot.
+  // "Official assembly area". Keep the DOGAMI source line in detail for Points rows;
+  // pointCard.ts deduplicates it so the map card shows it once in .point-card-source.
   const base = t("officialSafePoint");
   if (credits.syntheticNote) return `${base}. ${t("fromSamplePack")}.`;
-  return `${base}.`;
+  return `${base}. ${t("dogamiSourceLine")}`;
 }
 
 /** Licence and notice files listed in the pack manifest (full texts shown in About). */
