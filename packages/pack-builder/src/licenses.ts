@@ -8,6 +8,10 @@ export const dogamiDisclaimer = "DOGAMI data is for informational purposes and m
 const assemblyAreaLimits = "Assembly areas were determined for emergency planning and preparedness. There is no guarantee of safety at temporary assembly areas, and some are on private property where access may not be granted outside a disaster.";
 
 export const metadataId = "pack-metadata";
+export const censusLicense = {
+  license: "U.S. Government work, no copyright (17 U.S.C. 105)",
+  attribution: "U.S. Census Bureau, 2024 Gazetteer and Cartographic Boundary Files.",
+} satisfies PackLicenseMetadata;
 export const metadataLicense = {
   license: "Apache-2.0",
   licenseUrl: "https://www.apache.org/licenses/LICENSE-2.0",
@@ -65,6 +69,12 @@ export function isOdblDerivative(input: InputArtifact): boolean {
 export function sourceLicense(
   input: InputArtifact, elevation: InputArtifact, offer: { packVersion: string; releaseUrl?: string }, outputPath?: string,
 ): PackLicenseMetadata {
+  if (input.origin === "census") {
+    if (input.source.license !== censusLicense.license || input.source.attribution !== censusLicense.attribution) {
+      throw new Error(input.path + " requires the Census license and attribution");
+    }
+    return censusLicense;
+  }
   if (input.dogami) {
     const assemblyAreas = /\bo[-_. ]?13[-_. ]?19\b|\bassembly[-_. ]+areas?\b/i.test(
       input.source.id + " " + input.source.dataset,

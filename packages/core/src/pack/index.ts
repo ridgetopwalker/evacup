@@ -1,3 +1,4 @@
+import { AREA_NAMES_PATH, parseAreaNames } from "../area-names.js";
 import type {
   PackDatasetSource, PackFile, PackFileError, PackLicenseMetadata, PackManifest, PackReader, PackReaderOptions,
   PackSignature, PackSignatureVerifier, PackSource, RoutingGraph, SafePoint, WaterwayCollection, ZoneSet,
@@ -82,7 +83,9 @@ function isManifest(value: unknown): value is PackManifest {
       && Array.isArray(entry.files) && entry.files.every(nonempty) && validLicenseFields(entry)
       && (entry.upstream === undefined || nonempty(entry.upstream)) && validLandcover(entry.landcoverDetected))))
     && (value.safetyInventory === undefined || value.files.some((file) =>
-      file.path === value.safetyInventory && file.class === "S"));
+      file.path === value.safetyInventory && file.class === "S"))
+    && (value.areaNames === undefined || (value.areaNames === AREA_NAMES_PATH
+      && value.files.some((file) => file.path === AREA_NAMES_PATH && file.class === "H")));
 }
 
 function isZones(value: unknown): value is ZoneSet {
@@ -139,7 +142,7 @@ function licensePayload({ licenseUrl, offer, databaseType, disclaimer }: Partial
 
 /** Encodes the signed fields for the manifest's schema version in fixed field order. */
 export function packSignaturePayload(manifest: PackManifest): Uint8Array {
-  const { schemaVersion, packId, region, builtAt, sources, files, safetyInventory,
+  const { schemaVersion, packId, region, builtAt, sources, files, safetyInventory, areaNames,
     packVersion, bounds, distribution, license, attribution: credits, signature } = manifest;
   const v2 = schemaVersion === 2;
   return new TextEncoder().encode(JSON.stringify({
@@ -163,6 +166,7 @@ export function packSignaturePayload(manifest: PackManifest): Uint8Array {
       };
     }),
     safetyInventory: v2 ? safetyInventory : undefined,
+    areaNames: v2 ? areaNames : undefined,
     ...(v2 && {
       packVersion, bounds, distribution, license,
       attribution: credits?.map((entry) => ({
@@ -205,7 +209,7 @@ export class PackSignatureError extends Error {
 
 export function createPackReader(
   source: PackSource, options: PackReaderOptions = {},
-): PackReader & Required<Pick<PackReader, "loadFloodPack">> {
+): PackReader & Required<Pick<PackReader, "loadFloodPack" | "loadAreaNames">> {
   const { minimumBuiltAt: minimum, verifySignature: verifier, allowUnsigned, rollbackStore } = options;
   if (minimum !== undefined && !isTimestamp(minimum)) throw new Error("Invalid minimum pack build timestamp");
   async function tooOld(manifest: PackManifest): Promise<boolean> {
@@ -313,6 +317,18 @@ export function createPackReader(
       return value;
     },
     loadGraph,
+    async loadAreaNames() {
+      const { schemaVersion, areaNames } = await readManifest();
+      if (schemaVersion !== 2 || areaNames === undefined) return undefined;
+      try {
+        return (await loadFile(areaNames, parseAreaNames)).value;
+      } catch (error) {
+        // A missing optional payload has no label data. Whole-pack verification
+        // still flags a declared file that is unavailable.
+        if (isRecord(error) && (error.code === "ENOENT" || error.status === 404)) return undefined;
+        throw error;
+      }
+    },
     async loadFloodPack() {
       const { bounds, files } = await readManifest();
       const listed = (path: string) => files.some((file) => file.path === path);

@@ -1,3 +1,5 @@
+import type { AreaNames } from "./area-names.js";
+
 // Geometry
 
 /** WGS 84 coordinates in GeoJSON order, in decimal degrees. */
@@ -330,6 +332,8 @@ export interface PackManifest {
   readonly files: readonly PackFile[];
   /** Schema v2. Path of the class-S inventory entry in files. */
   readonly safetyInventory?: string;
+  /** Schema v2. Path of the optional class-H area label entry in files. */
+  readonly areaNames?: "area-names.json";
   readonly packVersion?: string;
   readonly bounds?: readonly [west: number, south: number, east: number, north: number];
   readonly distribution?: "public" | "local-only";
@@ -540,6 +544,8 @@ export interface PackReader {
   loadZones(): Promise<ZoneSet>;
   loadSafePoints(): Promise<readonly SafePoint[]>;
   loadGraph(): Promise<RoutingGraph>;
+  /** Available on readers returned by createPackReader. */
+  loadAreaNames?(): Promise<AreaNames | undefined>;
   /** Available on readers returned by createPackReader. Absent flood layers are omitted. */
   loadFloodPack?(): Promise<FloodPackData>;
 }

@@ -1,4 +1,10 @@
 export type * from "./types.js";
+export type {
+  AreaNameCounty, AreaNamePlace, AreaNameResult, AreaNames, AreaNameSource, NameAreaOptions,
+} from "./area-names.js";
+export {
+  AREA_HYSTERESIS_M, AREA_NAMES_PATH, AREA_RADIUS_M, isAreaNameGeometry, nameArea, nameAreaStable, parseAreaNames,
+} from "./area-names.js";
 
 export { deduplicateAlerts, getActiveAlerts, parseCapXml, parseNwsAlert, parseNwsAlertCollection } from "./cap/index.js";
 export {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   checkSafetyInvariants, createRouteProgressTracker, createRouter, evaluateRules, loadTrustedPackKeys,
-  parseCapXml, pointInPolygon, rulesV1,
+  nameArea, parseAreaNames, parseCapXml, pointInPolygon, rulesV1,
 } from "../dist/browser.js";
 
 const polygon = {
@@ -11,6 +11,16 @@ const polygon = {
 };
 assert.equal(pointInPolygon([0.005, 0.005], polygon), true);
 assert.equal(pointInPolygon([0.02, 0.02], polygon), false);
+
+const areaNames = parseAreaNames({
+  schemaVersion: 1,
+  source: { id: "test", gazetteer: "Test places", counties: "Test counties", attribution: "EvacUp test" },
+  radiusMi: 15,
+  places: [],
+  counties: [{ geoid: "41001", name: "Test County", state: "Oregon", geometry: polygon }],
+});
+assert.equal(nameArea([0.005, 0.005], areaNames, "Test region").display, "Test County, Oregon");
+assert.equal(nameArea([0.02, 0.02], areaNames, "Test region").display, "Test region");
 
 const capXml = readFileSync(new URL("../../../fixtures/cap/watch.xml", import.meta.url), "utf8");
 const parsed = parseCapXml(capXml);
@@ -54,4 +64,4 @@ for (const { id, input, expected } of safetyVectors.cases) {
 const trustedKeys = await loadTrustedPackKeys();
 assert.equal(trustedKeys.get("evacup-pack-b77d1125a099")?.type, "public");
 
-console.log("Browser bundle smoke OK (geometry, CAP, rules, routing, navigation progress, safety, pack trust)");
+console.log("Browser bundle smoke OK (geometry, area names, CAP, rules, routing, navigation progress, safety, pack trust)");

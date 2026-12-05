@@ -34,13 +34,21 @@ const requiredSpriteIds = [
 const glyphSets = [legacyGlyphPaths, notoGlyphPaths] as const;
 export const offlineAssetSets = [...glyphSets, spritePaths] as const;
 
+export const censusInputPaths = [
+  "census/2024_Gaz_place_national.txt",
+  "census/cb_2024_us_county_500k.shp",
+  "census/cb_2024_us_county_500k.dbf",
+  "census/cb_2024_us_county_500k.shx",
+] as const;
+
 export const inputPaths = [
   "zones.geojson", "safe-points.geojson", "ways.geojson", "elevation.json",
   "routes.geojson", "wave-arrival.geojson", "basemap.pmtiles", "seaside-base.pmtiles", "topo.pmtiles",
   "flood-zones.geojson", "waterways.geojson", "hillshade.pmtiles", ...legacyGlyphPaths, ...notoGlyphPaths, ...spritePaths,
+  ...censusInputPaths,
 ] as const;
 export type InputPath = typeof inputPaths[number];
-type Origin = "dogami" | "osm" | "elevation" | "synthetic" | "other";
+type Origin = "dogami" | "osm" | "elevation" | "census" | "synthetic" | "other";
 export interface InputArtifact {
   path: InputPath;
   filePath: string;
@@ -108,7 +116,7 @@ export function readFeatures(input: InputArtifact): Feature[] {
   });
 }
 
-const origins = new Set<unknown>(["dogami", "osm", "elevation", "synthetic", "other"]);
+const origins = new Set<unknown>(["dogami", "osm", "elevation", "census", "synthetic", "other"]);
 const dogamiText = /dogami|department of geology and mineral industries|\botgc[-_. ]?1|\bo[-_. ]?(?:13[-_. ]?19|15[-_. ]?02)\b/i;
 const dogamiLayer = /dogami|tsunami|assembly[-_. ]?areas?|evacuation|wave[-_. ]?arrival/i;
 
@@ -162,9 +170,13 @@ export async function fileStatus(path: string) {
   }
 }
 
-async function readInput(path: string, format: "json" | "pmtiles" | "binary" = "json") {
+async function readInput(path: string, format: "json" | "pmtiles" | "binary" | "census" = "json") {
   const file = await openInput(path);
   try {
+    if (format === "census") {
+      const data = await file.readFile();
+      return { bytes: data.byteLength, sha256: digest(data), data };
+    }
     if (format === "json") {
       const bytes = await file.readFile();
       let data: unknown;
@@ -272,6 +284,14 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
   const styleVersion = config.protomapsStyleVersion !== undefined || spriteCount !== 0
     ? requiredText(config.protomapsStyleVersion, "protomapsStyleVersion in sources.json")
     : undefined;
+  const censusDir = await fileStatus(join(directory, "census"));
+  if (censusDir && !censusDir.isDirectory()) throw new Error("census must be an input directory");
+  const censusCount = (await Promise.all(censusInputPaths.map((path) => fileStatus(join(directory, path)))))
+    .filter(Boolean).length;
+  const censusDeclared = censusInputPaths.some((path) => Object.hasOwn(sources, path));
+  if ((censusCount || censusDeclared) && censusCount !== censusInputPaths.length) {
+    throw new Error("Census input requires both the Gazetteer .txt and the county .shp, .dbf, and .shx");
+  }
   const seenIds = new Set(["pack-metadata", "esa-worldcover", "protomaps-style", "third-party-notices"]);
   const artifacts: InputArtifact[] = [];
   for (const path of inputPaths) {
@@ -284,13 +304,22 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     if (seenIds.has(source.id)) throw new Error("Duplicate or reserved source ID " + source.id);
     seenIds.add(source.id);
     const glyph = path.startsWith("glyphs/");
+    const census = path.startsWith("census/");
+    if ((origin === "census") !== census || (census && (dogami || provenance.archiveSha256 === undefined))) {
+      throw new Error(path + " requires matching Census origin and pinned archive provenance for Census inputs");
+    }
     const sprite = path.startsWith("sprites/");
     const assetLicense = glyph ? "OFL-1.1" : sprite ? lightSpriteLicense : undefined;
     if (assetLicense && (origin !== "other" || dogami || source.license !== assetLicense)) {
       throw new Error(path + " requires an " + assetLicense + " source with origin other");
     }
-    const format = path.endsWith(".pmtiles") ? "pmtiles" : assetLicense && !path.endsWith(".json") ? "binary" : "json";
+    const format = census ? "census"
+      : path.endsWith(".pmtiles") ? "pmtiles" : assetLicense && !path.endsWith(".json") ? "binary" : "json";
     const { data, bytes, sha256, archiveLayers, raster } = await readInput(filePath, format);
+    if (census) {
+      const expected = requiredText((sources[path] as Record<string, unknown>).sha256, path + " sha256");
+      if (sha256 !== expected.toLowerCase()) throw new Error("Census input SHA-256 mismatch: " + path);
+    }
     if (assetLicense && bytes === 0) throw new Error("Empty offline asset input: " + path);
     if (sprite && format === "json") validateSpriteIndex(data, path, path === "sprites/light@2x.json" ? 2 : 1);
     artifacts.push({

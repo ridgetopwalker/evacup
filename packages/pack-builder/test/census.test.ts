@@ -1,0 +1,340 @@
+import { createHash, generateKeyPairSync } from "node:crypto";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { expect, it } from "vitest";
+import {
+  AREA_NAMES_PATH, createEd25519Verifier, createPackReader, haversineDistance, loadTrustedPackKeys, nameArea, pointInPolygon,
+} from "@evacup/core";
+import type { LinearRing, LngLat, PackSource } from "@evacup/core";
+import { buildCensusAreaNames, distanceToPackBounds } from "../src/census-area-names.js";
+import { censusState, readGazetteer, stripPlaceSuffix } from "../src/census-places.js";
+import { readCountyShapefile } from "../src/census-shapefile.js";
+import { buildPack, SEASIDE_BOUNDS } from "../src/index.js";
+import { censusInputPaths } from "../src/inputs.js";
+
+const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+const fields = [
+  ["STATEFP", 2], ["COUNTYFP", 3], ["GEOID", 5], ["NAME", 28], ["NAMELSAD", 32], ["STUSPS", 2],
+] as const;
+
+function rectangle(west: number, south: number, east: number, north: number): LngLat[] {
+  return [[west, south], [west, north], [east, north], [east, south], [west, south]];
+}
+
+const shell = rectangle(-123.96, 45.95, -123.87, 46.04);
+const hole = rectangle(-123.93, 45.98, -123.91, 46).reverse();
+const island = rectangle(-123.8, 46.10, -123.75, 46.15);
+const county = { code: "007", name: "Rivière", label: "Rivière County", rings: [hole, island, shell] };
+
+interface SyntheticCounty {
+  code: string;
+  name: string;
+  label: string;
+  rings: readonly LinearRing[];
+}
+
+function shapeHeader(file: Buffer) {
+  file.writeInt32BE(9994, 0);
+  file.writeInt32BE(file.length / 2, 24);
+  file.writeInt32LE(1000, 28);
+  file.writeInt32LE(5, 32);
+  [-180, -90, 180, 90].forEach((value, index) => file.writeDoubleLE(value, 36 + 8 * index));
+}
+
+function shapeRecord(rings: readonly LinearRing[]): Buffer {
+  const points = rings.flat();
+  const file = Buffer.alloc(44 + 4 * rings.length + 16 * points.length);
+  const xs = points.map(([x]) => x);
+  const ys = points.map(([, y]) => y);
+  file.writeInt32LE(5, 0);
+  [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+    .forEach((value, index) => file.writeDoubleLE(value, 4 + 8 * index));
+  file.writeInt32LE(rings.length, 36);
+  file.writeInt32LE(points.length, 40);
+  let start = 0;
+  for (const [index, ring] of rings.entries()) {
+    file.writeInt32LE(start, 44 + 4 * index);
+    start += ring.length;
+  }
+  for (const [index, [x, y]] of points.entries()) {
+    const offset = 44 + 4 * rings.length + 16 * index;
+    file.writeDoubleLE(x, offset);
+    file.writeDoubleLE(y, offset + 8);
+  }
+  return file;
+}
+
+function shapefile(counties: readonly SyntheticCounty[]): [Buffer, Buffer, Buffer] {
+  const records = counties.map(({ rings }) => shapeRecord(rings));
+  const shp = Buffer.alloc(100 + records.reduce((sum, record) => sum + 8 + record.length, 0));
+  const shx = Buffer.alloc(100 + 8 * records.length);
+  shapeHeader(shp);
+  shapeHeader(shx);
+  let start = 100;
+  for (const [index, record] of records.entries()) {
+    shp.writeInt32BE(index + 1, start);
+    shp.writeInt32BE(record.length / 2, start + 4);
+    record.copy(shp, start + 8);
+    shx.writeInt32BE(start / 2, 100 + 8 * index);
+    shx.writeInt32BE(record.length / 2, 104 + 8 * index);
+    start += 8 + record.length;
+  }
+
+  const dbfHeader = 33 + 32 * fields.length;
+  const rowSize = 1 + fields.reduce((sum, [, width]) => sum + width, 0);
+  const dbf = Buffer.alloc(dbfHeader + rowSize * records.length + 1);
+  dbf[0] = 3;
+  dbf.writeUInt32LE(records.length, 4);
+  dbf.writeUInt16LE(dbfHeader, 8);
+  dbf.writeUInt16LE(rowSize, 10);
+  for (const [index, [name, width]] of fields.entries()) {
+    const offset = 32 + 32 * index;
+    dbf.write(name, offset);
+    dbf[offset + 11] = 0x43;
+    dbf[offset + 16] = width;
+  }
+  dbf[dbfHeader - 1] = 0x0d;
+  dbf[dbf.length - 1] = 0x1a;
+  for (const [index, { code, name, label }] of counties.entries()) {
+    const row = dbfHeader + index * rowSize;
+    dbf.fill(0x20, row, row + rowSize);
+    const values = ["41", code, "41" + code, name, label, "OR"];
+    let offset = row + 1;
+    for (const [field, [, width]] of fields.entries()) {
+      dbf.write(values[field], offset, width);
+      offset += width;
+    }
+  }
+  return [shp, dbf, shx];
+}
+
+function gazetteer(rows: readonly string[] = []): Buffer {
+  return Buffer.from(["USPS\tGEOID\tANSICODE\tNAME\tLSAD\tFUNCSTAT\tINTPTLAT\tINTPTLONG   ", ...rows].join("\r\n") + "\r\n");
+}
+
+const syntheticPlaces = gazetteer([
+  "OR\t4100009\tignored\tOutside city\t25\tA\t46.268\t-123.92   ",
+  "WA\t5300001\tignored\tNorth CDP\t57\tS\t46.267\t-123.92   ",
+  "OR\t4100001\tignored\tCentral city\t25\tA\t45.9950001\t-123.9150001  ",
+  "OR\t4100002\tignored\tFiltered village\t47\tI\t45.99\t-123.92   ",
+]);
+
+it("reads a synthetic .shp, .dbf, and .shx with a hole before its exterior and separate islands", () => {
+  const [record] = Array.from(readCountyShapefile(...shapefile([county])));
+  expect(record.attributes).toMatchObject({ GEOID: "41007", NAME: "Rivière", NAMELSAD: "Rivière County" });
+  expect(record.geometry).toEqual({ type: "MultiPolygon", coordinates: [[island], [shell, hole]] });
+  expect(pointInPolygon([-123.92, 45.99], record.geometry)).toBe(false);
+  expect(pointInPolygon([-123.89, 45.98], record.geometry)).toBe(true);
+  expect(pointInPolygon([-123.77, 46.13], record.geometry)).toBe(true);
+});
+
+it.each([
+  { file: 0, offset: 24, value: 16, error: /\.shp length/ },
+  { file: 0, offset: 144, value: 0x7fffffff, error: /part or point lengths/ },
+  { file: 0, offset: 152, value: -1, error: /first part/ },
+  { file: 1, offset: 4, value: -1, error: /\.dbf row count/ },
+  { file: 2, offset: 100, value: -1, error: /indexed bounds/ },
+])("rejects malformed shapefile record %#", ({ file, offset, value, error }) => {
+  const input = shapefile([county]);
+  if (file === 1 || offset === 144 || offset === 152) input[file].writeInt32LE(value, offset);
+  else input[file].writeInt32BE(value, offset);
+  expect(() => Array.from(readCountyShapefile(...input))).toThrow(error);
+});
+
+it.each([0, 1, 2])("rejects truncation in shapefile member %#", (file) => {
+  const input = shapefile([county]);
+  input[file] = input[file].subarray(0, input[file].length - 2);
+  expect(() => Array.from(readCountyShapefile(...input))).toThrow(/Invalid Census county/);
+});
+
+it("rejects holes outside every shell", () => {
+  const shape = shapefile([{ ...county, rings: [shell, rectangle(-123.82, 46.1, -123.81, 46.11).reverse()] }]);
+  expect(() => Array.from(readCountyShapefile(...shape))).toThrow(/interior ring outside/);
+});
+
+it.each([
+  ["Townsville city", "25", "Townsville", "city"],
+  ["Borough borough", "21", "Borough", "borough"],
+  ["Inlet town", "43", "Inlet", "town"],
+  ["New Village village", "47", "New Village", "village"],
+  ["Port city and borough", "53", "Port", "city and borough"],
+  ["Shore CDP", "57", "Shore", "CDP"],
+  ["Central zona urbana", "62", "Central", "zona urbana"],
+  ["Central comunidad", "55", "Central", "comunidad"],
+  ["White City metro township", "35", "White City", "metro township"],
+  ["Harbour municipality", "37", "Harbour", "municipality"],
+  ["Kept City", "00", "Kept City", "place"],
+  ["Union unified government", "UG", "Union", "unified government"],
+  ["Union consolidated government", "CG", "Union", "consolidated government"],
+  ["Union metropolitan government", "MG", "Union", "metropolitan government"],
+  ["Union urban county", "UC", "Union", "urban county"],
+  ["Union corporation", "CN", "Union", "corporation"],
+])("strips the legal suffix from %s using LSAD %s", (raw, lsad, name, kind) => {
+  expect(stripPlaceSuffix(raw, lsad)).toEqual({ name, kind });
+});
+
+it("fails loudly on unknown codes, mismatched suffixes, and invalid jurisdiction codes", () => {
+  expect(() => stripPlaceSuffix("Elsewhere city", "99")).toThrow(/Unknown Census place LSAD 99/);
+  expect(() => stripPlaceSuffix("Elsewhere city", "43")).toThrow(/NAME does not match LSAD/);
+  expect(() => censusState("OR", "53")).toThrow(/inconsistent Census state/);
+  expect(censusState("MP", "69")).toBe("Commonwealth of the Northern Mariana Islands");
+  expect(censusState("PR", "72")).toBe("Puerto Rico");
+  expect(readGazetteer(syntheticPlaces).map(({ geoid }) => geoid)).toEqual(["4100009", "5300001", "4100001"]);
+});
+
+it("uses the spherical nearest point on a meridian and handles longitude wrapping", () => {
+  expect(distanceToPackBounds([25, 72], [0, 70, 20, 74])).toBeLessThan(haversineDistance([25, 72], [20, 72]));
+  expect(distanceToPackBounds([179.9, 1], [-180, 0, -179, 2])).toBeLessThan(12_000);
+  expect(distanceToPackBounds([20, 72], [0, 70, 20, 74])).toBe(0);
+});
+
+function fileSource(root: string): PackSource {
+  return {
+    getBytes: (path) => readFile(join(root, path)),
+    async getRange(path, start, end) {
+      return (await this.getBytes(path)).slice(start, end);
+    },
+  };
+}
+
+const builtAt = "2026-12-05T20:00:00Z";
+const attribution = "U.S. Census Bureau, 2024 Gazetteer and Cartographic Boundary Files.";
+const license = "U.S. Government work, no copyright (17 U.S.C. 105)";
+
+it("builds deterministic, signed optional labels with bbox selection and rejects tampering", async () => {
+  const root = await mkdtemp(join(tmpdir(), "evacup-census-test-"));
+  try {
+    const inputDir = join(root, "input");
+    await cp(new URL("../../../fixtures/pack-builder/", import.meta.url), inputDir, { recursive: true });
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const keyId = "ephemeral-census-test";
+    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([{
+      keyId, algorithm: "Ed25519", publicKeySpkiBase64: publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+      createdAt: builtAt, purpose: "Synthetic area names test",
+    }]));
+    const options = { inputDir, builtAt, distribution: "local", signing: { keyId, loadKey: () => privateKey } } as const;
+    const oldDir = join(root, "old");
+    const old = await buildPack({ ...options, outDir: oldDir });
+    const oldSource = fileSource(oldDir);
+    const oldReader = createPackReader(oldSource, { verifySignature });
+    expect(old.manifest.areaNames).toBeUndefined();
+    expect((await readdir(oldDir)).includes(AREA_NAMES_PATH)).toBe(false);
+    await expect(oldReader.verifySignature(await oldReader.readManifest())).resolves.toBe(true);
+    await expect(oldReader.verifyFiles(await oldReader.readManifest())).resolves.toEqual({ ok: true });
+    await expect(oldReader.loadAreaNames()).resolves.toBeUndefined();
+    await expect(oldReader.loadGraph()).resolves.toMatchObject({ nodes: expect.any(Array) });
+
+    const censusDir = join(inputDir, "census");
+    await mkdir(censusDir);
+    await writeFile(join(inputDir, censusInputPaths[0]), syntheticPlaces);
+    await expect(buildPack({ ...options, outDir: join(root, "partial") })).rejects.toThrow(/requires both the Gazetteer/);
+
+    const crossing = { code: "003", name: "Crossing", label: "Crossing County",
+      rings: [rectangle(-124.1, 46.01, -123.7, 46.02)] };
+    const holeAroundPack = { code: "015", name: "Hollow", label: "Hollow County",
+      rings: [rectangle(-124.2, 45.8, -123.6, 46.2), rectangle(-124.1, 45.9, -123.7, 46.1).reverse()] };
+    const outside = { code: "023", name: "Out", label: "Out County", rings: [rectangle(-124, 46.11, -123.8, 46.15)] };
+    const touching = { code: "001", name: "Touching", label: "Touching County",
+      rings: [rectangle(-124, 46.05, -123.98, 46.1)] };
+    const censusBytes = [syntheticPlaces, ...shapefile([outside, county, touching, holeAroundPack, crossing])];
+    const configPath = join(inputDir, "sources.json");
+    const config = JSON.parse(await readFile(configPath, "utf8"));
+    for (const [index, path] of censusInputPaths.entries()) {
+      await writeFile(join(inputDir, path), censusBytes[index]);
+      config.inputs[path] = {
+        origin: "census", id: "test-census-" + index, dataset: index === 0 ? "Test places" : "Test counties",
+        version: "2024", license, attribution, retrievedAt: builtAt, pinnedUrl: "https://example.invalid/census-2024.zip",
+        archivePath: "census-2024.zip", archiveSha256: "1".repeat(64), archiveBytes: 1234, sha256: digest(censusBytes[index]),
+      };
+    }
+    await writeFile(configPath, JSON.stringify(config));
+    const firstDir = join(root, "first");
+    const secondDir = join(root, "second");
+    const { manifest } = await buildPack({ ...options, outDir: firstDir });
+    const second = await buildPack({ ...options, outDir: secondDir });
+    expect(manifest.areaNames).toBe(AREA_NAMES_PATH);
+    expect(manifest).toEqual(second.manifest);
+    const content = await readFile(join(firstDir, AREA_NAMES_PATH));
+    const changed = manifest.files.filter((file) => !old.manifest.files.some(({ path, sha256 }) =>
+      file.path === path && file.sha256 === sha256)).map(({ path }) => path);
+    expect(changed).toEqual([AREA_NAMES_PATH, "attribution.json"]);
+    expect(await readFile(join(secondDir, AREA_NAMES_PATH))).toEqual(content);
+    expect(await readFile(join(secondDir, "manifest.json"))).toEqual(await readFile(join(firstDir, "manifest.json")));
+    expect(manifest.files).toContainEqual(expect.objectContaining({
+      path: AREA_NAMES_PATH, sha256: digest(content), bytes: content.length, class: "H", license, attribution,
+    }));
+    expect(manifest.attribution?.filter(({ files }) => files.includes(AREA_NAMES_PATH))).toEqual([
+      expect.objectContaining({ attribution, files: [AREA_NAMES_PATH] }),
+    ]);
+    expect(manifest.sources.filter(({ input }) => input?.inputPath.startsWith("census/"))).toHaveLength(4);
+
+    const packSource = fileSource(firstDir);
+    const reader = createPackReader(packSource, { verifySignature });
+    await expect(reader.verifySignature(await reader.readManifest())).resolves.toBe(true);
+    await expect(reader.verifyFiles(await reader.readManifest())).resolves.toEqual({ ok: true });
+    const data = await reader.loadAreaNames();
+    expect(data?.places).toEqual([
+      { geoid: "4100001", name: "Central", state: "Oregon", kind: "city", lat: 45.995, lon: -123.915 },
+      { geoid: "5300001", name: "North", state: "Washington", kind: "CDP", lat: 46.267, lon: -123.92 },
+    ]);
+    expect(data?.counties.map(({ geoid }) => geoid)).toEqual(["41001", "41003", "41007"]);
+    const countyGeometry = data?.counties[2]?.geometry;
+    expect(countyGeometry?.type).toBe("MultiPolygon");
+    expect(pointInPolygon([-123.77, 46.13], countyGeometry!)).toBe(true);
+    expect(nameArea([-123.92, 46.05], data, "Test region").display).toBe("Central, Oregon");
+
+    const withoutField = { ...manifest, areaNames: undefined };
+    await expect(reader.verifySignature(withoutField)).resolves.toBe(false);
+    const invalidClassSource: PackSource = {
+      ...packSource,
+      getBytes: (path) => path === "manifest.json"
+        ? Promise.resolve(Buffer.from(JSON.stringify({
+          ...manifest, files: manifest.files.map((file) => file.path === AREA_NAMES_PATH ? { ...file, class: "S" } : file),
+        }))) : packSource.getBytes(path),
+    };
+    await expect(createPackReader(invalidClassSource).readManifest()).rejects.toThrow(/unsupported pack manifest/);
+
+    content[5] ^= 1;
+    const labelPath = join(firstDir, AREA_NAMES_PATH);
+    await writeFile(labelPath, content);
+    await expect(reader.verifyFiles(await reader.readManifest())).resolves.toEqual({
+      ok: false, errors: [{ path: AREA_NAMES_PATH, reason: "hash-mismatch" }],
+    });
+    await expect(reader.loadAreaNames()).rejects.toThrow(/hash-mismatch/);
+    await rm(labelPath);
+    await expect(reader.loadAreaNames()).resolves.toBeUndefined();
+    await expect(reader.verifyFiles(await reader.readManifest())).resolves.toEqual({
+      ok: false, errors: [{ path: AREA_NAMES_PATH, reason: "unreadable" }],
+    });
+    await writeFile(join(inputDir, censusInputPaths[0]), Buffer.from("wrong"));
+    await expect(buildPack({ ...options, outDir: join(root, "bad-digest") })).rejects.toThrow(/Census input SHA-256 mismatch/);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+const censusDir = process.env.EVACUP_CENSUS_DIR;
+it.skipIf(!censusDir)("matches independently calculated 2024 Census Seaside naming vectors", async () => {
+  const [txt, shp, dbf, shx] = await Promise.all(censusInputPaths.map((path) => readFile(join(censusDir!, basename(path)))));
+  const data = buildCensusAreaNames([txt, shp, dbf, shx], SEASIDE_BOUNDS);
+  expect(data.places.map(({ geoid }) => geoid)).toEqual([
+    "4103150", "4110850", "4128450", "4137202", "4151450", "4162292", "4165950", "4171800", "4178900",
+  ]);
+  expect(data.counties.map(({ geoid, name }) => [geoid, name])).toEqual([["41007", "Clatsop County"]]);
+  expect(pointInPolygon([-123.915, 45.995], data.counties[0].geometry)).toBe(true);
+  // Independent Python haversine calculation from INTPTLAT and INTPTLONG.
+  const vectors = [
+    ["Seaside centre", [-123.915, 45.995], "4165950", "Seaside, Oregon", 808.80005],
+    ["Arch Cape", [-123.9645, 45.7975], "4151450", "Neahkahnie, Oregon", 7494.45294],
+    ["Gearhart", [-123.9137, 46.0267], "4128450", "Gearhart, Oregon", 669.01759],
+    ["Cannon Beach", [-123.9615, 45.8918], "4110850", "Cannon Beach, Oregon", 430.37092],
+    ["Southwest corner", [-123.98, 45.94], "4110850", "Cannon Beach, Oregon", 5977.75127],
+    ["Northeast corner", [-123.85, 46.05], "4128450", "Gearhart, Oregon", 5662.99748],
+  ] as const;
+  for (const [label, point, id, display, distanceM] of vectors) {
+    const result = nameArea(point, data, "Seaside, Oregon");
+    expect(result, label).toMatchObject({ kind: "town", id, display });
+    expect(result.distanceM, label).toBeCloseTo(distanceM, 4);
+  }
+});
