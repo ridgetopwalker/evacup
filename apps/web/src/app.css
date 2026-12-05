@@ -1690,6 +1690,68 @@ html[data-text-scale="large"] .dir-ico { flex-basis: 44px; width: 44px; height: 
 .start-dest .dest-tag { color: #0b2c4b; }
 .start-dest .dest-change { border-color: #f5f4f2; background: transparent; color: #f5f4f2; }
 
+/* Custom destinations keep the advice and action in the same scroll flow. */
+.phone:has(.start-dest-advice) { overflow-y: auto; }
+.phone:has(.start-dest-advice) > .start-body { flex-shrink: 0; overflow: visible; }
+.phone:has(.start-dest-advice) .kicker { font-size: max(14px, 0.875rem); }
+.start-dest:has(.start-dest-advice) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 10px;
+}
+.start-dest:has(.start-dest-advice) > .start-dest-text { display: contents; }
+.start-dest:has(.start-dest-advice) :is(.start-dest-kicker, .start-dest-name) { grid-column: 1; }
+.start-dest:has(.start-dest-advice) :is(.start-dest-sub, .dest-tags) {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.start-dest:has(.start-dest-advice) .dest-change {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  min-width: 48px;
+  padding-inline: 12px;
+}
+.phone:has(.start-dest-advice) .start-rows { margin-top: 8px; }
+.phone:has(.start-dest-advice) .start-rows .acc-row {
+  min-height: 48px;
+  min-width: 48px;
+  gap: 10px;
+  padding: 6px 10px;
+}
+.phone:has(.start-dest-advice) .acc-row .icon-bubble { width: 36px; height: 36px; flex-basis: 36px; }
+.phone:has(.start-dest-advice) .acc-row .label { font-size: min(1.0625rem, 20px); }
+.phone:has(.start-dest-advice) .acc-row .row-sub { font-size: max(14px, 0.875rem); }
+.phone:has(.start-dest-advice) .btn.start-go {
+  min-width: 48px;
+  min-height: 120px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-height: 780px) {
+  .phone:has(.start-dest-advice) { --side: 14px; }
+  .phone:has(.start-dest-advice) > .start-header { padding-block: 2px 4px; }
+  .phone:has(.start-dest-advice) .start-headline {
+    font-size: 30px;
+    margin-block: 2px 4px;
+  }
+  .phone:has(.start-dest-advice) .start-shaking { font-size: max(16px, 1rem); line-height: 1.25; }
+  .phone:has(.start-dest-advice) .start-status {
+    margin-top: 6px;
+    padding: 4px 8px;
+    font-size: max(14px, 0.9375rem);
+    line-height: 1.25;
+  }
+  .start-dest:has(.start-dest-advice) { margin: 8px 0 0; padding: 6px 10px; }
+  .phone:has(.start-dest-advice) > .bottom { padding-top: 8px; }
+  .phone:has(.start-dest-advice) .btn.start-go {
+    min-height: 80px;
+    padding-block: 6px;
+    font-size: 28px;
+  }
+  .phone:has(.start-dest-advice) .start-go .sub { font-size: max(16px, 1rem); }
+}
+
 /* Chooser. */
 .chooser-title { font-size: min(1.375rem, 26px); }
 .chooser-hint { margin: 4px 0 12px; font-size: min(0.9375rem, 18px); font-weight: 600; color: #3d4c58; line-height: 1.3; }

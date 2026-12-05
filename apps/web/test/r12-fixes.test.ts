@@ -215,6 +215,55 @@ describe("Lawyer 08:41 GO NOW start-screen copy", () => {
     );
     app.destroy();
   });
+
+  it("keeps the custom hint and GO NOW panel in one scroll flow with 48px controls", async () => {
+    setChosenId(custom.id);
+    const { root, app } = await renderAt("#/start");
+    const style = document.createElement("style");
+    style.textContent = readFileSync(path.resolve(here, "../src/styles.css"), "utf8") + appCss;
+    document.head.append(style);
+    try {
+      const advice = root.querySelector("[data-start-dest-advice]")!;
+      const body = advice.closest(".start-body")!;
+      const go = root.querySelector("[data-start-nav]")!;
+      const panel = go.closest(".bottom")!;
+      const stage = body.parentElement!;
+      expect(body.nextElementSibling).toBe(panel);
+
+      // jsdom cannot measure layout. Check the flow and sizing rules at all breakpoints.
+      const rules = Array.from(style.sheet!.cssRules).flatMap((rule) =>
+        rule instanceof CSSMediaRule ? Array.from(rule.cssRules) : [rule],
+      ).filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule);
+      const values = (element: Element, property: string) => rules
+        .filter((rule) => element.matches(rule.selectorText))
+        .map((rule) => rule.style.getPropertyValue(property))
+        .filter(Boolean);
+
+      expect(values(stage, "overflow-y")).toContain("auto");
+      expect(values(body, "overflow")).toContain("visible");
+      expect(values(body, "flex-shrink")).toContain("0");
+      for (const element of [panel, go]) {
+        expect(values(element, "position")).not.toContain("fixed");
+        expect(values(element, "position")).not.toContain("sticky");
+      }
+      expect(values(advice, "display")).not.toContain("none");
+      expect(values(advice, "-webkit-line-clamp")).toEqual([]);
+      expect(values(advice, "text-overflow")).not.toContain("ellipsis");
+      for (const property of ["overflow", "overflow-x", "overflow-y"]) {
+        expect(values(advice, property)).not.toContain("hidden");
+      }
+      for (const control of stage.querySelectorAll("a, button")) {
+        for (const property of ["min-width", "min-height"]) {
+          const sizes = values(control, property);
+          expect(sizes.length).toBeGreaterThan(0);
+          for (const size of sizes) expect(parseFloat(size)).toBeGreaterThanOrEqual(48);
+        }
+      }
+    } finally {
+      style.remove();
+      app.destroy();
+    }
+  });
 });
 
 describe("Finding 3: Advisory/Watch start screen follows Lawyer 3:17 ruling verbatim", () => {
