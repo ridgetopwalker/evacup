@@ -12,6 +12,10 @@ export const censusLicense = {
   license: "U.S. Government work, no copyright (17 U.S.C. 105)",
   attribution: "U.S. Census Bureau, 2024 Gazetteer and Cartographic Boundary Files.",
 } satisfies PackLicenseMetadata;
+export const gnisLicense = {
+  license: censusLicense.license,
+  attribution: "U.S. Geological Survey, Geographic Names Information System (GNIS)",
+} satisfies PackLicenseMetadata;
 export const metadataLicense = {
   license: "Apache-2.0",
   licenseUrl: "https://www.apache.org/licenses/LICENSE-2.0",
@@ -74,6 +78,12 @@ export function sourceLicense(
       throw new Error(input.path + " requires the Census license and attribution");
     }
     return censusLicense;
+  }
+  if (input.origin === "gnis") {
+    if (input.source.license !== gnisLicense.license || input.source.attribution !== gnisLicense.attribution) {
+      throw new Error(input.path + " requires the GNIS license and attribution");
+    }
+    return gnisLicense;
   }
   if (input.dogami) {
     const assemblyAreas = /\bo[-_. ]?13[-_. ]?19\b|\bassembly[-_. ]+areas?\b/i.test(

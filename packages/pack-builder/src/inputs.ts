@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { lstat, open, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isLngLat, isRecord, isTimestamp } from "@evacup/core";
 import type { BBox, LngLat, PackDatasetSource, PackInputProvenance, PackLicenseMetadata } from "@evacup/core";
@@ -47,8 +47,10 @@ export const inputPaths = [
   "flood-zones.geojson", "waterways.geojson", "hillshade.pmtiles", ...legacyGlyphPaths, ...notoGlyphPaths, ...spritePaths,
   ...censusInputPaths,
 ] as const;
-export type InputPath = typeof inputPaths[number];
-type Origin = "dogami" | "osm" | "elevation" | "census" | "synthetic" | "other";
+type GnisInputPath = `gnis/DomesticNames_${string}.txt`;
+const isGnisInputPath = (path: string): path is GnisInputPath => /^gnis\/DomesticNames_[A-Z]{2}\.txt$/.test(path);
+export type InputPath = typeof inputPaths[number] | GnisInputPath;
+type Origin = "dogami" | "osm" | "elevation" | "census" | "gnis" | "synthetic" | "other";
 export interface InputArtifact {
   path: InputPath;
   filePath: string;
@@ -116,7 +118,7 @@ export function readFeatures(input: InputArtifact): Feature[] {
   });
 }
 
-const origins = new Set<unknown>(["dogami", "osm", "elevation", "census", "synthetic", "other"]);
+const origins = new Set<unknown>(["dogami", "osm", "elevation", "census", "gnis", "synthetic", "other"]);
 const dogamiText = /dogami|department of geology and mineral industries|\botgc[-_. ]?1|\bo[-_. ]?(?:13[-_. ]?19|15[-_. ]?02)\b/i;
 const dogamiLayer = /dogami|tsunami|assembly[-_. ]?areas?|evacuation|wave[-_. ]?arrival/i;
 
@@ -170,10 +172,10 @@ export async function fileStatus(path: string) {
   }
 }
 
-async function readInput(path: string, format: "json" | "pmtiles" | "binary" | "census" = "json") {
+async function readInput(path: string, format: "json" | "pmtiles" | "binary" | "area-names" = "json") {
   const file = await openInput(path);
   try {
-    if (format === "census") {
+    if (format === "area-names") {
       const data = await file.readFile();
       return { bytes: data.byteLength, sha256: digest(data), data };
     }
@@ -261,8 +263,10 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     throw new Error("Declare just one basemap input");
   }
   const names = new Set<string>(inputPaths);
-  for (const path of Object.keys(sources)) {
-    if (!names.has(path)) throw new Error("Unsupported declared input " + path);
+  const declaredPaths = Object.keys(sources);
+  const gnisPaths = declaredPaths.filter(isGnisInputPath).sort();
+  for (const path of declaredPaths) {
+    if (!names.has(path) && !isGnisInputPath(path)) throw new Error("Unsupported declared input " + path);
   }
   for (const path of inputPaths.slice(0, 4)) {
     if (!Object.hasOwn(sources, path)) throw new Error("Missing source metadata for " + path);
@@ -292,9 +296,23 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
   if ((censusCount || censusDeclared) && censusCount !== censusInputPaths.length) {
     throw new Error("Census input requires both the Gazetteer .txt and the county .shp, .dbf, and .shx");
   }
+  const gnisDirectory = join(directory, "gnis");
+  const gnisDir = await fileStatus(gnisDirectory);
+  if (gnisDir && !gnisDir.isDirectory()) throw new Error("gnis must be an input directory");
+  if (gnisDir) {
+    for (const name of (await readdir(gnisDirectory)).sort()) {
+      if (/\.txt$/i.test(name) && !Object.hasOwn(sources, "gnis/" + name)) {
+        throw new Error("Missing GNIS source metadata for gnis/" + name);
+      }
+    }
+  }
+  for (const path of gnisPaths) {
+    if (!(await fileStatus(join(directory, path)))?.isFile()) throw new Error("Missing or non-regular GNIS input: " + path);
+  }
+  if (gnisPaths.length && !censusDeclared) throw new Error("GNIS input requires the complete pinned Census input set");
   const seenIds = new Set(["pack-metadata", "esa-worldcover", "protomaps-style", "third-party-notices"]);
   const artifacts: InputArtifact[] = [];
-  for (const path of inputPaths) {
+  for (const path of [...inputPaths, ...gnisPaths]) {
     const filePath = join(directory, path);
     if (!Object.hasOwn(sources, path)) {
       if (await fileStatus(filePath)) throw new Error("Missing source metadata for " + path);
@@ -305,20 +323,24 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     seenIds.add(source.id);
     const glyph = path.startsWith("glyphs/");
     const census = path.startsWith("census/");
+    const gnis = isGnisInputPath(path);
     if ((origin === "census") !== census || (census && (dogami || provenance.archiveSha256 === undefined))) {
       throw new Error(path + " requires matching Census origin and pinned archive provenance for Census inputs");
+    }
+    if ((origin === "gnis") !== gnis || (gnis && (dogami || provenance.archiveSha256 === undefined))) {
+      throw new Error(path + " requires matching GNIS origin and pinned archive provenance for GNIS inputs");
     }
     const sprite = path.startsWith("sprites/");
     const assetLicense = glyph ? "OFL-1.1" : sprite ? lightSpriteLicense : undefined;
     if (assetLicense && (origin !== "other" || dogami || source.license !== assetLicense)) {
       throw new Error(path + " requires an " + assetLicense + " source with origin other");
     }
-    const format = census ? "census"
+    const format = census || gnis ? "area-names"
       : path.endsWith(".pmtiles") ? "pmtiles" : assetLicense && !path.endsWith(".json") ? "binary" : "json";
     const { data, bytes, sha256, archiveLayers, raster } = await readInput(filePath, format);
-    if (census) {
+    if (census || gnis) {
       const expected = requiredText((sources[path] as Record<string, unknown>).sha256, path + " sha256");
-      if (sha256 !== expected.toLowerCase()) throw new Error("Census input SHA-256 mismatch: " + path);
+      if (sha256 !== expected.toLowerCase()) throw new Error((gnis ? "GNIS" : "Census") + " input SHA-256 mismatch: " + path);
     }
     if (assetLicense && bytes === 0) throw new Error("Empty offline asset input: " + path);
     if (sprite && format === "json") validateSpriteIndex(data, path, path === "sprites/light@2x.json" ? 2 : 1);

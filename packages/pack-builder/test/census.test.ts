@@ -10,6 +10,7 @@ import type { LinearRing, LngLat, PackSource } from "@evacup/core";
 import { buildCensusAreaNames, distanceToPackBounds } from "../src/census-area-names.js";
 import { censusState, readGazetteer, stripPlaceSuffix } from "../src/census-places.js";
 import { readCountyShapefile } from "../src/census-shapefile.js";
+import { readGnisPlaces } from "../src/gnis-places.js";
 import { buildPack, SEASIDE_BOUNDS } from "../src/index.js";
 import { censusInputPaths } from "../src/inputs.js";
 
@@ -120,6 +121,59 @@ const syntheticPlaces = gazetteer([
   "OR\t4100002\tignored\tFiltered village\t47\tI\t45.99\t-123.92   ",
 ]);
 
+const gnisHeader = "feature_id|feature_name|feature_class|state_name|prim_lat_dec|prim_long_dec|source_lat_dec|source_long_dec";
+function gnisText(...rows: string[]): Buffer {
+  return Buffer.from("\uFEFF" + [gnisHeader, ...rows].join("\r\n") + "\r\n");
+}
+
+const syntheticGnis = [
+  { path: "gnis/DomesticNames_OR.txt", bytes: gnisText(
+    "10|Pine   Corner|Populated Place|Oregon|45.95|-123.95|1|2",
+    "11|CENtral's|Populated Place|Oregon|45.99|-123.92||",
+    "12|Central|Populated Place|Washington|45.99|-123.92||",
+    "13|Central|Populated Place|Oregon|46.07|-123.915||",
+    "14|Old Town (HiStOrIcAl)|Populated Place|Oregon|46|-123.91||",
+    "15|Stream Name|Stream|Oregon|46|-123.91||",
+    "16|Bad Point|Populated Place|Oregon|0|-123.91||",
+    "17|Bad Point|Populated Place|Oregon|46|0||",
+    "18|Bad Point|Populated Place|Oregon|91|-123.91||",
+    "19|Bad Point|Populated Place|Oregon|bad|-123.91||",
+    "20|Bad Point|Populated Place|Oregon|46|181||",
+    "21|Far Away|Populated Place|Oregon|46.268|-123.92||",
+    "22|Outside|Populated Place|Oregon|46.267|-123.92||",
+    "23|Pine Corner|Populated Place|Oregon|46.03|-123.95||",
+  ) },
+  { path: "gnis/DomesticNames_WA.txt", bytes: gnisText(
+    "9|pine corner|Populated Place|Oregon|45.9499999|-123.9499999|1|2",
+    "24|pine corner|Populated Place|Washington|45.9499999|-123.9499999||",
+  ) },
+];
+
+it("filters GNIS classes, historical names, invalid primary points, and out-of-range places, then dedupes by state and distance", () => {
+  const inputs = [syntheticPlaces, ...shapefile([county])] as const;
+  const data = buildCensusAreaNames(inputs, SEASIDE_BOUNDS, syntheticGnis);
+  expect(data).toEqual(buildCensusAreaNames(inputs, SEASIDE_BOUNDS, [...syntheticGnis].reverse()));
+  expect(data.places.map(({ geoid }) => geoid)).toEqual([
+    "4100001", "5300001", "gnis:12", "gnis:13", "gnis:23", "gnis:24", "gnis:9",
+  ]);
+  expect(data.places.at(-1)).toEqual({
+    geoid: "gnis:9", name: "pine corner", state: "Oregon", kind: "populated place",
+    lat: 45.9499999, lon: -123.9499999, source: "gnis",
+  });
+  const result = nameArea([-123.9499999, 45.9499999], data, "Test region");
+  // The Washington duplicate is within the one-centimetre naming tie band.
+  expect(result).toMatchObject({ kind: "town", id: "gnis:9", display: "pine corner, Oregon", distanceM: 0 });
+});
+
+it.each([
+  [Buffer.from([0xff]), /GNIS UTF-8/],
+  [Buffer.from("feature_id|feature_name"), /GNIS header/],
+  [gnisText("1|Broken|Populated Place|Oregon|45.9|-123.9"), /GNIS row 2/],
+  [gnisText("0|Broken|Populated Place|Oregon|45.9|-123.9||"), /GNIS row 2/],
+] as const)("rejects malformed GNIS inputs %#", (bytes, error) => {
+  expect(() => readGnisPlaces(bytes, "gnis/DomesticNames_OR.txt")).toThrow(error);
+});
+
 it("reads a synthetic .shp, .dbf, and .shx with a hole before its exterior and separate islands", () => {
   const [record] = Array.from(readCountyShapefile(...shapefile([county])));
   expect(record.attributes).toMatchObject({ GEOID: "41007", NAME: "Rivière", NAMELSAD: "Rivière County" });
@@ -201,6 +255,15 @@ function fileSource(root: string): PackSource {
 const builtAt = "2026-12-05T20:00:00Z";
 const attribution = "U.S. Census Bureau, 2024 Gazetteer and Cartographic Boundary Files.";
 const license = "U.S. Government work, no copyright (17 U.S.C. 105)";
+const gnisAttribution = "U.S. Geological Survey, Geographic Names Information System (GNIS)";
+
+function gnisSource(id: string, bytes: Buffer) {
+  return {
+    origin: "gnis", id, dataset: "Test " + id, version: "1", license, attribution: gnisAttribution, retrievedAt: builtAt,
+    pinnedUrl: "https://example.invalid/" + id + ".zip", archivePath: id + ".zip",
+    archiveSha256: "2".repeat(64), archiveBytes: bytes.length + 100, sha256: digest(bytes),
+  };
+}
 
 it("builds deterministic, signed optional labels with bbox selection and rejects tampering", async () => {
   const root = await mkdtemp(join(tmpdir(), "evacup-census-test-"));
@@ -284,6 +347,44 @@ it("builds deterministic, signed optional labels with bbox selection and rejects
     expect(pointInPolygon([-123.77, 46.13], countyGeometry!)).toBe(true);
     expect(nameArea([-123.92, 46.05], data, "Test region").display).toBe("Central, Oregon");
 
+    await mkdir(join(inputDir, "gnis"));
+    const gnisOnly = JSON.parse(JSON.stringify(config));
+    for (const path of censusInputPaths) delete gnisOnly.inputs[path];
+    for (const [index, { path, bytes }] of syntheticGnis.entries()) {
+      const source = gnisSource("test-gnis-" + index, bytes);
+      gnisOnly.inputs[path] = source;
+      config.inputs[path] = source;
+    }
+    const gnisDir = join(root, "signed-gnis");
+    await writeFile(configPath, JSON.stringify(config));
+    await expect(buildPack({ ...options, outDir: gnisDir })).rejects.toThrow(/Missing or non-regular GNIS input.*DomesticNames_OR/);
+    for (const { path, bytes } of syntheticGnis) await writeFile(join(inputDir, path), bytes);
+    for (const path of censusInputPaths) await rm(join(inputDir, path));
+    await writeFile(configPath, JSON.stringify(gnisOnly));
+    await expect(buildPack({ ...options, outDir: gnisDir })).rejects.toThrow(/GNIS input requires the complete pinned Census/);
+    for (const [index, path] of censusInputPaths.entries()) await writeFile(join(inputDir, path), censusBytes[index]);
+    await writeFile(configPath, JSON.stringify(config));
+    const wrongGnisPath = join(inputDir, syntheticGnis[1].path);
+    await writeFile(wrongGnisPath, Buffer.from("wrong"));
+    await expect(buildPack({ ...options, outDir: gnisDir })).rejects.toThrow(/GNIS input SHA-256 mismatch.*DomesticNames_WA/);
+    await writeFile(wrongGnisPath, syntheticGnis[1].bytes);
+
+    const { manifest: gnisManifest } = await buildPack({ ...options, outDir: gnisDir });
+    const gnisReader = createPackReader(fileSource(gnisDir), { verifySignature });
+    await expect(gnisReader.verifySignature(await gnisReader.readManifest())).resolves.toBe(true);
+    await expect(gnisReader.verifyFiles(await gnisReader.readManifest())).resolves.toEqual({ ok: true });
+    expect(gnisManifest.areaNames).toBe(AREA_NAMES_PATH);
+    expect(gnisManifest.sources.filter(({ input }) => input?.inputPath.startsWith("gnis/")).map(({ input }) => input)).toEqual(
+      syntheticGnis.map(({ path, bytes }, index) => expect.objectContaining({
+        inputPath: path, sha256: digest(bytes), archiveSha256: "2".repeat(64),
+        pinnedUrl: "https://example.invalid/test-gnis-" + index + ".zip",
+      })),
+    );
+    expect(gnisManifest.attribution?.filter(({ files }) => files.includes(AREA_NAMES_PATH))
+      .map(({ attribution }) => attribution)).toEqual([attribution, gnisAttribution]);
+    expect((await gnisReader.loadAreaNames())?.places.map(({ source }) => source))
+      .toEqual(["census", "census", "gnis", "gnis", "gnis", "gnis", "gnis"]);
+
     const withoutField = { ...manifest, areaNames: undefined };
     await expect(reader.verifySignature(withoutField)).resolves.toBe(false);
     const invalidClassSource: PackSource = {
@@ -331,6 +432,42 @@ it.skipIf(!censusDir)("matches independently calculated 2024 Census Seaside nami
     ["Cannon Beach", [-123.9615, 45.8918], "4110850", "Cannon Beach, Oregon", 430.37092],
     ["Southwest corner", [-123.98, 45.94], "4110850", "Cannon Beach, Oregon", 5977.75127],
     ["Northeast corner", [-123.85, 46.05], "4128450", "Gearhart, Oregon", 5662.99748],
+  ] as const;
+  for (const [label, point, id, display, distanceM] of vectors) {
+    const result = nameArea(point, data, "Seaside, Oregon");
+    expect(result, label).toMatchObject({ kind: "town", id, display });
+    expect(result.distanceM, label).toBeCloseTo(distanceM, 4);
+  }
+});
+
+const gnisDir = process.env.EVACUP_GNIS_DIR;
+it.skipIf(!censusDir || !gnisDir)("matches the real Seaside GNIS additions and independently calculated naming vectors", async () => {
+  const [txt, shp, dbf, shx] = await Promise.all(censusInputPaths.map((path) => readFile(join(censusDir!, basename(path)))));
+  const gnis = await Promise.all(["OR", "WA"].map(async (state) => {
+    const path = "DomesticNames_" + state + ".txt";
+    return { path, bytes: await readFile(join(gnisDir!, path)) };
+  }));
+  const data = buildCensusAreaNames([txt, shp, dbf, shx], SEASIDE_BOUNDS, gnis);
+  expect(data.places.filter(({ source }) => source === "gnis").map(({ geoid, name }) => [geoid, name])).toEqual([
+    ["gnis:1117030", "Arch Cape"], ["gnis:1118617", "Carnahan"], ["gnis:1121545", "Hammond"],
+    ["gnis:1124138", "Miles Crossing"], ["gnis:1124609", "Neahkahnie Beach"], ["gnis:1127782", "Svensen Junction"],
+    ["gnis:1128141", "Tolovana Park"], ["gnis:1129849", "Sunset Beach"], ["gnis:1129904", "Surf Pines"],
+    ["gnis:1135995", "Aldervale"], ["gnis:1136261", "Elsie"], ["gnis:1136282", "Fern Hill"],
+    ["gnis:1136298", "Fort Stevens"], ["gnis:1136352", "Hamlet"], ["gnis:1136504", "Lukarilla"],
+    ["gnis:1136532", "Melville"], ["gnis:1136563", "Navy Heights"], ["gnis:1136599", "Olney"],
+    ["gnis:1136836", "Tongue Point Village"], ["gnis:1160499", "Mishawaka"], ["gnis:1511139", "McGowan"],
+    ["gnis:1511142", "Megler"], ["gnis:1851765", "Uniontown"],
+  ]);
+  // Independent Python haversine over the Census and GNIS source coordinates.
+  const vectors = [
+    ["Arch Cape test point", [-123.9645, 45.7975], "gnis:1117030", "Arch Cape, Oregon", 3507.18672],
+    ["Arch Cape primary point", [-123.9620824, 45.8289958], "gnis:1117030", "Arch Cape, Oregon", 0],
+    ["Arch Cape village point", [-123.972, 45.8165], "gnis:1117030", "Arch Cape, Oregon", 1587.84163],
+    ["Seaside centre", [-123.915, 45.995], "4165950", "Seaside, Oregon", 808.80005],
+    ["Gearhart", [-123.9137, 46.0267], "4128450", "Gearhart, Oregon", 669.01759],
+    ["Cannon Beach", [-123.9615, 45.8918], "4110850", "Cannon Beach, Oregon", 430.37092],
+    ["Southwest corner", [-123.98, 45.94], "4110850", "Cannon Beach, Oregon", 5977.75127],
+    ["Northeast corner", [-123.85, 46.05], "gnis:1136532", "Melville, Oregon", 1231.71749],
   ] as const;
   for (const [label, point, id, display, distanceM] of vectors) {
     const result = nameArea(point, data, "Seaside, Oregon");

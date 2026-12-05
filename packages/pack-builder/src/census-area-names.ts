@@ -3,6 +3,7 @@ import type { AreaGeometry, AreaNameCounty, AreaNames, BBox, LinearRing, LngLat 
 import { censusState, readGazetteer } from "./census-places.js";
 import { readCountyShapefile, ringArea } from "./census-shapefile.js";
 import { areaTouchesBounds, insideBounds } from "./geometry.js";
+import { dedupeGnisPlaces, readGnisPlaces } from "./gnis-places.js";
 import { censusLicense } from "./licenses.js";
 
 const tolerance = 0.002;
@@ -106,11 +107,16 @@ function simplifyCounty(geometry: AreaGeometry, geoid: string): AreaGeometry {
 
 export function buildCensusAreaNames(
   [gazetteer, shp, dbf, shx]: readonly [Buffer, Buffer, Buffer, Buffer], bounds: BBox,
+  gnis: readonly { path: string; bytes: Buffer }[] = [],
 ): AreaNames {
-  const places = readGazetteer(gazetteer)
-    .filter(({ lon, lat }) => distanceToPackBounds([lon, lat], bounds) <= AREA_RADIUS_M)
-    .map((place) => ({ ...place, lat: round(place.lat), lon: round(place.lon) }))
-    .sort(geoidOrder);
+  const census = readGazetteer(gazetteer);
+  const nearBounds = ({ lon, lat }: { lon: number; lat: number }) => distanceToPackBounds([lon, lat], bounds) <= AREA_RADIUS_M;
+  const places = census.filter(nearBounds).map((place) => ({
+    ...place, lat: round(place.lat), lon: round(place.lon), ...(gnis.length ? { source: "census" as const } : {}),
+  }));
+  const gnisPlaces = gnis.flatMap(({ path, bytes }) => readGnisPlaces(bytes, path)).filter(nearBounds);
+  if (gnisPlaces.length) places.push(...dedupeGnisPlaces(gnisPlaces, census));
+  places.sort(geoidOrder);
   const counties: AreaNameCounty[] = [];
   const seen = new Set<string>();
   for (const { attributes, geometry } of readCountyShapefile(shp, dbf, shx)) {
@@ -131,6 +137,6 @@ export function buildCensusAreaNames(
     },
     radiusMi: 15, places, counties,
   });
-  if (!data) throw new Error("Census data did not produce a valid area-names.json");
+  if (!data) throw new Error("Place and county data did not produce a valid area-names.json");
   return data;
 }

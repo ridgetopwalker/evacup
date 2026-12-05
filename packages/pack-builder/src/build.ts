@@ -294,14 +294,16 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const tiles = inputs.artifacts.filter(({ path }) => tileChecks.has(path));
   const trimGroups: OutputArtifact[][] = [];
   const census = inputs.artifacts.filter(({ origin }) => origin === "census");
+  const gnis = inputs.artifacts.filter(({ origin }) => origin === "gnis");
   if (census.length) {
-    const [gazetteer, shp, dbf, shx] = censusInputPaths.map((path) => {
-      const input = get(path);
-      if (!Buffer.isBuffer(input.data)) throw new Error("Missing Census input bytes for " + path);
+    function areaNameInput(input: InputArtifact) {
+      if (!Buffer.isBuffer(input.data)) throw new Error("Missing area-name input bytes for " + input.path);
       outputLicense(input, AREA_NAMES_PATH);
       return input.data;
-    });
-    const content = json(buildCensusAreaNames([gazetteer, shp, dbf, shx], bounds));
+    }
+    const [gazetteer, shp, dbf, shx] = censusInputPaths.map((path) => areaNameInput(get(path)));
+    const gnisFiles = gnis.map((input) => ({ path: input.path, bytes: areaNameInput(input) }));
+    const content = json(buildCensusAreaNames([gazetteer, shp, dbf, shx], bounds, gnisFiles));
     const areaNames: OutputArtifact = {
       file: {
         path: AREA_NAMES_PATH, class: "H", sourceId: census[0].source.id,
@@ -364,17 +366,20 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     const areaNames = payload.some(({ file }) => file.path === AREA_NAMES_PATH) ? AREA_NAMES_PATH : undefined;
     // The elevation grid is represented by node elevations in the routing graph.
     const included = inputs.artifacts.filter((input) =>
-      input === elevation || shippedIds.has(input.source.id) || (areaNames && input.origin === "census"));
+      input === elevation || shippedIds.has(input.source.id)
+        || (areaNames && sourceOutputs.get(input.source.id)?.path === AREA_NAMES_PATH));
     const worldCoverTiles = payload.flatMap(({ file }) => {
       const check = tileChecks.get(file.path);
       return check && (check.landcoverDetected !== false || check.layerListMismatch) ? [check] : [];
     });
-    const attribution: PackAttributionSource[] = included.filter((input) => input.origin !== "census" || input === census[0])
+    const attribution: PackAttributionSource[] = included.filter((input) =>
+      (input.origin !== "census" || input === census[0]) && (input.origin !== "gnis" || input === gnis[0]))
       .map((input) => ({
         id: input.source.id,
         files: [sourceOutputs.get(input.source.id)?.path ?? "graph.json (node elevations)"],
         ...license(input),
         upstream: input.origin === "census" ? [...new Set(census.map(({ source }) => source.dataset))].join("; ")
+          : input.origin === "gnis" ? [...new Set(gnis.map(({ source }) => source.dataset + " " + source.version))].join("; ")
           : input.source.dataset + " " + input.source.version,
         landcoverDetected: tileChecks.get(input.path)?.landcoverDetected,
       }));
@@ -454,7 +459,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
       _license: metadataLicense, packId, region, bounds, config: inputs.config,
       sources: inputs.artifacts.map((input) => ({
         ...input.source, ...license(input),
-        status: trimmed.some(({ path }) => path === (input.origin === "census" ? AREA_NAMES_PATH : input.path))
+        status: trimmed.some(({ path }) => path === (sourceOutputs.get(input.source.id)?.path ?? input.path))
           ? "trimmed: pack budget" : "used",
         layers: input.layers, archiveLayers: input.archiveLayers,
         landcoverDetected: tileChecks.get(input.path)?.landcoverDetected,

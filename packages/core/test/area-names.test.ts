@@ -12,6 +12,10 @@ const countyResult = {
 };
 
 const place: AreaNamePlace = { geoid: "2200001", name: "West", state: "Oregon", kind: "CDP", lat: 0, lon: 0 };
+const gnisPlace = {
+  geoid: "gnis:17", name: "West", state: "Oregon", kind: "populated place", lat: 45.9950001, lon: -123.9150001,
+  source: "gnis",
+} as const;
 const empty: AreaNames = { ...remote, places: [], counties: [] };
 const single: AreaNames = { ...empty, places: [place] };
 // Move north along a meridian using the spherical radius. The expected labels
@@ -23,6 +27,23 @@ describe("area names schema", () => {
   it("validates a MultiPolygon with a hole, source metadata, and empty tables", () => {
     expect(remote).toEqual(fixture);
     expect(parseAreaNames(empty)).toEqual(empty);
+  });
+
+  it("accepts legacy and explicitly sourced Census rows with a full-precision GNIS row in schema v1", () => {
+    const data = { ...empty, places: [place, { ...place, geoid: "2200002", source: "census" }, gnisPlace] };
+    expect(parseAreaNames(data)).toEqual(data);
+  });
+
+  it.each([
+    { source: undefined }, { source: "census" }, { source: "other" }, { geoid: "2200001" },
+    { geoid: "gnis:017" }, { geoid: "gnis:0" }, { kind: "city" }, { lat: 0 }, { lon: Infinity }, { extra: 1 },
+  ])("rejects a malformed GNIS place %#", (overrides) => {
+    expect(parseAreaNames({ ...empty, places: [{ ...gnisPlace, ...overrides }] })).toBeNull();
+  });
+
+  it("rejects duplicate or unsorted GNIS IDs", () => {
+    expect(parseAreaNames({ ...empty, places: [gnisPlace, gnisPlace] })).toBeNull();
+    expect(parseAreaNames({ ...empty, places: [gnisPlace, place] })).toBeNull();
   });
 
   it.each([
@@ -80,6 +101,17 @@ describe("nameArea", () => {
       { ...place, geoid: "2200003", state: "Oregon" },
     ] };
     expect(nameArea([0, 0], data, fallback).id).toBe("2200002");
+  });
+
+  it("uses a GNIS ID for a town result and for hysteresis against a Census town", () => {
+    const { lat, lon } = gnisPlace;
+    const east = { ...place, lat, lon: lon + 0.01 };
+    const data = { ...empty, places: [east, gnisPlace] };
+    const previous = nameArea([lon, lat], data, fallback);
+    expect(previous).toMatchObject({ id: "gnis:17", display: "West, Oregon", kind: "town", distanceM: 0 });
+    expect(nameArea([east.lon, lat], data, fallback).id).toBe(east.geoid);
+    expect(nameAreaStable([east.lon, lat], data, fallback, previous).id).toBe("gnis:17");
+    expect(nameArea([lon, lat], { ...data, places: [{ ...east, lon }, gnisPlace] }, fallback).id).toBe(east.geoid);
   });
 
   it("uses the synthetic remote county with its legal name, including on a second polygon", () => {

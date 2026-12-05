@@ -26,6 +26,7 @@ interface NamedFeature {
 
 export interface AreaNamePlace extends NamedFeature {
   readonly kind: string;
+  readonly source?: "census" | "gnis";
   readonly lat: number;
   readonly lon: number;
 }
@@ -78,10 +79,17 @@ function isRounded(value: number): boolean {
 }
 
 function isPlace(value: unknown): value is AreaNamePlace {
-  if (!isRecord(value) || !hasFields(value, ["geoid", "name", "state", "kind", "lat", "lon"])
-    || !isNamedFeature(value, /^\d{7}$/) || !nonempty(value.kind)) return false;
+  if (!isRecord(value)) return false;
+  const fields = ["geoid", "name", "state", "kind", "lat", "lon"];
+  const hasSource = Object.hasOwn(value, "source");
+  if (hasSource) fields.push("source");
   const point = [value.lon, value.lat];
-  return isLngLat(point) && point.every(isRounded);
+  if (!hasFields(value, fields) || !isLngLat(point)) return false;
+  if (hasSource && value.source === "gnis") {
+    return isNamedFeature(value, /^gnis:[1-9]\d*$/) && value.kind === "populated place" && point.every((n) => n !== 0);
+  }
+  return (!hasSource || value.source === "census") && isNamedFeature(value, /^\d{7}$/)
+    && nonempty(value.kind) && point.every(isRounded);
 }
 
 function turn(a: LngLat, b: LngLat, c: LngLat): number {
@@ -164,7 +172,7 @@ function inGeoidOrder(features: readonly NamedFeature[]): boolean {
   return features.every(({ geoid }, index) => index === 0 || features[index - 1].geoid < geoid);
 }
 
-/** Validates schema v1, including strictly increasing GEOIDs and coordinates quantized to six decimals. */
+/** Validates schema v1, including strictly increasing IDs and legacy six-decimal Census coordinates. */
 export function parseAreaNames(value: unknown): AreaNames | null {
   if (!isRecord(value) || !hasFields(value, ["schemaVersion", "source", "radiusMi", "places", "counties"])
     || value.schemaVersion !== 1 || !isSource(value.source) || !isFiniteNumber(value.radiusMi) || value.radiusMi <= 0
@@ -191,9 +199,10 @@ function featureResult(kind: "town" | "county", { geoid, name, state }: NamedFea
 /**
  * Looks up a map area label locally, without transmitting a fix, and without
  * making any safety decision about zones, routes, or alerts. Uses the closest
- * Census representative point within 15 miles, across any state or county line.
+ * Census representative point or GNIS primary point within 15 miles, across
+ * any state or county line.
  * Ties are measured from the true minimum distance within the active cutoff,
- * with name, state, then GEOID compared by code unit. The serialized radius is
+ * with name, state, then ID compared by code unit. The serialized radius is
  * data provenance. The lookup uses the fixed 15-mile rule.
  *
  * A previous town can stay up to 15.5 miles away unless an eligible town is
