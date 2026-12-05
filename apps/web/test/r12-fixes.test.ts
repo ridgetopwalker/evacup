@@ -1,3 +1,4 @@
+import { seedAdapterArea } from "./area-setup";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -44,6 +45,7 @@ async function renderAt(hash: string, adapter = createMockAdapter(memoryStore())
   const root = document.createElement("div");
   root.id = "app";
   document.body.appendChild(root);
+  await seedAdapterArea(adapter);
   const app = createApp(root, adapter, { desktopMinWidth: 10_000 });
   history.replaceState(null, "", hash);
   await app.render();
@@ -90,13 +92,15 @@ describe("active routing during a Warning", () => {
     const core = makeSampleCoreAdapter(browserStore());
     const chosen = (await core.listPoints()).find((p) => p.id === "high-end")!;
     const unreachable = await core.addCustomPoint({ name: "Isolated point", location: [-123.96, 45.988] });
+    const initialFix: LngLat = [-123.958, 45.984];
     const fix: LngLat = [-123.96, 45.98];
     const gps = { coords: { longitude: fix[0], latitude: fix[1], accuracy: 5 } } as GeolocationPosition;
     const watch = vi.fn((_onFix: PositionCallback) => 1);
     const sendBeacon = vi.fn();
     vi.stubGlobal("navigator", {
       permissions: { query: async () => ({ state: "granted" }) },
-      geolocation: { watchPosition: watch, clearWatch: vi.fn(), getCurrentPosition: (onFix: PositionCallback) => onFix(gps) },
+      geolocation: { watchPosition: watch, clearWatch: vi.fn(), getCurrentPosition: (onFix: PositionCallback) => onFix({ ...gps,
+        coords: { ...gps.coords, longitude: initialFix[0], latitude: initialFix[1] } }) },
       sendBeacon,
     });
     const fetch = vi.fn();
@@ -120,6 +124,7 @@ describe("active routing during a Warning", () => {
       const reroute = vi.spyOn(chosenRouter, "reroute");
       const initial = getLastWalkRoute()!;
       expect(initial.targetSafePointId).toBe(chosen.id);
+      expect(initial.coordinates[0]).toEqual(initialFix);
       expect(initial.coordinates[0]).not.toEqual(fix);
       const follow = async (link: string, screen: string) => {
         root.querySelector<HTMLAnchorElement>(link)!.click();

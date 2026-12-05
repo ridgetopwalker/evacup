@@ -1,3 +1,5 @@
+import type { AreaNames } from "@evacup/core";
+import { isOutsidePackBounds } from "../nav/navNotices";
 import {
   classifyZoneLocation,
   createPackReader,
@@ -243,6 +245,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
   let loaded: Promise<{
     zones: Zone[];
     safePoints: readonly SafePoint[];
+    areaNames?: AreaNames;
     graph: Awaited<ReturnType<typeof reader.loadGraph>>;
     packId: string;
     manifest: PackManifest;
@@ -268,6 +271,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const zones = await reader.loadZones();
       const safePoints = await reader.loadSafePoints();
       const graph = await reader.loadGraph();
+      const areaNames = await reader.loadAreaNames();
       const attribution = await loadPackAttribution(opts.pack);
       const credits = resolvePackCredits(manifest, attribution);
       const zoneList = [...zones.zones];
@@ -283,6 +287,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         zones: zoneList,
         safePoints,
         graph,
+        areaNames,
         packId: manifest.packId,
         manifest,
         credits,
@@ -430,18 +435,33 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     return actionLevel;
   }
 
-  async function defaultWalkRoute() {
+  async function defaultWalkRoute(startAt?: LngLat) {
     const pack = await loadPack();
     const geometry = zoneGeometryUnion(pack.zones);
     // Planned or unbuilt vertical-evacuation structures are excluded (Plan §4.3.4).
     const destinations = pack.safePoints.filter((p) => p.kind !== "ves");
     const router = createRouter(pack.graph, destinations, geometry ? { hazardZone: geometry } : {});
-    const walk = router.route({ start: pack.defaultLocation, mode: "walk" });
+    const walk = router.route({ start: startAt ?? pack.defaultLocation, mode: "walk" });
     const target = walk.status === "ok" ? destinations.find((p) => p.id === walk.targetSafePointId) : undefined;
     return { pack, router, walk, target };
   }
 
+  const outside = (pack: Awaited<ReturnType<typeof loadPack>>, start: LngLat) =>
+    isOutsidePackBounds(start[1], start[0], pack.bounds);
+
+  function outsideRoute(placeName: string, start: LngLat): RouteView {
+    return { destinationName: t("highGround"), placeName, nextStep: { instruction: t("followOfficials") },
+      walkMinutes: 0, walkMiles: 0, driveMinutes: 0, driveMiles: 0, usesTrail: false,
+      notes: [], start, end: start, geometry: [], outsideArea: true };
+  }
+
   return {
+    async getAreaPack() {
+      const { manifest, bounds, areaNames } = await loadPack();
+      return { packId: manifest.packId, region: manifest.region, bounds, names: areaNames };
+    },
+    getAreaZoneStatus: zoneStatusAt,
+    ...(import.meta.env.VITE_TEST_TOOLS === "1" ? { getPracticeGraph: async () => (await loadPack()).graph } : {}),
     async getDecision(scenario: ScenarioId, callOpts) {
       const practice = Boolean(callOpts?.practice);
       if (scenario === "flash-flood") {
@@ -548,7 +568,10 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const templateKey = level;
       const template = MOCK_DECISIONS[templateKey as Exclude<ScenarioId, "flash-flood" | "distant" | "safe">] ?? MOCK_DECISIONS["go-now"];
       // Decision copy uses the nearest walk for context without changing the navigation session.
-      const { walk, target } = await defaultWalkRoute();
+      const decisionRoute = callOpts?.location && outside(await loadPack(), callOpts.location)
+        ? undefined : await defaultWalkRoute(callOpts?.location);
+      const walk = decisionRoute?.walk;
+      const target = decisionRoute?.target;
       const alert = alertsFor(scenario, practice)[0];
       const view: DecisionView = {
         ...structuredClone(template),
@@ -568,10 +591,11 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         view.hazard = "tsunami";
       }
       if (level === "go-now") {
-        const walkMinutes = walk.status === "ok" ? minutes(walk.etaSeconds) : 0;
-        view.subline = `${t("withFamilyFriends")} · ${t("about")} ${walkMinutes} ${t("min")} · ${place}`;
+        const walkMinutes = walk?.status === "ok" ? minutes(walk.etaSeconds) : 0;
+        const time = decisionRoute ? ` · ${t("about")} ${walkMinutes} ${t("min")}` : "";
+        view.subline = `${t("withFamilyFriends")}${time} · ${place}`;
       }
-      const destLine = nearestHighGround(target?.name ?? t("highGround"), walk.status === "ok" ? miles(walk.distanceM) : 0);
+      const destLine = nearestHighGround(target?.name ?? t("highGround"), walk?.status === "ok" ? miles(walk.distanceM) : 0);
       view.rows = view.rows.map((row) => {
         if (row.tone === "people") {
           const lead = level === "go-now" ? t("leaveNowFamily") : t("leaveTogetherFamily");
@@ -596,10 +620,16 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       return view;
     },
 
-    async getRoute(_scenario?: ScenarioId): Promise<RouteView> {
-      const { pack, router, walk, target } = await defaultWalkRoute();
+    async getRoute(_scenario?: ScenarioId, startAt?: LngLat): Promise<RouteView> {
+      const loadedPack = await loadPack();
+      if (startAt && outside(loadedPack, startAt)) {
+        lastRouter = null;
+        lastWalkRoute = null;
+        return outsideRoute(loadedPack.credits.regionName, startAt);
+      }
+      const { pack, router, walk, target } = await defaultWalkRoute(startAt);
       const place = pack.credits.regionName;
-      const start = pack.defaultLocation;
+      const start = startAt ?? pack.defaultLocation;
       const drive = router.route({ start, mode: "drive" });
       lastRouter = router;
       lastWalkRoute = walk.status === "ok" ? walk : null;
@@ -665,6 +695,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     async getRouteTo(pointId: string, startAt?: LngLat): Promise<RouteView> {
       const pack = await loadPack();
       const place = pack.credits.regionName;
+      if (startAt && outside(pack, startAt)) return outsideRoute(place, startAt);
       const official = pack.safePoints.find((p) => p.id === pointId && p.kind !== "ves");
       const custom = official ? undefined : parseCustomPoints(readJson(store, POINTS_KEY)).find((p) => p.id === pointId && p.location);
       const target: SafePoint | undefined = official
@@ -738,8 +769,9 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       };
     },
 
-    async getNearestPoint(): Promise<EvacPoint | undefined> {
-      const { target } = await defaultWalkRoute();
+    async getNearestPoint(start?: LngLat): Promise<EvacPoint | undefined> {
+      if (start && outside(await loadPack(), start)) return undefined;
+      const { target } = await defaultWalkRoute(start);
       if (!target) return undefined;
       const all = await this.listPoints();
       return all.find((p) => p.id === target.id);

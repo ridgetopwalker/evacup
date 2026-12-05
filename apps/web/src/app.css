@@ -1392,19 +1392,8 @@ html[data-text-scale="large"] .gonow-bar { min-height: 64px; max-height: 86px; }
 /* Out of area: the turn card is hidden until the demo location is on or the fix is back inside. */
 .route-view[data-outside-area="1"] > .instr-slot { display: none; }
 html[data-text-scale="large"] .route-view[data-outside-area="1"] .route-bar .details-btn { display: flex; }
-/* Persistent demo-location line (Practice only). */
-.demo-line {
-  margin: 0;
-  padding: 6px 14px;
-  background: #ffffff;
-  color: #0b2c4b;
-  border-bottom: 2px solid #0b2c4b;
-  font-size: min(0.9375rem, 20px);
-  font-weight: 800;
-  line-height: 1.25;
-  text-align: center;
-}
-.demo-line[hidden] { display: none; }
+[data-nav-route][data-outside-area="1"] :is(.turn-block, .desk-top .mins, .desk-details) { visibility: hidden; }
+.desk-map-full .nav-area-toast { left: auto; max-width: 400px; }
 
 /* POI card (OpenStreetMap places). Dismiss only: no Go button, no link. */
 .map-wrap, .tab-map { position: relative; }

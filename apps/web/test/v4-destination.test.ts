@@ -1,3 +1,4 @@
+import { seedStoredArea } from "./area-setup";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createMockAdapter } from "../src/adapter/mockAdapter";
 import { memoryStore } from "../src/adapter/storage";
@@ -42,6 +43,7 @@ beforeEach(async () => {
   await new Promise((r) => setTimeout(r, 15));
   document.body.innerHTML = "";
   localStorage.clear();
+  seedStoredArea();
   sessionStorage.clear();
   setChooseDestinationFlag(null);
 });

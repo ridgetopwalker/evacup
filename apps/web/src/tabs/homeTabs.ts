@@ -20,6 +20,8 @@ export interface HomeTabsOpts {
   homeRows: DecisionRow[];
   /** GO NOW decision for the Warning takeover (rows, subline). */
   warningDecision?: DecisionView;
+  areaHtml?: string;
+  areaName?: string;
 }
 
 function practiceRow(scenario: ScenarioId): DecisionRow {
@@ -87,7 +89,7 @@ export function homeTabScreen(frame: FrameOpts, o: HomeTabsOpts): string {
         top: brandHeader(frame),
         body: `<div class="body home-body">${practice}${
           o.alert.kind === "warning" ? officialAlertBannerHtml(o.alert, o.scenario, o.practice, { inline: true }) : ""
-        }${arrivalBlock(o.arrival, o.alert)}${rowsHtml(rows)}<div class="spacer"></div></div>`,
+        }${arrivalBlock(o.arrival, o.alert)}${o.areaHtml === undefined ? "" : `<div data-home-area>${o.areaHtml}</div>`}${rowsHtml(rows)}<div class="spacer"></div></div>`,
       }),
       bars(),
     );
@@ -95,6 +97,8 @@ export function homeTabScreen(frame: FrameOpts, o: HomeTabsOpts): string {
 
   if (warning && o.warningDecision) {
     const d = o.warningDecision;
+    const lede = d.placeName && d.subline?.endsWith(d.placeName) && o.areaName
+      ? d.subline.slice(0, -d.placeName.length) + o.areaName : d.subline;
     const navHref = `#/nav${scenarioQuery(o.scenario, o.practice, { start: "1" })}`;
     return withTabChrome(
       phoneShell({
@@ -105,8 +109,8 @@ export function homeTabScreen(frame: FrameOpts, o: HomeTabsOpts): string {
         body: `<div class="body">${practice}<div class="kicker" data-warning-kicker>${esc(
           tabsCopy.officialTsunamiWarning,
         )}</div><h1 class="h-decision">${t("go")} <span class="now">${t("nowWord")}</span></h1><p class="lede go-now-lede">${esc(
-          d.subline ?? "",
-        )}</p><div class="go-now-rows"><p class="guidance-label" data-guidance-label>${esc(t("evacupGuidance"))}</p>${rowsHtml(
+          lede ?? "",
+        )}</p>${o.areaHtml === undefined ? "" : `<div data-home-area>${o.areaHtml}</div>`}<div class="go-now-rows"><p class="guidance-label" data-guidance-label>${esc(t("evacupGuidance"))}</p>${rowsHtml(
           d.rows.filter((r) => r.tone !== "source"),
         )}</div><div class="spacer"></div></div>`,
         bottom: `<a class="btn go" data-reset-dest data-start-nav="1" href="${esc(navHref)}"><span class="go-main">${UP(
@@ -120,14 +124,15 @@ export function homeTabScreen(frame: FrameOpts, o: HomeTabsOpts): string {
   }
 
   const rows = o.homeRows
-    .filter((r) => r.tone !== "source" && !(r.href ?? "").startsWith("#/about"))
+    .filter((r) => r.tone !== "source" && !(r.href ?? "").startsWith("#/about")
+      && !(o.areaHtml !== undefined && r.href?.startsWith("#/map?from=home")))
     .map((r) => withScenarioHref(r, o));
   rows.push(practiceRow(o.scenario));
   return withTabChrome(
     phoneShell({
       frame,
       top: brandHeader(frame),
-      body: `<div class="body home-body">${practice}${statusBlock(o.alert)}${rowsHtml(rows)}<div class="spacer"></div></div>`,
+      body: `<div class="body home-body">${practice}${statusBlock(o.alert)}${o.areaHtml === undefined ? "" : `<div data-home-area>${o.areaHtml}</div>`}${rowsHtml(rows)}<div class="spacer"></div></div>`,
     }),
     bars(),
   );

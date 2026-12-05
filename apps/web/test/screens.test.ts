@@ -1,3 +1,4 @@
+import { seedStoredArea } from "./area-setup";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createMockAdapter } from "../src/adapter/mockAdapter";
 import { memoryStore } from "../src/adapter/storage";
@@ -14,7 +15,10 @@ const plain = { frame: false, mockPill: false };
 
 describe("screens", () => {
   const a = createMockAdapter(memoryStore());
-  beforeEach(() => (document.body.innerHTML = ""));
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    seedStoredArea();
+  });
 
   it("GO has a 128px-class button, GO NOW has the tall white button", async () => {
     const go = decisionScreen(await a.getDecision("go"), frame);

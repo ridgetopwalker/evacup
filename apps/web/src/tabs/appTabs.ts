@@ -264,10 +264,10 @@ export function bindTabsInteractions(root: HTMLElement, o: TabsBindOpts): () => 
 }
 
 /** Called for each live GPS fix on the nav screen: close the start card after 50 m along the route. */
-export function maybeCloseStartCardByDistance(root: HTMLElement, lat: number, lon: number, accuracyM: number, rerender: () => void): void {
+export function maybeCloseStartCardByDistance(root: HTMLElement, lat: number, lon: number, accuracyM: number, rerender: () => void, progressM?: number): void {
   if (!isStartCardOpen()) return;
   if (!root.querySelector("[data-start-card]")) return;
-  const along = alongRouteDistanceM(lat, lon, accuracyM);
+  const along = progressM ?? alongRouteDistanceM(lat, lon, accuracyM);
   if (along === null) return;
   if (movedPastStartCard(along)) {
     closeStartCard();

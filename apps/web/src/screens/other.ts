@@ -59,11 +59,12 @@ export function alertDetailScreen(detail: AlertDetailView, frame: FrameOpts, bac
   });
 }
 
-export function practiceScreen(frame: FrameOpts): string {
+export function practiceScreen(frame: FrameOpts, tools?: string, startHref = "#/go-now?practice=1"): string {
+  const start = `<a class="btn primary" href="${esc(startHref)}">${icon("waves")} ${t("startTsunamiPractice")}</a>`;
   return phoneShell({
     frame,
     top: `<div class="tape" aria-hidden="true"></div>`,
-    body: `<div class="body practice-body"><div class="practice-bar" role="status"><strong>${t("practiceBannerStrong")}</strong>${t("practiceBannerRest")}</div><h1 class="h-status page-title">${t("practiceTitle")}</h1><div class="acc-stack">${rowHtml(
+    body: `<div class="body practice-body"><div class="practice-bar" role="status"><strong>${t("practiceBannerStrong")}</strong>${t("practiceBannerRest")}</div><h1 class="h-status page-title">${t("practiceTitle")}</h1>${tools ? start + `<div data-practice-tools>${tools}</div>` : ""}<div class="acc-stack">${rowHtml(
       {
         tone: "why",
         icon: "info",
@@ -73,7 +74,7 @@ export function practiceScreen(frame: FrameOpts): string {
         ],
       },
     )}</div><div class="spacer"></div></div>`,
-    bottom: `<a class="btn primary" href="#/go-now?practice=1">${icon("waves")} ${t("startTsunamiPractice")}</a>`,
+    bottom: tools ? undefined : start,
   });
 }
 

@@ -1,3 +1,4 @@
+import { seedStoredArea } from "./area-setup";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // jsdom has no canvas: stand in for the one map so the nav screen (and its flows) can render.
@@ -84,6 +85,7 @@ beforeEach(async () => {
   await new Promise((r) => setTimeout(r, 15));
   document.body.innerHTML = "";
   localStorage.clear();
+  seedStoredArea();
   sessionStorage.clear();
   setChooseDestinationFlag(null);
   mapSpy.mountImpl = null;
@@ -396,8 +398,8 @@ describe("nav flows (map stubbed)", () => {
       expect(docKeydowns).toBe(1);
       expect(winPopstates).toBe(1);
       app.destroy();
-      // Both bindTabsInteractions and bindNavNoticeControls click listeners are removed (only the one-time dangerZoneBound remains).
-      expect(rootClicks).toBe(afterFirst - 2);
+      // Tab, nav notice, and area click listeners are removed (the one-time danger-zone listener remains).
+      expect(rootClicks).toBe(afterFirst - 3);
       expect(docKeydowns).toBe(0);
       expect(winPopstates).toBe(0);
     } finally {

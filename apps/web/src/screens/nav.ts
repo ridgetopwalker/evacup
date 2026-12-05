@@ -1,5 +1,5 @@
 import { dangerZoneLegendHtml, dangerZoneToggleInner } from "../ui/dangerZoneToggle";
-import type { RouteView, WeatherView } from "../adapter/types";
+import type { RouteStep, RouteView, WeatherView } from "../adapter/types";
 import type { LayerVisibility } from "../map/layers";
 import { layerToggleHtml, mapCreditHtml, weatherStripHtml } from "../ui/mapOverlays";
 import { MAP_LAYERS } from "../map/layers";
@@ -62,6 +62,7 @@ export interface NavScreenOpts {
   alertActive?: boolean;
   /** Demo location is on (tests / screenshots; defaults to the stored flag). */
   demoLocation?: boolean;
+  testTools?: boolean;
   /** Href for "I've arrived" (ends navigation, lands on Home). */
   arrivedHref?: string;
   practice?: boolean;
@@ -145,18 +146,22 @@ export function instructionCardFor(
   }
   const steps = r.steps?.length ? r.steps : [r.nextStep];
   const progress = live ?? provider.getProgress({ steps, routeGeometry: r.geometry });
-  const step = steps[progress.currentStepIndex] ?? r.nextStep;
+  const upcoming = steps[progress.currentStepIndex] ?? r.nextStep;
   if (progress.offRoute) {
     return { state: "off-route", icon: "detour", distance: "", text: navCopy.offRouteFinding, spoken: navCopy.offRouteFinding, hazardNote: "" };
   }
-  if (progress.arrived || step.maneuver === "arrive") {
-    const text = maneuverBannerText(step.maneuver === "arrive" ? step : { ...step, maneuver: "arrive" }, 0, {
+  if (progress.arrived || (!live && upcoming.maneuver === "arrive")) {
+    const text = maneuverBannerText({ ...upcoming, maneuver: "arrive" }, 0, {
       destinationName: r.destinationName,
       inHazardZone: r.destinationInHazardZone,
     });
     const hazard = r.destinationInHazardZone ? navCopy.arrivedInHazard : "";
     return { state: "arrived", icon: "arrive", distance: "", text: fillCopy(navCopy.arrived, { "point name": r.destinationName }), spoken: text, hazardNote: hazard };
   }
+  const step: RouteStep = upcoming.maneuver === "arrive"
+    ? { ...upcoming, maneuver: "continue", name: streetOf(steps[progress.currentStepIndex - 1]),
+      instruction: t("toPrefix") + r.destinationName }
+    : upcoming;
   let phrase = maneuverPhrase(step);
   if (!phrase) phrase = t("continueToHighGround").replace(/\.$/, "");
   const street = streetOf(step);
@@ -330,7 +335,8 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
   const noRoute = card.state === "no-route";
   const collapsed = opts.noRouteCollapsed ?? isNoRouteCollapsed();
   const alertActive = Boolean(opts.alertActive);
-  const demoAllowed = Boolean(opts.practice) && !alertActive;
+  const demoAllowed = (import.meta.env.VITE_TEST_TOOLS === "1" || import.meta.env.MODE === "test")
+    && (opts.testTools ?? true) && Boolean(opts.practice) && !alertActive;
   const demoOn = demoAllowed && (opts.demoLocation ?? isDemoLocation());
   const bottomSlot = startCard
     ? `<section class="nav-start-card" data-start-card aria-label="${esc(t("gotIt"))}"><p class="nsc-text" data-nav-disclaimer>${esc(
@@ -346,7 +352,7 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
 
   return `<div class="phone nav route-view" id="stage" data-route-state="${card.state}" data-nav-view="${view}" data-start-card-open="${startCard ? "1" : "0"}" data-no-route-collapsed="${
     noRoute && collapsed ? "1" : "0"
-  }" data-outside-area="0">${status}${practice}${demoAllowed ? demoLineHtml(demoOn) : ""}<div class="instr-slot" data-instr-slot><a class="instr-card${card.state === "navigating" ? "" : " msg"}" data-instr-card data-details-link href="${esc(detailsHref)}" aria-label="${esc(instructionCardLabel(card))}">${instructionCardContentHtml(card)}</a><div class="sr-only" aria-live="polite" data-nav-live>${esc(card.spoken)}</div>${
+  }" data-outside-area="0">${status}${practice}${demoAllowed && opts.testTools === undefined ? demoLineHtml(demoOn) : ""}<div class="instr-slot" data-instr-slot><a class="instr-card${card.state === "navigating" ? "" : " msg"}" data-instr-card data-details-link href="${esc(detailsHref)}" aria-label="${esc(instructionCardLabel(card))}">${instructionCardContentHtml(card)}</a><div class="sr-only" aria-live="polite" data-nav-live>${esc(card.spoken)}</div>${
     noRoute ? noRouteDismissHtml() : ""
   }</div><div class="map-wrap route-map">${hasSteps ? viewSwitchHtml(view) : ""}${noRoute ? noRouteChipHtml(collapsed, alertActive) : ""}${outsideAreaNoticeHtml(r.placeName, demoAllowed)}<div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml()}<div class="route-map-buttons"><button type="button" class="mapbtn" data-recenter hidden aria-label="${esc(navCopy.recenter)}">${icon("pin")}</button><button type="button" class="mapbtn" data-compass-toggle aria-pressed="false" aria-label="${esc(navCopy.compass)}">${COMPASS_ICON}</button></div><div class="map-legal route-credit">${mapCreditHtml("nav", flags, t("osmCredit"))}</div>${hasSteps ? directionsViewHtml(r, opts, detailsHref) : ""}${toastHtml(opts.toast)}</div>${guideLine}${bottomSlot}${indicator}</div>`;
 }
@@ -358,15 +364,15 @@ export function navDesktopScreen(r: RouteView, frame: FrameOpts, opts: NavScreen
   const practice = opts.practice ? PRACTICE_BANNER : "";
   const dest = esc(r.destinationName);
   const trail = r.usesTrail ? t("usesTrail") : "";
-  return withMapOverlays(`<div class="desktop" id="stage">${practice}<header class="desk-header desk-header-bar"><img class="logo" src="${asset(
+  return withMapOverlays(`<div class="desktop" id="stage" data-nav-route>${practice}<header class="desk-header desk-header-bar"><img class="logo" src="${asset(
     "img/evac-icon-c.png",
   )}" alt="" width="36" height="36" /><div class="wordmark">${t("appName")}</div><div class="dest">${t("toPrefix")}${dest} · ${esc(
     r.placeName,
-  )}</div>${pill}</header><div class="desk-top"><div class="turn-block"><div class="next-label">${t("next")}</div><div class="turn">${esc(
+  )}</div>${pill}</header><div class="desk-top"><div class="turn-block"><div class="next-label">${t("next")}</div><div class="turn" data-desktop-turn aria-live="polite">${esc(
     r.nextStep.instruction,
-  )}</div></div><div class="mins">${esc(String(r.walkMinutes))} min ${t("walk").toLowerCase()}</div><a class="btn safe" href="#/home">${CHECK(
+  )}</div></div><div class="mins">${esc(String(r.walkMinutes))} min ${t("walk").toLowerCase()}</div><button type="button" class="btn safe" data-arrived>${CHECK(
     20,
-  )} ${t("imSafe")}</a></div><div class="desk-map-full"><div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml()}<div class="map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a></div><div class="desk-details"><div class="acc acc-route"><button class="acc-row" type="button" aria-expanded="false"><div class="icon-bubble warn">${icon(
+  )} ${t("imSafe")}</button></div><div class="desk-map-full">${outsideAreaNoticeHtml(r.placeName, false)}<div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml()}<div class="map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a></div><div class="desk-details"><div class="acc acc-route"><button class="acc-row" type="button" aria-expanded="false"><div class="icon-bubble warn">${icon(
     "warning",
   )}</div><span class="label">${t("routeDetails")}</span>${icon(
     "chevron",

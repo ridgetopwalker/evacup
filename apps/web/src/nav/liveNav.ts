@@ -1,5 +1,6 @@
+import { createLocationSource, type LocationSource } from "../location/locationSource";
 import type { MapHandle } from "../ui/map";
-import { navProgress } from "./navProgress";
+import { navProgress, type NavProgress } from "./navProgress";
 
 const VOICE_KEY = "evacup.nav.voice.v1";
 
@@ -97,6 +98,8 @@ export function bindVoiceToggle(root: HTMLElement): () => void {
   };
 }
 
+export type NavFixDetail = { lat: number; lon: number; accuracyM: number } & Partial<NavProgress>;
+
 export interface LiveNavSession {
   destroy: () => void;
   releaseWakeLock: () => void;
@@ -106,7 +109,7 @@ export interface LiveNavSession {
  * Heading-up / follow-me for the route map.
  * Location and orientation stay in the browser. Nothing is sent to a server.
  */
-export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: readonly [number, number]): LiveNavSession {
+export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: readonly [number, number], locationSource: LocationSource = createLocationSource(), initiallyArrived = false, allowPrompt = true): LiveNavSession {
   let headingUp = false;
   let deviceHeading: number | null = null;
   let gpsCourse: number | null = null;
@@ -115,7 +118,7 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   let destroyed = false;
   let lastPos: [number, number] | null = null;
   let wake: WakeLockSentinel | null = null;
-  let geoId: number | null = null;
+  let arrivalAnnounced = initiallyArrived;
   const cleanups: Array<() => void> = [];
 
   const compassBtn = root.querySelector<HTMLButtonElement>("[data-compass-toggle]");
@@ -200,47 +203,32 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   recenter?.addEventListener("click", onRecenter);
   cleanups.push(() => recenter?.removeEventListener("click", onRecenter));
 
-  if (typeof navigator !== "undefined" && navigator.geolocation?.watchPosition) {
-    geoId = navigator.geolocation.watchPosition(
-      (pos) => {
-        if (destroyed) return;
-        if (typeof pos.coords.heading === "number" && Number.isFinite(pos.coords.heading)) {
-          gpsCourse = pos.coords.heading;
-          if (headingUp && deviceHeading == null) applyBearing();
-        }
-        const raw: [number, number] = [pos.coords.longitude, pos.coords.latitude];
-        const progress = navProgress.getProgress({
-          steps: [],
-          routeGeometry: [],
-          position: raw,
-          accuracyM: pos.coords.accuracy,
-        });
-        lastPos = progress.snappedPosition ? [progress.snappedPosition[0], progress.snappedPosition[1]] : raw;
-        if (follow) handle.easeToCenter?.(lastPos);
-        const view = root.querySelector(".route-view");
-        // Start-card 50 m auto-close (tabs layout). Coordinates stay in the browser.
-        view?.dispatchEvent(
-          new CustomEvent("evacup:nav-fix", {
-            detail: { lat: raw[1], lon: raw[0], accuracyM: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 0 },
-          }),
-        );
-        if (progress.arrived) view?.dispatchEvent(new Event("evacup:arrived"));
-        if (progress.offRoute) {
-          view?.dispatchEvent(
-            new CustomEvent("evacup:reroute", {
-              detail: {
-                lat: pos.coords.latitude,
-                lon: pos.coords.longitude,
-                accuracyM: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 0,
-              },
-            }),
-          );
-        }
-      },
-      () => undefined,
-      { enableHighAccuracy: true, maximumAge: 2000 },
-    );
-  }
+  cleanups.push(locationSource.watchNavigation(({ fix, status }) => {
+    if (destroyed || !fix) return;
+    if (typeof fix.heading === "number" && Number.isFinite(fix.heading)) {
+      gpsCourse = fix.heading;
+      if (headingUp && deviceHeading == null) applyBearing();
+    }
+    const raw: [number, number] = [fix.lon, fix.lat];
+    const view = root.querySelector(".route-view, [data-nav-route]");
+    const detail = { lat: fix.lat, lon: fix.lon, accuracyM: fix.accuracyM };
+    if (status === "outside") {
+      view?.dispatchEvent(new CustomEvent<NavFixDetail>("evacup:nav-fix", { detail }));
+      return;
+    }
+    const progress = navProgress.getProgress({
+      steps: [], routeGeometry: [], position: raw, accuracyM: fix.accuracyM,
+    });
+    lastPos = progress.snappedPosition ? [progress.snappedPosition[0], progress.snappedPosition[1]] : raw;
+    if (follow) handle.easeToCenter?.(lastPos);
+    view?.dispatchEvent(new CustomEvent<NavFixDetail>("evacup:nav-fix", { detail: { ...detail, ...progress } }));
+    if (progress.arrived && !arrivalAnnounced) {
+      arrivalAnnounced = true;
+      view?.dispatchEvent(new Event("evacup:arrived"));
+    }
+    if (!progress.arrived) arrivalAnnounced = false;
+    if (progress.offRoute && !progress.arrived) view?.dispatchEvent(new CustomEvent("evacup:reroute", { detail }));
+  }, allowPrompt));
 
   if (typeof navigator !== "undefined" && navigator.wakeLock?.request) {
     void navigator.wakeLock
@@ -268,7 +256,6 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
       destroyed = true;
       for (const fn of cleanups) fn();
       window.removeEventListener("deviceorientation", onOrientation);
-      if (geoId != null && typeof navigator !== "undefined") navigator.geolocation.clearWatch(geoId);
       void wake?.release().catch(() => undefined);
     },
   };

@@ -15,8 +15,10 @@ const METERS_PER_MILE = 1609.344;
  * the scroll position, while a new route can reset it.
  */
 export function updateNavCard(root: ParentNode, r: RouteView, live?: NavProgress, opts: { announceNewRoute?: boolean; scrollTop?: boolean } = {}): void {
-  const view = root.querySelector<HTMLElement>(".route-view");
+  const view = root.querySelector<HTMLElement>(".route-view, [data-nav-route]");
   const card = instructionCardFor(r, undefined, live);
+  const desktopTurn = root.querySelector<HTMLElement>("[data-desktop-turn]");
+  if (desktopTurn && desktopTurn.textContent !== card.spoken) desktopTurn.textContent = card.spoken;
   const cardEl = root.querySelector<HTMLElement>("[data-instr-card]");
   if (cardEl) {
     cardEl.setAttribute("aria-label", instructionCardLabel(card));

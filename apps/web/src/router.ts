@@ -1,6 +1,7 @@
 import type { LowLyingState, ScenarioId } from "./adapter/types";
 
 export type RouteName =
+  | "area"
   | "home"
   | "go"
   | "go-now"
@@ -48,6 +49,7 @@ export interface ParsedRoute {
 }
 
 const NAMES: RouteName[] = [
+  "area",
   "home",
   "go",
   "go-now",

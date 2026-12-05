@@ -1,3 +1,4 @@
+import { seedStoredArea } from "./area-setup";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createMockAdapter } from "../src/adapter/mockAdapter";
 import { memoryStore } from "../src/adapter/storage";
@@ -8,6 +9,7 @@ describe("test-build banner", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
     document.body.className = "";
+    seedStoredArea();
   });
 
   async function renderAt(hash: string) {

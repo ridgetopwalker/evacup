@@ -1,5 +1,6 @@
 import "./styles.css";
 import "./app.css";
+import "./area/area.css";
 import { createBrowserCoreAdapter } from "./adapter/browserPack";
 import { createMockAdapter } from "./adapter/mockAdapter";
 import { createApp } from "./app";

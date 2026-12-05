@@ -22,6 +22,8 @@ export interface MapTabOpts {
   returnTo?: MapReturnTo;
   /** Pre-rendered point card (when opened from a Points row). */
   cardHtml?: string;
+  areaHtml?: string;
+  locateHtml?: string;
 }
 
 /**
@@ -41,9 +43,9 @@ export function mapTabScreen(frame: FrameOpts, o: MapTabOpts): string {
     frame,
     body: `<div class="map-wrap tab-map" data-card-open="${o.cardHtml ? "1" : "0"}"><div class="evac-map" data-map-screen role="region" aria-label="${esc(
       tabsCopy.mapAria,
-    )}"></div>${back}<button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(
+    )}"></div><div class="map-area-top">${back}<div data-map-area>${o.areaHtml ?? ""}</div></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(
       t("showDangerZone"),
-    )}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml()}<div class="route-map-buttons"><button type="button" class="mapbtn" data-map-compass aria-pressed="false" aria-label="Compass">${COMPASS_ICON}</button></div><div class="map-legal route-credit"><a class="map-osm-attr" data-map-credit href="${esc(
+    )}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml()}<div class="route-map-buttons"><div data-map-locate>${o.locateHtml ?? ""}</div><button type="button" class="mapbtn" data-map-compass aria-pressed="false" aria-label="Compass">${COMPASS_ICON}</button></div><div class="map-legal route-credit"><a class="map-osm-attr" data-map-credit href="${esc(
       creditHref,
     )}" aria-label="${esc(creditAria)}"><span class="credit-text">${esc(t("osmCredit"))}</span></a></div>${o.cardHtml ?? ""}</div>`,
   });

@@ -89,6 +89,7 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
       const d = MOCK_DECISIONS[scenario as Exclude<ScenarioId, "flash-flood" | "distant">];
       return { ...structuredClone(d), practice: Boolean(opts?.practice) || d.practice };
     },
+    async getAreaPack() { return { packId: "mock", region: "Seaside, OR" }; },
     async getRoute(_scenario?: ScenarioId) {
       return structuredClone(MOCK_ROUTE);
     },

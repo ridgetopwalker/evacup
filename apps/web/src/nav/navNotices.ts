@@ -123,7 +123,7 @@ export function outsideAreaNoticeHtml(region: string, demoAllowed: boolean): str
 /** Show or hide the outside-area notice. Coming back inside the area resets a dismissal. */
 export function updateOutsideNotice(root: ParentNode, outside: boolean): void {
   const notice = root.querySelector<HTMLElement>("[data-outside-notice]");
-  const view = root.querySelector<HTMLElement>(".route-view");
+  const view = root.querySelector<HTMLElement>(".route-view, [data-nav-route]");
   if (!outside) setOutsideDismissed(false);
   if (notice) notice.hidden = !outside || isOutsideDismissed();
   // While the fix is outside the pack the turn card is hidden; it returns after
@@ -214,7 +214,8 @@ export function bindNavNoticeControls(root: HTMLElement, o: { onDemoLocation?: (
       if (notice) notice.hidden = true;
       return;
     }
-    if (target.closest("[data-use-demo-location]")) {
+    if ((import.meta.env.VITE_TEST_TOOLS === "1" || import.meta.env.MODE === "test")
+      && target.closest("[data-use-demo-location]")) {
       setDemoLocation(true);
       const notice = root.querySelector<HTMLElement>("[data-outside-notice]");
       if (notice) notice.hidden = true;

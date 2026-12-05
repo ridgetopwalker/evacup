@@ -573,6 +573,7 @@ function boundsForMap(layers: MapLayerData | undefined, route: RouteView | undef
 }
 
 export interface MountMapOptions {
+  areaCenter?: LngLat;
   layers?: MapLayerData;
   visibility?: LayerVisibility;
   /** Saved (custom) points drawn on the Map screen. */
@@ -609,7 +610,10 @@ export interface MapHandle {
   resize?: () => void;
   setBearing?: (bearing: number) => void;
   setPitch?: (pitch: number) => void;
-  easeToCenter?: (center: readonly [number, number]) => void;
+  easeToCenter?: (center: readonly [number, number], duration?: number) => void;
+  showPosition?: (point?: LngLat) => void;
+  setOutsideArea?: (outside: boolean) => void;
+  onReady?: (bind: (map: import("maplibre-gl").Map, Marker: typeof import("maplibre-gl").Marker) => void | (() => void)) => () => void;
   /** Replace the drawn route and its endpoints after an on-device reroute. */
   setRoute?: (route: MapRoute) => void;
   /** Show or hide the hazard zone fill and outline (display only). */
@@ -687,6 +691,18 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
   // Focus asked for before the style has loaded is kept and applied on load, after the area fit
   // (applying it earlier was overridden by the load-time fitBounds: the "general map" bug).
   let loaded = false;
+  let userPosition: LngLat | undefined;
+  let outsideArea = route?.outsideArea ?? false;
+  const userData = () => userPosition ? point(userPosition) : {
+    type: "FeatureCollection" as const, features: [],
+  };
+  const applyMapVisibility = () => {
+    visibility = applyVisibility(map, visibility);
+    if (!outsideArea) return;
+    for (const id of [...MAPLIBRE_LAYER_GROUPS.route, ...MAPLIBRE_LAYER_GROUPS["safe-points"]]) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", "none");
+    }
+  };
   let latestRoute: MapRoute | undefined = route;
   let pendingFocus: { location: LngLat; name: string } | null = opts.focus ?? null;
   const cardHeight = () =>
@@ -858,7 +874,13 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         pendingFocus = null;
       }
     }
-    visibility = applyVisibility(map, visibility);
+    if (!latestRoute) {
+      map.addSource("user-location", { type: "geojson", data: userData() });
+      map.addLayer({ id: "user-location", source: "user-location", type: "circle",
+        paint: { "circle-radius": 8, "circle-color": "#0b9ac6", "circle-stroke-color": "#fff", "circle-stroke-width": 3 } });
+      if (opts.areaCenter && !opts.focus) map.jumpTo({ center: [...opts.areaCenter] });
+    }
+    applyMapVisibility();
     loaded = true;
     container.dataset.mapReady = "1";
   });
@@ -866,12 +888,32 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
     destroy: () => map.remove(),
     setDangerZoneShown: (shown) => applyDangerZoneVisibility(map, shown),
     setVisibility: (next) => {
-      visibility = applyVisibility(map, next);
+      visibility = next;
+      applyMapVisibility();
     },
     resize: () => map.resize(),
     setBearing: (bearing) => map.setBearing(bearing),
     setPitch: (pitch) => map.setPitch(pitch),
-    easeToCenter: (center) => map.easeTo({ center: [center[0], center[1]], duration: 400 }),
+    easeToCenter: (center, duration = 400) => map.easeTo({ center: [center[0], center[1]], duration }),
+    showPosition: (position) => {
+      userPosition = position;
+      map.getSource<GeoJSONSource>("user-location")?.setData(userData());
+    },
+    setOutsideArea: (outside) => {
+      if (outsideArea === outside) return;
+      outsideArea = outside;
+      if (loaded) applyMapVisibility();
+    },
+    onReady(bind) {
+      let cleanup: void | (() => void);
+      const ready = () => { cleanup = bind(map, maplibre.Marker); };
+      if (loaded) ready();
+      else map.once("load", ready);
+      return () => {
+        map.off("load", ready);
+        cleanup?.();
+      };
+    },
     setRoute: route
       ? (next) => {
           latestRoute = next;

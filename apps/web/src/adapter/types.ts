@@ -1,4 +1,6 @@
-import type { Decision, DecisionAction, FloodPackData, LngLat, RouteResult, SafePoint } from "@evacup/core";
+import type { AreaPack } from "../area/areaState";
+import type { RoutingGraph } from "@evacup/core";
+import type { Decision, DecisionAction, FloodPackData, LngLat, RouteResult, SafePoint, ZoneStatus } from "@evacup/core";
 
 /**
  * EvacUp UI adapter contract.
@@ -183,6 +185,7 @@ export interface RouteView {
   trailGeometry?: LngLat[];
   /** True when the core router returned no walking route. */
   noRoute?: boolean;
+  outsideArea?: boolean;
   /** Zone status of the destination point, from core zone classification. */
   destinationInHazardZone?: boolean;
   /** Id of the destination point (official pack id or custom id). */
@@ -288,7 +291,7 @@ export interface MapLayerData {
 export interface EvacCoreAdapter {
   /** Current decision for a scenario. Uses @evacup/core evaluateRules when wired. */
   getDecision(scenario: ScenarioId, opts?: GetDecisionOpts): Promise<DecisionView>;
-  getRoute(scenario: ScenarioId): Promise<RouteView>;
+  getRoute(scenario: ScenarioId, start?: LngLat): Promise<RouteView>;
   /**
    * Route to one chosen point (official or custom) by id, from `start` (default: the pack default
    * location). Built on core `createRouter` with that point as the only destination; core is not changed.
@@ -296,7 +299,7 @@ export interface EvacCoreAdapter {
    */
   getRouteTo(pointId: string, start?: LngLat): Promise<RouteView>;
   /** The nearest official assembly area (the default destination). No effect on the active route. */
-  getNearestPoint(): Promise<EvacPoint | undefined>;
+  getNearestPoint(start?: LngLat): Promise<EvacPoint | undefined>;
   listPoints(): Promise<EvacPoint[]>;
   addCustomPoint(input: { name: string; location?: LngLat }): Promise<EvacPoint>;
   getMapPack(): Promise<MapPackStatus>;
@@ -308,6 +311,9 @@ export interface EvacCoreAdapter {
   getMapLayers(): Promise<MapLayerData>;
   /** Pack-center stand-in until live device GPS is wired; also used when a screen has no user location. */
   getDefaultLocation(): Promise<LngLat>;
+  getAreaPack?(): Promise<AreaPack>;
+  getAreaZoneStatus?(point: LngLat): Promise<ZoneStatus>;
+  getPracticeGraph?(): Promise<RoutingGraph>;
   /** Same-origin pack files to store for offline maps. Empty when unknown. */
   listOfflineMapUrls(): Promise<string[]>;
   /** True after the user saved maps for offline use on this device. */

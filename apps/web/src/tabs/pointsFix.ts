@@ -2,41 +2,9 @@ import type { LngLat } from "../adapter/types";
 import { formatDistance } from "../nav/navProgress";
 import type { DistanceUnits } from "../nav/units";
 
-/** A position that stays in memory on this device. It is never stored or sent. */
-export interface DeviceFix {
-  lat: number;
-  lon: number;
-}
+import type { DeviceFix } from "../location/locationSource";
 
 const DIRECTIONS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"] as const;
-
-/**
- * Current position, only when location permission is already granted (no prompt from a list).
- * Resolves to null when there is no permission, no GPS API or no fix in time. Never throws.
- */
-export async function readFixIfGranted(timeoutMs = 3000): Promise<DeviceFix | null> {
-  try {
-    if (typeof navigator === "undefined" || !navigator.geolocation || !navigator.permissions?.query) return null;
-    const status = await navigator.permissions.query({ name: "geolocation" as PermissionName });
-    if (status.state !== "granted") return null;
-    return await new Promise<DeviceFix | null>((resolve) => {
-      const timer = setTimeout(() => resolve(null), timeoutMs + 500);
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          clearTimeout(timer);
-          resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude });
-        },
-        () => {
-          clearTimeout(timer);
-          resolve(null);
-        },
-        { enableHighAccuracy: false, maximumAge: 60000, timeout: timeoutMs },
-      );
-    });
-  } catch {
-    return null;
-  }
-}
 
 const R = 6371008.8;
 const rad = (d: number) => (d * Math.PI) / 180;

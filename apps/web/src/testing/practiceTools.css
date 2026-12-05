@@ -1,0 +1,96 @@
+.demo-line {
+  margin: 0;
+  padding: 6px 12px;
+  background: #3d1f6b;
+  color: #fff;
+  border-bottom: 3px dashed #c9b3f0;
+  font-size: min(.9375rem, 18px);
+  font-weight: 800;
+  line-height: 1.2;
+}
+.demo-line[hidden] { display: none; }
+.phone.route-view:has(.drive-panel-compact) { overflow-y: auto; }
+.route-view [data-drive-panel]:not(:empty) { flex: 0 0 auto; }
+[data-practice-demo] { flex: 0 0 auto; }
+[data-practice-demo]:empty, [data-drive-panel]:empty { display: none; }
+.drive-tools-card {
+  margin-top: 10px; padding: 10px; border: 2px solid #c9d4dc; border-radius: 14px;
+  background: #fff; color: #0b2c4b;
+}
+.drive-tools-card h2 {
+  margin: 0 0 4px; color: #8a4f00; font-size: .8125rem; letter-spacing: .04em; text-transform: uppercase;
+}
+.drive-tools-row { display: flex; align-items: center; gap: 9px; min-height: 56px; padding: 4px 0; font-weight: 800; }
+.drive-tools-row + .drive-tools-row { border-top: 1px solid #c9d4dc; }
+.drive-tools-row > span { flex: 1; min-width: 0; }
+.drive-tools-row small { display: block; font-size: .8125rem; font-weight: 650; color: #3a5570; }
+.drive-tools-row[aria-disabled] { opacity: .8; }
+.drive-tools-row button:disabled { border-style: dashed; color: #536b7c; }
+.drive-tools-alert { margin: 4px 0; padding: 6px; border-radius: 8px; background: #edf1f5; font-weight: 750; }
+.drive-demo-toggle {
+  min-width: 55px; min-height: 48px; border: 1px solid transparent;
+  background: transparent; padding: 0; position: relative;
+}
+.drive-demo-toggle::before { content: ""; position: absolute; inset: 12px 0; background: #8da3b0; border-radius: 20px; }
+.drive-demo-toggle::after { content: ""; position: absolute; top: 15px; left: 3px; width: 18px; height: 18px; background: white; border-radius: 50%; }
+.drive-demo-toggle[aria-checked="true"]::before { background: #0b2c4b; }
+.drive-demo-toggle[aria-checked="true"]::after { left: auto; right: 3px; }
+.drive-panel { border-top: 2px solid #0b2c4b; background: #fff; color: #0b2c4b; padding: 5px 10px; }
+.drive-panel-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 1rem; line-height: 1.14; }
+.drive-panel-heading > span { font-size: .875rem; color: #3a5570; }
+.drive-controls { display: flex; gap: 6px; margin-top: 5px; }
+.drive-controls > button { flex: 1 1 0; padding: 3px 5px; }
+.drive-panel-compact { padding: 0; }
+.drive-panel-compact .drive-controls { gap: 3px; margin-top: 0; }
+.drive-speeds { display: flex; margin: 5px 0 0; padding: 0; border: 2px solid #0b2c4b; border-radius: 10px; min-width: 0; }
+.drive-speeds label { position: relative; min-width: 0; flex: 1 1 0; text-align: center; }
+.drive-speeds label + label { border-left: 2px solid #0b2c4b; }
+.drive-speeds input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.drive-speeds span { display: grid; place-items: center; min-height: 48px; font-weight: 800; padding: 2px; }
+.drive-speeds input:checked + span { color: #fff; background: #0b2c4b; }
+.drive-speeds input:focus-visible + span { outline: 3px solid #0b9ac6; outline-offset: -3px; }
+.drive-legend {
+  position: absolute; z-index: 2; left: 8px; bottom: 32px; background: #fff; border-radius: 7px;
+  border: 1px solid #c9d4dc; padding: 3px 6px; font-size: .75rem; font-weight: 750; color: #0b2c4b;
+}
+.drive-legend > div::before { content: ""; display: inline-block; width: 20px; border-top: 4px dotted #472679; margin-right: 4px; vertical-align: middle; }
+.drive-legend > div + div::before { border-top-style: solid; }
+.route-map .drive-legend { display: none; }
+[data-drive-toast]:not(:empty) { z-index: 5; }
+.tab-map [data-drive-toast]:not(:empty),
+.route-map [data-drive-toast]:not(:empty),
+.desk-map-full [data-drive-toast]:not(:empty) {
+  position: absolute; top: 65px; left: 9px; right: 68px;
+}
+.tab-map:has([data-map-area] .area-suggestion) [data-drive-toast]:not(:empty) { top: auto; bottom: 88px; }
+.drive-toast { margin-top: 0; }
+html[data-text-scale="large"] .drive-panel-heading { font-size: 21px; }
+html[data-text-scale="large"] .drive-panel-heading > span { font-size: 17px; }
+html[data-text-scale="large"] .drive-speeds { font-size: 18px; }
+
+.practice-drive-marker {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: #472679;
+  pointer-events: none;
+}
+.practice-drive-marker::before { content: ""; }
+.practice-drive-marker[data-drive-marker="running"]::before {
+  border-inline: 6px solid transparent;
+  border-bottom: 11px solid #fff;
+}
+.practice-drive-marker[data-drive-marker="paused"]::before {
+  width: 11px;
+  height: 12px;
+  border-inline: 3px solid #fff;
+}
+.practice-drive-marker[data-drive-marker="stopped"]::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fff;
+}

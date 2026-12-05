@@ -19,6 +19,8 @@ export interface NavProgress {
   arrived: boolean;
   /** Position snapped to the route by core, when a live fix was applied. */
   snappedPosition?: LngLat;
+  alongRouteDistanceM?: number;
+  distanceRemainingM?: number;
 }
 
 export interface NavProgressInput {
@@ -87,6 +89,8 @@ export class CoreNavProgress implements NavProgressProvider {
         offRoute: snap.offRoute,
         arrived: snap.arrived,
         snappedPosition: snap.snappedPosition,
+        alongRouteDistanceM: snap.alongRouteDistanceM,
+        distanceRemainingM: snap.distanceRemainingM,
       };
     } catch {
       return new PlaceholderNavProgress().getProgress(input);
