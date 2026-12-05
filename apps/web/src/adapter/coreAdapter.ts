@@ -430,6 +430,17 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     return actionLevel;
   }
 
+  async function defaultWalkRoute() {
+    const pack = await loadPack();
+    const geometry = zoneGeometryUnion(pack.zones);
+    // Planned or unbuilt vertical-evacuation structures are excluded (Plan §4.3.4).
+    const destinations = pack.safePoints.filter((p) => p.kind !== "ves");
+    const router = createRouter(pack.graph, destinations, geometry ? { hazardZone: geometry } : {});
+    const walk = router.route({ start: pack.defaultLocation, mode: "walk" });
+    const target = walk.status === "ok" ? destinations.find((p) => p.id === walk.targetSafePointId) : undefined;
+    return { pack, router, walk, target };
+  }
+
   return {
     async getDecision(scenario: ScenarioId, callOpts) {
       const practice = Boolean(callOpts?.practice);
@@ -536,7 +547,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       }
       const templateKey = level;
       const template = MOCK_DECISIONS[templateKey as Exclude<ScenarioId, "flash-flood" | "distant" | "safe">] ?? MOCK_DECISIONS["go-now"];
-      const route = await this.getRoute(scenario);
+      // Decision copy uses the nearest walk for context without changing the navigation session.
+      const { walk, target } = await defaultWalkRoute();
       const alert = alertsFor(scenario, practice)[0];
       const view: DecisionView = {
         ...structuredClone(template),
@@ -556,9 +568,10 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         view.hazard = "tsunami";
       }
       if (level === "go-now") {
-        view.subline = `${t("withFamilyFriends")} · ${t("about")} ${route.walkMinutes} ${t("min")} · ${place}`;
+        const walkMinutes = walk.status === "ok" ? minutes(walk.etaSeconds) : 0;
+        view.subline = `${t("withFamilyFriends")} · ${t("about")} ${walkMinutes} ${t("min")} · ${place}`;
       }
-      const destLine = nearestHighGround(route.destinationName, route.walkMiles);
+      const destLine = nearestHighGround(target?.name ?? t("highGround"), walk.status === "ok" ? miles(walk.distanceM) : 0);
       view.rows = view.rows.map((row) => {
         if (row.tone === "people") {
           const lead = level === "go-now" ? t("leaveNowFamily") : t("leaveTogetherFamily");
@@ -584,17 +597,11 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     },
 
     async getRoute(_scenario?: ScenarioId): Promise<RouteView> {
-      const pack = await loadPack();
+      const { pack, router, walk, target } = await defaultWalkRoute();
       const place = pack.credits.regionName;
-      const geometry = zoneGeometryUnion(pack.zones);
-      // Plan §4.3.4: no planned or unbuilt vertical-evacuation structures. The synthetic
-      // sample includes a "ves" point; the UI never offers it as a destination.
-      const destinations = pack.safePoints.filter((p) => p.kind !== "ves");
-      const router = createRouter(pack.graph, destinations, geometry ? { hazardZone: geometry } : {});
-      lastRouter = router;
       const start = pack.defaultLocation;
-      const walk = router.route({ start, mode: "walk" });
       const drive = router.route({ start, mode: "drive" });
+      lastRouter = router;
       lastWalkRoute = walk.status === "ok" ? walk : null;
       if (walk.status !== "ok") {
         return {
@@ -613,7 +620,6 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           noRoute: true,
         };
       }
-      const target = pack.safePoints.find((p) => p.id === walk.targetSafePointId);
       const destinationStatus = target ? await zoneStatusAt(target.coordinates) : "unknown";
       const next = walk.steps.find((s) => s.maneuver !== "start") ?? walk.steps[0];
       const driveOk = drive.status === "ok" ? drive : null;
@@ -733,16 +739,10 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     },
 
     async getNearestPoint(): Promise<EvacPoint | undefined> {
-      const pack = await loadPack();
-      const destinations = pack.safePoints.filter((p) => p.kind !== "ves");
-      const geometry = zoneGeometryUnion(pack.zones);
-      const walk = createRouter(pack.graph, destinations, geometry ? { hazardZone: geometry } : {}).route({
-        start: pack.defaultLocation,
-        mode: "walk",
-      });
-      if (walk.status !== "ok") return undefined;
+      const { target } = await defaultWalkRoute();
+      if (!target) return undefined;
       const all = await this.listPoints();
-      return all.find((p) => p.id === walk.targetSafePointId);
+      return all.find((p) => p.id === target.id);
     },
 
     async listPoints(): Promise<EvacPoint[]> {

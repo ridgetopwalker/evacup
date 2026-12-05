@@ -187,6 +187,20 @@ export function instructionCardFor(
   };
 }
 
+export function instructionCardLabel(card: InstructionCard): string {
+  return `${card.spoken || card.text}. ${tabsCopy.details}`;
+}
+
+export function instructionCardContentHtml(card: InstructionCard): string {
+  return `<div class="instr-arrow" aria-hidden="true">${maneuverIcon(card.icon)}</div><div class="instr-txt">${
+    card.distance ? `<div class="instr-dist" data-instr-distance>${esc(card.distance)}</div>` : ""
+  }<div class="instr-main" data-instr-text>${
+    card.street
+      ? `<span class="instr-lead">${esc(card.lead ?? "")}</span><span class="instr-street" data-instr-street>${esc(card.street)}</span>`
+      : esc(card.text)
+  }</div>${card.hazardNote ? `<div class="instr-sub">${icon("warning", 18)}<span>${esc(card.hazardNote)}</span></div>` : ""}</div>`;
+}
+
 export function stepRowsHtml(r: RouteView): string {
   const steps = (r.steps ?? []).filter((s) => s.maneuver !== "start" || (r.steps ?? []).length === 1);
   if (!steps.length) return "";
@@ -332,15 +346,7 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
 
   return `<div class="phone nav route-view" id="stage" data-route-state="${card.state}" data-nav-view="${view}" data-start-card-open="${startCard ? "1" : "0"}" data-no-route-collapsed="${
     noRoute && collapsed ? "1" : "0"
-  }" data-outside-area="0">${status}${practice}${demoAllowed ? demoLineHtml(demoOn) : ""}<div class="instr-slot" data-instr-slot><a class="instr-card${card.state === "navigating" ? "" : " msg"}" data-instr-card data-details-link href="${esc(detailsHref)}" aria-label="${esc(card.spoken || card.text)}. ${esc(tabsCopy.details)}"><div class="instr-arrow" aria-hidden="true">${maneuverIcon(card.icon)}</div><div class="instr-txt">${
-    card.distance ? `<div class="instr-dist" data-instr-distance>${esc(card.distance)}</div>` : ""
-  }<div class="instr-main" data-instr-text>${
-      card.street
-        ? `<span class="instr-lead">${esc(card.lead ?? "")}</span><span class="instr-street" data-instr-street>${esc(card.street)}</span>`
-        : esc(card.text)
-    }</div>${
-    card.hazardNote ? `<div class="instr-sub">${icon("warning", 18)}<span>${esc(card.hazardNote)}</span></div>` : ""
-  }</div><div class="sr-only" aria-live="polite" data-nav-live>${esc(card.spoken)}</div></a>${
+  }" data-outside-area="0">${status}${practice}${demoAllowed ? demoLineHtml(demoOn) : ""}<div class="instr-slot" data-instr-slot><a class="instr-card${card.state === "navigating" ? "" : " msg"}" data-instr-card data-details-link href="${esc(detailsHref)}" aria-label="${esc(instructionCardLabel(card))}">${instructionCardContentHtml(card)}</a><div class="sr-only" aria-live="polite" data-nav-live>${esc(card.spoken)}</div>${
     noRoute ? noRouteDismissHtml() : ""
   }</div><div class="map-wrap route-map">${hasSteps ? viewSwitchHtml(view) : ""}${noRoute ? noRouteChipHtml(collapsed, alertActive) : ""}${outsideAreaNoticeHtml(r.placeName, demoAllowed)}<div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml()}<div class="route-map-buttons"><button type="button" class="mapbtn" data-recenter hidden aria-label="${esc(navCopy.recenter)}">${icon("pin")}</button><button type="button" class="mapbtn" data-compass-toggle aria-pressed="false" aria-label="${esc(navCopy.compass)}">${COMPASS_ICON}</button></div><div class="map-legal route-credit">${mapCreditHtml("nav", flags, t("osmCredit"))}</div>${hasSteps ? directionsViewHtml(r, opts, detailsHref) : ""}${toastHtml(opts.toast)}</div>${guideLine}${bottomSlot}${indicator}</div>`;
 }

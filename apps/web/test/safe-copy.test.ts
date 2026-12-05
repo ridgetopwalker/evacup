@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { en } from "../src/i18n/en";
 import { navCopy } from "../src/nav/navCopy";
+import { tabsCopy } from "../src/tabs/tabsCopy";
 import { decisionScreen } from "../src/screens/decision";
 import { createMockAdapter } from "../src/adapter/mockAdapter";
 import { memoryStore } from "../src/adapter/storage";
@@ -20,6 +21,9 @@ describe("user-facing copy never says safe", () => {
     }
     for (const [key, value] of Object.entries(navCopy)) {
       if (typeof value === "string" && /safe/i.test(value)) hits.push(`navCopy.${key}: ${value}`);
+    }
+    for (const [key, value] of Object.entries(tabsCopy)) {
+      if (typeof value === "string" && /safe/i.test(value)) hits.push(`tabsCopy.${key}: ${value}`);
     }
     expect(hits).toEqual([]);
   });

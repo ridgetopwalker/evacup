@@ -45,10 +45,21 @@ export function goNowStartScreen(
   frame: FrameOpts,
   o: { alert: AlertState; scenario: ScenarioId; practice: boolean; backHref: string; destination?: StartDestination },
 ): string {
+  const back = `<a class="back back-light" data-reset-dest href="${esc(o.backHref)}" aria-label="${esc(t("back"))}">${icon("back")} ${esc(t("back"))}</a>`;
+  if (o.alert.kind === "advisory" || o.alert.kind === "other") {
+    const headline = o.alert.official?.headline;
+    return phoneShell({
+      frame,
+      tone: "alert",
+      lightChrome: true,
+      top: `<header class="header start-header">${back}</header>`,
+      body: `<div class="body start-body"><p class="kicker" data-start-kicker>${esc(o.alert.eventName)}</p><h1 class="start-advisory-headline" data-start-headline>${esc(
+        headline?.trim() ? headline : o.alert.issuerLine,
+      )}</h1><p class="lede start-shaking" data-start-shaking>${esc(tabsCopy.advisoryLine)}</p></div>`,
+    });
+  }
   const stale = o.alert.kind === "none-stale";
-  const advisory = o.alert.kind === "advisory" || o.alert.kind === "other";
-  const kicker = advisory ? o.alert.eventName : stale ? tabsCopy.startKickerStale : tabsCopy.startKickerFresh;
-  const advisoryHeadline = o.alert.official?.headline?.trim() || o.alert.issuerLine;
+  const kicker = stale ? tabsCopy.startKickerStale : tabsCopy.startKickerFresh;
   const status = stale ? tabsCopy.staleLine : tabsCopy.startStatusFresh;
   const grab: DecisionRow = {
     tone: "people",
@@ -57,33 +68,21 @@ export function goNowStartScreen(
     sublabel: t("copyDonTPackLeaveNow"),
   };
   const navHref = `#/nav${scenarioQuery(o.scenario, o.practice, { start: "1" })}`;
-  const customDest = Boolean(o.destination && isCustom(o.destination.point));
-  const goSub = customDest ? `${t("toPrefix")}${o.destination!.point.name}` : t("goNowToHighGround").trim();
-  const top = advisory
-    ? `<header class="header start-header"><a class="back back-light" data-reset-dest href="${esc(o.backHref)}" aria-label="${esc(
-        t("back"),
-      )}">${icon("back")} ${esc(t("back"))}</a></header>`
-    : `<header class="header start-header"><a class="back back-light" data-reset-dest href="${esc(o.backHref)}" aria-label="${esc(
-        t("back"),
-      )}">${icon("back")} ${esc(t("back"))}</a><h1 class="start-title">${esc(tabsCopy.startTitle)}</h1></header>`;
-  const body = advisory
-    ? `<div class="body start-body"><p class="kicker" data-start-kicker>${esc(kicker)}</p><h1 class="start-advisory-headline" data-start-headline>${esc(
-        advisoryHeadline,
-      )}</h1><p class="lede start-shaking" data-start-shaking>${esc(tabsCopy.advisoryLine)}</p>${
-        o.destination ? destinationBlockHtml(o.destination, o) : ""
-      }<div class="spacer"></div></div>`
-    : `<div class="body start-body"><p class="kicker" data-start-kicker>${esc(kicker)}</p><p class="h-decision start-headline" aria-hidden="true">${t(
-        "go",
-      )} <span class="now">${t("nowWord")}</span></p><p class="lede start-shaking" data-start-shaking>${esc(
-        tabsCopy.startShakingLine,
-      )}</p><p class="start-status" data-start-status="${stale ? "stale" : "fresh"}">${esc(status)}</p>${
-        o.destination ? destinationBlockHtml(o.destination, o) : ""
-      }<div class="start-rows">${rowsHtml([grab])}</div><div class="spacer"></div></div>`;
+  const customPoint = o.destination && isCustom(o.destination.point) ? o.destination.point : undefined;
+  const goSub = customPoint ? `${t("toPrefix")}${customPoint.name}` : t("goNowToHighGround").trim();
+  const shakingLine = customPoint ? (stale ? "" : tabsCopy.advisoryLine) : tabsCopy.startShakingLine;
+  const body = `<div class="body start-body"><p class="kicker" data-start-kicker>${esc(kicker)}</p><p class="h-decision start-headline" aria-hidden="true">${t(
+    "go",
+  )} <span class="now">${t("nowWord")}</span></p>${
+    shakingLine ? `<p class="lede start-shaking" data-start-shaking>${esc(shakingLine)}</p>` : ""
+  }<p class="start-status" data-start-status="${stale ? "stale" : "fresh"}">${esc(status)}</p>${
+    o.destination ? destinationBlockHtml(o.destination, o) : ""
+  }<div class="start-rows">${rowsHtml([grab])}</div><div class="spacer"></div></div>`;
   return phoneShell({
     frame,
     tone: "alert",
     lightChrome: true,
-    top,
+    top: `<header class="header start-header">${back}<h1 class="start-title">${esc(tabsCopy.startTitle)}</h1></header>`,
     body,
     bottom: `<a class="btn go start-go" data-start-nav="1" href="${esc(navHref)}"><span class="go-main">${UP(
       32,

@@ -18,8 +18,8 @@ vi.mock("../src/ui/map", () => {
       setBearing: vi.fn(),
       setPitch: vi.fn(),
       easeToCenter: vi.fn(),
-      setRouteGeometry: vi.fn((g: unknown) => {
-        mapSpy.geometries.push(g);
+      setRoute: vi.fn(({ geometry }: { geometry: unknown }) => {
+        mapSpy.geometries.push(geometry);
       }),
       setDangerZoneShown: vi.fn(),
       focusPoint: vi.fn(),
@@ -38,8 +38,11 @@ import { memoryStore } from "../src/adapter/storage";
 import { createApp } from "../src/app";
 import { MOCK_POINTS } from "../src/adapter/mockData";
 import { tabsCopy } from "../src/tabs/tabsCopy";
-import { getChosenId, setChooseDestinationFlag, setChosenId } from "../src/tabs/destination";
+import { getChosenId, setChooseDestinationFlag, setChosenId, setPendingChange } from "../src/tabs/destination";
 import { getNavView, startNavSession } from "../src/tabs/navSession";
+import { navCopy } from "../src/nav/navCopy";
+import { navPhoneScreen } from "../src/screens/nav";
+import type { RouteView } from "../src/adapter/types";
 
 const text = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 const custom = MOCK_POINTS.find((p) => p.id === "custom-wahanna")!;
@@ -90,6 +93,57 @@ beforeEach(async () => {
 });
 
 describe("nav flows (map stubbed)", () => {
+  it("redraws the full turn card in place when the destination and first maneuver change", async () => {
+    const adapter = adapterWithSteps(0);
+    const initial: RouteView = { ...(await adapter.getRoute("safe")), steps: [{ instruction: "Turn left", maneuver: "turn-left" }] };
+    vi.spyOn(adapter, "getRoute").mockResolvedValue(initial);
+    const right: RouteView = {
+      ...(await adapter.getRouteTo(custom.id)),
+      steps: [{ instruction: "Turn right onto Oak Ave", maneuver: "turn-right", distanceM: 200, edgeName: "Oak Ave" }],
+    };
+    const arrived: RouteView = {
+      ...(await adapter.getRouteTo(hazardCustom.id)),
+      steps: [{ instruction: "Arrive", maneuver: "arrive", distanceM: 0 }],
+    };
+    let finishChange: (r: RouteView) => void = () => undefined;
+    vi.spyOn(adapter, "getRouteTo").mockImplementation(() => new Promise((resolve) => { finishChange = resolve; }));
+    setPendingChange(custom.id);
+    const { root, app } = await renderAt("#/nav", adapter);
+    const card = () => root.querySelector("[data-instr-card]")!;
+    const live = () => root.querySelector("[data-nav-live]")!;
+    const arrow = () => card().querySelector(".instr-arrow svg")!.outerHTML;
+    const leftArrow = arrow();
+    const firstCard = card();
+    const firstLive = live();
+    expect(card().querySelector("[data-instr-distance]")).toBeNull();
+
+    const fresh = document.createElement("div");
+    fresh.innerHTML = navPhoneScreen(right, { frame: false, mockPill: false });
+    await vi.waitFor(() => expect(adapter.getRouteTo).toHaveBeenCalledTimes(1));
+    finishChange(right);
+    await vi.waitFor(() => expect(getChosenId()).toBe(custom.id));
+    expect(card()).toBe(firstCard);
+    expect(live()).toBe(firstLive);
+    expect(arrow()).not.toBe(leftArrow);
+    expect(card().innerHTML).toBe(fresh.querySelector("[data-instr-card]")!.innerHTML);
+    expect(text(card().querySelector("[data-instr-distance]"))).toBeTruthy();
+    expect(live().getAttribute("aria-live")).toBe("polite");
+    expect(text(live())).toBe(text(fresh.querySelector("[data-nav-live]")));
+
+    setPendingChange(hazardCustom.id);
+    await app.render();
+    const secondCard = card();
+    await vi.waitFor(() => expect(adapter.getRouteTo).toHaveBeenCalledTimes(2));
+    finishChange(arrived);
+    await vi.waitFor(() => expect(getChosenId()).toBe(hazardCustom.id));
+    expect(card()).toBe(secondCard);
+    expect(card().querySelector("[data-instr-distance]")).toBeNull();
+    expect(card().classList.contains("msg")).toBe(true);
+    expect(text(card().querySelector(".instr-sub"))).toBe(navCopy.arrivedInHazard);
+    expect(text(live())).toContain(navCopy.arrivedInHazard);
+    app.destroy();
+  });
+
   it("the hazard line stays on the destination row once chosen", async () => {
     setChosenId(hazardCustom.id);
     startNavSession();
@@ -364,7 +418,7 @@ describe("nav flows (map stubbed)", () => {
       setBearing: vi.fn(),
       setPitch: vi.fn(),
       easeToCenter: vi.fn(),
-      setRouteGeometry: vi.fn(),
+      setRoute: vi.fn(),
       setDangerZoneShown: vi.fn(),
       focusPoint: vi.fn(),
       clearFocus: vi.fn(),
@@ -376,7 +430,7 @@ describe("nav flows (map stubbed)", () => {
       setBearing: vi.fn(),
       setPitch: vi.fn(),
       easeToCenter: vi.fn(),
-      setRouteGeometry: vi.fn(),
+      setRoute: vi.fn(),
       setDangerZoneShown: vi.fn(),
       focusPoint: vi.fn(),
       clearFocus: vi.fn(),
@@ -419,7 +473,7 @@ describe("nav flows (map stubbed)", () => {
       setBearing: vi.fn(),
       setPitch: vi.fn(),
       easeToCenter: vi.fn(),
-      setRouteGeometry: vi.fn(),
+      setRoute: vi.fn(),
       setDangerZoneShown: vi.fn(),
       focusPoint: vi.fn(),
       clearFocus: vi.fn(),

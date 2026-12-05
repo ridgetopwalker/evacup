@@ -219,6 +219,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
   let lastDesktop = typeof window !== "undefined" && window.innerWidth >= desktopMin;
   let destroyed = false;
   let tabsCleanup: (() => void) | null = null;
+  let disposeDestinationDialog: (() => void) | undefined;
   let packBounds: readonly [number, number, number, number] | undefined;
   /** Active route view held for the current navigation trip (including GPS-start reroutes). */
   let activeRoute: RouteView | null = null;
@@ -236,6 +237,20 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     liveNav?.destroy();
     liveNav = null;
     setMapVisibility = null;
+  }
+
+  function clearDestinationDialog() {
+    disposeDestinationDialog?.();
+    disposeDestinationDialog = undefined;
+  }
+
+  function pickDestination(
+    point: EvacPoint,
+    context: Parameters<typeof confirmPick>[2],
+    commit: Parameters<typeof confirmPick>[3],
+  ) {
+    if (root.querySelector("[data-risk-scrim], [data-hazard-scrim]")) return;
+    disposeDestinationDialog = confirmPick(root, point, context, commit);
   }
 
   /** The one Map screen: area view, evacuation points, optional focus and the point card. */
@@ -270,7 +285,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       if (!btn || !chooseDestinationEnabled()) return;
       const p = points.find((x) => x.id === btn.dataset.pointGoId);
       if (!p) return;
-      confirmPick(root, p, { alertActive: ctx.alertActive, nearestId: ctx.nearestId, currentId: getChosenId() ?? ctx.nearestId }, (usedHistory) => {
+      pickDestination(p, { alertActive: ctx.alertActive, nearestId: ctx.nearestId, currentId: getChosenId() ?? ctx.nearestId }, (usedHistory) => {
         setChosenId(p.id);
         navigateHash(
           ctx.warning
@@ -332,6 +347,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
 
   async function render(): Promise<void> {
     if (destroyed) return;
+    clearDestinationDialog();
     const seq = ++renderSeq;
     const route = parseRoute(location.hash, location.search);
     const frame: FrameOpts = { frame: route.frame, mockPill: route.frame };
@@ -409,18 +425,20 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         }
         const canChange = chooseDestinationEnabled();
         let destination: Parameters<typeof goNowStartScreen>[1]["destination"];
-        const startFix = await readFixIfGranted(1500);
-        const allPoints = await core.listPoints();
-        const chosenPoint = canChange ? allPoints.find((p) => p.id === getChosenId() && p.location) : undefined;
-        if (canChange && getChosenId() && !chosenPoint) clearChosen();
-        const nearest = chosenPoint ?? (await core.getNearestPoint());
-        if (nearest) {
-          destination = {
-            point: nearest,
-            chosen: Boolean(chosenPoint),
-            distanceText: distanceDirectionText(startFix, nearest.location),
-            canChange,
-          };
+        if (!isOfficialAlert(alert.kind)) {
+          const startFix = await readFixIfGranted(1500);
+          const allPoints = await core.listPoints();
+          const chosenPoint = canChange ? allPoints.find((p) => p.id === getChosenId() && p.location) : undefined;
+          if (canChange && getChosenId() && !chosenPoint) clearChosen();
+          const nearest = chosenPoint ?? (await core.getNearestPoint());
+          if (nearest) {
+            destination = {
+              point: nearest,
+              chosen: Boolean(chosenPoint),
+              distanceText: distanceDirectionText(startFix, nearest.location),
+              canChange,
+            };
+          }
         }
         html = goNowStartScreen(frame, {
           alert,
@@ -650,6 +668,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         return;
     }
     if (seq !== renderSeq || destroyed) return;
+    clearDestinationDialog();
     clearMap();
     const alertState: AlertState = alert ?? { kind: "none-fresh", fresh: true, alertId: null, eventName: "", issuerLine: "" };
     const showBanner = bannerVisible({
@@ -657,7 +676,9 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       startScreen: chrome.kind === "takeover" && chrome.startScreen,
       navStartCard: chrome.kind === "takeover" && chrome.navStartCard,
     });
-    const officialBanner = officialAlertBannerHtml(alertState, route.scenario, practice, { compact: route.name === "nav" || route.name === "details" });
+    const officialBanner = route.name === "start"
+      ? ""
+      : officialAlertBannerHtml(alertState, route.scenario, practice, { compact: route.name === "nav" || route.name === "details" });
     root.innerHTML = testBannerFlowHtml(showBanner) + officialBanner + html;
     document.body.classList.toggle("has-test-banner", showBanner);
     fitTabLabels(root);
@@ -713,7 +734,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         btn.addEventListener("click", () => {
           const p = c.points.find((x) => x.id === btn.dataset.chooseId);
           if (!p) return;
-          confirmPick(root, p, { alertActive: c.alertActive, nearestId: c.nearestId, currentId: c.activeId }, (usedHistory) => {
+          pickDestination(p, { alertActive: c.alertActive, nearestId: c.nearestId, currentId: c.activeId }, (usedHistory) => {
             if (c.from === "start") {
               setChosenId(p.id);
               navigateHash(`#/start${scenarioQuery(c.scenario, c.practice)}`, usedHistory);
@@ -812,7 +833,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
               routeView = next;
               activeRoute = next;
               setChosenId(target.id);
-              handle.setRouteGeometry?.(next.geometry);
+              handle.setRoute?.(next);
               setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
               const isHazard =
                 next.destinationInHazardZone === true || (next.destinationInHazardZone === undefined && target.inZone === true);
@@ -847,7 +868,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
               routeView = noRouteView(routeView);
             } else {
               routeView = routeViewFromCore(routeView, result);
-              handle.setRouteGeometry?.(routeView.geometry);
+              handle.setRoute?.(routeView);
               setNavProgressProvider(new CoreNavProgress(result));
             }
             activeRoute = routeView;
@@ -879,6 +900,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     document.title = titleFor(route.name);
     } catch {
       if (seq !== renderSeq) return;
+      clearDestinationDialog();
       clearMap();
       document.body.classList.add("has-test-banner");
       root.innerHTML =
@@ -917,6 +939,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       window.removeEventListener("resize", onResize);
       tabsCleanup?.();
       tabsCleanup = null;
+      clearDestinationDialog();
       clearMap();
     },
   };

@@ -1219,6 +1219,7 @@ a.instr-card { text-decoration: none; color: #f5f4f2; }
   justify-content: center;
   padding: 20px;
 }
+#app > [data-risk-scrim], #app > [data-hazard-scrim] { position: fixed; }
 .stop-dialog {
   width: 100%;
   max-width: 360px;
@@ -1530,8 +1531,6 @@ html[data-text-scale="large"] .route-view[data-outside-area="1"] .route-bar .det
 .point-card-detail, .point-card-distance { margin: 0 10px 0 0; font-size: min(0.9375rem, 18px); line-height: 1.3; color: #1f2f3c; }
 .point-card-distance { font-weight: 700; }
 .point-card-hazard { display: flex; align-items: center; gap: 6px; }
-html[data-text-scale="large"] .point-card-source { display: none; }
-@media (max-height: 780px) { .point-card-source { display: none; } }
 /* Small phone + Warning (Lawyer 3:32 PM): assembly and custom cards drop the detail line (it stays in the
    accessible name); the hazard line stays. POI cards never hide their disclaimer: it shrinks. */
 @media (max-height: 780px) { .map-point-card[data-warning="1"] .point-card-detail { display: none; } }

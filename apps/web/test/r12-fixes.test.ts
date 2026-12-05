@@ -2,16 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import * as coreEngine from "@evacup/core";
 import { createApp } from "../src/app";
 import { createMockAdapter } from "../src/adapter/mockAdapter";
-import { createCoreAdapter, zoneGeometryUnion } from "../src/adapter/coreAdapter";
+import { createCoreAdapter, getLastWalkRoute, zoneGeometryUnion } from "../src/adapter/coreAdapter";
 import { memoryPackSource } from "../src/adapter/packSource";
-import { memoryStore } from "../src/adapter/storage";
+import { browserStore, memoryStore } from "../src/adapter/storage";
 import { MOCK_POINTS } from "../src/adapter/mockData";
+import type { LngLat } from "../src/adapter/types";
 import { goNowStartScreen } from "../src/tabs/startScreen";
 import { buildAlertState, isOfficialAlert, isTsunamiAlert } from "../src/tabs/alertState";
 import { getChosenId, isPassed, markPassed, setChooseDestinationFlag, setChosenId } from "../src/tabs/destination";
 import { ALERT_START_EVENT, chooseWithConfirm, confirmPick, pointTagsHtml } from "../src/tabs/destinationUi";
+import { closeStartCard, startNavSession } from "../src/tabs/navSession";
 import { pointCardHtml } from "../src/map/pointCard";
 import { closePoiCard, showPoiCard } from "../src/map/poiDetail";
 import { mapTabScreen } from "../src/tabs/mapTab";
@@ -19,23 +22,28 @@ import { pointsScreen } from "../src/screens/other";
 import { t } from "../src/i18n/en";
 import * as testNotice from "../src/tabs/testNotice";
 
+vi.mock("../src/ui/map", () => ({
+  mountMap: async () => ({ destroy: vi.fn(), setVisibility: vi.fn(), setRoute: vi.fn() }),
+}));
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appCss = readFileSync(path.resolve(here, "../src/app.css"), "utf8");
 const samplePackDir = path.resolve(here, "../public/packs/seaside-sample");
 const alertsDir = path.resolve(here, "../public/packs/alerts");
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+const historyPop = () => new Promise<PopStateEvent>((resolve) => window.addEventListener("popstate", resolve, { once: true }));
 const text = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 
 const official = MOCK_POINTS.find((p) => p.kind === "official")!;
 const custom = MOCK_POINTS.find((p) => p.id === "custom-wahanna")!;
 const hazardCustom = MOCK_POINTS.find((p) => p.id === "custom-avenue-u")!;
 
-async function renderAt(hash: string) {
+async function renderAt(hash: string, adapter = createMockAdapter(memoryStore())) {
   const root = document.createElement("div");
   root.id = "app";
   document.body.appendChild(root);
-  const app = createApp(root, createMockAdapter(memoryStore()), { desktopMinWidth: 10_000 });
+  const app = createApp(root, adapter, { desktopMinWidth: 10_000 });
   history.replaceState(null, "", hash);
   await app.render();
   await tick();
@@ -71,20 +79,111 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   setChooseDestinationFlag(null);
 });
 
+describe("active routing during a Warning", () => {
+  it("keeps the chosen router through Details, the chooser, a live GPS reroute, and a failed change", async () => {
+    const core = makeSampleCoreAdapter(browserStore());
+    const chosen = (await core.listPoints()).find((p) => p.id === "high-end")!;
+    const unreachable = await core.addCustomPoint({ name: "Isolated point", location: [-123.96, 45.988] });
+    const fix: LngLat = [-123.96, 45.98];
+    const gps = { coords: { longitude: fix[0], latitude: fix[1], accuracy: 5 } } as GeolocationPosition;
+    const watch = vi.fn((_onFix: PositionCallback) => 1);
+    const sendBeacon = vi.fn();
+    vi.stubGlobal("navigator", {
+      permissions: { query: async () => ({ state: "granted" }) },
+      geolocation: { watchPosition: watch, clearWatch: vi.fn(), getCurrentPosition: (onFix: PositionCallback) => onFix(gps) },
+      sendBeacon,
+    });
+    const fetch = vi.fn();
+    const webSocket = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("WebSocket", webSocket);
+    const xhrSend = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(() => undefined);
+    const logs = (["log", "info", "debug", "warn", "error"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => undefined),
+    );
+    expect(localStorage.getItem("evacup.points.custom.v1")).toContain(JSON.stringify(unreachable.location));
+    setChosenId(chosen.id);
+    expect(sessionStorage.getItem("evacup.dest.chosen.v1")).toContain(chosen.id);
+    startNavSession();
+    closeStartCard();
+    const createRouter = vi.spyOn(coreEngine, "createRouter");
+    const { root, app } = await renderAt("#/nav?scenario=go-now", core);
+    try {
+      const chosenRouter = createRouter.mock.results[0]?.value;
+      expect(chosenRouter).toBeDefined();
+      const reroute = vi.spyOn(chosenRouter, "reroute");
+      const initial = getLastWalkRoute()!;
+      expect(initial.targetSafePointId).toBe(chosen.id);
+      expect(initial.coordinates[0]).not.toEqual(fix);
+      const follow = async (link: string, screen: string) => {
+        root.querySelector<HTMLAnchorElement>(link)!.click();
+        await vi.waitFor(() => expect(root.querySelector(screen)).toBeTruthy());
+        expect(getLastWalkRoute()).toBe(initial);
+      };
+      await follow("[data-details-link]", ".details-body");
+      await follow("[data-dest-change]", "[data-chooser-list]");
+      expect(root.querySelector("[data-choose-id][aria-current=true]")?.getAttribute("data-choose-id")).toBe(chosen.id);
+      await follow(".chooser-header .back", ".details-body");
+      await follow(".details-header .back", ".route-view");
+      const onFix = watch.mock.calls.at(-1)![0];
+      for (let i = 0; i < 3 && !reroute.mock.calls.length; i += 1) onFix(gps);
+      expect(reroute).toHaveBeenCalledWith(initial, { lon: fix[0], lat: fix[1], accuracyM: 5 }, { mode: "walk" });
+      const fromLiveFix = getLastWalkRoute()!;
+      expect(fromLiveFix.targetSafePointId).toBe(chosen.id);
+      expect(fromLiveFix.coordinates[0]).toEqual(fix);
+
+      root.querySelector<HTMLAnchorElement>("[data-details-link]")!.click();
+      await vi.waitFor(() => expect(root.querySelector(".details-body")).toBeTruthy());
+      root.querySelector<HTMLAnchorElement>("[data-dest-change]")!.click();
+      await vi.waitFor(() => expect(root.querySelector("[data-chooser-list]")).toBeTruthy());
+      root.querySelector<HTMLButtonElement>(`[data-choose-id="${unreachable.id}"]`)!.click();
+      root.querySelector<HTMLButtonElement>("[data-hazard-anyway]")?.click();
+      await vi.waitFor(() => expect(text(root.querySelector("[data-toast-main]"))).toBe(
+        `Couldn't find a route to ${unreachable.name}. Still going to ${chosen.name}.`,
+      ));
+      expect(getLastWalkRoute()).toBe(fromLiveFix);
+      expect(getChosenId()).toBe(chosen.id);
+      expect(text(root.querySelector("[data-dir-dest-name]"))).toBe(`To ${chosen.name}`);
+      root.querySelector(".route-view")!.dispatchEvent(new CustomEvent("evacup:reroute", { detail: { lon: fix[0], lat: fix[1], accuracyM: 5 } }));
+      expect(reroute).toHaveBeenCalledTimes(2);
+      expect(reroute.mock.calls[1]?.[0]).toBe(fromLiveFix);
+      expect(getLastWalkRoute()?.targetSafePointId).toBe(chosen.id);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(sendBeacon).not.toHaveBeenCalled();
+      expect(xhrSend).not.toHaveBeenCalled();
+      expect(webSocket).not.toHaveBeenCalled();
+      for (const log of logs) expect(JSON.stringify(log.mock.calls)).not.toMatch(/-123\.96|45\.98/);
+    } finally {
+      app.destroy();
+    }
+  });
+});
+
 describe("Finding 1: start screen never says 'to high ground' for a custom destination", () => {
-  it("custom destination uses 'To {point name}' and 'My point · Not official', with no 'high ground' in CTA or destination block", async () => {
+  it("custom destination keeps the official-instructions line and omits 'high ground' across the whole screen", async () => {
     setChosenId(custom.id);
     const { root, app } = await renderAt("#/start");
     const ctaText = text(root.querySelector("a.start-go"));
     const destText = text(root.querySelector("[data-start-dest]"));
-    expect(ctaText).not.toMatch(/high ground/i);
+    expect(text(root)).not.toMatch(/high ground/i);
     expect(ctaText).toContain(`To ${custom.name}`);
-    expect(destText).not.toMatch(/high ground/i);
     expect(destText).toContain("My point · Not official");
+    expect(text(root.querySelector("[data-start-shaking]"))).toBe("Follow official instructions.");
+    app.destroy();
+  });
+
+  it("keeps the exact stale-feed line on the custom start screen", async () => {
+    setChosenId(custom.id);
+    const { root, app } = await renderAt("#/start?scenario=no-data");
+    expect(text(root)).not.toMatch(/high ground/i);
+    expect(text(root.querySelector("[data-start-status=stale]"))).toBe(
+      "Can't check for official alerts right now. If you felt a strong earthquake, go now. Follow official instructions.",
+    );
     app.destroy();
   });
 
@@ -97,55 +196,66 @@ describe("Finding 1: start screen never says 'to high ground' for a custom desti
     setChosenId(official.id);
     const off = await renderAt("#/start");
     expect(text(off.root.querySelector("a.start-go"))).toContain("to high ground");
+    expect(text(off.root.querySelector("[data-start-shaking]"))).toBe(
+      "If the shaking was strong or lasted a long time, go to high ground or inland now. Follow official instructions.",
+    );
     off.app.destroy();
   });
 });
 
 describe("Finding 3: Advisory/Watch start screen follows Lawyer 3:17 ruling verbatim", () => {
-  it("renders only eventName kicker, issuer headline <h1>, and 'Follow official instructions.' with no Strong earthquake or GO NOW headline", () => {
+  it.each([
+    { kind: "advisory" as const, event: "Tsunami Advisory", point: official },
+    { kind: "other" as const, event: "Tsunami Watch", point: custom },
+  ])("shows only the three issuer and instructions texts plus Back for $event with a $point.kind destination", ({ kind, event, point }) => {
+    const headline = `${event} issued for Oregon coast`;
     const html = goNowStartScreen(
       { frame: false, mockPill: false },
       {
         alert: {
-          kind: "advisory",
+          kind,
           fresh: true,
           alertId: "stay:1",
-          eventName: "Tsunami Advisory",
+          eventName: event,
           issuerLine: "NTWC · As of 12:18 PM PT",
           official: {
             sourceLabel: "NTWC:",
             asOfText: "As of 12:18 PM PT",
             practice: false,
-            event: "Tsunami Advisory",
-            headline: "Tsunami Advisory issued for Oregon coast",
+            event,
+            headline,
           },
           tsunami: true,
         },
         scenario: "stay",
         practice: false,
         backHref: "#/home?scenario=stay",
+        destination: { point, chosen: true, distanceText: "0.4 mi northeast", canChange: true },
       },
     );
     const el = document.createElement("div");
     el.innerHTML = html;
-    expect(text(el.querySelector("[data-start-kicker]"))).toBe("Tsunami Advisory");
-    expect(text(el.querySelector("h1"))).toBe("Tsunami Advisory issued for Oregon coast");
-    expect(text(el.querySelector("[data-start-shaking]"))).toBe("Follow official instructions.");
+    expect(el.querySelector("[data-start-kicker]")?.textContent).toBe(event);
+    expect(el.querySelector("h1")?.textContent).toBe(headline);
+    expect(text(el)).toBe(`Back${event}${headline}Follow official instructions.`);
+    expect(el.querySelector("[data-start-dest], [data-dest-change], .start-go, [data-start-nav], .start-headline, [data-start-status], .start-rows")).toBeNull();
+    expect(el.querySelectorAll("a")).toHaveLength(1);
     expect(el.textContent).not.toContain("Strong earthquake?");
-    expect(el.querySelector(".start-headline")).toBeNull();
-    expect(el.querySelector("[data-start-status]")).toBeNull();
-    expect(el.querySelector(".start-rows")).toBeNull();
   });
 
   it("falls back to issuerLine when official.headline is absent, and forces test-build banner on", async () => {
     vi.stubEnv("VITE_ALLOW_HIDE_TEST_NOTICE", "1");
     localStorage.setItem(testNotice.TEST_NOTICE_PREF_KEY, "0");
-    const { root, app } = await renderAt("#/start?scenario=stay");
-    expect(root.querySelector("[data-test-banner]")).toBeTruthy();
-    expect(root.querySelector(".start-title")).toBeNull();
-    expect(root.querySelector(".start-headline")).toBeNull();
-    expect(text(root.querySelector("[data-start-shaking]"))).toBe("Follow official instructions.");
-    expect(text(root.querySelector("h1")).length).toBeGreaterThan(0);
+    setChosenId(custom.id);
+    const core = createMockAdapter(memoryStore());
+    const state = buildAlertState("stay", await core.getDecision("stay"), await core.getAlertDetail("stay"));
+    const { root, app } = await renderAt("#/start?scenario=stay", core);
+    const banner = "Test build. Not for real emergency use. Follow official instructions.";
+    expect(text(root.querySelector("[data-test-banner]"))).toBe(banner);
+    expect(text(root.querySelector("h1"))).toBe(state.issuerLine);
+    expect(text(root)).toBe(`${banner} Back${state.eventName}${state.issuerLine}Follow official instructions.`);
+    expect(root.querySelector("[data-official-alert-banner], [data-start-dest], [data-dest-change], .start-go")).toBeNull();
+    expect(root.querySelectorAll("a")).toHaveLength(1);
     app.destroy();
   });
 });
@@ -169,14 +279,18 @@ describe("Finding 4: non-tsunami alerts do not get the tsunami fast path", () =>
     flood.root.querySelector<HTMLElement>(`[data-choose-id="${hazardCustom.id}"]`)!.click();
     expect(flood.root.querySelector("[data-hazard-scrim]")).toBeNull();
     expect(text(flood.root.querySelector("[data-risk-step]"))).toBe("Check 1 of 3");
+    let popped = historyPop();
     flood.app.destroy();
+    await popped;
     document.body.innerHTML = "";
 
     const adv = await renderAt("#/choose?from=start&scenario=stay");
     adv.root.querySelector<HTMLElement>(`[data-choose-id="${hazardCustom.id}"]`)!.click();
     expect(adv.root.querySelector("[data-risk-scrim]")).toBeNull();
     expect(adv.root.querySelector("[data-hazard-scrim]")).toBeTruthy();
+    popped = historyPop();
     adv.app.destroy();
+    await popped;
   });
 });
 
@@ -415,6 +529,21 @@ describe("Finding 13: POI card open/close syncs data-card-open", () => {
   });
 });
 
+it("keeps the DOGAMI attribution and POI disclaimer visible at 14px or larger across point-card layouts", () => {
+  const sourceRules = [...appCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, selector]) => /\.(?:point-card-source|poi-card-source)\b/.test(selector!));
+  const fontSizes = [];
+  for (const [, , declarations] of sourceRules) {
+    expect(declarations).not.toMatch(/\b(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\b/);
+    for (const [, fontSize] of declarations!.matchAll(/\bfont-size\s*:\s*([^;]+)/g)) fontSizes.push(fontSize);
+  }
+  expect(appCss).toMatch(/(?:^|\n)\.poi-card-source\s*\{[^}]*font-size:\s*\d+px;/);
+  for (const size of fontSizes) {
+    expect(size).toMatch(/^\d+px$/);
+    expect(parseFloat(size!)).toBeGreaterThanOrEqual(14);
+  }
+});
+
 describe("Finding 14: start-screen Back resets destination/passed; chooser from start forces test banner", () => {
   it("clicking Back on start screen clears chosen and passed state", async () => {
     setChosenId(custom.id);
@@ -425,6 +554,7 @@ describe("Finding 14: start-screen Back resets destination/passed; chooser from 
     back.click();
     expect(getChosenId()).toBeNull();
     expect(isPassed(custom.id)).toBe(false);
+    await vi.waitFor(() => expect(root.querySelector(".tab-bar")).toBeTruthy());
     app.destroy();
   });
 
@@ -449,7 +579,7 @@ describe("Finding 15: cleanup (details hazard amber/svg, dialog history, 14px PO
     expect(appCss).toMatch(/\.poi-card:not\(\.map-point-card\)\s+\.poi-card-source\s*\{\s*font-size:\s*14px;/);
   });
 
-  it("(c): confirming a risk or alert dialog cleans up its dummy history entry and onAlert collapse pushes only once", () => {
+  it("(c): confirming a risk or alert dialog cleans up its dummy history entry and onAlert collapse pushes only once", async () => {
     const root = document.createElement("div");
     root.innerHTML = '<div class="phone"><button id="b">b</button></div>';
     document.body.appendChild(root);
@@ -466,21 +596,25 @@ describe("Finding 15: cleanup (details hazard amber/svg, dialog history, 14px PO
     expect(pushSpy).toHaveBeenCalledTimes(1);
     expect(replaceSpy).toHaveBeenCalledWith({ evacupHazardConfirm: true }, "");
     // Confirming clears the dummy state marker and pops the dummy entry when commit doesn't navigate.
+    let popped = historyPop();
     root.querySelector<HTMLButtonElement>("[data-hazard-anyway]")!.click();
     expect(committed).toBe(1);
     expect((history.state as { evacupHazardConfirm?: boolean; evacupRiskCheck?: boolean } | null)?.evacupHazardConfirm).toBeUndefined();
     expect((history.state as { evacupHazardConfirm?: boolean; evacupRiskCheck?: boolean } | null)?.evacupRiskCheck).toBeUndefined();
     expect(backSpy).toHaveBeenCalledTimes(1);
+    await popped;
 
     // Direct chooseWithConfirm also replaces dummy state and pops on confirm.
     pushSpy.mockClear();
     backSpy.mockClear();
     chooseWithConfirm(root, hazardCustom, true, () => committed++);
     expect(pushSpy).toHaveBeenCalledTimes(1);
+    popped = historyPop();
     root.querySelector<HTMLButtonElement>("[data-hazard-anyway]")!.click();
     expect(committed).toBe(2);
     expect((history.state as { evacupHazardConfirm?: boolean } | null)?.evacupHazardConfirm).toBeUndefined();
     expect(backSpy).toHaveBeenCalledTimes(1);
+    await popped;
   });
 
   it("(e): zoneGeometryUnion includes tsunami zones unless outsideHazard === true", () => {
@@ -496,5 +630,88 @@ describe("Finding 15: cleanup (details hazard amber/svg, dialog history, 14px PO
     ] as never);
     expect(union?.type).toBe("MultiPolygon");
     expect((union as unknown as { coordinates: unknown[] }).coordinates).toHaveLength(2);
+  });
+});
+
+describe("destination dialog lifecycle", () => {
+  it("disposes an open dialog on screen replacement and preserves the new URL", async () => {
+    const { root, app } = await renderAt("#/choose?from=start");
+    const previousState = { screen: "chooser" };
+    history.replaceState(previousState, "");
+    const back = vi.spyOn(history, "back");
+    try {
+      root.querySelector<HTMLButtonElement>(`[data-choose-id="${custom.id}"]`)!.click();
+      expect(root.querySelector("[data-risk-scrim]")).toBeTruthy();
+      history.replaceState(history.state, "", "#/more");
+      await app.render();
+      expect(root.querySelector("[data-risk-scrim]")).toBeNull();
+      expect(location.hash).toBe("#/more");
+      expect(history.state).toEqual(previousState);
+      expect(back).not.toHaveBeenCalled();
+      expect(getChosenId()).toBeNull();
+      expect(isPassed(custom.id)).toBe(false);
+    } finally {
+      app.destroy();
+    }
+  });
+
+  it.each([
+    { kind: "risk", scenario: "", collapse: false },
+    { kind: "hazard", scenario: "&scenario=go-now", collapse: false },
+    { kind: "risk collapsed to hazard", scenario: "", collapse: true },
+  ])("disposes the $kind dialog before rerender and on destroy", async ({ scenario, collapse }) => {
+    const hash = `#/choose?from=start${scenario}`;
+    const { root, app } = await renderAt(hash);
+    const scrimSelector = "[data-risk-scrim], [data-hazard-scrim]";
+    const previousState = { screen: "chooser" };
+    history.replaceState(previousState, "");
+    const add = vi.spyOn(EventTarget.prototype, "addEventListener");
+    const remove = vi.spyOn(EventTarget.prototype, "removeEventListener");
+    const windowAdd = vi.spyOn(window as Window, "addEventListener");
+    const windowRemove = vi.spyOn(window as Window, "removeEventListener");
+    try {
+      for (const action of ["rerender", "destroy"] as const) {
+        add.mockClear();
+        remove.mockClear();
+        windowAdd.mockClear();
+        windowRemove.mockClear();
+        root.querySelector<HTMLButtonElement>(`[data-choose-id="${hazardCustom.id}"]`)!.click();
+        if (collapse) document.dispatchEvent(new Event(ALERT_START_EVENT));
+        const scrim = root.querySelector(scrimSelector)!;
+        const proceed = scrim.querySelector<HTMLButtonElement>("[data-risk-next], [data-hazard-anyway]")!;
+        const tab = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+        expect(tab()).toBe(false);
+
+        const dialogListeners = add.mock.calls.flatMap((args, i) => {
+          const target = add.mock.contexts[i];
+          const dialogElement = target instanceof Element && target.closest(scrimSelector);
+          const documentListener = target === document && ["keydown", ALERT_START_EVENT].includes(args[0]);
+          return dialogElement || documentListener ? [{ target, args }] : [];
+        });
+        expect(dialogListeners.map(({ args }) => args[0])).toEqual(expect.arrayContaining(["keydown", "click"]));
+        const popListeners = windowAdd.mock.calls.filter(([event]) => event === "popstate");
+        expect(popListeners).toHaveLength(collapse ? 2 : 1);
+        const pop = historyPop();
+        if (action === "rerender") await app.render();
+        else app.destroy();
+        expect((await pop).state).toEqual(previousState);
+        expect(history.state).toEqual(previousState);
+        expect(location.hash).toBe(hash);
+        expect(root.querySelector(scrimSelector)).toBeNull();
+        for (const { target, args } of dialogListeners) {
+          expect(remove.mock.calls.some((removed, i) => remove.mock.contexts[i] === target &&
+            removed[0] === args[0] && removed[1] === args[1] && removed[2] === args[2],
+          )).toBe(true);
+        }
+        for (const args of popListeners) expect(windowRemove).toHaveBeenCalledWith(...args);
+        expect(tab()).toBe(true);
+        proceed.click();
+        document.dispatchEvent(new Event(ALERT_START_EVENT));
+        expect(getChosenId()).toBeNull();
+        expect(isPassed(hazardCustom.id)).toBe(false);
+      }
+    } finally {
+      app.destroy();
+    }
   });
 });

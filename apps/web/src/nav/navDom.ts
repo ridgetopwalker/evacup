@@ -1,5 +1,5 @@
 import type { RouteView } from "../adapter/types";
-import { directionRowsHtml, instructionCardFor, routeHasSteps, toastHtml, type NavToast } from "../screens/nav";
+import { directionRowsHtml, instructionCardContentHtml, instructionCardFor, instructionCardLabel, routeHasSteps, toastHtml, type NavToast } from "../screens/nav";
 import { formatDistance, type NavProgress } from "./navProgress";
 import { navCopy } from "./navCopy";
 import { setNavView, type NavView } from "../tabs/navSession";
@@ -11,32 +11,21 @@ import { icon } from "../ui/icons";
 const METERS_PER_MILE = 1609.344;
 
 /**
- * Update the pinned turn card, the route state and the Directions list in place (no re-render, so the
- * scroll position of the list is never moved). Used by live fixes and by reroutes.
+ * Update the pinned turn card, the route state and the Directions list in place. Live fixes keep
+ * the scroll position, while a new route can reset it.
  */
 export function updateNavCard(root: ParentNode, r: RouteView, live?: NavProgress, opts: { announceNewRoute?: boolean; scrollTop?: boolean } = {}): void {
   const view = root.querySelector<HTMLElement>(".route-view");
   const card = instructionCardFor(r, undefined, live);
   const cardEl = root.querySelector<HTMLElement>("[data-instr-card]");
-  if (cardEl) cardEl.setAttribute("aria-label", `${card.spoken || card.text}. ${tabsCopy.details}`);
-  const main = root.querySelector<HTMLElement>("[data-instr-text]");
-  if (main) {
-    main.replaceChildren();
-    if (card.street) {
-      const lead = document.createElement("span");
-      lead.className = "instr-lead";
-      lead.textContent = card.lead ?? "";
-      const street = document.createElement("span");
-      street.className = "instr-street";
-      street.dataset.instrStreet = "";
-      street.textContent = card.street;
-      main.append(lead, street);
-    } else {
-      main.textContent = card.text;
-    }
+  if (cardEl) {
+    cardEl.setAttribute("aria-label", instructionCardLabel(card));
+    cardEl.classList.toggle("msg", card.state !== "navigating");
+    cardEl.innerHTML = instructionCardContentHtml(card);
   }
-  const dist = root.querySelector<HTMLElement>("[data-instr-distance]");
-  if (dist) dist.textContent = card.distance;
+  const announcement = root.querySelector<HTMLElement>("[data-nav-live]");
+  const spoken = opts.announceNewRoute ? `${navCopy.newRouteFound} ${card.spoken}` : card.spoken;
+  if (announcement && announcement.textContent !== spoken) announcement.textContent = spoken;
   view?.setAttribute("data-route-state", card.state);
   const list = root.querySelector<HTMLElement>("[data-dir-steps]");
   if (list) {
@@ -50,10 +39,6 @@ export function updateNavCard(root: ParentNode, r: RouteView, live?: NavProgress
     root.querySelector<HTMLElement>("[data-view-switch]")?.setAttribute("hidden", "");
   } else if (routeHasSteps(r)) {
     root.querySelector<HTMLElement>("[data-view-switch]")?.removeAttribute("hidden");
-  }
-  if (opts.announceNewRoute) {
-    const live2 = root.querySelector<HTMLElement>("[data-nav-live]");
-    if (live2) live2.textContent = navCopy.newRouteFound;
   }
 }
 

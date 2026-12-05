@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Fake MapLibre map: records camera calls; "load" fires only when the test says so. */
 const calls: { name: string; arg?: unknown }[] = [];
+const sources = new Map<string, unknown>();
 let fire: Record<string, (() => void)[]> = {};
 vi.mock("maplibre-gl", () => {
   class FakeMap {
@@ -14,10 +15,13 @@ vi.mock("maplibre-gl", () => {
       this.on(ev, fn);
     }
     off() {}
-    addSource() {}
+    addSource(id: string, spec: { data: unknown }) {
+      sources.set(id, spec.data);
+    }
     addLayer() {}
-    getSource() {
-      return { setData: (d: unknown) => calls.push({ name: "setData", arg: d }) };
+    getSource(id: string) {
+      if (!sources.has(id)) return undefined;
+      return { setData: (data: unknown) => sources.set(id, data) };
     }
     getLayer() {
       return undefined;
@@ -60,6 +64,9 @@ vi.mock("maplibre-gl/dist/maplibre-gl.css", () => ({}));
 vi.mock("maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url", () => ({ default: "worker.js" }));
 
 import { FOCUS_ZOOM, focusCamera, mountMap } from "../src/ui/map";
+import { createMockAdapter } from "../src/adapter/mockAdapter";
+import { memoryStore } from "../src/adapter/storage";
+import type { RouteView } from "../src/adapter/types";
 
 const layers = { bounds: [-123.99, 45.95, -123.88, 46.05] } as never;
 const P: [number, number] = [-123.92, 45.99];
@@ -77,7 +84,44 @@ const load = () => (fire.load ?? []).forEach((f) => f());
 
 beforeEach(() => {
   calls.length = 0;
+  sources.clear();
   fire = {};
+});
+
+describe("navigation route sources", () => {
+  const nextRoute = {
+    start: [-123.93, 45.99],
+    end: [-123.90, 45.97],
+    geometry: [[-123.93, 45.99], [-123.92, 45.98], [-123.90, 45.97]],
+  } satisfies Pick<RouteView, "start" | "end" | "geometry">;
+
+  function expectNewRouteSources() {
+    expect(sources.get("route")).toMatchObject({ geometry: { type: "LineString", coordinates: nextRoute.geometry } });
+    expect(sources.get("start")).toMatchObject({ geometry: { type: "Point", coordinates: nextRoute.start } });
+    expect(sources.get("end")).toMatchObject({ geometry: { type: "Point", coordinates: nextRoute.end } });
+  }
+
+  it("draws and frames the latest complete route when the map loads", async () => {
+    const oldRoute = await createMockAdapter(memoryStore()).getRoute("go-now");
+    const handle = await mountMap(setup(), oldRoute, { layers });
+    handle.setRoute!(nextRoute);
+    expect(sources.has("route")).toBe(false);
+    load();
+    expectNewRouteSources();
+    expect(calls.find((call) => call.name === "fitBounds")?.arg).toEqual([[-123.93, 45.97], [-123.90, 45.99]]);
+    handle.destroy();
+  });
+
+  it("updates the route and both markers after load", async () => {
+    const oldRoute = await createMockAdapter(memoryStore()).getRoute("go-now");
+    const handle = await mountMap(setup(), oldRoute, { layers });
+    load();
+    expect(sources.get("start")).toMatchObject({ geometry: { coordinates: oldRoute.start } });
+    expect(sources.get("end")).toMatchObject({ geometry: { coordinates: oldRoute.end } });
+    handle.setRoute!(nextRoute);
+    expectNewRouteSources();
+    handle.destroy();
+  });
 });
 
 describe("Map opened from a Points row is focused on the point (Sean 4:03 PM)", () => {

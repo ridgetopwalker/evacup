@@ -67,19 +67,19 @@ export function chooseWithConfirm(
   warning: boolean,
   commit: (usedHistory?: boolean) => void,
   opts: { reuseHistory?: boolean; prevState?: unknown } = {},
-): void {
+): (() => void) | undefined {
   if (!(warning && p.inZone === true)) {
     commit(false);
     return;
   }
   if (root.querySelector("[data-hazard-scrim]")) return;
   const opener = document.activeElement as HTMLElement | null;
-  const host = root.querySelector<HTMLElement>(".phone") ?? root;
-  host.insertAdjacentHTML("beforeend", hazardConfirmHtml(p.name));
+  root.insertAdjacentHTML("beforeend", hazardConfirmHtml(p.name));
   const scrim = root.querySelector<HTMLElement>("[data-hazard-scrim]")!;
   const other = scrim.querySelector<HTMLButtonElement>("[data-hazard-other]")!;
   const anyway = scrim.querySelector<HTMLButtonElement>("[data-hazard-anyway]")!;
   other.focus();
+  const dialogHref = location.href;
   const prevState = opts.reuseHistory ? (opts.prevState ?? null) : history.state;
   if (opts.reuseHistory) {
     history.replaceState({ evacupHazardConfirm: true }, "");
@@ -92,13 +92,13 @@ export function chooseWithConfirm(
     done = true;
     document.removeEventListener("keydown", onKey, true);
     window.removeEventListener("popstate", onPop);
+    scrim.removeEventListener("click", onClick);
     scrim.remove();
     opener?.focus?.();
     const hasDummy = Boolean((history.state as { evacupHazardConfirm?: boolean } | null)?.evacupHazardConfirm);
-    if (mode === "cancel" && hasDummy) {
-      history.back();
-    } else if (mode === "confirm" && hasDummy) {
+    if (mode !== "popped" && hasDummy) {
       history.replaceState(prevState, "");
+      if (mode === "cancel" && location.href === dialogHref) history.back();
     }
   };
   const onKey = (e: KeyboardEvent) => {
@@ -111,18 +111,20 @@ export function chooseWithConfirm(
     }
   };
   const onPop = () => close("popped");
+  const onClick = (e: MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target === scrim || target.closest("[data-hazard-other]")) close("cancel");
+    else if (target.closest("[data-hazard-anyway]")) {
+      const beforeHref = location.href;
+      close("confirm");
+      commit(true);
+      if (location.href === beforeHref) history.back();
+    }
+  };
   document.addEventListener("keydown", onKey, true);
   window.addEventListener("popstate", onPop);
-  other.addEventListener("click", () => close("cancel"));
-  scrim.addEventListener("click", (e) => {
-    if (e.target === scrim) close("cancel");
-  });
-  anyway.addEventListener("click", () => {
-    const beforeHref = location.href;
-    close("confirm");
-    commit(true);
-    if (location.href === beforeHref) history.back();
-  });
+  scrim.addEventListener("click", onClick);
+  return () => close("cancel");
 }
 
 // ---------------------------------------------------------------------------
@@ -190,7 +192,7 @@ export function confirmPick(
   p: EvacPoint,
   ctx: { alertActive: boolean; nearestId?: string; currentId?: string },
   commit: (usedHistory?: boolean) => void,
-): void {
+): (() => void) | undefined {
   const risk = classifyPick(p, ctx);
   const done = (usedHistory?: boolean) => {
     markPassed(p.id);
@@ -201,69 +203,76 @@ export function confirmPick(
     return;
   }
   if (ctx.alertActive) {
-    if (risk === "hazard") chooseWithConfirm(root, p, true, done);
-    else commit(false);
+    if (risk === "hazard") return chooseWithConfirm(root, p, true, done);
+    commit(false);
     return;
   }
   if (root.querySelector("[data-risk-scrim]")) return;
   const steps = stepsFor(risk, p.name);
   let i = 0;
   const opener = document.activeElement as HTMLElement | null;
-  const host = root.querySelector<HTMLElement>(".phone") ?? root;
-  host.insertAdjacentHTML(
+  root.insertAdjacentHTML(
     "beforeend",
     `<div class="stop-scrim" data-risk-scrim><div class="stop-dialog risk-dialog" role="alertdialog" aria-modal="true" aria-labelledby="risk-title" aria-describedby="risk-body" data-risk-dialog></div></div>`,
   );
   const scrim = root.querySelector<HTMLElement>("[data-risk-scrim]")!;
   const dialog = scrim.querySelector<HTMLElement>("[data-risk-dialog]")!;
+  const dialogHref = location.href;
   const prevState = history.state;
   let finished = false;
+  let disposeHazard: (() => void) | undefined;
   const close = (mode: "cancel" | "popped" | "confirm" | "collapse") => {
     if (finished) return;
     finished = true;
     document.removeEventListener("keydown", onKey, true);
     document.removeEventListener(ALERT_START_EVENT, onAlert);
     window.removeEventListener("popstate", onPop);
+    scrim.removeEventListener("click", onClick);
+    dialog.removeEventListener("change", onChange, true);
     scrim.remove();
     opener?.focus?.();
     const hasDummy = Boolean((history.state as { evacupRiskCheck?: boolean } | null)?.evacupRiskCheck);
-    if (mode === "cancel" && hasDummy) {
-      history.back();
-    } else if (mode === "confirm" && hasDummy) {
+    if ((mode === "cancel" || mode === "confirm") && hasDummy) {
       history.replaceState(prevState, "");
+      if (mode === "cancel" && location.href === dialogHref) history.back();
     }
   };
-  const buttons = () => ({
-    other: dialog.querySelector<HTMLButtonElement>("[data-risk-other]")!,
-    next: dialog.querySelector<HTMLButtonElement>("[data-risk-next]")!,
-  });
   const render = () => {
     dialog.innerHTML = riskDialogHtml(steps[i]!, i + 1, steps.length);
-    const { other, next } = buttons();
-    other.focus();
+    dialog.querySelector<HTMLButtonElement>("[data-risk-other]")?.focus();
     const live = dialog.querySelector<HTMLElement>("[data-risk-live]");
     if (live) live.textContent = steps[i]!.title;
-    other.addEventListener("click", () => close("cancel"));
-    next.addEventListener("click", () => {
-      if (next.getAttribute("aria-disabled") === "true") {
-        if (live) live.textContent = tabsCopy.tickFirst;
-        return;
-      }
-      if (i < steps.length - 1) {
-        i += 1;
-        render();
-        return;
-      }
-      const beforeHref = location.href;
-      close("confirm");
-      done(true);
-      if (location.href === beforeHref) history.back();
-    });
-    const box = dialog.querySelector<HTMLInputElement>("[data-risk-box]");
-    box?.addEventListener("change", () => {
-      if (box.checked) next.removeAttribute("aria-disabled");
-      else next.setAttribute("aria-disabled", "true");
-    });
+  };
+  const commitAndClose = () => {
+    const beforeHref = location.href;
+    close("confirm");
+    done(true);
+    if (location.href === beforeHref) history.back();
+  };
+  const onClick = (e: MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target === scrim || target.closest("[data-risk-other]")) {
+      close("cancel");
+      return;
+    }
+    const next = target.closest("[data-risk-next]");
+    if (!next) return;
+    if (next.getAttribute("aria-disabled") === "true") {
+      const live = dialog.querySelector<HTMLElement>("[data-risk-live]");
+      if (live) live.textContent = tabsCopy.tickFirst;
+    } else if (i < steps.length - 1) {
+      i += 1;
+      render();
+    } else {
+      commitAndClose();
+    }
+  };
+  const onChange = (e: Event) => {
+    const box = e.target as HTMLInputElement;
+    if (!box.matches("[data-risk-box]")) return;
+    const next = dialog.querySelector("[data-risk-next]");
+    if (box.checked) next?.removeAttribute("aria-disabled");
+    else next?.setAttribute("aria-disabled", "true");
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
@@ -282,20 +291,20 @@ export function confirmPick(
     if (risk === "hazard") {
       // Collapse onto the same dummy history entry without pushing a second one.
       close("collapse");
-      chooseWithConfirm(root, p, true, done, { reuseHistory: true, prevState });
+      disposeHazard = chooseWithConfirm(root, p, true, done, { reuseHistory: true, prevState });
     } else {
-      const beforeHref = location.href;
-      close("confirm");
-      done(true);
-      if (location.href === beforeHref) history.back();
+      commitAndClose();
     }
   };
   document.addEventListener("keydown", onKey, true);
   document.addEventListener(ALERT_START_EVENT, onAlert);
   window.addEventListener("popstate", onPop);
-  scrim.addEventListener("click", (e) => {
-    if (e.target === scrim) close("cancel");
-  });
+  scrim.addEventListener("click", onClick);
+  dialog.addEventListener("change", onChange, true);
   history.pushState({ evacupRiskCheck: true }, "");
   render();
+  return () => {
+    if (disposeHazard) disposeHazard();
+    else close("cancel");
+  };
 }

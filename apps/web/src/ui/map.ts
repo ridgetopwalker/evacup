@@ -1,4 +1,5 @@
 import { poiInHazardZone, poiKindLabel, showPoiCard } from "../map/poiDetail";
+import type { GeoJSONSource } from "maplibre-gl";
 import type { GeoJsonFeatureCollection, LngLat, MapLayerData, RouteView } from "../adapter/types";
 import { boundsFromCoordinates, isPackBounds, type PackBounds } from "../adapter/packGeo";
 import {
@@ -600,6 +601,8 @@ export function focusCamera(
   return { center: [location[0], location[1]], zoom: FOCUS_ZOOM, padding: { top, bottom, left: 0, right: 0 } };
 }
 
+type MapRoute = Pick<RouteView, "geometry" | "start" | "end">;
+
 export interface MapHandle {
   destroy: () => void;
   setVisibility: (visibility: LayerVisibility) => void;
@@ -607,8 +610,8 @@ export interface MapHandle {
   setBearing?: (bearing: number) => void;
   setPitch?: (pitch: number) => void;
   easeToCenter?: (center: readonly [number, number]) => void;
-  /** Replace the drawn route after an on-device reroute. */
-  setRouteGeometry?: (geometry: readonly LngLat[]) => void;
+  /** Replace the drawn route and its endpoints after an on-device reroute. */
+  setRoute?: (route: MapRoute) => void;
   /** Show or hide the hazard zone fill and outline (display only). */
   setDangerZoneShown?: (shown: boolean) => void;
   /** Fly to a point and emphasise its marker (larger ring and label). Map screen only. */
@@ -684,6 +687,7 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
   // Focus asked for before the style has loaded is kept and applied on load, after the area fit
   // (applying it earlier was overridden by the load-time fitBounds: the "general map" bug).
   let loaded = false;
+  let latestRoute: MapRoute | undefined = route;
   let pendingFocus: { location: LngLat; name: string } | null = opts.focus ?? null;
   const cardHeight = () =>
     container.parentElement?.querySelector<HTMLElement>("[data-map-point-card]")?.getBoundingClientRect().height ?? 0;
@@ -790,8 +794,8 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         paint: { "circle-radius": 7, "circle-color": "#0b2c4b", "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 },
       });
     }
-    if (route) {
-      map.addSource("route", { type: "geojson", data: line(route.geometry) });
+    if (latestRoute) {
+      map.addSource("route", { type: "geojson", data: line(latestRoute.geometry) });
       map.addLayer({
         id: "route-casing",
         type: "line",
@@ -806,21 +810,21 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         paint: { "line-color": "#0b2c4b", "line-width": 6 },
         layout: { "line-cap": "round", "line-join": "round" },
       });
-      map.addSource("start", { type: "geojson", data: point(route.start) });
+      map.addSource("start", { type: "geojson", data: point(latestRoute.start) });
       map.addLayer({
         id: "start-dot",
         type: "circle",
         source: "start",
         paint: { "circle-radius": 8, "circle-color": "#0b9ac6", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
       });
-      map.addSource("end", { type: "geojson", data: point(route.end) });
+      map.addSource("end", { type: "geojson", data: point(latestRoute.end) });
       map.addLayer({
         id: "end-dot",
         type: "circle",
         source: "end",
         paint: { "circle-radius": 10, "circle-color": "#2c5034", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
       });
-      const all = [...route.geometry];
+      const all = latestRoute.geometry;
       if (all.length) {
         const lons = all.map((c) => c[0]);
         const lats = all.map((c) => c[1]);
@@ -868,10 +872,15 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
     setBearing: (bearing) => map.setBearing(bearing),
     setPitch: (pitch) => map.setPitch(pitch),
     easeToCenter: (center) => map.easeTo({ center: [center[0], center[1]], duration: 400 }),
-    setRouteGeometry: (geometry) => {
-      const source = map.getSource("route") as { setData?: (data: unknown) => void } | undefined;
-      source?.setData?.(line(geometry));
-    },
+    setRoute: route
+      ? (next) => {
+          latestRoute = next;
+          if (!loaded) return;
+          map.getSource<GeoJSONSource>("route")?.setData(line(next.geometry));
+          map.getSource<GeoJSONSource>("start")?.setData(point(next.start));
+          map.getSource<GeoJSONSource>("end")?.setData(point(next.end));
+        }
+      : undefined,
     focusPoint: (location, name) => {
       if (!loaded) {
         pendingFocus = { location, name };
