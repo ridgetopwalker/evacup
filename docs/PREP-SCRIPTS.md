@@ -12,7 +12,7 @@ From the repository root:
 python -m unittest discover -s packages/pack-builder/prep/tests -t packages/pack-builder/prep -v
 ```
 
-Real-data end-to-end tests (`test_real_data_oregon_prep_end_to_end` and `test_real_data_washington_prep_end_to_end`) are automatically skipped unless `EVACUP_REAL_PREP_CONFIG` is set to a real pack config JSON file on a GDAL-equipped machine. When enabled, they load the file pointed to by `EVACUP_REAL_PREP_CONFIG` directly, run `run_oregon_prep()` or `run_washington_prep()` into a temporary directory, verify emitted files and `sources.json` digests, and (for WA when `wa_dem_3m` is configured) run `resample_wa_dem_3m_to_5m()`.
+Real-data end-to-end tests (`test_real_data_oregon_prep_end_to_end` and `test_real_data_washington_prep_end_to_end`) are automatically skipped unless `EVACUP_REAL_PREP_CONFIG` is set to a real pack config JSON file on a GDAL-equipped machine. When enabled, they load the file pointed to by `EVACUP_REAL_PREP_CONFIG` directly, require a pinned `realDataExpectations` block in that config, run `run_oregon_prep()` or `run_washington_prep()` into a temporary directory, assert the intended archive-input mode (`.shp` / `.gdb`), verify literal expected feature counts, IDs, and quantized-geometry/bounds checks plus `sources.json` digests, and (for WA when `wa_dem_3m` is configured) run `resample_wa_dem_3m_to_5m()` and reopen the output GeoTIFF via lazy `rasterio` to verify CRS, transform, dimensions, valid-data coverage, and independently established sample elevation values.
 
 ## CLI usage
 
@@ -79,7 +79,9 @@ No single-region defaults remain in `evacup_prep.settings`. Every config must su
       "license": "Public Domain",
       "attribution": "Oregon Department of Geology and Mineral Industries (DOGAMI)",
       "pinnedUrl": "https://example.org/o1319-2013.zip",
-      "archivePath": "archives/o1319.zip"
+      "archivePath": "archives/o1319.zip",
+      "archiveSha256": "<64-hex-sha256-of-pinned-o1319-zip>",
+      "archiveBytes": 1234567
     }
   }
 }
@@ -127,14 +129,17 @@ No single-region defaults remain in `evacup_prep.settings`. Every config must su
       "version": "2.4",
       "license": "WA DNR Open Data",
       "pinnedUrl": "https://fortress.wa.gov/dnr/geologydata/publications/data_download/ger_portal_tsunami_hazard.zip",
-      "archivePath": "archives/ger_portal_tsunami_hazard.zip"
+      "archivePath": "archives/ger_portal_tsunami_hazard.zip",
+      "archiveSha256": "<64-hex-sha256-of-pinned-zip>",
+      "archiveBytes": 2415919104
     }
   }
 }
 ```
 
 - **L29** (Cascadia M9.0 L1) maps to `tsunamiSource: "local"`; **L28** (Alaska M9.2) maps to `tsunamiSource: "distant"`. Both carry `zoneSemantics: "modeled-inundation"` and `origin: "wadnr"`. There is no Outside-Hazard tier in Washington.
-- **L28 GDB provenance enforcement:** `waL28InputMode` **must be `"gdb"`** (never server-generalized REST). In `run_washington_prep()`, L28 must either be read directly from a FileGDB (`.gdb`) or, if a pre-extracted `.geojson` is supplied, accompanied by `waL28GdbProvenance` (`sourceFormat: "filegdb"`, `gdbArchivePath`, `gdbArchiveSha256`, `gdbLayer`, `extractedTool`, `extractedAt`, and `extractedGeojsonSha256` verified against the actual file digest on disk). Unverified GeoJSON files are rejected. Both L29 and L28 input modes and provenance are recorded in `sources.json`.
+- **L28 FileGDB driver & provenance enforcement:** `waL28InputMode` **must be `"gdb"`** (never server-generalized REST). In `run_washington_prep()`, non-GeoJSON L28 inputs have their actual Fiona driver (`src.driver`) verified as an authentic Esri FileGDB driver (`OpenFileGDB` or `FileGDB`); any other driver (e.g., `GPKG`, `ESRI Shapefile`) or pre-extracted `.geojson` is rejected before any output is written unless accompanied by hash-verified `waL28GdbProvenance` (`sourceFormat: "filegdb"`, `gdbArchivePath`, `gdbArchiveSha256`, `gdbArchiveBytes`, `gdbLayer`, `extractedTool`, `extractedAt`, and `extractedGeojsonSha256` / `extractedFileSha256` verified against the actual file digest on disk). Both L29 and L28 input modes and provenance are recorded in `sources.json`.
+- **Separate archive pins and extracted-input pins:** Every entry in `sources.json` records `archivePath`, `archiveSha256`, and `archiveBytes` strictly for the upstream archive artifact named by `archivePath` (hashed directly when that archive file exists on disk, or explicitly configured when stored separately — never substituted with an extracted file's digest). Extracted or read datasets are recorded separately under `extractedInput` (or `pinnedInputs` for WA zones) with `fromArchivePath`, `fromArchiveSha256`, `fromArchiveBytes`, dataset path, and either file digest (`sha256`/`bytes`), shapefile sidecar component digests (`componentFiles` covering `.shp`, `.dbf`, `.shx`, `.prj`, `.cpg`), or FileGDB layer/driver selectors (`format: "filegdb"`, `driver`, `gdbLayer`/`gdbLayers`). Unpinned `.gdb` directories and multi-file shapefiles without complete archive provenance are rejected before writing any output.
 - **Mandatory GDB layer selectors and validation:** Whenever any WA dataset is read from a multi-layer archive (such as `.gdb`), `waLayers` **must** supply explicit, distinct layer names for each configured dataset (`l29`, `l28`, `l26`, and `l20` when `wa_l20` is set). Layer existence, geometry type (Polygon/MultiPolygon for L29/L28, Point for L26, LineString/MultiLineString for L20), and required fields (`SITE_TYPE` and `SITE_NAME`/`NAME` for L26) are validated before writing outputs.
 - **L26** is filtered strictly to `SITE_TYPE == "Post-tsunami assembly area"` and emits `sourceId: "wadnr-l26-<OBJECTID>"`, `tier: 1`, `kind: "assembly-area"`, `official: true`, `origin: "wadnr"`. Other site types (fire stations, hospitals, police, sirens) are excluded.
 - **L20** (`wa_l20`) is optional; when absent from `paths`, routes are skipped with no error. When present, `sources.routes` must be supplied.
@@ -144,9 +149,11 @@ No single-region defaults remain in `evacup_prep.settings`. Every config must su
 ## Geometry validity and determinism guarantees
 
 - **Quantize-then-validate / repair (v3 §2 item 2):** Polygon coordinates are quantized to `1e-7` degrees (2D `[lon, lat]`, `-0.0` normalized to `0.0`) **before** topology validation and clipping.
-- **No silent hazard loss:** The stdlib validator checks exact integer-grid topology (self-intersections / bow-ties, spikes, zero-area rounding collapses, holes rounding onto exterior edges, overlapping/nested holes) both before and after clipping, raising `InvalidGeometryError` instead of silently dropping hazard coverage or emitting invalid geometry. Real GIS file runs (`.gdb`, or when `useShapelyRepair: true` is set) lazily route quantized geometries through GEOS/Shapely `make_valid` while retaining all polygonal lobes.
+- **No silent hazard loss:** The stdlib validator checks exact integer-grid topology across the **entire** Polygon or MultiPolygon (self-intersections / bow-ties, spikes, zero-area rounding collapses, holes rounding onto exterior edges, overlapping/nested holes, and MultiPolygon cross-component overlap, shared boundary edges, or nesting) both before and after clipping, raising `InvalidGeometryError` instead of silently dropping hazard coverage or emitting invalid geometry. Real GIS file runs (`.gdb`, or when `useShapelyRepair: true` is set) lazily route the complete quantized geometry through GEOS/Shapely `make_valid` while retaining all polygonal lobes. Polygon clipping and rim reconstruction use exact rational (`fractions.Fraction`) arithmetic on the quantized grid rather than floating-point tolerances, preventing small-scale diagonal polygons from being silently discarded.
 - **Canonical ordering:** Exterior rings are oriented counter-clockwise, holes clockwise, every ring is rotated to start at its lexicographically smallest `[lon, lat]`, holes and MultiPolygon parts are sorted lexicographically, and FeatureCollections are sorted by ascending lexicographic string `id` (`sourceId`).
-- **Canonical JSON:** All `.geojson` and `sources.json` outputs are serialized with `sort_keys=True`, compact separators `("," , ":")`, UTF-8 encoding, and a trailing newline, so shuffled features, rotated rings, reversed windings, and reordered MultiPolygon parts produce byte-identical files and identical SHA-256 digests.
+- **Canonical prepared-geometry invariance vs. provenance determinism:**
+  - All prepared `.geojson` outputs (`zones.geojson`, `safe-points.geojson`, `routes.geojson`) are serialized with `sort_keys=True`, compact separators `("," , ":")`, UTF-8 encoding, and a trailing newline. Shuffled features, rotated rings, reversed windings, and reordered MultiPolygon parts produce **byte-identical prepared `.geojson` files** and identical prepared-output SHA-256 digests.
+  - `sources.json` uses the same canonical JSON serialization and is **byte-identical across repeated runs over identical pinned input bytes**. Because `sources.json` intentionally records raw input and archive SHA-256 digests (and byte lengths), changing raw input bytes—even via a semantically equivalent feature shuffle or ring rotation—legitimately changes the recorded raw input hash in `sources.json`, while the prepared `.geojson` output bytes and prepared-output `sha256` remain unchanged.
 
 ## GIS dependencies needed for real-data runs
 

@@ -32,14 +32,17 @@ from pathlib import Path
 from typing import Any
 
 from .common import (
+    build_extracted_input_pin,
     build_source_entry,
     clip_area_to_bounds,
     clip_lines_to_bounds,
     extract_object_id,
+    is_shapefile_path,
     is_valid_sha256_hex,
     make_source_id,
     point_in_bounds,
     quantize_coord,
+    resolve_archive_pin,
     sha256_bytes,
     sha256_file,
     sort_features,
@@ -93,10 +96,22 @@ WA_LAYER_SPECS: dict[str, dict[str, Any]] = {
 _FORBIDDEN_WA_PHRASE = "evacuation zone"
 _VALID_L29_INPUT_MODES = frozenset({"gdb", "rest"})
 _GEOJSON_SUFFIXES = frozenset({".geojson", ".json"})
+WA_FILEGDB_DRIVERS = frozenset({"OpenFileGDB", "FileGDB"})
 
 
 def _is_geojson_path(path: Path) -> bool:
     return path.suffix.lower() in _GEOJSON_SUFFIXES
+
+
+def validate_filegdb_driver(driver: Any, *, dataset_key: str, path: Path) -> str:
+    """Verify that Fiona opened ``path`` with an authentic Esri FileGDB driver."""
+    if not isinstance(driver, str) or driver not in WA_FILEGDB_DRIVERS:
+        raise ConfigError(
+            f"WA {dataset_key!r} direct FileGDB ingestion requires driver in "
+            f"{sorted(WA_FILEGDB_DRIVERS)}, got {driver!r} for {path.name}; "
+            "non-FileGDB formats are rejected unless verified 'waL28GdbProvenance' is supplied"
+        )
+    return driver
 
 
 def assert_no_wa_forbidden_terms(value: Any, *, context: str = "WA output") -> None:
@@ -218,16 +233,22 @@ def validate_gdb_layer_metadata(
 def validate_wa_l28_gdb_provenance(
     provenance: Any,
     *,
-    geojson_path: Path,
+    geojson_path: Path | None = None,
+    extracted_path: Path | None = None,
+    driver: str | None = None,
 ) -> dict[str, Any]:
-    """Validate pinned FileGDB extraction provenance for a pre-extracted L28 GeoJSON file.
+    """Validate pinned FileGDB extraction provenance for a pre-extracted L28 file.
 
-    Prevents server-generalized ArcGIS REST exports from entering production ingestion
-    under ``inputMode: "gdb"``.
+    Prevents server-generalized ArcGIS REST exports (whether GeoJSON, GeoPackage, or other
+    non-FileGDB formats) from entering production ingestion under ``inputMode: "gdb"``.
     """
+    target_path = extracted_path if extracted_path is not None else geojson_path
+    if target_path is None:
+        raise ConfigError("validate_wa_l28_gdb_provenance requires geojson_path or extracted_path")
+
     if not isinstance(provenance, Mapping):
         raise ConfigError(
-            "Production WA L28 ingestion rejects pre-extracted GeoJSON unless pinned FileGDB "
+            "Production WA L28 ingestion rejects non-FileGDB inputs unless pinned FileGDB "
             "extraction provenance ('waL28GdbProvenance') is supplied and hash-verified"
         )
 
@@ -244,41 +265,62 @@ def validate_wa_l28_gdb_provenance(
             raise ConfigError(f"waL28GdbProvenance.{req_field} must be a non-empty string")
 
     gdb_archive_path = str(provenance["gdbArchivePath"]).strip()
-    if not gdb_archive_path.lower().endswith((".gdb", ".zip")):
+    if gdb_archive_path.lower().endswith(".gdb") or not gdb_archive_path.lower().endswith(".zip"):
         raise ConfigError(
-            f"waL28GdbProvenance.gdbArchivePath must reference a .gdb or .zip archive, got {gdb_archive_path!r}"
+            "waL28GdbProvenance.gdbArchivePath must reference a pinned .zip archive file "
+            f"(not a REST URL or unpinned .gdb directory), got {gdb_archive_path!r}"
         )
 
     gdb_archive_sha = provenance.get("gdbArchiveSha256")
     if not is_valid_sha256_hex(gdb_archive_sha):
         raise ConfigError("waL28GdbProvenance.gdbArchiveSha256 must be a valid 64-character hex SHA-256")
 
-    expected_geojson_sha = provenance.get("extractedGeojsonSha256")
-    if not is_valid_sha256_hex(expected_geojson_sha):
+    gdb_archive_bytes = provenance.get("gdbArchiveBytes")
+    if (
+        isinstance(gdb_archive_bytes, bool)
+        or not isinstance(gdb_archive_bytes, int)
+        or gdb_archive_bytes < 0
+    ):
+        raise ConfigError("waL28GdbProvenance.gdbArchiveBytes must be a non-negative integer")
+
+    if not target_path.is_file():
+        raise ConfigError(f"WA L28 pre-extracted file not found or not a regular file: {target_path}")
+    if is_shapefile_path(target_path):
         raise ConfigError(
-            "waL28GdbProvenance.extractedGeojsonSha256 must be a valid 64-character hex SHA-256"
+            f"WA L28 extracted provenance does not accept multi-file shapefile {target_path.name}; "
+            "read directly from FileGDB or use a single hash-verified extracted file"
         )
 
-    if not geojson_path.is_file():
-        raise ConfigError(f"WA L28 pre-extracted GeoJSON file not found: {geojson_path}")
+    is_geojson = _is_geojson_path(target_path)
+    sha_field = "extractedGeojsonSha256" if is_geojson else "extractedFileSha256"
+    bytes_field = "extractedGeojsonBytes" if is_geojson else "extractedFileBytes"
 
-    actual_sha, actual_bytes = sha256_file(geojson_path)
-    if actual_sha != str(expected_geojson_sha).lower():
+    expected_sha = provenance.get(sha_field)
+    if not is_valid_sha256_hex(expected_sha):
         raise ConfigError(
-            f"WA L28 pre-extracted GeoJSON SHA-256 mismatch for {geojson_path.name}: "
-            f"expected {str(expected_geojson_sha).lower()}, actual {actual_sha}"
+            f"waL28GdbProvenance.{sha_field} must be a valid 64-character hex SHA-256"
+        )
+
+    actual_sha, actual_bytes = sha256_file(target_path)
+    if actual_sha != str(expected_sha).lower():
+        raise ConfigError(
+            f"WA L28 pre-extracted file SHA-256 mismatch for {target_path.name}: "
+            f"expected {str(expected_sha).lower()}, actual {actual_sha}"
         )
 
     normalized: dict[str, Any] = {
         "sourceFormat": "filegdb",
         "gdbArchivePath": gdb_archive_path,
         "gdbArchiveSha256": str(gdb_archive_sha).lower(),
+        "gdbArchiveBytes": int(gdb_archive_bytes),
         "gdbLayer": str(provenance["gdbLayer"]).strip(),
         "extractedTool": str(provenance["extractedTool"]).strip(),
         "extractedAt": str(provenance["extractedAt"]).strip(),
-        "extractedGeojsonSha256": actual_sha,
-        "extractedGeojsonBytes": actual_bytes,
+        sha_field: actual_sha,
+        bytes_field: actual_bytes,
     }
+    if driver:
+        normalized["extractedDriver"] = driver
     assert_no_wa_forbidden_terms(normalized, context="WA L28 GDB provenance")
     return normalized
 
@@ -595,19 +637,6 @@ def _validate_wa_source_meta(meta: Any, label: str) -> dict[str, Any]:
     return dict(meta)
 
 
-def _with_wa_file_pin_defaults(meta: Mapping[str, Any], src_path: Path) -> dict[str, Any]:
-    enriched = dict(meta)
-    if (
-        "archiveSha256" not in enriched
-        and "archiveBytes" not in enriched
-        and src_path.is_file()
-    ):
-        digest, size = sha256_file(src_path)
-        enriched["archiveSha256"] = digest
-        enriched["archiveBytes"] = size
-    return enriched
-
-
 def build_wa_sources(
     *,
     zones_bytes: bytes,
@@ -621,6 +650,8 @@ def build_wa_sources(
     routes_meta: Mapping[str, Any] | None = None,
     l28_gdb_provenance: Mapping[str, Any] | None = None,
     zones_pinned_inputs: Mapping[str, Mapping[str, Any]] | None = None,
+    safe_points_extracted_input: Mapping[str, Any] | None = None,
+    routes_extracted_input: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build deterministic ``sources.json`` input entries for WA outputs.
 
@@ -653,10 +684,10 @@ def build_wa_sources(
             retrieved_at=retrieved_at,
             pinned_url=str(zones_meta["pinnedUrl"]),
             archive_path=str(zones_meta["archivePath"]),
+            archive_sha256=zones_meta.get("archiveSha256"),  # type: ignore[arg-type]
+            archive_bytes=zones_meta.get("archiveBytes"),  # type: ignore[arg-type]
             sha256=sha256_bytes(zones_bytes),
             byte_length=len(zones_bytes),
-            archive_sha256=zones_meta.get("archiveSha256"),
-            archive_bytes=zones_meta.get("archiveBytes"),
             input_mode={"l29": l29_input_mode, "l28": "gdb"},
             extra_fields=zones_extra or None,
         ),
@@ -673,10 +704,11 @@ def build_wa_sources(
             retrieved_at=retrieved_at,
             pinned_url=str(safe_points_meta["pinnedUrl"]),
             archive_path=str(safe_points_meta["archivePath"]),
+            archive_sha256=safe_points_meta.get("archiveSha256"),  # type: ignore[arg-type]
+            archive_bytes=safe_points_meta.get("archiveBytes"),  # type: ignore[arg-type]
             sha256=sha256_bytes(safe_points_bytes),
             byte_length=len(safe_points_bytes),
-            archive_sha256=safe_points_meta.get("archiveSha256"),
-            archive_bytes=safe_points_meta.get("archiveBytes"),
+            extracted_input=safe_points_extracted_input,
         ),
     }
     if routes_bytes is not None and routes_meta is not None:
@@ -691,10 +723,11 @@ def build_wa_sources(
             retrieved_at=retrieved_at,
             pinned_url=str(routes_meta["pinnedUrl"]),
             archive_path=str(routes_meta["archivePath"]),
+            archive_sha256=routes_meta.get("archiveSha256"),  # type: ignore[arg-type]
+            archive_bytes=routes_meta.get("archiveBytes"),  # type: ignore[arg-type]
             sha256=sha256_bytes(routes_bytes),
             byte_length=len(routes_bytes),
-            archive_sha256=routes_meta.get("archiveSha256"),
-            archive_bytes=routes_meta.get("archiveBytes"),
+            extracted_input=routes_extracted_input,
         )
 
     ordered = dict(sorted(inputs.items()))
@@ -707,11 +740,17 @@ def _read_geojson_or_gdb_layer(
     *,
     dataset_key: str,
     layer: str | None = None,
-) -> dict[str, Any]:
-    """Read a WA input layer from GeoJSON (stdlib) or FileGDB (lazy fiona + pyproj + shapely)."""
+    require_filegdb_driver: bool = False,
+) -> tuple[dict[str, Any], str]:
+    """Read a WA input layer from GeoJSON (stdlib) or FileGDB (lazy fiona + pyproj + shapely).
+
+    Returns ``(feature_collection, driver_name)``. When ``require_filegdb_driver=True``,
+    verifies ``src.driver`` is an authentic FileGDB driver before validating schema or reading
+    any records.
+    """
     if _is_geojson_path(path):
         with path.open("r", encoding="utf-8") as stream:
-            return json.load(stream)
+            return json.load(stream), "GeoJSON"
 
     if not layer or not layer.strip():
         raise ConfigError(
@@ -719,9 +758,6 @@ def _read_geojson_or_gdb_layer(
         )
 
     import fiona  # type: ignore[import-not-found]
-    from pyproj import CRS, Transformer  # type: ignore[import-not-found]
-    from shapely.geometry import mapping, shape  # type: ignore[import-not-found]
-    from shapely.ops import transform as shp_transform  # type: ignore[import-not-found]
 
     available_layers = list(fiona.listlayers(str(path)))
     if layer not in available_layers:
@@ -732,6 +768,10 @@ def _read_geojson_or_gdb_layer(
 
     features: list[dict[str, Any]] = []
     with fiona.open(str(path), layer=layer) as src:
+        driver = getattr(src, "driver", None)
+        if require_filegdb_driver:
+            validate_filegdb_driver(driver, dataset_key=dataset_key, path=path)
+
         schema = src.schema or {}
         geom_type = str(schema.get("geometry") or "")
         prop_fields = list((schema.get("properties") or {}).keys())
@@ -743,27 +783,43 @@ def _read_geojson_or_gdb_layer(
             property_fields=prop_fields,
         )
 
-        src_crs = CRS.from_user_input(src.crs_wkt or src.crs) if (src.crs_wkt or src.crs) else None
-        transformer = (
-            Transformer.from_crs(src_crs, "EPSG:4326", always_xy=True)
-            if src_crs is not None and src_crs != CRS.from_epsg(4326)
-            else None
-        )
+        raw_crs = getattr(src, "crs_wkt", None) or getattr(src, "crs", None)
+        transformer = None
+        if raw_crs:
+            from pyproj import CRS, Transformer  # type: ignore[import-not-found]
+
+            src_crs = CRS.from_user_input(raw_crs)
+            if src_crs != CRS.from_epsg(4326):
+                transformer = Transformer.from_crs(src_crs, "EPSG:4326", always_xy=True)
+
         for record in src:
-            geom = shape(record.geometry)
+            raw_geom = record["geometry"] if isinstance(record, Mapping) else record.geometry
+            raw_props = record["properties"] if isinstance(record, Mapping) else record.properties
+            rec_id = record.get("id") if isinstance(record, Mapping) else getattr(record, "id", None)
             if transformer is not None:
-                geom = shp_transform(lambda x, y, z=None: transformer.transform(x, y), geom)
-            props = dict(record.properties)
-            oid = props.get("OBJECTID", record.id)
+                from shapely.geometry import mapping, shape  # type: ignore[import-not-found]
+                from shapely.ops import transform as shp_transform  # type: ignore[import-not-found]
+
+                geom_dict = mapping(
+                    shp_transform(lambda x, y, z=None: transformer.transform(x, y), shape(raw_geom))
+                )
+            elif isinstance(raw_geom, Mapping) and "type" in raw_geom and "coordinates" in raw_geom:
+                geom_dict = dict(raw_geom)
+            else:
+                from shapely.geometry import mapping, shape  # type: ignore[import-not-found]
+
+                geom_dict = mapping(shape(raw_geom))
+            props = dict(raw_props)
+            oid = props.get("OBJECTID", rec_id)
             features.append(
                 {
                     "type": "Feature",
                     "id": oid,
-                    "geometry": mapping(geom),
+                    "geometry": geom_dict,
                     "properties": {**props, "OBJECTID": oid},
                 }
             )
-    return {"type": "FeatureCollection", "features": features}
+    return {"type": "FeatureCollection", "features": features}, str(driver or "")
 
 
 def _resolve_required_path(settings: PackSettings, keys: Iterable[str], label: str) -> Path:
@@ -820,28 +876,91 @@ def run_washington_prep(settings: PackSettings, *, output_dir: Path | None = Non
     if l20_path is not None:
         dataset_paths["l20"] = l20_path
 
-    # Enforce explicit, distinct layer selectors whenever any input is a multi-layer GDB.
+    # Enforce explicit, distinct layer selectors whenever any input is a multi-layer container.
     selectors = resolve_wa_layer_selectors(dataset_paths, extra.get("waLayers"))
 
-    # Enforce L28 GDB provenance: pre-extracted GeoJSON requires hash-verified GDB provenance.
+    retrieved_at, raw_zones_meta, raw_safe_points_meta, raw_routes_meta = (
+        _require_wa_sources_config(settings, has_routes=l20_path is not None)
+    )
+
+    # Resolve and verify archive pins BEFORE reading or writing any output files.
+    zones_meta = resolve_archive_pin(
+        raw_zones_meta, root=settings.root, label="zones", src_path=l28_path
+    )
+    # Also ensure L29 archive provenance is valid when L29 uses a separate archive or multifile/GDB path.
+    if "l29Archive" in raw_zones_meta and raw_zones_meta["l29Archive"] is not None:
+        l29_archive_raw = raw_zones_meta["l29Archive"]
+        if not isinstance(l29_archive_raw, Mapping) or not isinstance(
+            l29_archive_raw.get("archivePath"), str
+        ):
+            raise ConfigError("sources.zones.l29Archive must be an object with 'archivePath'")
+        l29_archive_meta = resolve_archive_pin(
+            l29_archive_raw, root=settings.root, label="zones.l29Archive", src_path=l29_path
+        )
+    else:
+        l29_archive_meta = resolve_archive_pin(
+            zones_meta, root=settings.root, label="zones", src_path=l29_path
+        )
+
+    safe_points_meta = resolve_archive_pin(
+        raw_safe_points_meta, root=settings.root, label="safePoints", src_path=l26_path
+    )
+    routes_meta: dict[str, Any] | None = None
+    if l20_path is not None and raw_routes_meta is not None:
+        routes_meta = resolve_archive_pin(
+            raw_routes_meta, root=settings.root, label="routes", src_path=l20_path
+        )
+
+    # Enforce L28 GDB provenance & real FileGDB driver check BEFORE any output is written.
+    raw_l28_prov = extra.get("waL28GdbProvenance")
     l28_gdb_provenance: dict[str, Any] | None = None
     if _is_geojson_path(l28_path):
         l28_gdb_provenance = validate_wa_l28_gdb_provenance(
-            extra.get("waL28GdbProvenance"),
+            raw_l28_prov,
             geojson_path=l28_path,
+            driver="GeoJSON",
         )
-
-    retrieved_at, zones_meta, safe_points_meta, routes_meta = _require_wa_sources_config(
-        settings, has_routes=l20_path is not None
-    )
 
     use_shapely_repair = bool(
         extra.get("useShapelyRepair", not (_is_geojson_path(l29_path) and _is_geojson_path(l28_path)))
     )
 
-    l29_fc = _read_geojson_or_gdb_layer(l29_path, dataset_key="l29", layer=selectors["l29"])
-    l28_fc = _read_geojson_or_gdb_layer(l28_path, dataset_key="l28", layer=selectors["l28"])
-    l26_fc = _read_geojson_or_gdb_layer(l26_path, dataset_key="l26", layer=selectors["l26"])
+    l29_fc, l29_driver = _read_geojson_or_gdb_layer(
+        l29_path, dataset_key="l29", layer=selectors["l29"]
+    )
+    l28_fc, l28_driver = _read_geojson_or_gdb_layer(
+        l28_path,
+        dataset_key="l28",
+        layer=selectors["l28"],
+        require_filegdb_driver=(not _is_geojson_path(l28_path) and raw_l28_prov is None),
+    )
+    if not _is_geojson_path(l28_path) and l28_driver not in WA_FILEGDB_DRIVERS:
+        l28_gdb_provenance = validate_wa_l28_gdb_provenance(
+            raw_l28_prov,
+            extracted_path=l28_path,
+            driver=l28_driver,
+        )
+
+    if l28_gdb_provenance is not None and (
+        l28_gdb_provenance["gdbArchivePath"] == zones_meta["archivePath"]
+    ):
+        if (
+            l28_gdb_provenance["gdbArchiveSha256"] != zones_meta["archiveSha256"]
+            or l28_gdb_provenance["gdbArchiveBytes"] != zones_meta["archiveBytes"]
+        ):
+            raise ConfigError(
+                "waL28GdbProvenance archive digest/size conflicts with sources.zones archive pin"
+            )
+
+    l26_fc, l26_driver = _read_geojson_or_gdb_layer(
+        l26_path, dataset_key="l26", layer=selectors["l26"]
+    )
+    l20_fc: dict[str, Any] | None = None
+    l20_driver: str | None = None
+    if l20_path is not None:
+        l20_fc, l20_driver = _read_geojson_or_gdb_layer(
+            l20_path, dataset_key="l20", layer=selectors["l20"]
+        )
 
     zones_fc = prepare_wa_zones(
         l29_fc,
@@ -852,6 +971,71 @@ def run_washington_prep(settings: PackSettings, *, output_dir: Path | None = Non
         use_shapely_repair=use_shapely_repair,
     )
     points_fc = prepare_wa_safe_points(l26_fc, settings.bounds)
+    routes_fc: dict[str, Any] | None = None
+    if l20_fc is not None:
+        routes_fc = prepare_wa_routes(l20_fc, settings.bounds)
+        assert routes_fc is not None
+
+    # Build separate extracted/read-input provenance pins associated with each archive.
+    l28_archive_path = (
+        l28_gdb_provenance["gdbArchivePath"]
+        if l28_gdb_provenance is not None
+        else str(zones_meta["archivePath"])
+    )
+    l28_archive_sha = (
+        l28_gdb_provenance["gdbArchiveSha256"]
+        if l28_gdb_provenance is not None
+        else str(zones_meta["archiveSha256"])
+    )
+    l28_archive_bytes = (
+        int(l28_gdb_provenance["gdbArchiveBytes"])
+        if l28_gdb_provenance is not None
+        else int(zones_meta["archiveBytes"])
+    )
+    zones_pinned_inputs: dict[str, dict[str, Any]] = {
+        "l29": build_extracted_input_pin(
+            l29_path,
+            root=settings.root,
+            archive_path=str(l29_archive_meta["archivePath"]),
+            archive_sha256=str(l29_archive_meta["archiveSha256"]),
+            archive_bytes=int(l29_archive_meta["archiveBytes"]),
+            gdb_layer=selectors["l29"],
+            driver=l29_driver,
+        ),
+        "l28": build_extracted_input_pin(
+            l28_path,
+            root=settings.root,
+            archive_path=l28_archive_path,
+            archive_sha256=l28_archive_sha,
+            archive_bytes=l28_archive_bytes,
+            gdb_layer=(
+                l28_gdb_provenance["gdbLayer"]
+                if l28_gdb_provenance is not None
+                else selectors["l28"]
+            ),
+            driver=l28_driver,
+        ),
+    }
+    safe_points_extracted = build_extracted_input_pin(
+        l26_path,
+        root=settings.root,
+        archive_path=str(safe_points_meta["archivePath"]),
+        archive_sha256=str(safe_points_meta["archiveSha256"]),
+        archive_bytes=int(safe_points_meta["archiveBytes"]),
+        gdb_layer=selectors["l26"],
+        driver=l26_driver,
+    )
+    routes_extracted: dict[str, Any] | None = None
+    if l20_path is not None and routes_meta is not None:
+        routes_extracted = build_extracted_input_pin(
+            l20_path,
+            root=settings.root,
+            archive_path=str(routes_meta["archivePath"]),
+            archive_sha256=str(routes_meta["archiveSha256"]),
+            archive_bytes=int(routes_meta["archiveBytes"]),
+            gdb_layer=selectors["l20"],
+            driver=l20_driver,
+        )
 
     out_dir.mkdir(parents=True, exist_ok=True)
     zones_bytes, zones_sha = write_geojson(out_dir / "zones.geojson", zones_fc["features"])
@@ -859,10 +1043,7 @@ def run_washington_prep(settings: PackSettings, *, output_dir: Path | None = Non
 
     routes_bytes: bytes | None = None
     routes_summary: dict[str, Any] | None = None
-    if l20_path is not None:
-        l20_fc = _read_geojson_or_gdb_layer(l20_path, dataset_key="l20", layer=selectors["l20"])
-        routes_fc = prepare_wa_routes(l20_fc, settings.bounds)
-        assert routes_fc is not None
+    if routes_fc is not None:
         routes_bytes, routes_sha = write_geojson(out_dir / "routes.geojson", routes_fc["features"])
         routes_summary = {
             "path": str(out_dir / "routes.geojson"),
@@ -870,14 +1051,6 @@ def run_washington_prep(settings: PackSettings, *, output_dir: Path | None = Non
             "bytes": len(routes_bytes),
             "sha256": routes_sha,
         }
-
-    zones_pinned_inputs: dict[str, dict[str, Any]] = {}
-    for role, src_path in (("l29", l29_path), ("l28", l28_path)):
-        if src_path.is_file():
-            digest, size = sha256_file(src_path)
-            zones_pinned_inputs[role] = {"sha256": digest, "bytes": size}
-        elif selectors[role] is not None:
-            zones_pinned_inputs[role] = {"gdbLayer": selectors[role]}
 
     sources_inputs = build_wa_sources(
         zones_bytes=zones_bytes,
@@ -887,14 +1060,12 @@ def run_washington_prep(settings: PackSettings, *, output_dir: Path | None = Non
         l29_input_mode=l29_mode,
         l28_input_mode=l28_mode,
         zones_meta=zones_meta,
-        safe_points_meta=_with_wa_file_pin_defaults(safe_points_meta, l26_path),
-        routes_meta=(
-            _with_wa_file_pin_defaults(routes_meta, l20_path)
-            if routes_meta is not None and l20_path is not None
-            else None
-        ),
+        safe_points_meta=safe_points_meta,
+        routes_meta=routes_meta,
         l28_gdb_provenance=l28_gdb_provenance,
-        zones_pinned_inputs=zones_pinned_inputs or None,
+        zones_pinned_inputs=zones_pinned_inputs,
+        safe_points_extracted_input=safe_points_extracted,
+        routes_extracted_input=routes_extracted,
     )
 
     sources_doc: dict[str, Any] = {

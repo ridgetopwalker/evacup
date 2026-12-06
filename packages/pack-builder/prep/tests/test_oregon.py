@@ -12,20 +12,27 @@ from pathlib import Path
 
 from evacup_prep import (
     ConfigError,
+    build_extracted_input_pin,
     build_oregon_sources,
     canonical_json_bytes,
     load_settings,
+    point_in_bounds,
     prepare_oregon_routes,
     prepare_oregon_safe_points,
     prepare_oregon_zones,
+    resolve_archive_pin,
     run_oregon_prep,
     settings_from_dict,
     sha256_bytes,
     sha256_file,
+    validate_quantized_area_geometry,
 )
 from evacup_prep.__main__ import main
 
 SYNTH_BOUNDS = (-10.10, 20.00, -10.00, 20.10)
+DUMMY_ZONES_ARCHIVE_SHA = "1" * 64
+DUMMY_POINTS_ARCHIVE_SHA = "2" * 64
+DUMMY_ROUTES_ARCHIVE_SHA = "3" * 64
 
 
 def _rect_poly(w: float, s: float, e: float, n: float) -> dict:
@@ -46,6 +53,8 @@ def _sample_or_sources(*, include_routes: bool = False) -> dict:
             "attribution": "DOGAMI",
             "pinnedUrl": "https://example.org/otgc1-l12-20261205.geojson",
             "archivePath": "archives/otgc1-l12.geojson",
+            "archiveSha256": DUMMY_ZONES_ARCHIVE_SHA,
+            "archiveBytes": 4096,
         },
         "safePoints": {
             "id": "dogami-o1319",
@@ -55,6 +64,8 @@ def _sample_or_sources(*, include_routes: bool = False) -> dict:
             "attribution": "DOGAMI",
             "pinnedUrl": "https://example.org/o1319-2013.zip",
             "archivePath": "archives/o1319.zip",
+            "archiveSha256": DUMMY_POINTS_ARCHIVE_SHA,
+            "archiveBytes": 8192,
         },
     }
     if include_routes:
@@ -66,8 +77,104 @@ def _sample_or_sources(*, include_routes: bool = False) -> dict:
             "attribution": "DOGAMI",
             "pinnedUrl": "https://example.org/o1502-2015.zip",
             "archivePath": "archives/o1502.zip",
+            "archiveSha256": DUMMY_ROUTES_ARCHIVE_SHA,
+            "archiveBytes": 16384,
         }
     return sources
+
+
+def _assert_coords_within_bounds(coords: object, bounds: tuple[float, float, float, float]) -> None:
+    if isinstance(coords, list) and coords and isinstance(coords[0], (int, float)):
+        if not point_in_bounds(float(coords[0]), float(coords[1]), bounds):
+            raise AssertionError(f"Coordinate {coords!r} lies outside domain bounds {bounds!r}")
+        return
+    if isinstance(coords, list):
+        for item in coords:
+            _assert_coords_within_bounds(item, bounds)
+
+
+def _verify_oregon_real_data_outputs(
+    case: unittest.TestCase,
+    *,
+    cfg,
+    summary: dict,
+    out_dir: Path,
+    expectations: dict,
+) -> None:
+    """Verify real-data Oregon prep outputs against pinned literal fixture expectations."""
+    case.assertEqual(summary["disclaimerSet"], "dogami-or")
+    case.assertEqual(summary["zoneSemantics"], "evacuation-zone")
+
+    # Verify intended archive input mode (must exercise real Shapefile / FileGDB readers when required)
+    expected_points_ext = expectations.get("expectedPointsExtension", ".shp")
+    points_src = cfg.get_path("dogami_assembly_areas") or cfg.get_path("assembly_areas")
+    case.assertIsNotNone(points_src)
+    assert points_src is not None
+    case.assertEqual(points_src.suffix.lower(), expected_points_ext.lower())
+
+    for filename in ("zones.geojson", "safe-points.geojson", "sources.json"):
+        case.assertTrue((out_dir / filename).is_file(), f"Missing {filename}")
+
+    sources_doc = json.loads((out_dir / "sources.json").read_text(encoding="utf-8"))
+    for fname in ("zones.geojson", "safe-points.geojson"):
+        entry = sources_doc["inputs"][fname]
+        case.assertEqual(entry["sha256"], sha256_bytes((out_dir / fname).read_bytes()))
+        case.assertIn("archiveSha256", entry)
+        case.assertIn("archiveBytes", entry)
+        case.assertIn("extractedInput", entry)
+
+    zones_fc = json.loads((out_dir / "zones.geojson").read_text(encoding="utf-8"))
+    points_fc = json.loads((out_dir / "safe-points.geojson").read_text(encoding="utf-8"))
+
+    zones_features = zones_fc["features"]
+    points_features = points_fc["features"]
+
+    min_zones = int(expectations.get("minZoneCount", 1))
+    min_points = int(expectations.get("minSafePointCount", 1))
+    case.assertGreaterEqual(len(zones_features), min_zones)
+    case.assertGreaterEqual(len(points_features), min_points)
+    if "expectedZoneCount" in expectations:
+        case.assertEqual(len(zones_features), expectations["expectedZoneCount"])
+    if "expectedSafePointCount" in expectations:
+        case.assertEqual(len(points_features), expectations["expectedSafePointCount"])
+
+    zones_by_id = {f["id"]: f for f in zones_features}
+    points_by_id = {f["id"]: f for f in points_features}
+
+    for expected_id in expectations.get("expectedZoneIds", ()):
+        case.assertIn(expected_id, zones_by_id)
+    for expected_id in expectations.get("expectedSafePointIds", ()):
+        case.assertIn(expected_id, points_by_id)
+
+    for feat in zones_features:
+        validate_quantized_area_geometry(feat["geometry"])
+        _assert_coords_within_bounds(feat["geometry"]["coordinates"], cfg.bounds)
+        case.assertEqual(feat["properties"]["zoneSemantics"], "evacuation-zone")
+        case.assertEqual(feat["properties"]["origin"], "dogami")
+
+    for feat in points_features:
+        coords = feat["geometry"]["coordinates"]
+        case.assertTrue(point_in_bounds(coords[0], coords[1], cfg.bounds))
+        case.assertEqual(feat["properties"]["tier"], 1)
+        case.assertEqual(feat["properties"]["kind"], "assembly-area")
+        case.assertTrue(feat["properties"]["official"])
+        case.assertEqual(feat["properties"]["origin"], "dogami")
+
+    for check in expectations.get("expectedSafePointSamples", ()):
+        feat = points_by_id[check["id"]]
+        if "name" in check:
+            case.assertEqual(feat["properties"]["name"], check["name"])
+        if "coordinates" in check:
+            case.assertEqual(feat["geometry"]["coordinates"], check["coordinates"])
+
+    for check in expectations.get("expectedZoneChecks", ()):
+        feat = zones_by_id[check["id"]]
+        if "tsunamiSource" in check:
+            case.assertEqual(feat["properties"].get("tsunamiSource"), check["tsunamiSource"])
+        if "outsideHazard" in check:
+            case.assertEqual(feat["properties"].get("outsideHazard"), check["outsideHazard"])
+        if "geometryType" in check:
+            case.assertEqual(feat["geometry"]["type"], check["geometryType"])
 
 
 class TestOregonPrep(unittest.TestCase):
@@ -334,16 +441,22 @@ class TestOregonPrep(unittest.TestCase):
             z_entry = sources_doc["inputs"]["zones.geojson"]
             self.assertEqual(z_entry["sha256"], sha256_bytes(emitted_zones))
             self.assertEqual(z_entry["bytes"], len(emitted_zones))
-            self.assertEqual(z_entry["archiveSha256"], raw_zones_sha)
-            self.assertEqual(z_entry["archiveBytes"], raw_zones_bytes)
+            self.assertEqual(z_entry["archiveSha256"], DUMMY_ZONES_ARCHIVE_SHA)
+            self.assertEqual(z_entry["archiveBytes"], 4096)
+            self.assertEqual(z_entry["extractedInput"]["fromArchivePath"], "archives/otgc1-l12.geojson")
+            self.assertEqual(z_entry["extractedInput"]["sha256"], raw_zones_sha)
+            self.assertEqual(z_entry["extractedInput"]["bytes"], raw_zones_bytes)
             self.assertEqual(z_entry["disclaimerSet"], "dogami-or")
             self.assertEqual(z_entry["zoneSemantics"], "evacuation-zone")
 
             p_entry = sources_doc["inputs"]["safe-points.geojson"]
             self.assertEqual(p_entry["sha256"], sha256_bytes(emitted_points))
             self.assertEqual(p_entry["bytes"], len(emitted_points))
-            self.assertEqual(p_entry["archiveSha256"], raw_points_sha)
-            self.assertEqual(p_entry["archiveBytes"], raw_points_bytes)
+            self.assertEqual(p_entry["archiveSha256"], DUMMY_POINTS_ARCHIVE_SHA)
+            self.assertEqual(p_entry["archiveBytes"], 8192)
+            self.assertEqual(p_entry["extractedInput"]["fromArchivePath"], "archives/o1319.zip")
+            self.assertEqual(p_entry["extractedInput"]["sha256"], raw_points_sha)
+            self.assertEqual(p_entry["extractedInput"]["bytes"], raw_points_bytes)
 
             # Missing sources metadata must fail loudly
             cfg_no_sources = settings_from_dict(
@@ -525,6 +638,334 @@ class TestOregonPrep(unittest.TestCase):
         self.assertEqual(sources["routes.geojson"]["sha256"], sha256_bytes(r_bytes))
         self.assertEqual(sources["zones.geojson"]["disclaimerSet"], "dogami-or")
 
+    def test_archive_and_extracted_input_pins_stay_separate_and_cover_shapefile_and_gdb(self) -> None:
+        # Finding 2: Archive pins must hash the archive artifact actually named by archivePath,
+        # never an extracted file; multifile shapefiles (.shp + .dbf) and .gdb directories require
+        # complete archive/extraction provenance.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archives_dir = root / "archives"
+            inputs_dir = root / "inputs"
+            archives_dir.mkdir()
+            inputs_dir.mkdir()
+
+            zones_path = inputs_dir / "zones.geojson"
+            points_path = inputs_dir / "points.geojson"
+            points_zip = archives_dir / "o1319.zip"
+
+            zones_path.write_text(
+                json.dumps(
+                    {
+                        "type": "FeatureCollection",
+                        "features": [
+                            {
+                                "type": "Feature",
+                                "properties": {
+                                    "OBJECTID": 1,
+                                    "Tsunami_Region": "Local Tsunami Evacuation Zone",
+                                },
+                                "geometry": _rect_poly(-10.08, 20.02, -10.04, 20.06),
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            points_path.write_text(
+                json.dumps(
+                    {
+                        "type": "FeatureCollection",
+                        "features": [
+                            {
+                                "type": "Feature",
+                                "properties": {
+                                    "OBJECTID": 5,
+                                    "Evac_Map": "Alpha Beach",
+                                    "Location": "Upland Park",
+                                },
+                                "geometry": {"type": "Point", "coordinates": [-10.03, 20.04]},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            points_zip.write_bytes(b"PK\x03\x04synthetic-o1319-zip-archive-contents")
+
+            zip_sha, zip_bytes = sha256_file(points_zip)
+            pts_sha, pts_bytes = sha256_file(points_path)
+            self.assertNotEqual(zip_sha, pts_sha)
+
+            # 1) Extracted file whose archivePath points to an actual ZIP on disk:
+            # archiveSha256 MUST equal the ZIP's sha256, while extractedInput records points.geojson.
+            sources_cfg = _sample_or_sources(include_routes=False)
+            sources_cfg["zones"]["archivePath"] = "inputs/zones.geojson"
+            sources_cfg["zones"].pop("archiveSha256")
+            sources_cfg["zones"].pop("archiveBytes")
+            sources_cfg["safePoints"]["archivePath"] = "archives/o1319.zip"
+            sources_cfg["safePoints"].pop("archiveSha256")
+            sources_cfg["safePoints"].pop("archiveBytes")
+
+            out_dir = root / "out-separate"
+            run_oregon_prep(
+                settings_from_dict(
+                    {
+                        "region": "Synthetic Alpha, Oregon",
+                        "state": "OR",
+                        "domain": list(SYNTH_BOUNDS),
+                        "assemblyMap": ["Alpha Beach"],
+                        "paths": {
+                            "dogami_zones": "inputs/zones.geojson",
+                            "dogami_assembly_areas": "inputs/points.geojson",
+                        },
+                        "sources": sources_cfg,
+                    },
+                    root=root,
+                ),
+                output_dir=out_dir,
+            )
+            doc = json.loads((out_dir / "sources.json").read_text(encoding="utf-8"))
+            p_entry = doc["inputs"]["safe-points.geojson"]
+            self.assertEqual(p_entry["archivePath"], "archives/o1319.zip")
+            self.assertEqual(p_entry["archiveSha256"], zip_sha)
+            self.assertEqual(p_entry["archiveBytes"], zip_bytes)
+            self.assertEqual(
+                p_entry["extractedInput"],
+                {
+                    "fromArchivePath": "archives/o1319.zip",
+                    "fromArchiveSha256": zip_sha,
+                    "fromArchiveBytes": zip_bytes,
+                    "path": "inputs/points.geojson",
+                    "sha256": pts_sha,
+                    "bytes": pts_bytes,
+                },
+            )
+
+            # 2) Extracted file whose archivePath differs and is missing on disk without explicit
+            # archiveSha256/archiveBytes MUST fail before creating any output.
+            bad_sources = _sample_or_sources(include_routes=False)
+            bad_sources["safePoints"].pop("archiveSha256")
+            bad_sources["safePoints"].pop("archiveBytes")
+            bad_sources["safePoints"]["archivePath"] = "archives/missing-o1319.zip"
+            out_bad = root / "out-missing-archive-pin"
+            with self.assertRaises(ConfigError):
+                run_oregon_prep(
+                    settings_from_dict(
+                        {
+                            "region": "Synthetic Alpha, Oregon",
+                            "state": "OR",
+                            "domain": list(SYNTH_BOUNDS),
+                            "assemblyMap": ["Alpha Beach"],
+                            "paths": {
+                                "dogami_zones": str(zones_path),
+                                "dogami_assembly_areas": str(points_path),
+                            },
+                            "sources": bad_sources,
+                        },
+                        root=root,
+                    ),
+                    output_dir=out_bad,
+                )
+            self.assertFalse(out_bad.exists())
+
+            # 3) Multi-file shapefile (.shp + .dbf + .shx): cannot use .shp as archivePath,
+            # requires .dbf sidecar, and hashes all components into extractedInput.componentFiles.
+            shp_dir = inputs_dir / "o1319"
+            shp_dir.mkdir()
+            shp_file = shp_dir / "Assembly_Areas.shp"
+            dbf_file = shp_dir / "Assembly_Areas.dbf"
+            shx_file = shp_dir / "Assembly_Areas.shx"
+            shp_file.write_bytes(b"synthetic-shp-geometry")
+            shx_file.write_bytes(b"synthetic-shx-index")
+
+            with self.assertRaises(ConfigError):
+                resolve_archive_pin(
+                    {"archivePath": "inputs/o1319/Assembly_Areas.shp"},
+                    root=root,
+                    label="safePoints",
+                    src_path=shp_file,
+                )
+            # Missing .dbf fails extracted-input pin check
+            with self.assertRaises(ConfigError):
+                build_extracted_input_pin(
+                    shp_file,
+                    root=root,
+                    archive_path="archives/o1319.zip",
+                    archive_sha256=zip_sha,
+                    archive_bytes=zip_bytes,
+                )
+            # With .dbf present, componentFiles includes .dbf, .shp, .shx hashes
+            dbf_file.write_bytes(b"synthetic-dbf-attributes")
+            shp_pin = build_extracted_input_pin(
+                shp_file,
+                root=root,
+                archive_path="archives/o1319.zip",
+                archive_sha256=zip_sha,
+                archive_bytes=zip_bytes,
+            )
+            self.assertEqual(shp_pin["format"], "shapefile")
+            self.assertEqual(shp_pin["fromArchivePath"], "archives/o1319.zip")
+            self.assertEqual(
+                shp_pin["componentFiles"],
+                [
+                    {
+                        "name": "Assembly_Areas.dbf",
+                        "sha256": sha256_file(dbf_file)[0],
+                        "bytes": sha256_file(dbf_file)[1],
+                    },
+                    {
+                        "name": "Assembly_Areas.shp",
+                        "sha256": sha256_file(shp_file)[0],
+                        "bytes": sha256_file(shp_file)[1],
+                    },
+                    {
+                        "name": "Assembly_Areas.shx",
+                        "sha256": sha256_file(shx_file)[0],
+                        "bytes": sha256_file(shx_file)[1],
+                    },
+                ],
+            )
+
+            # 4) Unpinned .gdb directory for O-15-02 routes MUST fail before any output is written.
+            routes_gdb = inputs_dir / "o1502_routes.gdb"
+            routes_gdb.mkdir()
+            gdb_sources = _sample_or_sources(include_routes=True)
+            gdb_sources["routes"].pop("archiveSha256")
+            gdb_sources["routes"].pop("archiveBytes")
+            out_gdb_unpinned = root / "out-gdb-unpinned"
+            with self.assertRaises(ConfigError):
+                run_oregon_prep(
+                    settings_from_dict(
+                        {
+                            "region": "Synthetic Alpha, Oregon",
+                            "state": "OR",
+                            "domain": list(SYNTH_BOUNDS),
+                            "assemblyMap": ["Alpha Beach"],
+                            "paths": {
+                                "dogami_zones": str(zones_path),
+                                "dogami_assembly_areas": str(points_path),
+                                "o1502_routes_gdb": str(routes_gdb),
+                            },
+                            "sources": gdb_sources,
+                        },
+                        root=root,
+                    ),
+                    output_dir=out_gdb_unpinned,
+                )
+            self.assertFalse(out_gdb_unpinned.exists())
+
+    def test_real_data_oregon_verifier_enforces_counts_ids_geometry_and_archive_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            zones_path = root / "zones.geojson"
+            points_path = root / "points.geojson"
+            out_dir = root / "prepared"
+            zones_path.write_text(
+                json.dumps(
+                    {
+                        "type": "FeatureCollection",
+                        "features": [
+                            {
+                                "type": "Feature",
+                                "properties": {
+                                    "OBJECTID": 10,
+                                    "Tsunami_Region": "Local Tsunami Evacuation Zone",
+                                },
+                                "geometry": _rect_poly(-10.08, 20.02, -10.04, 20.06),
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            points_path.write_text(
+                json.dumps(
+                    {
+                        "type": "FeatureCollection",
+                        "features": [
+                            {
+                                "type": "Feature",
+                                "properties": {
+                                    "OBJECTID": 7,
+                                    "Evac_Map": "Alpha Beach",
+                                    "Location": "Ridge Lot",
+                                },
+                                "geometry": {"type": "Point", "coordinates": [-10.05, 20.04]},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg = settings_from_dict(
+                {
+                    "region": "Synthetic Alpha, Oregon",
+                    "state": "OR",
+                    "domain": list(SYNTH_BOUNDS),
+                    "assemblyMap": ["Alpha Beach"],
+                    "paths": {
+                        "dogami_zones": str(zones_path),
+                        "dogami_assembly_areas": str(points_path),
+                    },
+                    "sources": _sample_or_sources(include_routes=False),
+                },
+                root=root,
+            )
+            summary = run_oregon_prep(cfg, output_dir=out_dir)
+
+            # Default archive-input mode expects .shp -> fails when configured with .geojson!
+            with self.assertRaises(AssertionError):
+                _verify_oregon_real_data_outputs(
+                    self, cfg=cfg, summary=summary, out_dir=out_dir, expectations={}
+                )
+
+            # Wrong expected ID fails
+            with self.assertRaises(AssertionError):
+                _verify_oregon_real_data_outputs(
+                    self,
+                    cfg=cfg,
+                    summary=summary,
+                    out_dir=out_dir,
+                    expectations={
+                        "expectedPointsExtension": ".geojson",
+                        "expectedSafePointIds": ["o1319-asm-999"],
+                    },
+                )
+
+            # Exact pinned expectations pass
+            _verify_oregon_real_data_outputs(
+                self,
+                cfg=cfg,
+                summary=summary,
+                out_dir=out_dir,
+                expectations={
+                    "expectedPointsExtension": ".geojson",
+                    "expectedZoneCount": 1,
+                    "expectedSafePointCount": 1,
+                    "expectedZoneIds": ["otgc1-z10"],
+                    "expectedSafePointIds": ["o1319-asm-7"],
+                    "expectedZoneChecks": [
+                        {"id": "otgc1-z10", "tsunamiSource": "local", "geometryType": "Polygon"}
+                    ],
+                    "expectedSafePointSamples": [
+                        {"id": "o1319-asm-7", "name": "Ridge Lot", "coordinates": [-10.05, 20.04]}
+                    ],
+                },
+            )
+
+            # Empty zones FeatureCollection MUST fail
+            (out_dir / "zones.geojson").write_text(
+                json.dumps({"type": "FeatureCollection", "features": []}), encoding="utf-8"
+            )
+            with self.assertRaises(AssertionError):
+                _verify_oregon_real_data_outputs(
+                    self,
+                    cfg=cfg,
+                    summary=summary,
+                    out_dir=out_dir,
+                    expectations={"expectedPointsExtension": ".geojson"},
+                )
+
     @unittest.skipUnless(
         os.environ.get("EVACUP_REAL_PREP_CONFIG"),
         "Real-data Oregon prep test skipped when EVACUP_REAL_PREP_CONFIG is unset",
@@ -534,20 +975,22 @@ class TestOregonPrep(unittest.TestCase):
         cfg = load_settings(cfg_path)
         if cfg.state is not None and cfg.state != "OR":
             self.skipTest(f"EVACUP_REAL_PREP_CONFIG targets state {cfg.state!r}, not 'OR'")
+        expectations = (cfg.extra or {}).get("realDataExpectations")
+        self.assertIsInstance(
+            expectations,
+            dict,
+            "Real-data Oregon config must pin literal fixture assertions in 'realDataExpectations'",
+        )
+        assert isinstance(expectations, dict)
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "prepared-or"
             summary = run_oregon_prep(cfg, output_dir=out_dir)
-            self.assertEqual(summary["disclaimerSet"], "dogami-or")
-            for filename in ("zones.geojson", "safe-points.geojson", "sources.json"):
-                self.assertTrue((out_dir / filename).is_file(), f"Missing {filename}")
-            sources_doc = json.loads((out_dir / "sources.json").read_text(encoding="utf-8"))
-            self.assertEqual(
-                sources_doc["inputs"]["zones.geojson"]["sha256"],
-                sha256_bytes((out_dir / "zones.geojson").read_bytes()),
-            )
-            self.assertEqual(
-                sources_doc["inputs"]["safe-points.geojson"]["sha256"],
-                sha256_bytes((out_dir / "safe-points.geojson").read_bytes()),
+            _verify_oregon_real_data_outputs(
+                self,
+                cfg=cfg,
+                summary=summary,
+                out_dir=out_dir,
+                expectations=expectations,
             )
 
 

@@ -21,16 +21,18 @@ from pathlib import Path
 from typing import Any
 
 from .common import (
+    build_extracted_input_pin,
     build_source_entry,
     canonical_json_bytes,
     clip_area_to_bounds,
     clip_lines_to_bounds,
     extract_object_id,
+    is_gdb_directory_path,
     make_source_id,
     point_in_bounds,
     quantize_coord,
+    resolve_archive_pin,
     sha256_bytes,
-    sha256_file,
     sort_features,
     write_geojson,
     write_sources_json,
@@ -240,20 +242,6 @@ def _validate_source_meta(meta: Any, label: str) -> dict[str, Any]:
     return dict(meta)
 
 
-def _with_file_pin_defaults(meta: Mapping[str, Any], src_path: Path) -> dict[str, Any]:
-    """Attach sha256/bytes of a pinned regular source file if archiveSha256 was not already provided."""
-    enriched = dict(meta)
-    if (
-        "archiveSha256" not in enriched
-        and "archiveBytes" not in enriched
-        and src_path.is_file()
-    ):
-        digest, size = sha256_file(src_path)
-        enriched["archiveSha256"] = digest
-        enriched["archiveBytes"] = size
-    return enriched
-
-
 def build_oregon_sources(
     *,
     zones_bytes: bytes,
@@ -263,6 +251,9 @@ def build_oregon_sources(
     zones_meta: Mapping[str, Any],
     safe_points_meta: Mapping[str, Any],
     routes_meta: Mapping[str, Any] | None = None,
+    zones_extracted_input: Mapping[str, Any] | None = None,
+    safe_points_extracted_input: Mapping[str, Any] | None = None,
+    routes_extracted_input: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build deterministic ``sources.json`` input entries for prepared Oregon outputs."""
     inputs: dict[str, dict[str, Any]] = {
@@ -279,10 +270,11 @@ def build_oregon_sources(
             retrieved_at=retrieved_at,
             pinned_url=str(zones_meta["pinnedUrl"]),
             archive_path=str(zones_meta["archivePath"]),
+            archive_sha256=zones_meta.get("archiveSha256"),  # type: ignore[arg-type]
+            archive_bytes=zones_meta.get("archiveBytes"),  # type: ignore[arg-type]
             sha256=sha256_bytes(zones_bytes),
             byte_length=len(zones_bytes),
-            archive_sha256=zones_meta.get("archiveSha256"),
-            archive_bytes=zones_meta.get("archiveBytes"),
+            extracted_input=zones_extracted_input,
         ),
         "safe-points.geojson": build_source_entry(
             source_id=str(safe_points_meta["id"]),
@@ -296,10 +288,11 @@ def build_oregon_sources(
             retrieved_at=retrieved_at,
             pinned_url=str(safe_points_meta["pinnedUrl"]),
             archive_path=str(safe_points_meta["archivePath"]),
+            archive_sha256=safe_points_meta.get("archiveSha256"),  # type: ignore[arg-type]
+            archive_bytes=safe_points_meta.get("archiveBytes"),  # type: ignore[arg-type]
             sha256=sha256_bytes(safe_points_bytes),
             byte_length=len(safe_points_bytes),
-            archive_sha256=safe_points_meta.get("archiveSha256"),
-            archive_bytes=safe_points_meta.get("archiveBytes"),
+            extracted_input=safe_points_extracted_input,
         ),
     }
     if routes_bytes is not None and routes_meta is not None:
@@ -315,10 +308,11 @@ def build_oregon_sources(
             retrieved_at=retrieved_at,
             pinned_url=str(routes_meta["pinnedUrl"]),
             archive_path=str(routes_meta["archivePath"]),
+            archive_sha256=routes_meta.get("archiveSha256"),  # type: ignore[arg-type]
+            archive_bytes=routes_meta.get("archiveBytes"),  # type: ignore[arg-type]
             sha256=sha256_bytes(routes_bytes),
             byte_length=len(routes_bytes),
-            archive_sha256=routes_meta.get("archiveSha256"),
-            archive_bytes=routes_meta.get("archiveBytes"),
+            extracted_input=routes_extracted_input,
         )
     return dict(sorted(inputs.items()))
 
@@ -453,9 +447,51 @@ def run_oregon_prep(settings: PackSettings, *, output_dir: Path | None = None) -
     if assembly_map is None:
         raise ConfigError("Oregon prep requires 'assemblyMap' (list of map names or '*')")
 
-    retrieved_at, zones_meta, safe_points_meta, routes_meta = _require_oregon_sources_config(
-        settings, has_routes=routes_path is not None
+    retrieved_at, raw_zones_meta, raw_safe_points_meta, raw_routes_meta = (
+        _require_oregon_sources_config(settings, has_routes=routes_path is not None)
     )
+
+    # Resolve archive pins and extracted-input pins BEFORE writing any output files.
+    zones_meta = resolve_archive_pin(
+        raw_zones_meta, root=settings.root, label="zones", src_path=zones_src_path
+    )
+    safe_points_meta = resolve_archive_pin(
+        raw_safe_points_meta, root=settings.root, label="safePoints", src_path=points_src_path
+    )
+    routes_meta: dict[str, Any] | None = None
+    if routes_path is not None and raw_routes_meta is not None:
+        routes_meta = resolve_archive_pin(
+            raw_routes_meta, root=settings.root, label="routes", src_path=routes_path
+        )
+
+    zones_extracted = build_extracted_input_pin(
+        zones_src_path,
+        root=settings.root,
+        archive_path=str(zones_meta["archivePath"]),
+        archive_sha256=str(zones_meta["archiveSha256"]),
+        archive_bytes=int(zones_meta["archiveBytes"]),
+    )
+    safe_points_extracted = build_extracted_input_pin(
+        points_src_path,
+        root=settings.root,
+        archive_path=str(safe_points_meta["archivePath"]),
+        archive_sha256=str(safe_points_meta["archiveSha256"]),
+        archive_bytes=int(safe_points_meta["archiveBytes"]),
+    )
+    routes_extracted: dict[str, Any] | None = None
+    if routes_path is not None and routes_meta is not None:
+        routes_extracted = build_extracted_input_pin(
+            routes_path,
+            root=settings.root,
+            archive_path=str(routes_meta["archivePath"]),
+            archive_sha256=str(routes_meta["archiveSha256"]),
+            archive_bytes=int(routes_meta["archiveBytes"]),
+            gdb_layers=(
+                [layer for layer, _ in DOGAMI_ROUTE_LAYERS]
+                if is_gdb_directory_path(routes_path)
+                else None
+            ),
+        )
 
     extra = settings.extra or {}
     use_shapely_repair = bool(extra.get("useShapelyRepair", False))
@@ -470,6 +506,10 @@ def run_oregon_prep(settings: PackSettings, *, output_dir: Path | None = None) -
         settings.bounds,
         assembly_map,
     )
+    routes_fc: dict[str, Any] | None = None
+    if routes_path is not None:
+        routes_fc = prepare_oregon_routes(_read_oregon_routes_gdb(routes_path), settings.bounds)
+        assert routes_fc is not None
 
     out_dir.mkdir(parents=True, exist_ok=True)
     zones_bytes, zones_sha = write_geojson(out_dir / "zones.geojson", zones_fc["features"])
@@ -479,9 +519,7 @@ def run_oregon_prep(settings: PackSettings, *, output_dir: Path | None = None) -
 
     routes_bytes: bytes | None = None
     routes_summary: dict[str, Any] | None = None
-    if routes_path is not None:
-        routes_fc = prepare_oregon_routes(_read_oregon_routes_gdb(routes_path), settings.bounds)
-        assert routes_fc is not None
+    if routes_fc is not None:
         routes_bytes, routes_sha = write_geojson(out_dir / "routes.geojson", routes_fc["features"])
         routes_summary = {
             "path": str(out_dir / "routes.geojson"),
@@ -495,13 +533,12 @@ def run_oregon_prep(settings: PackSettings, *, output_dir: Path | None = None) -
         safe_points_bytes=points_bytes,
         routes_bytes=routes_bytes,
         retrieved_at=retrieved_at,
-        zones_meta=_with_file_pin_defaults(zones_meta, zones_src_path),
-        safe_points_meta=_with_file_pin_defaults(safe_points_meta, points_src_path),
-        routes_meta=(
-            _with_file_pin_defaults(routes_meta, routes_path)
-            if routes_meta is not None and routes_path is not None
-            else None
-        ),
+        zones_meta=zones_meta,
+        safe_points_meta=safe_points_meta,
+        routes_meta=routes_meta,
+        zones_extracted_input=zones_extracted,
+        safe_points_extracted_input=safe_points_extracted,
+        routes_extracted_input=routes_extracted,
     )
     sources_doc: dict[str, Any] = {
         "region": settings.region,

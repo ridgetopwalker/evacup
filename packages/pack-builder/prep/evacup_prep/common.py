@@ -6,17 +6,21 @@ import hashlib
 import json
 import math
 from collections.abc import Iterable, Mapping, Sequence
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from .settings import Bounds
+from .settings import Bounds, ConfigError
 
 COORD_PRECISION = 7
 _EPS = 1e-10
+_SHAPEFILE_SIDECAR_SUFFIXES: tuple[str, ...] = (".shp", ".shx", ".dbf", ".prj", ".cpg")
 
 Point2D = tuple[float, float]
 IntPoint2D = tuple[int, int]
+FracPoint2D = tuple[Fraction, Fraction]
 Segment = tuple[Point2D, Point2D]
+FracSegment = tuple[FracPoint2D, FracPoint2D]
 
 
 class InvalidGeometryError(ValueError):
@@ -100,70 +104,88 @@ def _pos_key(pt: Point2D) -> str:
     return f"{pt[0]:.10f},{pt[1]:.10f}"
 
 
-def _signed_area(ring: Sequence[Point2D]) -> float:
-    if len(ring) < 4:
-        return 0.0
-    x0, y0 = ring[0]
-    area = 0.0
-    for idx in range(1, len(ring)):
-        ax, ay = ring[idx - 1]
-        bx, by = ring[idx]
-        area += (ax - x0) * (by - y0) - (bx - x0) * (ay - y0)
-    return area / 2.0
+def _float_to_fraction(val: float) -> Fraction:
+    return Fraction(str(float(val)))
 
 
-def _point_on_segment(pt: Point2D, a: Point2D, b: Point2D) -> bool:
-    px, py = pt
-    ax, ay = a
-    bx, by = b
-    cross = (px - ax) * (by - ay) - (py - ay) * (bx - ax)
-    if abs(cross) > _EPS * max(1.0, abs(bx - ax) + abs(by - ay)):
-        return False
+def _bounds_to_fractions(bounds: Bounds) -> tuple[Fraction, Fraction, Fraction, Fraction]:
     return (
-        min(ax, bx) - _EPS <= px <= max(ax, bx) + _EPS
-        and min(ay, by) - _EPS <= py <= max(ay, by) + _EPS
+        _float_to_fraction(bounds[0]),
+        _float_to_fraction(bounds[1]),
+        _float_to_fraction(bounds[2]),
+        _float_to_fraction(bounds[3]),
     )
 
 
-def _point_in_ring(pt: Point2D, ring: Sequence[Point2D]) -> bool:
+def _to_frac_ring(raw_ring: Sequence[Sequence[float]], scale: int) -> list[FracPoint2D]:
+    pts = [
+        (
+            Fraction(int(round(float(c[0]) * scale)), scale),
+            Fraction(int(round(float(c[1]) * scale)), scale),
+        )
+        for c in raw_ring
+    ]
+    if not pts:
+        return []
+    deduped: list[FracPoint2D] = [pts[0]]
+    for pt in pts[1:]:
+        if pt != deduped[-1]:
+            deduped.append(pt)
+    if deduped and deduped[0] != deduped[-1]:
+        deduped.append(deduped[0])
+    return deduped
+
+
+def _frac_orient(a: FracPoint2D, b: FracPoint2D, c: FracPoint2D) -> Fraction:
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def _frac_signed_area2(ring: Sequence[FracPoint2D]) -> Fraction:
+    if len(ring) < 4:
+        return Fraction(0)
+    x0, y0 = ring[0]
+    area2 = Fraction(0)
+    for idx in range(1, len(ring)):
+        ax, ay = ring[idx - 1]
+        bx, by = ring[idx]
+        area2 += (ax - x0) * (by - y0) - (bx - x0) * (ay - y0)
+    return area2
+
+
+def _frac_point_on_segment(pt: FracPoint2D, a: FracPoint2D, b: FracPoint2D) -> bool:
+    if _frac_orient(a, b, pt) != 0:
+        return False
+    return (
+        min(a[0], b[0]) <= pt[0] <= max(a[0], b[0])
+        and min(a[1], b[1]) <= pt[1] <= max(a[1], b[1])
+    )
+
+
+def _frac_point_in_ring_status(pt: FracPoint2D, ring: Sequence[FracPoint2D]) -> str:
+    """Return ``'boundary'``, ``'inside'``, or ``'outside'`` using exact rational arithmetic."""
     px, py = pt
     inside = False
     for idx in range(1, len(ring)):
         a = ring[idx - 1]
         b = ring[idx]
-        if _point_on_segment(pt, a, b):
-            return True
+        if _frac_point_on_segment(pt, a, b):
+            return "boundary"
         ax, ay = a
         bx, by = b
         if (ay > py) != (by > py):
-            x_intersect = ax + (py - ay) * (bx - ax) / (by - ay)
-            if px <= x_intersect:
+            lhs = (px - ax) * (by - ay)
+            rhs = (py - ay) * (bx - ax)
+            if (by > ay and lhs < rhs) or (ay > by and lhs > rhs):
                 inside = not inside
-    return inside
+    return "inside" if inside else "outside"
 
 
-def _point_in_ring_strict(pt: Point2D, ring: Sequence[Point2D]) -> bool:
-    px, py = pt
-    inside = False
-    for idx in range(1, len(ring)):
-        a = ring[idx - 1]
-        b = ring[idx]
-        if _point_on_segment(pt, a, b):
-            return False
-        ax, ay = a
-        bx, by = b
-        if (ay > py) != (by > py):
-            x_intersect = ax + (py - ay) * (bx - ax) / (by - ay)
-            if px < x_intersect:
-                inside = not inside
-    return inside
-
-
-def _point_in_polygon_strict(pt: Point2D, rings: Sequence[Sequence[Point2D]]) -> bool:
-    if not rings or not _point_in_ring_strict(pt, rings[0]):
+def _frac_point_in_polygon_strict(pt: FracPoint2D, rings: Sequence[Sequence[FracPoint2D]]) -> bool:
+    """Return True iff exact rational point ``pt`` lies strictly inside ``rings[0]`` and outside all holes."""
+    if not rings or _frac_point_in_ring_status(pt, rings[0]) != "inside":
         return False
     for hole in rings[1:]:
-        if _point_in_ring(pt, hole):
+        if _frac_point_in_ring_status(pt, hole) != "outside":
             return False
     return True
 
@@ -447,12 +469,97 @@ def _validate_quantized_polygon_rings(
                 raise InvalidGeometryError(f"{context} hole #{i} is nested inside hole #{j}")
 
 
+def _int_point_in_polygon_interior(
+    pt: IntPoint2D,
+    poly_rings: Sequence[Sequence[IntPoint2D]],
+) -> bool:
+    """Return True iff exact integer point ``pt`` lies strictly inside the filled polygon."""
+    if not poly_rings or _int_point_in_ring_status(pt, poly_rings[0]) != "inside":
+        return False
+    for hole in poly_rings[1:]:
+        if _int_point_in_ring_status(pt, hole) != "outside":
+            return False
+    return True
+
+
+def _ring_has_subsegment_in_polygon_interior(
+    ring_src: Sequence[IntPoint2D],
+    poly_dst: Sequence[Sequence[IntPoint2D]],
+    contacts_on_src: set[IntPoint2D],
+) -> bool:
+    """Return True iff any open sub-segment of ``ring_src`` enters the filled interior of ``poly_dst``."""
+    doubled_dst = [[(p[0] * 2, p[1] * 2) for p in r] for r in poly_dst]
+    for idx in range(1, len(ring_src)):
+        u = ring_src[idx - 1]
+        v = ring_src[idx]
+        inner_pts = [
+            c for c in contacts_on_src if c != u and c != v and _int_point_on_segment(c, u, v)
+        ]
+        if inner_pts:
+            inner_pts.sort(key=lambda p: (p[0] - u[0]) ** 2 + (p[1] - u[1]) ** 2)
+        chain = [u, *inner_pts, v]
+        for k in range(1, len(chain)):
+            p0 = chain[k - 1]
+            p1 = chain[k]
+            mid2 = (p0[0] + p1[0], p0[1] + p1[1])
+            if _int_point_in_polygon_interior(mid2, doubled_dst):
+                return True
+    return False
+
+
+def _int_ring_bbox(ring: Sequence[IntPoint2D]) -> tuple[int, int, int, int]:
+    xs = [p[0] for p in ring]
+    ys = [p[1] for p in ring]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def _validate_quantized_multipolygon_components(
+    all_int_polys: Sequence[Sequence[Sequence[IntPoint2D]]],
+    *,
+    context: str,
+) -> None:
+    """Validate OGC Simple Features relationships across all component polygons of a MultiPolygon."""
+    if len(all_int_polys) < 2:
+        return
+    bboxes = [_int_ring_bbox(poly[0]) for poly in all_int_polys]
+    for i in range(len(all_int_polys)):
+        min_x_i, min_y_i, max_x_i, max_y_i = bboxes[i]
+        poly_i = all_int_polys[i]
+        for j in range(i + 1, len(all_int_polys)):
+            min_x_j, min_y_j, max_x_j, max_y_j = bboxes[j]
+            if max_x_i < min_x_j or max_x_j < min_x_i or max_y_i < min_y_j or max_y_j < min_y_i:
+                continue
+            poly_j = all_int_polys[j]
+            contacts: set[IntPoint2D] = set()
+            for r_a in poly_i:
+                for r_b in poly_j:
+                    contacts.update(
+                        _check_ring_pair_topology(
+                            r_a,
+                            r_b,
+                            context=(
+                                f"{context} components [{i}] and [{j}] overlap or share a boundary edge"
+                            ),
+                        )
+                    )
+            if _ring_has_subsegment_in_polygon_interior(poly_j[0], poly_i, contacts):
+                raise InvalidGeometryError(
+                    f"{context} component [{j}] overlaps or is nested inside component [{i}]; "
+                    "repair geometry with GEOS/Shapely make_valid"
+                )
+            if _ring_has_subsegment_in_polygon_interior(poly_i[0], poly_j, contacts):
+                raise InvalidGeometryError(
+                    f"{context} component [{i}] overlaps or is nested inside component [{j}]; "
+                    "repair geometry with GEOS/Shapely make_valid"
+                )
+
+
 def validate_quantized_area_geometry(
     geometry: Mapping[str, Any],
     *,
     precision: int = COORD_PRECISION,
 ) -> None:
-    """Validate that a GeoJSON Polygon/MultiPolygon is valid at ``10^-precision`` deg."""
+    """Validate that a GeoJSON Polygon/MultiPolygon is valid as a whole at ``10^-precision`` deg."""
     geom_type = geometry.get("type")
     if geom_type == "Polygon":
         polys = [geometry["coordinates"]]
@@ -461,9 +568,13 @@ def validate_quantized_area_geometry(
     else:
         raise ValueError(f"Expected Polygon or MultiPolygon, got {geom_type!r}")
     scale = 10**precision
+    all_int_polys: list[list[list[IntPoint2D]]] = []
     for p_idx, poly in enumerate(polys):
         int_rings = [_to_int_ring(r, scale) for r in poly]
         _validate_quantized_polygon_rings(int_rings, context=f"{geom_type}[{p_idx}]")
+        all_int_polys.append(int_rings)
+    if geom_type == "MultiPolygon":
+        _validate_quantized_multipolygon_components(all_int_polys, context="MultiPolygon")
 
 
 def _extract_polygonal_coords(geom: Any) -> list[Any]:
@@ -626,127 +737,183 @@ def clip_lines_to_bounds(
     return {"type": "MultiLineString", "coordinates": clipped_paths}
 
 
-def _split_pinched_ring(ring: Sequence[Point2D]) -> list[list[Point2D]]:
+def _frac_clip_segment_to_bounds(
+    a: FracPoint2D,
+    b: FracPoint2D,
+    bounds: tuple[Fraction, Fraction, Fraction, Fraction],
+) -> FracSegment | None:
+    """Clip a 2D rational segment to ``bounds`` using exact Liang-Barsky arithmetic."""
+    west, south, east, north = bounds
+    start = Fraction(0)
+    end = Fraction(1)
+    dx = b[0] - a[0]
+    dy = b[1] - a[1]
+    for direction, distance in (
+        (-dx, a[0] - west),
+        (dx, east - a[0]),
+        (-dy, a[1] - south),
+        (dy, north - a[1]),
+    ):
+        if direction == 0:
+            if distance < 0:
+                return None
+        else:
+            t = distance / direction
+            if direction < 0:
+                if t > start:
+                    start = t
+            else:
+                if t < end:
+                    end = t
+            if start > end:
+                return None
+
+    def _pt(t: Fraction) -> FracPoint2D:
+        if t == 0:
+            return a
+        if t == 1:
+            return b
+        return (a[0] + t * dx, a[1] + t * dy)
+
+    return (_pt(start), _pt(end))
+
+
+def _frac_split_pinched_ring(ring: Sequence[FracPoint2D]) -> list[list[FracPoint2D]]:
     """Decompose a traced closed cycle with repeated vertices into simple closed rings."""
     pts = list(ring[:-1])
-    simple_rings: list[list[Point2D]] = []
-    stack: list[Point2D] = []
-    pos_index: dict[str, int] = {}
+    simple_rings: list[list[FracPoint2D]] = []
+    stack: list[FracPoint2D] = []
+    pos_index: dict[FracPoint2D, int] = {}
     for pt in pts:
-        key = _pos_key(pt)
-        if key in pos_index:
-            idx = pos_index[key]
+        if pt in pos_index:
+            idx = pos_index[pt]
             sub = stack[idx:] + [pt]
             for removed in stack[idx + 1 :]:
-                pos_index.pop(_pos_key(removed), None)
+                pos_index.pop(removed, None)
             stack = stack[: idx + 1]
-            if len(sub) >= 4 and abs(_signed_area(sub)) > 1e-18:
+            if len(sub) >= 4 and _frac_signed_area2(sub) != 0:
                 simple_rings.append(sub)
         else:
-            pos_index[key] = len(stack)
+            pos_index[pt] = len(stack)
             stack.append(pt)
     if len(stack) >= 3:
         outer = stack + [stack[0]]
-        if len(outer) >= 4 and abs(_signed_area(outer)) > 1e-18:
+        if len(outer) >= 4 and _frac_signed_area2(outer) != 0:
             simple_rings.append(outer)
     return simple_rings
 
 
-def _trace_rings(segments: Sequence[Segment]) -> list[list[Point2D]]:
-    outgoing: dict[str, list[Segment]] = {}
-    unused: set[Segment] = set()
+def _frac_turn_sector_and_vec(
+    a: FracPoint2D,
+    b: FracPoint2D,
+    to: FracPoint2D,
+) -> tuple[int, Fraction, Fraction]:
+    """Compute exact sector and rotated coordinates for clockwise turn ``(back - dir) % 2pi``."""
+    bx = a[0] - b[0]
+    by = a[1] - b[1]
+    dx = to[0] - b[0]
+    dy = to[1] - b[1]
+    u = dx * bx + dy * by
+    w = by * dx - bx * dy
+    if w == 0:
+        sector = 0 if u > 0 else 2
+    elif w > 0:
+        sector = 1
+    else:
+        sector = 3
+    return (sector, u, w)
+
+
+def _frac_turn_is_smaller(
+    lhs: tuple[int, Fraction, Fraction],
+    rhs: tuple[int, Fraction, Fraction],
+) -> bool:
+    """Return True iff clockwise turn ``lhs`` is strictly smaller than ``rhs``."""
+    sec_l, u_l, w_l = lhs
+    sec_r, u_r, w_r = rhs
+    if sec_l != sec_r:
+        return sec_l < sec_r
+    if sec_l in (0, 2):
+        return False
+    return (u_l * w_r - w_l * u_r) > 0
+
+
+def _frac_trace_rings(segments: Sequence[FracSegment]) -> list[list[FracPoint2D]]:
+    outgoing: dict[FracPoint2D, list[FracSegment]] = {}
+    unused: set[FracSegment] = set()
     for seg in segments:
-        key = _pos_key(seg[0])
-        outgoing.setdefault(key, []).append(seg)
+        outgoing.setdefault(seg[0], []).append(seg)
         unused.add(seg)
 
     for edges in outgoing.values():
         edges.sort()
 
-    rings: list[list[Point2D]] = []
+    rings: list[list[FracPoint2D]] = []
     ordered_segments = sorted(segments)
     for seed in ordered_segments:
         if seed not in unused:
             continue
-        ring: list[Point2D] = [seed[0]]
+        ring: list[FracPoint2D] = [seed[0]]
         current = seed
         while True:
             a, b = current
             unused.remove(current)
-            outgoing[_pos_key(a)].remove(current)
-            if _pos_key(b) == _pos_key(ring[0]):
+            outgoing[a].remove(current)
+            if b == ring[0]:
                 ring.append(ring[0])
                 break
             ring.append(b)
-            back = math.atan2(a[1] - b[1], a[0] - b[0])
-            candidates = outgoing.get(_pos_key(b), [])
-            best_next: Segment | None = None
-            smallest_turn = math.inf
+            candidates = outgoing.get(b, [])
+            best_next: FracSegment | None = None
+            best_turn: tuple[int, Fraction, Fraction] | None = None
             for cand in candidates:
-                to = cand[1]
-                direction = math.atan2(to[1] - b[1], to[0] - b[0])
-                turn = (back - direction + 2.0 * math.pi) % (2.0 * math.pi)
-                if turn < smallest_turn:
-                    smallest_turn = turn
+                turn_info = _frac_turn_sector_and_vec(a, b, cand[1])
+                if best_turn is None or _frac_turn_is_smaller(turn_info, best_turn):
+                    best_turn = turn_info
                     best_next = cand
             if best_next is None:
                 raise InvalidGeometryError("Cannot reconstruct clipped polygon boundary")
             current = best_next
-        rings.extend(_split_pinched_ring(ring))
+        rings.extend(_frac_split_pinched_ring(ring))
     return rings
 
 
-def _normalize_ring(raw_ring: Sequence[Sequence[float]]) -> list[Point2D]:
-    pts: list[Point2D] = [(float(c[0]), float(c[1])) for c in raw_ring]
-    if not pts:
-        return []
-    deduped: list[Point2D] = [pts[0]]
-    for pt in pts[1:]:
-        if _pos_key(pt) != _pos_key(deduped[-1]):
-            deduped.append(pt)
-    if deduped and _pos_key(deduped[0]) != _pos_key(deduped[-1]):
-        deduped.append(deduped[0])
-    return deduped
-
-
-def _min_inward_ray_hit(
-    origin: Point2D,
-    normal: Point2D,
-    oriented_rings: Sequence[Sequence[Point2D]],
-) -> float | None:
-    """Return smallest strictly positive distance from ``origin`` along ``normal`` to any ring edge."""
+def _frac_min_inward_ray_hit(
+    origin: FracPoint2D,
+    normal: tuple[int, int],
+    oriented_rings: Sequence[Sequence[FracPoint2D]],
+) -> Fraction | None:
+    """Return exact smallest strictly positive distance from ``origin`` along ``normal`` to any ring edge."""
     ox, oy = origin
     nx, ny = normal
-    best_t: float | None = None
+    best_t: Fraction | None = None
     for ring in oriented_rings:
         for idx in range(1, len(ring)):
             px, py = ring[idx - 1]
             qx, qy = ring[idx]
-            if ny == 0.0:
-                # Horizontal inward ray y = oy, x = ox + t * nx
-                if abs(py - qy) <= _EPS:
-                    if abs(py - oy) <= _EPS:
+            if ny == 0:
+                if py == qy:
+                    if py == oy:
                         for cand_x in (px, qx):
                             t = (cand_x - ox) * nx
-                            if t > _EPS and (best_t is None or t < best_t):
+                            if t > 0 and (best_t is None or t < best_t):
                                 best_t = t
-                elif min(py, qy) - _EPS <= oy <= max(py, qy) + _EPS:
+                elif min(py, qy) <= oy <= max(py, qy):
                     x_int = px + (oy - py) * (qx - px) / (qy - py)
                     t = (x_int - ox) * nx
-                    if t > _EPS and (best_t is None or t < best_t):
+                    if t > 0 and (best_t is None or t < best_t):
                         best_t = t
             else:
-                # Vertical inward ray x = ox, y = oy + t * ny
-                if abs(px - qx) <= _EPS:
-                    if abs(px - ox) <= _EPS:
+                if px == qx:
+                    if px == ox:
                         for cand_y in (py, qy):
                             t = (cand_y - oy) * ny
-                            if t > _EPS and (best_t is None or t < best_t):
+                            if t > 0 and (best_t is None or t < best_t):
                                 best_t = t
-                elif min(px, qx) - _EPS <= ox <= max(px, qx) + _EPS:
+                elif min(px, qx) <= ox <= max(px, qx):
                     y_int = py + (ox - px) * (qy - py) / (qx - px)
                     t = (y_int - oy) * ny
-                    if t > _EPS and (best_t is None or t < best_t):
+                    if t > 0 and (best_t is None or t < best_t):
                         best_t = t
     return best_t
 
@@ -785,70 +952,73 @@ def _poly_bbox_intersects_bounds(
 
 
 def _clip_validated_polygon(
-    rings: Sequence[list[Point2D]],
-    bounds: Bounds,
-) -> list[list[list[Point2D]]]:
+    rings: Sequence[list[FracPoint2D]],
+    bounds: tuple[Fraction, Fraction, Fraction, Fraction],
+) -> list[list[list[FracPoint2D]]]:
     if not rings:
         return []
 
-    oriented_rings: list[list[Point2D]] = []
+    oriented_rings: list[list[FracPoint2D]] = []
     for idx, source_ring in enumerate(rings):
-        area = _signed_area(source_ring)
-        if abs(area) <= 1e-18:
+        area2 = _frac_signed_area2(source_ring)
+        if area2 == 0:
             raise InvalidGeometryError("Validated polygon ring unexpectedly has zero area")
-        ring = source_ring if ((area > 0.0) == (idx == 0)) else list(reversed(source_ring))
+        ring = source_ring if ((area2 > 0) == (idx == 0)) else list(reversed(source_ring))
         oriented_rings.append(ring)
 
-    if all(all(point_in_bounds(x, y, bounds) for x, y in ring) for ring in oriented_rings):
+    west, south, east, north = bounds
+    if all(
+        all(west <= x <= east and south <= y <= north for x, y in ring)
+        for ring in oriented_rings
+    ):
         return [oriented_rings]
 
-    west, south, east, north = bounds
     # (axis, at, start, end, forward, inward_normal)
     sides = (
-        (1, south, west, east, True, (0.0, 1.0)),
-        (0, east, south, north, True, (-1.0, 0.0)),
-        (1, north, west, east, False, (0.0, -1.0)),
-        (0, west, south, north, False, (1.0, 0.0)),
+        (1, south, west, east, True, (0, 1)),
+        (0, east, south, north, True, (-1, 0)),
+        (1, north, west, east, False, (0, -1)),
+        (0, west, south, north, False, (1, 0)),
     )
-    markers: list[set[float]] = [{start, end} for _, _, start, end, _, _ in sides]
-    boundary: list[Segment] = []
+    markers: list[set[Fraction]] = [{start, end} for _, _, start, end, _, _ in sides]
+    boundary: list[FracSegment] = []
 
     for ring in oriented_rings:
         for i in range(1, len(ring)):
-            clipped = clip_segment_to_bounds(ring[i - 1], ring[i], bounds)
+            clipped = _frac_clip_segment_to_bounds(ring[i - 1], ring[i], bounds)
             if clipped is None:
                 continue
             a, b = clipped
             on_same_side = False
             for side_idx, (axis, at, _, _, _, _) in enumerate(sides):
                 other = 1 - axis
-                if abs(a[axis] - at) <= _EPS:
+                if a[axis] == at:
                     markers[side_idx].add(a[other])
-                if abs(b[axis] - at) <= _EPS:
+                if b[axis] == at:
                     markers[side_idx].add(b[other])
-                if abs(a[axis] - at) <= _EPS and abs(b[axis] - at) <= _EPS:
+                if a[axis] == at and b[axis] == at:
                     on_same_side = True
-            if not on_same_side and _pos_key(a) != _pos_key(b):
+            if not on_same_side and a != b:
                 boundary.append(clipped)
 
     for side_idx, (axis, at, start, end, forward, normal) in enumerate(sides):
         positions = sorted(markers[side_idx])
 
-        def _on_side(value: float, _axis: int = axis, _at: float = at) -> Point2D:
+        def _on_side(value: Fraction, _axis: int = axis, _at: Fraction = at) -> FracPoint2D:
             return (_at, value) if _axis == 0 else (value, _at)
 
         box_span = (east - west) if axis == 0 else (north - south)
         for i in range(1, len(positions)):
             p_start = positions[i - 1]
             p_end = positions[i]
-            if p_end - p_start < _EPS:
+            if p_end <= p_start:
                 continue
-            mid = (p_start + p_end) / 2.0
+            mid = (p_start + p_end) / 2
             origin = _on_side(mid)
-            t_min = _min_inward_ray_hit(origin, normal, oriented_rings)
-            probe_t = 0.5 * min(t_min, box_span) if t_min is not None else 0.5 * box_span
+            t_min = _frac_min_inward_ray_hit(origin, normal, oriented_rings)
+            probe_t = min(t_min, box_span) / 2 if t_min is not None else box_span / 2
             probe = (origin[0] + probe_t * normal[0], origin[1] + probe_t * normal[1])
-            if _point_in_polygon_strict(probe, oriented_rings):
+            if _frac_point_in_polygon_strict(probe, oriented_rings):
                 if forward:
                     boundary.append((_on_side(p_start), _on_side(p_end)))
                 else:
@@ -857,22 +1027,22 @@ def _clip_validated_polygon(
     if not boundary:
         return []
 
-    output_rings = _trace_rings(boundary)
-    polygons: list[list[list[Point2D]]] = [
-        [ring] for ring in output_rings if _signed_area(ring) > 0.0
+    output_rings = _frac_trace_rings(boundary)
+    polygons: list[list[list[FracPoint2D]]] = [
+        [ring] for ring in output_rings if _frac_signed_area2(ring) > 0
     ]
     for hole in output_rings:
-        if _signed_area(hole) >= 0.0:
+        if _frac_signed_area2(hole) >= 0:
             continue
         # Edge midpoint of a valid hole lies strictly inside its containing exterior shell
-        mid_pt = ((hole[0][0] + hole[1][0]) / 2.0, (hole[0][1] + hole[1][1]) / 2.0)
-        best_poly: list[list[Point2D]] | None = None
-        best_area = math.inf
+        mid_pt = ((hole[0][0] + hole[1][0]) / 2, (hole[0][1] + hole[1][1]) / 2)
+        best_poly: list[list[FracPoint2D]] | None = None
+        best_area2: Fraction | None = None
         for poly in polygons:
-            if _point_in_ring(mid_pt, poly[0]):
-                shell_area = _signed_area(poly[0])
-                if shell_area < best_area:
-                    best_area = shell_area
+            if _frac_point_in_ring_status(mid_pt, poly[0]) != "outside":
+                shell_area2 = _frac_signed_area2(poly[0])
+                if best_area2 is None or shell_area2 < best_area2:
+                    best_area2 = shell_area2
                     best_poly = poly
         if best_poly is None:
             raise InvalidGeometryError("Clipped polygon has an unassigned hole")
@@ -881,35 +1051,63 @@ def _clip_validated_polygon(
 
 
 def _canonicalize_quantized_ring(
-    raw_ring: Sequence[Point2D],
+    raw_ring: Sequence[FracPoint2D],
     *,
     is_exterior: bool,
     precision: int,
 ) -> list[list[float]]:
-    q_ring = [quantize_coord(x, y, precision) for x, y in raw_ring]
-    deduped: list[list[float]] = [q_ring[0]]
-    for pt in q_ring[1:]:
-        if pt != deduped[-1]:
-            deduped.append(pt)
-    if deduped and deduped[0] != deduped[-1]:
-        deduped.append(deduped[0])
-    if len(deduped) < 4:
+    scale = 10**precision
+    int_pts = [(int(round(x * scale)), int(round(y * scale))) for x, y in raw_ring]
+    deduped_int: list[IntPoint2D] = [int_pts[0]]
+    for pt in int_pts[1:]:
+        if pt != deduped_int[-1]:
+            deduped_int.append(pt)
+    if deduped_int and deduped_int[0] != deduped_int[-1]:
+        deduped_int.append(deduped_int[0])
+    if len(deduped_int) < 4:
         raise InvalidGeometryError(
             "Clipped ring collapsed to fewer than 3 distinct vertices after 1e-7 deg quantization"
         )
-    area = _signed_area([(p[0], p[1]) for p in deduped])
-    if abs(area) <= 1e-18:
+    area2 = _int_signed_area2(deduped_int)
+    if area2 == 0:
         raise InvalidGeometryError(
             "Clipped ring collapsed to zero area after 1e-7 deg quantization"
         )
-    if (area > 0.0) != is_exterior:
-        deduped = list(reversed(deduped))
+    if (area2 > 0) != is_exterior:
+        deduped_int = list(reversed(deduped_int))
     # Rotate ring to start at lexicographically smallest [lon, lat] for canonical determinism
-    open_pts = deduped[:-1]
+    open_pts = deduped_int[:-1]
     min_idx = min(range(len(open_pts)), key=lambda i: (open_pts[i][0], open_pts[i][1]))
-    rotated = open_pts[min_idx:] + open_pts[:min_idx]
-    rotated.append(rotated[0])
-    return rotated
+    rotated_int = open_pts[min_idx:] + open_pts[:min_idx]
+    rotated_int.append(rotated_int[0])
+    return [
+        [_clean_zero(round(ix / scale, precision)), _clean_zero(round(iy / scale, precision))]
+        for ix, iy in rotated_int
+    ]
+
+
+def _canonicalize_area_geometry(
+    geometry: Mapping[str, Any],
+    *,
+    precision: int,
+) -> dict[str, Any]:
+    scale = 10**precision
+    geom_type = geometry["type"]
+    polys = [geometry["coordinates"]] if geom_type == "Polygon" else list(geometry["coordinates"])
+    canon_polys: list[list[list[list[float]]]] = []
+    for poly in polys:
+        frac_rings = [_to_frac_ring(r, scale) for r in poly]
+        exterior = _canonicalize_quantized_ring(frac_rings[0], is_exterior=True, precision=precision)
+        holes = [
+            _canonicalize_quantized_ring(hole, is_exterior=False, precision=precision)
+            for hole in frac_rings[1:]
+        ]
+        holes.sort()
+        canon_polys.append([exterior, *holes])
+    canon_polys.sort()
+    if len(canon_polys) == 1:
+        return {"type": "Polygon", "coordinates": canon_polys[0]}
+    return {"type": "MultiPolygon", "coordinates": canon_polys}
 
 
 def clip_area_to_bounds(
@@ -919,11 +1117,12 @@ def clip_area_to_bounds(
     precision: int = COORD_PRECISION,
     use_shapely_repair: bool = False,
 ) -> dict[str, Any] | None:
-    """Quantize to 1e-7 deg, validate/repair (v3 §2 item 2), clip to ``bounds``, and canonicalize.
+    """Quantize to 1e-7 deg, validate/repair the WHOLE geometry (v3 §2 item 2), clip to ``bounds``, and canonicalize.
 
     Returns ``None`` only when the geometry is genuinely disjoint from ``bounds``.
-    Raises ``InvalidGeometryError`` if invalid geometry or quantization-induced topology
-    changes would otherwise silently lose hazard coverage (unless ``use_shapely_repair=True``).
+    Raises ``InvalidGeometryError`` if invalid geometry (including MultiPolygon component overlap,
+    shared edges, or nesting) or quantization-induced topology changes would otherwise silently
+    lose hazard coverage (unless repaired via ``use_shapely_repair=True``).
     """
     geom_type = geometry.get("type")
     if geom_type == "Polygon":
@@ -933,50 +1132,60 @@ def clip_area_to_bounds(
     else:
         raise ValueError(f"Expected Polygon or MultiPolygon, got {geom_type!r}")
 
+    if not any(_poly_bbox_intersects_bounds(raw_poly, bounds) for raw_poly in source_polys):
+        return None
+
+    # v3 §2 item 2: quantize to 1e-7 deg FIRST, then validate / make_valid on the WHOLE geometry
+    valid_geom = make_valid_quantized_geometry(
+        geometry,
+        precision=precision,
+        use_shapely=use_shapely_repair,
+    )
+    valid_polys = (
+        [valid_geom["coordinates"]]
+        if valid_geom["type"] == "Polygon"
+        else list(valid_geom["coordinates"])
+    )
+
     scale = 10**precision
+    frac_bounds = _bounds_to_fractions(bounds)
     clipped_polys: list[list[list[list[float]]]] = []
 
-    for poly_idx, raw_poly in enumerate(source_polys):
-        if not _poly_bbox_intersects_bounds(raw_poly, bounds):
+    for v_poly in valid_polys:
+        if not _poly_bbox_intersects_bounds(v_poly, bounds):
             continue
-
-        # v3 §2 item 2: quantize to 1e-7 deg FIRST, then validate / make_valid
-        poly_geom = {"type": "Polygon", "coordinates": raw_poly}
-        valid_geom = make_valid_quantized_geometry(
-            poly_geom,
-            precision=precision,
-            use_shapely=use_shapely_repair,
-        )
-        valid_polys = (
-            [valid_geom["coordinates"]]
-            if valid_geom["type"] == "Polygon"
-            else list(valid_geom["coordinates"])
-        )
-
-        for v_poly in valid_polys:
-            norm_rings = [_normalize_ring(r) for r in v_poly]
-            for piece in _clip_validated_polygon(norm_rings, bounds):
-                exterior = _canonicalize_quantized_ring(
-                    piece[0], is_exterior=True, precision=precision
-                )
-                holes = [
-                    _canonicalize_quantized_ring(hole, is_exterior=False, precision=precision)
-                    for hole in piece[1:]
-                ]
-                holes.sort()
-                q_rings = [exterior, *holes]
-                int_rings = [_to_int_ring(r, scale) for r in q_rings]
-                _validate_quantized_polygon_rings(
-                    int_rings, context=f"clipped {geom_type}[{poly_idx}]"
-                )
-                clipped_polys.append(q_rings)
+        frac_rings = [_to_frac_ring(r, scale) for r in v_poly]
+        for piece in _clip_validated_polygon(frac_rings, frac_bounds):
+            exterior = _canonicalize_quantized_ring(
+                piece[0], is_exterior=True, precision=precision
+            )
+            holes = [
+                _canonicalize_quantized_ring(hole, is_exterior=False, precision=precision)
+                for hole in piece[1:]
+            ]
+            holes.sort()
+            clipped_polys.append([exterior, *holes])
 
     if not clipped_polys:
         return None
     clipped_polys.sort()
-    if len(clipped_polys) == 1:
-        return {"type": "Polygon", "coordinates": clipped_polys[0]}
-    return {"type": "MultiPolygon", "coordinates": clipped_polys}
+    result: dict[str, Any] = (
+        {"type": "Polygon", "coordinates": clipped_polys[0]}
+        if len(clipped_polys) == 1
+        else {"type": "MultiPolygon", "coordinates": clipped_polys}
+    )
+
+    # Validate the COMPLETE clipped result (including cross-component MultiPolygon relationships)
+    try:
+        validate_quantized_area_geometry(result, precision=precision)
+    except InvalidGeometryError:
+        if not use_shapely_repair:
+            raise
+        repaired = make_valid_quantized_geometry(result, precision=precision, use_shapely=True)
+        result = _canonicalize_area_geometry(repaired, precision=precision)
+        validate_quantized_area_geometry(result, precision=precision)
+
+    return result
 
 
 def sort_features(features: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -1035,6 +1244,158 @@ def write_sources_json(path: Path, document: Mapping[str, Any]) -> tuple[bytes, 
     return raw, sha256_bytes(raw)
 
 
+def is_gdb_directory_path(path: Path) -> bool:
+    """Return True if ``path`` is a directory or has a ``.gdb`` suffix."""
+    return path.is_dir() or path.suffix.lower() == ".gdb"
+
+
+def is_shapefile_path(path: Path) -> bool:
+    """Return True if ``path`` refers to an Esri Shapefile (``.shp``)."""
+    return path.suffix.lower() == ".shp"
+
+
+def relative_input_path(src_path: Path, root: Path) -> str:
+    """Return a deterministic relative POSIX path under ``root`` (or basename if outside)."""
+    try:
+        return src_path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return src_path.name
+
+
+def resolve_archive_pin(
+    meta: Mapping[str, Any],
+    *,
+    root: Path,
+    label: str,
+    src_path: Path,
+) -> dict[str, Any]:
+    """Resolve and verify the upstream archive pin named by ``meta['archivePath']``.
+
+    Never substitutes an extracted file's digest as ``archiveSha256``. Hashes the artifact
+    actually named by ``archivePath`` if it exists as a regular file on disk, and verifies
+    any explicitly configured ``archiveSha256``/``archiveBytes`` against it. For directory
+    (``.gdb``) and multi-file (``.shp``) inputs or archives not stored locally, complete
+    ``archivePath`` + ``archiveSha256`` + ``archiveBytes`` metadata is required.
+    """
+    enriched = dict(meta)
+    archive_path_str = str(enriched["archivePath"]).strip()
+    archive_candidate = Path(archive_path_str).expanduser()
+    if not archive_candidate.is_absolute():
+        archive_candidate = root / archive_candidate
+
+    if archive_candidate.is_dir() or archive_candidate.suffix.lower() == ".gdb":
+        raise ConfigError(
+            f"sources.{label}.archivePath ({archive_path_str!r}) must name a pinned archive file "
+            "(e.g. .zip), not a directory or .gdb"
+        )
+    if is_shapefile_path(src_path) and archive_candidate.suffix.lower() == ".shp":
+        raise ConfigError(
+            f"sources.{label}.archivePath ({archive_path_str!r}) must name the enclosing archive "
+            f"(e.g. .zip) for multi-file shapefile {src_path.name!r}, not the .shp component alone"
+        )
+
+    raw_sha = enriched.get("archiveSha256")
+    raw_bytes = enriched.get("archiveBytes")
+    if (raw_sha is not None) != (raw_bytes is not None):
+        raise ConfigError(
+            f"sources.{label} requires both 'archiveSha256' and 'archiveBytes' when either is set"
+        )
+    if raw_sha is not None:
+        if not is_valid_sha256_hex(raw_sha):
+            raise ConfigError(f"sources.{label}.archiveSha256 must be a 64-character hex SHA-256")
+        if isinstance(raw_bytes, bool) or not isinstance(raw_bytes, int) or raw_bytes < 0:
+            raise ConfigError(f"sources.{label}.archiveBytes must be a non-negative integer")
+
+    if archive_candidate.is_file():
+        actual_sha, actual_bytes = sha256_file(archive_candidate)
+        if raw_sha is not None:
+            if actual_sha != str(raw_sha).lower() or actual_bytes != raw_bytes:
+                raise ConfigError(
+                    f"sources.{label} archive pin mismatch for {archive_path_str!r}: "
+                    f"configured ({str(raw_sha).lower()}, {raw_bytes} B) != "
+                    f"on-disk ({actual_sha}, {actual_bytes} B)"
+                )
+        enriched["archiveSha256"] = actual_sha
+        enriched["archiveBytes"] = actual_bytes
+    else:
+        if raw_sha is None:
+            raise ConfigError(
+                f"sources.{label} requires explicit 'archiveSha256' and 'archiveBytes' for "
+                f"archivePath {archive_path_str!r} because that archive file is not present on "
+                f"disk (extracted input {src_path.name!r} is never hashed as the archive pin)"
+            )
+        enriched["archiveSha256"] = str(raw_sha).lower()
+        enriched["archiveBytes"] = int(raw_bytes)
+
+    return enriched
+
+
+def build_extracted_input_pin(
+    src_path: Path,
+    *,
+    root: Path,
+    archive_path: str,
+    archive_sha256: str,
+    archive_bytes: int,
+    gdb_layer: str | None = None,
+    gdb_layers: Sequence[str] | None = None,
+    driver: str | None = None,
+) -> dict[str, Any]:
+    """Build a separate extracted/read-input provenance pin associated with its upstream archive."""
+    pin: dict[str, Any] = {
+        "fromArchivePath": archive_path,
+        "fromArchiveSha256": archive_sha256,
+        "fromArchiveBytes": archive_bytes,
+        "path": relative_input_path(src_path, root),
+    }
+    if is_gdb_directory_path(src_path):
+        pin["format"] = "filegdb"
+        if driver:
+            pin["driver"] = driver
+        if gdb_layer:
+            pin["gdbLayer"] = gdb_layer
+        if gdb_layers:
+            pin["gdbLayers"] = list(gdb_layers)
+        return pin
+
+    if is_shapefile_path(src_path):
+        pin["format"] = "shapefile"
+        if driver:
+            pin["driver"] = driver
+        components: list[dict[str, Any]] = []
+        found_suffixes: set[str] = set()
+        if src_path.parent.is_dir():
+            stem_lower = src_path.stem.lower()
+            for candidate in sorted(src_path.parent.iterdir(), key=lambda p: p.name.lower()):
+                if not candidate.is_file():
+                    continue
+                suf = candidate.suffix.lower()
+                if candidate.stem.lower() == stem_lower and suf in _SHAPEFILE_SIDECAR_SUFFIXES:
+                    digest, size = sha256_file(candidate)
+                    components.append({"name": candidate.name, "sha256": digest, "bytes": size})
+                    found_suffixes.add(suf)
+        if ".shp" not in found_suffixes or ".dbf" not in found_suffixes:
+            raise ConfigError(
+                f"Multi-file shapefile {src_path.name!r} requires both .shp and .dbf component "
+                "files on disk for complete extracted-input provenance"
+            )
+        components.sort(key=lambda item: item["name"])
+        pin["componentFiles"] = components
+        return pin
+
+    if not src_path.is_file():
+        raise ConfigError(f"Input dataset path not found: {src_path}")
+
+    in_sha, in_bytes = sha256_file(src_path)
+    pin["sha256"] = in_sha
+    pin["bytes"] = in_bytes
+    if driver:
+        pin["driver"] = driver
+    if gdb_layer:
+        pin["layer"] = gdb_layer
+    return pin
+
+
 def build_source_entry(
     *,
     source_id: str,
@@ -1047,25 +1408,23 @@ def build_source_entry(
     pinned_url: str,
     archive_path: str,
     disclaimer_set: str,
+    archive_sha256: str,
+    archive_bytes: int,
     license_id: str | None = None,
     attribution: str | None = None,
     attribution_key: str | None = None,
     zone_semantics: str | None = None,
-    archive_sha256: str | None = None,
-    archive_bytes: int | None = None,
     input_mode: str | Mapping[str, Any] | None = None,
+    extracted_input: Mapping[str, Any] | None = None,
     extra_fields: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build a deterministic ``sources.json`` input metadata entry."""
+    """Build a deterministic ``sources.json`` input metadata entry with required archive pin."""
     if not attribution and not attribution_key:
         raise ValueError("Source entry requires either 'attribution' or 'attribution_key'")
-    if (archive_sha256 is not None) != (archive_bytes is not None):
-        raise ValueError("Source entry requires both archiveSha256 and archiveBytes when either is set")
-    if archive_sha256 is not None:
-        if not is_valid_sha256_hex(archive_sha256):
-            raise ValueError(f"Invalid archiveSha256 hex digest: {archive_sha256!r}")
-        if isinstance(archive_bytes, bool) or not isinstance(archive_bytes, int) or archive_bytes < 0:
-            raise ValueError(f"Invalid archiveBytes: {archive_bytes!r}")
+    if not is_valid_sha256_hex(archive_sha256):
+        raise ValueError(f"Invalid archiveSha256 hex digest: {archive_sha256!r}")
+    if isinstance(archive_bytes, bool) or not isinstance(archive_bytes, int) or archive_bytes < 0:
+        raise ValueError(f"Invalid archiveBytes: {archive_bytes!r}")
 
     entry: dict[str, Any] = {
         "id": source_id,
@@ -1076,6 +1435,8 @@ def build_source_entry(
         "retrievedAt": retrieved_at,
         "pinnedUrl": pinned_url,
         "archivePath": archive_path,
+        "archiveSha256": archive_sha256.lower(),
+        "archiveBytes": archive_bytes,
         "sha256": sha256,
         "bytes": byte_length,
     }
@@ -1087,12 +1448,10 @@ def build_source_entry(
         entry["attributionKey"] = attribution_key
     if zone_semantics is not None:
         entry["zoneSemantics"] = zone_semantics
-    if archive_sha256 is not None:
-        entry["archiveSha256"] = archive_sha256.lower()
-    if archive_bytes is not None:
-        entry["archiveBytes"] = archive_bytes
     if input_mode is not None:
         entry["inputMode"] = input_mode
+    if extracted_input is not None:
+        entry["extractedInput"] = dict(extracted_input)
     if extra_fields:
         for key in sorted(extra_fields):
             entry[key] = extra_fields[key]
