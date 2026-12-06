@@ -1,0 +1,148 @@
+{
+  "agency": "Washington DNR, with Pacific County Emergency Management",
+  "attributionKey": "published-local.attribution.wadnr-oceanpark-2014",
+  "date": "2014-07",
+  "docId": "wadnr-brochure-oceanpark-2014",
+  "entries": [
+    {
+      "brochureLabel": "Surfside Inn and Golf Course parking areas",
+      "brochurePage": 1,
+      "checkedAgainstBrochureMap": {
+        "note": "pending human check against page 1 (north is to the left)",
+        "reviewer": null,
+        "value": false
+      },
+      "confirmedAt": "2026-12-05T14:47-08:00",
+      "confirmedBy": "Sean McClain",
+      "geocodeMethod": "osm-feature-centroid",
+      "lawyerCleared": false,
+      "osmQuery": {
+        "anchors": [
+          {
+            "name": "Surfside Golf Course",
+            "tags": {
+              "leisure": "golf_course"
+            }
+          },
+          {
+            "name": "Surfside Inn",
+            "tags": {}
+          }
+        ],
+        "nearMParam": "parkingNearM",
+        "snapMaxMParam": "snapMaxM",
+        "targetTag": {
+          "amenity": "parking"
+        }
+      },
+      "score": null,
+      "sourceId": "wadnr-brochure-oceanpark-2014-surfside-inn-golf",
+      "verificationStatus": "owner-confirmed-current"
+    },
+    {
+      "brochureLabel": "Douglas Drive along both sides of the street",
+      "brochurePage": 1,
+      "checkedAgainstBrochureMap": {
+        "note": "pending human check against page 1 (north is to the left)",
+        "reviewer": null,
+        "value": false
+      },
+      "confirmedAt": "2026-12-05T14:47-08:00",
+      "confirmedBy": "Sean McClain",
+      "geocodeMethod": "osm-way-extent",
+      "lawyerCleared": false,
+      "osmQuery": {
+        "limit": {
+          "kind": "full-way"
+        },
+        "wayName": "Douglas Drive"
+      },
+      "score": null,
+      "sourceId": "wadnr-brochure-oceanpark-2014-douglas-dr",
+      "verificationStatus": "owner-confirmed-current"
+    },
+    {
+      "brochureLabel": "the intersection of Oysterville and Stackpole Roads",
+      "brochurePage": 1,
+      "checkedAgainstBrochureMap": {
+        "note": "pending human check against page 1 (north is to the left)",
+        "reviewer": null,
+        "value": false
+      },
+      "confirmedAt": "2026-12-05T14:47-08:00",
+      "confirmedBy": "Sean McClain",
+      "geocodeMethod": "osm-intersection",
+      "lawyerCleared": false,
+      "osmQuery": {
+        "wayNames": [
+          "Oysterville Road",
+          "Stackpole Road"
+        ]
+      },
+      "score": null,
+      "sourceId": "wadnr-brochure-oceanpark-2014-oysterville-stackpole",
+      "verificationStatus": "owner-confirmed-current"
+    },
+    {
+      "brochureLabel": "U Street south of Bay Avenue along both sides of the street",
+      "brochurePage": 1,
+      "checkedAgainstBrochureMap": {
+        "note": "pending human check against page 1 (north is to the left)",
+        "reviewer": null,
+        "value": false
+      },
+      "confirmedAt": "2026-12-05T14:47-08:00",
+      "confirmedBy": "Sean McClain",
+      "geocodeMethod": "osm-way-extent",
+      "lawyerCleared": false,
+      "osmQuery": {
+        "limit": {
+          "direction": "south",
+          "fromWayName": "Bay Avenue",
+          "kind": "from-intersection-direction"
+        },
+        "wayName": "U Street"
+      },
+      "score": null,
+      "sourceId": "wadnr-brochure-oceanpark-2014-u-st-bay-ave",
+      "verificationStatus": "owner-confirmed-current"
+    }
+  ],
+  "pdfSha256": "2fb3ad967e3fd1b283eb631b942a718e804ff5dfe2a8de4a6248260ee3bcf00b",
+  "searchBounds": {
+    "bufferMParam": "searchBoundsBufferM",
+    "maxClusterSpanMParam": "searchBoundsMaxClusterSpanM",
+    "places": [
+      {
+        "aliases": [],
+        "name": "Ocean Park",
+        "required": true,
+        "tags": {
+          "place": "*"
+        }
+      },
+      {
+        "aliases": [],
+        "name": "Oysterville",
+        "required": true,
+        "tags": {
+          "place": "*"
+        }
+      },
+      {
+        "aliases": [
+          "Surfside Estates"
+        ],
+        "name": "Surfside",
+        "required": false,
+        "tags": {
+          "place": "*"
+        }
+      }
+    ],
+    "strategy": "osm-places-bbox"
+  },
+  "state": "WA",
+  "title": "Tsunami Evacuation, Ocean Park and Vicinity",
+  "url": "https://file.dnr.wa.gov/publications/ger_tsunami_evac_oceanpark.pdf"
+}

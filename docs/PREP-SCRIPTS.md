@@ -166,3 +166,24 @@ Unit tests and GeoJSON-to-GeoJSON preparation require only **Python 3.12+**. For
 | **pyproj** | `oregon.py`, `washington.py` | Reprojecting Oregon State Plane (`EPSG:2994`) and WA GDB CRS layers to `EPSG:4326`. |
 | **Shapely** (with GEOS) | `common.py`, `oregon.py`, `washington.py` | Applying coordinate transforms and running GEOS `make_valid` after `1e-7` deg quantization on real GIS polygon layers. |
 | **Rasterio** + **NumPy** | `washington.py` (`resample_wa_dem_3m_to_5m`) | Bilinear resampling of `WA_South_GCS_3m_NAVDm.tif` onto the deterministic nominal 5 m intermediate WGS84 grid. |
+
+## Published Local Assembly Areas (A3)
+
+`evacup_prep` also provides the `published-local` subcommand (`osm_geocode.py`, `candidate_review.py`, `published_local.py`) for geocoding agency brochure assembly areas from a local SHA-256-pinned OSM `.osm.pbf` and running v3 §9 candidate-review checks with Amendments A1 and A2. See [`docs/PUBLISHED-LOCAL-POINTS.md`](./PUBLISHED-LOCAL-POINTS.md) for the full source schema, geocoding rules, proposed threshold citations (`params/candidate-checks.v1.json`), and output formats.
+
+```sh
+PYTHONPATH=packages/pack-builder/prep python -m evacup_prep published-local \
+  --doc pack-inputs/published-local-points/wa/wadnr-brochure-oceanpark-2014.json \
+  --pbf /path/to/washington-latest.osm.pbf \
+  --hz /path/to/wa-ds22-l29.geojson \
+  --dem /path/to/dem-navd88.tif \
+  --out /path/to/out/oceanpark-published-local \
+  --distribution local \
+  --pins /path/to/pins.json
+```
+
+- **Public-distribution gate:** `--distribution public` exits non-zero before writing any file whenever any entry carries `lawyerCleared: false`. Non-public proposal runs use `--distribution local` or `--distribution preview`.
+- **Pin enforcement:** `--pins <pins.json>` verifies expected SHA-256 digests for `pbf`, `hz`, `dem` (and optional `hzL28`, `doc`, `params`) before writing any output; all input and output digests are written to `sources.json`.
+- **Lazy GIS dependencies:** Real-data runs lazily import **`osmium`** (pyosmium) for reading `.osm.pbf` files and **`rasterio`** (plus **`pyproj`** if the DEM CRS is not EPSG:4326) for bilinear NAVD88 metre DEM sampling. Unit tests run with the Python standard library only.
+- **Opt-in real-data test:** Set `EVACUP_REAL_PUBLISHED_LOCAL_CONFIG` to a JSON file of local input paths and optional pins to enable `test_real_data_ocean_park`; the test skips cleanly when the variable is unset.
+

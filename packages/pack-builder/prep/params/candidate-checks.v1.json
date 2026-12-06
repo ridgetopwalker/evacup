@@ -1,0 +1,134 @@
+{
+  "candidateChecks": {
+    "allowAltNameMatch": {
+      "citation": "A3 brief §2; area-rules-v3.md §4.2",
+      "note": "Whether osm_geocode matches alt_name and old_name in addition to name; default off.",
+      "status": "proposed",
+      "unit": "boolean",
+      "value": false
+    },
+    "belowAslM": {
+      "citation": "area-rules-v3.md §9; evac-point-rubric.md §3.1 E, §9 [W2]",
+      "note": "Flag below15mASL when point elevation is below 15 m (approx. 50 ft) NAVD88.",
+      "status": "proposed",
+      "unit": "m",
+      "value": 15.0
+    },
+    "extentSampleM": {
+      "citation": "A3 brief §3; area-rules-v3.md §9",
+      "note": "Spacing along extent LineString or Polygon perimeter/interior for DEM min/max and hazard checks.",
+      "status": "proposed",
+      "unit": "m",
+      "value": 10.0
+    },
+    "inExtentElevationMarginM": {
+      "citation": "area-rules-v3.md Amendment A2.1; evac-point-rubric.md §2, §10; core in-extent-target.ts",
+      "note": "Reference DEM elevation gain margin M for on-device in-extent target eligibility.",
+      "status": "proposed",
+      "unit": "m",
+      "value": 3.0
+    },
+    "intersectionClusterM": {
+      "citation": "A3 brief §2; area-rules-v3.md §4.2",
+      "note": "Maximum pairwise spread among multiple shared intersection nodes before flagging ambiguity.",
+      "status": "proposed",
+      "unit": "m",
+      "value": 25.0
+    },
+    "intersectionUncertaintyM": {
+      "citation": "A3 brief §2; area-rules-v3.md §4.2",
+      "note": "Horizontal location uncertainty assigned to osm-intersection points.",
+      "status": "proposed",
+      "unit": "m",
+      "value": 10.0
+    },
+    "maxSlopePct": {
+      "citation": "area-rules-v3.md §9; A3 brief §3",
+      "note": "Flag groundHazards when maximum DEM slope within slopeRadiusM exceeds 30 percent.",
+      "status": "proposed",
+      "unit": "percent",
+      "value": 30.0
+    },
+    "minAreaPerEvacueeM2": {
+      "citation": "area-rules-v3.md §9; evac-point-rubric.md §3.1 C, §9 [F3]",
+      "note": "Minimum open area per expected evacuee once B2 catchment cells are available.",
+      "status": "proposed",
+      "unit": "m2/person",
+      "value": 1.0
+    },
+    "minParkingAccessWays": {
+      "citation": "area-rules-v3.md §9; A3 brief §3",
+      "note": "Flag parking emergencyAccess when fewer than 2 distinct highway ways lie within parkingAccessSearchM.",
+      "status": "proposed",
+      "unit": "count",
+      "value": 2
+    },
+    "parkingAccessSearchM": {
+      "citation": "area-rules-v3.md §9; A3 brief §3",
+      "note": "Distance from a parking feature within which distinct highway ways are counted for emergencyAccess.",
+      "status": "proposed",
+      "unit": "m",
+      "value": 30.0
+    },
+    "parkingNearM": {
+      "citation": "A3 brief §2; area-rules-v3.md §4.2",
+      "note": "Maximum distance from a named anchor feature to match amenity=parking lots.",
+      "status": "proposed",
+      "unit": "m",
+      "value": 60.0
+    },
+    "powerLineBufferM": {
+      "citation": "area-rules-v3.md §9; A3 brief §3",
+      "note": "Flag groundHazards when OSM power=line passes within 15 m of the point or its extent.",
+      "status": "proposed",
+      "unit": "m",
+      "value": 15.0
+    },
+    "searchBoundsBufferM": {
+      "citation": "A3 brief §1; area-rules-v3.md §4.2",
+      "note": "Geodesic buffer added around matched OSM place features when deriving the runtime search box.",
+      "status": "proposed",
+      "unit": "m",
+      "value": 2500.0
+    },
+    "searchBoundsMaxClusterSpanM": {
+      "citation": "A3 brief §1; area-rules-v3.md §4.2",
+      "note": "Maximum diameter of the matched OSM place cluster when disambiguating statewide place names.",
+      "status": "proposed",
+      "unit": "m",
+      "value": 25000.0
+    },
+    "slopeRadiusM": {
+      "citation": "area-rules-v3.md §9; A3 brief §3",
+      "note": "Radius around the point over which maximum DEM slope is evaluated.",
+      "status": "proposed",
+      "unit": "m",
+      "value": 50.0
+    },
+    "snapMaxM": {
+      "citation": "area-rules-v3.md §2.1, §4.1, §4.2; A3 brief §2",
+      "note": "Maximum distance to snap a feature-centroid point to the nearest public highway=* node.",
+      "status": "proposed",
+      "unit": "m",
+      "value": 30.0
+    },
+    "waterBufferM": {
+      "citation": "area-rules-v3.md §9; evac-point-rubric.md §9 [W2]; A3 brief §3",
+      "note": "Flag groundHazards when OSM natural=water|wetland or waterway=* lies within 100 m.",
+      "status": "proposed",
+      "unit": "m",
+      "value": 100.0
+    },
+    "wayExtentLateralUncertaintyM": {
+      "citation": "A3 brief §2; area-rules-v3.md §4.2",
+      "note": "Lateral horizontal uncertainty assigned to osm-way-extent points.",
+      "status": "proposed",
+      "unit": "m",
+      "value": 10.0
+    }
+  },
+  "description": "Proposed thresholds for published-local-points geocoding and area-rules v3 §9 candidate review (K.candidateChecks).",
+  "paramsId": "candidate-checks.v1",
+  "schemaVersion": 1,
+  "status": "proposed"
+}

@@ -17,6 +17,7 @@ from typing import Any, Literal
 
 ENV_PACK_ROOT = "EVACUP_PACK_ROOT"
 ENV_PACK_CONFIG = "EVACUP_PACK_CONFIG"
+ENV_REAL_PUBLISHED_LOCAL_CONFIG = "EVACUP_REAL_PUBLISHED_LOCAL_CONFIG"
 
 Bounds = tuple[float, float, float, float]
 AssemblyMapFilter = tuple[str, ...] | Literal["*"]

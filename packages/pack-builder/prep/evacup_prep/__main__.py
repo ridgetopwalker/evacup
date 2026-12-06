@@ -9,7 +9,13 @@ from pathlib import Path
 from typing import Sequence
 
 from .oregon import run_oregon_prep
-from .settings import load_settings
+from .published_local import (
+    DistributionGateError,
+    PinMismatchError,
+    SourceDocumentError,
+    run_published_local_cli,
+)
+from .settings import ConfigError, load_settings
 from .washington import compute_wa_5m_grid_spec, resample_wa_dem_3m_to_5m, run_washington_prep
 
 
@@ -39,12 +45,51 @@ def _build_parser() -> argparse.ArgumentParser:
     p_warp.add_argument("--src", type=Path, required=True, help="Input WA_South 3 m GeoTIFF.")
     p_warp.add_argument("--dst", type=Path, required=True, help="Output 5 m GeoTIFF.")
 
+    p_pub = sub.add_parser(
+        "published-local",
+        help="Geocode published local assembly areas from pinned OSM PBF and run v3 §9 candidate review.",
+    )
+    p_pub.add_argument("--doc", type=Path, required=True, help="Path to published-local source JSON.")
+    p_pub.add_argument("--pbf", type=Path, required=True, help="Path to pinned local OSM .pbf file.")
+    p_pub.add_argument("--hz", type=Path, required=True, help="Path to WA L29 hazard GeoJSON.")
+    p_pub.add_argument("--hz-l28", type=Path, default=None, help="Optional WA L28 hazard GeoJSON.")
+    p_pub.add_argument("--dem", type=Path, required=True, help="Path to pinned DEM GeoTIFF.")
+    p_pub.add_argument("--out", type=Path, required=True, help="Output directory for proposal artifacts.")
+    p_pub.add_argument(
+        "--distribution",
+        choices=("local", "preview", "public"),
+        required=True,
+        help="Distribution mode; 'public' fails if any entry has lawyerCleared=false.",
+    )
+    p_pub.add_argument("--pins", type=Path, default=None, help="Optional JSON of expected SHA-256 pins.")
+    p_pub.add_argument("--params", type=Path, default=None, help="Optional candidate-checks params JSON.")
+
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "published-local":
+        try:
+            summary = run_published_local_cli(
+                doc_path=args.doc,
+                pbf_path=args.pbf,
+                hz_path=args.hz,
+                hz_l28_path=args.hz_l28,
+                dem_path=args.dem,
+                out_dir=args.out,
+                distribution=args.distribution,
+                pins_path=args.pins,
+                params_path=args.params,
+            )
+        except (DistributionGateError, PinMismatchError, SourceDocumentError, ConfigError) as exc:
+            sys.stderr.write(f"ERROR: {exc}\n")
+            return 2
+        sys.stdout.write(json.dumps(summary, sort_keys=True, indent=2) + "\n")
+        return 0
+
     settings = load_settings(args.config)
 
     if args.command == "oregon":

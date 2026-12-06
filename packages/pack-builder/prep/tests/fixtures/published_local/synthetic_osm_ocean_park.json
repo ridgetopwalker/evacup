@@ -1,0 +1,71 @@
+{
+  "_comment": "TEST-ONLY synthetic OSM fixture around (-10.0, 0.0) using brochure street/place names; zero real-world coordinates.",
+  "nodes": [
+    {"id": 1, "lon": -10.0, "lat": 0.02, "tags": {"place": "hamlet", "name": "Oysterville"}},
+    {"id": 2, "lon": -10.0, "lat": 0.01, "tags": {"place": "hamlet", "name": "Surfside"}},
+    {"id": 3, "lon": -10.0, "lat": 0.0, "tags": {"place": "village", "name": "Ocean Park"}},
+    {"id": 99, "lon": -12.0, "lat": 2.0, "tags": {"place": "hamlet", "name": "Surfside"}},
+
+    {"id": 100, "lon": -10.002, "lat": 0.02, "tags": {}},
+    {"id": 101, "lon": -10.0, "lat": 0.02, "tags": {}},
+    {"id": 102, "lon": -9.998, "lat": 0.02, "tags": {}},
+    {"id": 103, "lon": -10.0, "lat": 0.022, "tags": {}},
+    {"id": 104, "lon": -10.0, "lat": 0.018, "tags": {}},
+
+    {"id": 200, "lon": -10.0, "lat": 0.014, "tags": {}},
+    {"id": 201, "lon": -10.0, "lat": 0.015, "tags": {}},
+    {"id": 202, "lon": -10.0, "lat": 0.016, "tags": {}},
+    {"id": 203, "lon": -10.001, "lat": 0.014, "tags": {}},
+    {"id": 204, "lon": -10.001, "lat": 0.016, "tags": {}},
+
+    {"id": 300, "lon": -10.002, "lat": 0.001, "tags": {}},
+    {"id": 301, "lon": -10.002, "lat": 0.0, "tags": {}},
+    {"id": 302, "lon": -10.002, "lat": -0.001, "tags": {}},
+    {"id": 303, "lon": -10.002, "lat": -0.002, "tags": {}},
+    {"id": 304, "lon": -10.004, "lat": 0.0, "tags": {}},
+    {"id": 305, "lon": -10.0, "lat": 0.0, "tags": {}},
+
+    {"id": 400, "lon": -10.005, "lat": 0.009, "tags": {}},
+    {"id": 401, "lon": -10.001, "lat": 0.009, "tags": {}},
+    {"id": 402, "lon": -10.001, "lat": 0.011, "tags": {}},
+    {"id": 403, "lon": -10.005, "lat": 0.011, "tags": {}},
+
+    {"id": 410, "lon": -10.0008, "lat": 0.0098, "tags": {}},
+    {"id": 411, "lon": -10.0004, "lat": 0.0098, "tags": {}},
+    {"id": 412, "lon": -10.0004, "lat": 0.0102, "tags": {}},
+    {"id": 413, "lon": -10.0008, "lat": 0.0102, "tags": {}},
+
+    {"id": 420, "lon": -10.0008, "lat": 0.0104, "tags": {}},
+    {"id": 421, "lon": -10.0006, "lat": 0.0104, "tags": {}},
+    {"id": 422, "lon": -10.0006, "lat": 0.0106, "tags": {}},
+    {"id": 423, "lon": -10.0008, "lat": 0.0106, "tags": {}},
+
+    {"id": 430, "lon": -10.0005, "lat": 0.01, "tags": {}},
+    {"id": 431, "lon": -10.0001, "lat": 0.01, "tags": {}},
+    {"id": 432, "lon": -10.0005, "lat": 0.0095, "tags": {}},
+    {"id": 433, "lon": -10.0005, "lat": 0.0105, "tags": {}},
+    {"id": 434, "lon": -10.0006, "lat": 0.01, "tags": {}},
+    {"id": 435, "lon": -10.0006, "lat": 0.0096, "tags": {}}
+  ],
+  "ways": [
+    {"id": 1001, "nodes": [100, 101, 102], "tags": {"highway": "secondary", "name": "Oysterville Rd"}},
+    {"id": 1002, "nodes": [103, 101, 104], "tags": {"highway": "residential", "name": "Stackpole Road"}},
+
+    {"id": 2001, "nodes": [200, 201], "tags": {"highway": "residential", "name": "Douglas Dr"}},
+    {"id": 2002, "nodes": [201, 202], "tags": {"highway": "residential", "name": "Douglas Drive"}},
+    {"id": 2003, "nodes": [203, 200], "tags": {"highway": "residential", "name": "Cross South St"}},
+    {"id": 2004, "nodes": [204, 202], "tags": {"highway": "residential", "name": "Cross North St"}},
+
+    {"id": 3001, "nodes": [300, 301, 302], "tags": {"highway": "residential", "name": "U St"}},
+    {"id": 3002, "nodes": [302, 303], "tags": {"highway": "residential", "name": "U Street"}},
+    {"id": 3003, "nodes": [304, 301, 305], "tags": {"highway": "secondary", "name": "Bay Ave"}},
+
+    {"id": 4001, "nodes": [400, 401, 402, 403, 400], "tags": {"leisure": "golf_course", "name": "Surfside Golf Course"}},
+    {"id": 4002, "nodes": [410, 411, 412, 413, 410], "tags": {"amenity": "parking", "name": "Surfside Main Lot"}},
+    {"id": 4003, "nodes": [420, 421, 422, 423, 420], "tags": {"amenity": "parking", "name": "Surfside North Lot"}},
+    {"id": 4004, "nodes": [430, 431], "tags": {"highway": "service", "name": "Clubhouse Access"}},
+    {"id": 4005, "nodes": [432, 430, 433], "tags": {"highway": "residential", "name": "Golf Course Rd"}},
+    {"id": 4006, "nodes": [434, 435], "tags": {"highway": "service", "access": "private", "name": "Cart Path"}}
+  ],
+  "relations": []
+}
