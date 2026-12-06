@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { cacheNameFor, digestAssets, injectCsp, injectPrecache, CSP, toShell } from "../scripts/evacup-sw";
+import { FakeCacheStorage } from "./offline-helpers";
 
 const swPath = join(dirname(fileURLToPath(import.meta.url)), "../public/sw.js");
 
@@ -91,5 +92,126 @@ describe("injectCsp", () => {
   });
   it("throws if the charset meta is missing so the build fails loudly", () => {
     expect(() => injectCsp("<html><head></head></html>")).toThrow(/missing <meta charset="UTF-8"/);
+  });
+});
+
+interface SwEventHarness {
+  activate: () => Promise<void>;
+  dispatchFetch: (request: Request) => Promise<Response | undefined>;
+  claimed: () => boolean;
+}
+
+function loadServiceWorker(
+  swSource: string,
+  caches: CacheStorage,
+  fetchFn: typeof fetch,
+  origin = "https://evacup.test",
+): SwEventHarness {
+  const listeners = new Map<string, ((event: unknown) => void)[]>();
+  let claimed = false;
+  const fakeSelf = {
+    location: { origin },
+    skipWaiting: async () => {},
+    clients: {
+      claim: async () => {
+        claimed = true;
+      },
+    },
+    addEventListener(type: string, fn: (event: unknown) => void) {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    },
+  };
+  const runner = new Function("self", "caches", "fetch", swSource);
+  runner(fakeSelf, caches, fetchFn);
+
+  return {
+    claimed: () => claimed,
+    async activate() {
+      const waits: Promise<unknown>[] = [];
+      for (const fn of listeners.get("activate") ?? []) {
+        fn({ waitUntil: (p: Promise<unknown>) => waits.push(p) });
+      }
+      await Promise.all(waits);
+    },
+    async dispatchFetch(request: Request) {
+      let responsePromise: Promise<Response> | undefined;
+      const waits: Promise<unknown>[] = [];
+      for (const fn of listeners.get("fetch") ?? []) {
+        fn({
+          request,
+          respondWith: (p: Promise<Response> | Response) => {
+            responsePromise = Promise.resolve(p);
+          },
+          waitUntil: (p: Promise<unknown>) => waits.push(p),
+        });
+      }
+      const res = responsePromise ? await responsePromise : undefined;
+      await Promise.all(waits);
+      return res;
+    },
+  };
+}
+
+describe("service worker A3 offline-area preservation and 206 handling", () => {
+  const sw = readFileSync(swPath, "utf8");
+
+  it("keeps evacup-area- caches and current shell cache on activate while pruning stale caches", async () => {
+    const fakeCaches = new FakeCacheStorage();
+    await fakeCaches.open("evacup-shell-dev");
+    await fakeCaches.open("evacup-shell-0000000000");
+    await fakeCaches.open("evacup-area-or-1a2b3c");
+    await fakeCaches.open("evacup-area-wa-9f8e7d");
+    await fakeCaches.open("stale-other-cache");
+
+    const harness = loadServiceWorker(sw, fakeCaches, async () => new Response("ok"));
+    await harness.activate();
+
+    expect(harness.claimed()).toBe(true);
+    expect((await fakeCaches.keys()).sort()).toEqual([
+      "evacup-area-or-1a2b3c",
+      "evacup-area-wa-9f8e7d",
+      "evacup-shell-dev",
+    ]);
+  });
+
+  it("never caches 206 partial responses or Range requests", async () => {
+    const fakeCaches = new FakeCacheStorage();
+    const partialUrl = "https://evacup.test/packs/or-1a2b3c/basemap.pmtiles";
+    const range200Url = "https://evacup.test/packs/or-1a2b3c/topo.pmtiles";
+    const fullUrl = "https://evacup.test/assets/app.js";
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === partialUrl) {
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 206,
+          headers: { "content-range": "bytes 0-3/100" },
+        });
+      }
+      if (url === range200Url) {
+        return new Response(new Uint8Array([5, 6, 7, 8]), { status: 200 });
+      }
+      return new Response("console.log('ok');", { status: 200 });
+    };
+
+    const harness = loadServiceWorker(sw, fakeCaches, fakeFetch);
+
+    const partialRes = await harness.dispatchFetch(
+      new Request(partialUrl, { headers: { Range: "bytes=0-3" } }),
+    );
+    expect(partialRes?.status).toBe(206);
+
+    const rangeRes = await harness.dispatchFetch(
+      new Request(range200Url, { headers: { Range: "bytes=0-3" } }),
+    );
+    expect(rangeRes?.status).toBe(200);
+
+    expect(fakeCaches.peek("evacup-shell-dev")).toBeUndefined();
+
+    const fullRes = await harness.dispatchFetch(new Request(fullUrl));
+    expect(fullRes?.status).toBe(200);
+    expect(fakeCaches.peek("evacup-shell-dev")?.storedUrls()).toEqual([fullUrl]);
   });
 });

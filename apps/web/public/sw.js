@@ -16,6 +16,7 @@ const SHELL = [
 /* __EVACUP_PRECACHE_END__ */
 
 const NAV_TIMEOUT_MS = 2500;
+const AREA_CACHE_PREFIX = "evacup-area-";
 
 function fetchWithTimeout(request, ms) {
   const ctrl = new AbortController();
@@ -48,7 +49,11 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) =>
+        Promise.all(
+          keys.filter((k) => k !== CACHE && !k.startsWith(AREA_CACHE_PREFIX)).map((k) => caches.delete(k)),
+        ),
+      )
       .then(() => self.clients.claim()),
   );
 });
@@ -64,8 +69,10 @@ self.addEventListener("fetch", (event) => {
       fetchWithTimeout(req, NAV_TIMEOUT_MS)
         .then((res) => {
           if (res.ok) {
-            const copy = res.clone();
-            event.waitUntil(caches.open(CACHE).then((c) => c.put("./index.html", copy)));
+            if (res.status !== 206 && !req.headers.has("range")) {
+              const copy = res.clone();
+              event.waitUntil(caches.open(CACHE).then((c) => c.put("./index.html", copy)));
+            }
           }
           return res;
         })
@@ -74,6 +81,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  const isRange = req.headers.has("range");
   event.respondWith(
     (async () => {
       // ignoreVary: Vite (and some CDNs) send Vary: Origin, which would
@@ -82,7 +90,7 @@ self.addEventListener("fetch", (event) => {
       if (hit) return hit;
       try {
         const res = await fetch(req);
-        if (res.ok) {
+        if (res.ok && res.status !== 206 && !isRange) {
           const cache = await caches.open(CACHE);
           await cache.put(req.url, res.clone());
         }
