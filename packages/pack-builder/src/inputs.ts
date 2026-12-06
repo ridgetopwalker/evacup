@@ -227,7 +227,8 @@ function readSource(entry: unknown, path: InputPath) {
   }
   const disclaimerSet = entry.disclaimerSet ?? (origin === "dogami" ? "dogami-or" : origin === "wadnr" ? "wadnr-wa" : undefined);
   if ((disclaimerSet === "dogami-or" && origin !== "dogami")
-    || (origin === "dogami" && disclaimerSet !== "dogami-or")) {
+    || (origin === "dogami" && disclaimerSet !== "dogami-or")
+    || (disclaimerSet !== undefined && (origin === "census" || origin === "gnis"))) {
     throw new Error(path + " has an invalid disclaimerSet for its origin");
   }
   const attributionKey = entry.attributionKey === undefined ? undefined : requiredText(entry.attributionKey, path + " attributionKey");

@@ -85,21 +85,27 @@ export function isOdblDerivative(input: InputArtifact): boolean {
 }
 
 function sourceNotices(input: InputArtifact, pointKinds?: ReadonlySet<SafePointKind>): Partial<PackLicenseMetadata> {
-  const { disclaimerSet, id, dataset, attributionKey } = input.source;
+  const { disclaimerSet, id, dataset } = input.source;
   const disclaimerKey = disclaimerSet === "wadnr-wa" ? waDisclaimerKey : undefined;
   const general = disclaimerSet === "dogami-or" ? dogamiDisclaimer
     : disclaimerKey === undefined ? undefined : waNoticePlaceholders[disclaimerKey];
   const datasetIdentity = id + " " + dataset;
   const o1319 = /\bo[-_. ]?13[-_. ]?19\b/i.test(datasetIdentity);
   const ds22 = /\b(?:ds[-_. ]?22|digital data series 22|wadnr[-_. ]l26)\b/i.test(datasetIdentity);
-  const publishedLocal = disclaimerSet === "wadnr-wa" && (attributionKey?.startsWith("published-local.attribution.")
-    || /\b(?:published[-_. ]local|brochure)\b/i.test(datasetIdentity));
   const assemblyArea = pointKinds?.has("assembly-area");
-  const assemblyLimitsKey = assemblyArea && ds22 ? waAssemblyLimitsKey
-    : pointKinds?.has("published-local-assembly-area") && publishedLocal ? publishedLocalLimitsKey : undefined;
-  const limits = assemblyLimitsKey === undefined ? undefined : waNoticePlaceholders[assemblyLimitsKey];
-  const disclaimer = [general, assemblyArea && o1319 ? assemblyAreaLimits : undefined, limits].filter(Boolean).join(" ");
-  return disclaimer ? { disclaimer, disclaimerKey, assemblyLimitsKey } : {};
+  const keys: (typeof waAssemblyLimitsKey | typeof publishedLocalLimitsKey)[] = [];
+  if (assemblyArea && ds22) keys.push(waAssemblyLimitsKey);
+  if (disclaimerSet === "wadnr-wa" && pointKinds?.has("published-local-assembly-area")) {
+    keys.push(publishedLocalLimitsKey);
+  }
+  const disclaimer = [general, assemblyArea && o1319 ? assemblyAreaLimits : undefined,
+    ...keys.map((key) => waNoticePlaceholders[key])].filter(Boolean).join(" ");
+  if (!disclaimer) return {};
+  return {
+    disclaimer, disclaimerKey,
+    assemblyLimitsKey: keys.length === 1 ? keys[0] : undefined,
+    assemblyLimitsKeys: keys.length > 1 ? keys : undefined,
+  };
 }
 
 export function sourceLicense(

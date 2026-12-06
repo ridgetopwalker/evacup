@@ -230,12 +230,15 @@ export function convertOverlay(input: InputArtifact, bounds: BBox): LayerConvers
     }
     const name = properties.name === undefined ? undefined : requiredText(properties.name, "overlay name");
     const scenario = properties.scenario === undefined ? undefined : requiredText(properties.scenario, "overlay scenario");
-    if (!isAreaFlags(properties)) throw new Error("Invalid route flags");
-    const { farFromAssemblyPoint, noWalkPath, bridgeDependent, tightTiming } = properties;
+    let routeFlags: AreaFlags = {};
+    if (!wave) {
+      if (!isAreaFlags(properties)) throw new Error("Invalid route flags");
+      const { farFromAssemblyPoint, noWalkPath, bridgeDependent, tightTiming } = properties;
+      routeFlags = { farFromAssemblyPoint, noWalkPath, bridgeDependent, tightTiming };
+    }
     return {
       intersects: true, value: { id, sourceId: input.source.id, geometry: clipped, name, scenario,
-        minutes: typeof minutes === "number" && wave ? minutes : undefined,
-        farFromAssemblyPoint, noWalkPath, bridgeDependent, tightTiming },
+        minutes: typeof minutes === "number" && wave ? minutes : undefined, ...routeFlags },
       geometry: clipped.type === "Point" ? undefined : { source: clipped, output: clipped },
     };
   });

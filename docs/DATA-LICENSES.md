@@ -27,10 +27,12 @@ The manifest records a `disclaimerSet` per source. `dogami-or` carries the exist
 | Key | Applies to |
 | --- | --- |
 | `wa.disclaimer.wadnr` | Sources using the Washington notice |
-| `wa.assemblyLimits.ds22` | DS-22 assembly areas |
-| `wa.assemblyLimits.published-local` | Published local assembly areas from a Washington local publication |
+| `wa.assemblyLimits.ds22` | `assembly-area` points from DS-22 |
+| `wa.assemblyLimits.published-local` | `published-local-assembly-area` points under `wadnr-wa` |
 | `wa.zoneSemantics.modeled-inundation` | Washington modeled flooding layers |
 | `published-local.attribution.default` | Published local assembly points when a source attribution key or text is unavailable |
+
+A point file that qualifies for both Washington limits carries both placeholders in its disclaimer. Schema-v2 signatures cover the optional notice keys in source, file, and attribution entries. The builder records one key in `assemblyLimitsKey` or multiple keys in `assemblyLimitsKeys`, in the order their notices appear.
 
 ## npm tooling licenses
 

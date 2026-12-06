@@ -363,6 +363,11 @@ it("builds deterministic, signed optional labels with bbox selection and rejects
     await writeFile(configPath, JSON.stringify(gnisOnly));
     await expect(buildPack({ ...options, outDir: gnisDir })).rejects.toThrow(/GNIS input requires the complete pinned Census/);
     for (const [index, path] of censusInputPaths.entries()) await writeFile(join(inputDir, path), censusBytes[index]);
+    for (const path of [censusInputPaths[0], syntheticGnis[0].path]) {
+      const invalid = { ...config, inputs: { ...config.inputs, [path]: { ...config.inputs[path], disclaimerSet: "wadnr-wa" } } };
+      await writeFile(configPath, JSON.stringify(invalid));
+      await expect(buildPack({ ...options, outDir: gnisDir })).rejects.toThrow(path + " has an invalid disclaimerSet for its origin");
+    }
     await writeFile(configPath, JSON.stringify(config));
     const wrongGnisPath = join(inputDir, syntheticGnis[1].path);
     await writeFile(wrongGnisPath, Buffer.from("wrong"));

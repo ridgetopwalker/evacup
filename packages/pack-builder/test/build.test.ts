@@ -653,6 +653,47 @@ describe("synthetic pack builds", () => {
     });
   });
 
+  it("signs both Washington limits on a mixed DS-22 L26 and published local point file", async () => {
+    await editInput("sources.json", ({ inputs }) => {
+      inputs["zones.geojson"].origin = "wadnr";
+      Object.assign(inputs["safe-points.geojson"], {
+        origin: "wadnr", dataset: "Synthetic WGS DS-22 L26", attribution: "Synthetic WGS point data",
+      });
+    });
+    await editInput("safe-points.geojson", ({ features }) => {
+      Object.assign(features[0].properties, { kind: "assembly-area", tier: 1 });
+      features[1].properties = {
+        kind: "published-local-assembly-area", tier: 2, attributionKey: "published-local.attribution.test",
+      };
+    });
+    const { entry, signing } = ephemeralSigner();
+    await buildPack({ inputDir, outDir, builtAt, signing, distribution: "local" });
+    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
+    const reader = createPackReader(source(outDir), { verifySignature });
+    const manifest = await reader.readManifest();
+    await expect(reader.verifyFiles(manifest)).resolves.toEqual({ ok: true });
+    await expect(reader.loadSafePoints()).resolves.toMatchObject([
+      { kind: "assembly-area", tier: 1 },
+      { kind: "published-local-assembly-area", tier: 2, attributionKey: "published-local.attribution.test" },
+    ]);
+    const notice = {
+      assemblyLimitsKeys: ["wa.assemblyLimits.ds22", "wa.assemblyLimits.published-local"],
+      disclaimer: "[TEST ONLY: Washington source disclaimer] [TEST ONLY: DS-22 L26 assembly area limits]"
+        + " [TEST ONLY: published local assembly area limits]",
+    };
+    const pointFile = "safe-points.json";
+    const pointSource = "synthetic-assembly";
+    for (const entry of [
+      manifest.sources.find(({ id }) => id === pointSource),
+      manifest.files.find(({ path }) => path === pointFile),
+      manifest.attribution?.find(({ id }) => id === pointSource),
+      (await json(join(outDir, pointFile)))._license,
+    ]) {
+      expect(entry).toMatchObject(notice);
+      expect(entry).not.toHaveProperty("assemblyLimitsKey");
+    }
+  });
+
   it("passes published local point metadata and route flags through the builder", async () => {
     const score = { rubricId: "test-walk", rubricVersion: "0.4-test", value: 18.25,
       components: { elevation: { raw: 41.2, score: 17.5 }, access: 0.75, capacity: null } };
@@ -660,7 +701,7 @@ describe("synthetic pack builds", () => {
       reasons: ["Synthetic review reason"] };
     await editInput("sources.json", ({ inputs }) => {
       Object.assign(inputs["safe-points.geojson"], {
-        origin: "other", dataset: "Synthetic published-local brochure", disclaimerSet: "wadnr-wa",
+        origin: "other", dataset: "Synthetic Ocean Park and Vicinity", disclaimerSet: "wadnr-wa",
       });
       inputs["routes.geojson"] = {
         ...inputs["zones.geojson"], id: "synthetic-routes", dataset: "Synthetic walking routes",
@@ -668,7 +709,8 @@ describe("synthetic pack builds", () => {
     });
     await editInput("safe-points.geojson", ({ features }) => {
       features[0].properties = { kind: "published-local-assembly-area", tier: 2, insideModeledHazard: true, score, candidateReview };
-      Object.assign(features[1].properties, { tier: 1, insideModeledHazard: false, attribution: "Synthetic official point", score: null });
+      features[1].properties = { kind: "published-local-assembly-area", tier: 2, insideModeledHazard: false,
+        attribution: "Synthetic local credit", score: null };
     });
     await writeFile(join(inputDir, "routes.geojson"), JSON.stringify({
       type: "FeatureCollection", features: [{
@@ -683,7 +725,7 @@ describe("synthetic pack builds", () => {
     expect(points).toMatchObject([
       { id: "assembly-east", kind: "published-local-assembly-area", tier: 2, insideModeledHazard: true,
         attributionKey: "published-local.attribution.default", attribution: "[TEST ONLY: published local assembly area attribution]" },
-      { id: "assembly-island", tier: 1, insideModeledHazard: false, attribution: "Synthetic official point", score: null },
+      { id: "assembly-island", tier: 2, insideModeledHazard: false, attribution: "Synthetic local credit", score: null },
     ]);
     expect(points[0].score).toEqual(score);
     expect(points[0].candidateReview).toEqual(candidateReview);
@@ -696,10 +738,13 @@ describe("synthetic pack builds", () => {
     });
   });
 
-  it("uses the point kind as well as the dataset for assembly limits", async () => {
+  it.each([
+    ["wadnr", "Synthetic WGS DS-22 L26", "[TEST ONLY: Washington source disclaimer]"],
+    ["dogami", "Synthetic DOGAMI O-13-19", expect.stringContaining("DOGAMI data is for informational purposes")],
+  ])("omits %s assembly limits when all points are route ends", async (origin, dataset, disclaimer) => {
     await editInput("sources.json", ({ inputs }) => {
       Object.assign(inputs["safe-points.geojson"], {
-        origin: "wadnr", dataset: "Synthetic WGS DS-22 L26", attribution: "Synthetic WGS point data",
+        origin, dataset, attribution: "Synthetic point data",
       });
     });
     await editInput("safe-points.geojson", ({ features }) => {
@@ -707,8 +752,84 @@ describe("synthetic pack builds", () => {
     });
     const { manifest } = await buildPack({ inputDir, outDir, builtAt, distribution: "local" });
     const file = manifest.files.find(({ path }) => path === "safe-points.json");
-    expect(file?.disclaimer).toBe("[TEST ONLY: Washington source disclaimer]");
+    expect(file?.disclaimer).toEqual(disclaimer);
+    expect(file?.disclaimer).not.toContain("Assembly areas were determined");
     expect(file?.assemblyLimitsKey).toBeUndefined();
+    expect(file?.assemblyLimitsKeys).toBeUndefined();
+  });
+
+  it("rejects evacuation-zone semantics declared by a Washington source", async () => {
+    await editInput("sources.json", ({ inputs }) => {
+      Object.assign(inputs["zones.geojson"], { origin: "wadnr", zoneSemantics: "evacuation-zone" });
+    });
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(/zones\.geojson requires modeled-inundation/);
+  });
+
+  it("rejects mixed zone semantics in one layer", async () => {
+    await editInput("zones.geojson", ({ features }) => {
+      features[0].properties.zoneSemantics = "evacuation-zone";
+      features[1].properties.zoneSemantics = "modeled-inundation";
+    });
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(/zones\.geojson.*Invalid or mixed zoneSemantics/);
+  });
+
+  it.each([["other", "dogami-or"], ["dogami", "wadnr-wa"]])("rejects %s origin with %s", async (origin, disclaimerSet) => {
+    await editInput("sources.json", ({ inputs }) => {
+      Object.assign(inputs["zones.geojson"], { origin, disclaimerSet });
+    });
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow("zones.geojson has an invalid disclaimerSet for its origin");
+  });
+
+  it("uses placeholder attribution for a key-only Washington test source", async () => {
+    await editInput("sources.json", ({ inputs }) => {
+      Object.assign(inputs["zones.geojson"], { origin: "wadnr", attributionKey: "test.wa.source" });
+      delete inputs["zones.geojson"].attribution;
+    });
+    const { manifest } = await buildPack({ inputDir, outDir, builtAt, distribution: "local" });
+    expect(manifest.sources.find(({ id }) => id === "synthetic-zones")).toMatchObject({
+      attributionKey: "test.wa.source", attribution: "[TEST ONLY: test.wa.source]",
+    });
+  });
+
+  it("requires source attribution for a key-only source without the Washington notice", async () => {
+    await editInput("sources.json", ({ inputs }) => {
+      inputs["zones.geojson"].attributionKey = "test.source";
+      delete inputs["zones.geojson"].attribution;
+    });
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow("Expected zones.geojson attribution");
+  });
+
+  it.each([
+    ["tier", 3], ["insideModeledHazard", "true"],
+    ["score", { rubricId: "test", rubricVersion: 1, value: 1, components: [] }],
+    ["candidateReview", { verdict: "accept", checks: {}, reasons: "test" }],
+  ])("rejects malformed point %s", async (field, value) => {
+    await editInput("safe-points.geojson", ({ features }) => { features[0].properties[field] = value; });
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(/safe-points\.geojson.*Invalid point metadata/);
+  });
+
+  it("rejects malformed route flags", async () => {
+    const { features } = await json(join(inputDir, "ways.geojson"));
+    await writeFile(join(inputDir, "routes.geojson"), JSON.stringify({ type: "FeatureCollection", features: [
+      { ...features[0], properties: { noWalkPath: "false" } },
+    ] }));
+    await editInput("sources.json", ({ inputs }) => {
+      inputs["routes.geojson"] = { ...inputs["zones.geojson"], id: "test-routes" };
+    });
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(/routes\.geojson.*Invalid route flags/);
+  });
+
+  it("ignores properties named like route flags on wave arrival features", async () => {
+    const { features } = await json(join(inputDir, "safe-points.geojson"));
+    await writeFile(join(inputDir, "wave-arrival.geojson"), JSON.stringify({ type: "FeatureCollection", features: [
+      { ...features[0], properties: { minutes: 12, farFromAssemblyPoint: "unused", tightTiming: true } },
+    ] }));
+    await editInput("sources.json", ({ inputs }) => {
+      inputs["wave-arrival.geojson"] = { ...inputs["zones.geojson"], id: "test-wave" };
+    });
+    await buildPack({ inputDir, outDir, builtAt });
+    const wave = await json(join(outDir, "wave-arrival.json"));
+    expect(wave.features).toEqual([{ id: "assembly-east", sourceId: "test-wave", geometry: features[0].geometry, minutes: 12 }]);
   });
 
   it.each([

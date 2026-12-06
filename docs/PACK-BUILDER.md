@@ -118,7 +118,7 @@ python3 packages/pack-builder/scripts/restore-osm-refs.py \
 
 ## Distribution and data licenses
 
-`--distribution public` is the default. `--distribution local` records `distribution: "local-only"` in the manifest. The per-source `disclaimerSet` defaults to `dogami-or` for `origin: "dogami"` and `wadnr-wa` for `origin: "wadnr"`. Other sources omit the set unless they explicitly declare applicable Washington terms. Assembly-area limits follow the point kind and the input dataset. Washington test notices are labeled placeholders pending release wording. [Data licenses](DATA-LICENSES.md)
+`--distribution public` is the default. `--distribution local` records `distribution: "local-only"` in the manifest. The per-source `disclaimerSet` defaults to `dogami-or` for `origin: "dogami"` and `wadnr-wa` for `origin: "wadnr"`. Census and GNIS sources use their fixed credits. Other sources can explicitly declare applicable Washington terms. The builder adds DS-22 limits when the DS-22 input yields `assembly-area` points and adds published local limits when a `wadnr-wa` input yields `published-local-assembly-area` points. A mixed point file carries both limits. Washington test notices are labeled placeholders pending release wording. [Data licenses](DATA-LICENSES.md)
 
 Supply accurate origin and PMTiles layer metadata. Origin controls DOGAMI attribution. OSM and DOGAMI data stay in separate files. The builder rejects stored OSM/DOGAMI cross-references and checks for undeclared DOGAMI markers in normalized features in both modes.
 

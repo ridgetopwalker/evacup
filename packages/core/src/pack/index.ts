@@ -38,9 +38,12 @@ function isSignature(value: unknown): value is PackSignature {
 }
 
 function validLicenseFields(value: Partial<PackLicenseMetadata>): boolean {
+  const { assemblyLimitsKeys } = value;
   return [value.license, value.attribution, value.licenseUrl, value.offer, value.disclaimer,
     value.disclaimerKey, value.assemblyLimitsKey]
     .every((field) => field === undefined || nonempty(field))
+    && (assemblyLimitsKeys === undefined || (Array.isArray(assemblyLimitsKeys) && assemblyLimitsKeys.length > 0
+      && assemblyLimitsKeys.every(nonempty) && unique(assemblyLimitsKeys, (key) => key)))
     && (value.databaseType === undefined || value.databaseType === "Derivative Database");
 }
 
@@ -65,8 +68,13 @@ function isManifest(value: unknown): value is PackManifest {
     || !Array.isArray(value.files) || !value.files.every(isPackFile) || !unique(value.files, (file) => file.path)) {
     return false;
   }
-  if (value.schemaVersion === 1) return true;
   const { bounds, distribution, attribution } = value;
+  if (value.schemaVersion === 1) {
+    // Only v2 signatures cover the notice list.
+    return value.sources.every((entry) => entry.assemblyLimitsKeys === undefined)
+      && value.files.every((entry) => entry.assemblyLimitsKeys === undefined)
+      && (!Array.isArray(attribution) || attribution.every((entry) => !isRecord(entry) || entry.assemblyLimitsKeys === undefined));
+  }
   return value.sources.every((entry) => (entry.retrievedAt === undefined || isTimestamp(entry.retrievedAt))
       && (entry.disclaimerSet === undefined || isDisclaimerSet(entry.disclaimerSet))
       && (entry.attributionKey === undefined || nonempty(entry.attributionKey))
@@ -140,9 +148,9 @@ function parseJson(bytes: Uint8Array): unknown {
 }
 
 function licensePayload({
-  licenseUrl, offer, databaseType, disclaimer, disclaimerKey, assemblyLimitsKey,
+  licenseUrl, offer, databaseType, disclaimer, disclaimerKey, assemblyLimitsKey, assemblyLimitsKeys,
 }: Partial<PackLicenseMetadata>) {
-  return { licenseUrl, offer, databaseType, disclaimer, disclaimerKey, assemblyLimitsKey };
+  return { licenseUrl, offer, databaseType, disclaimer, disclaimerKey, assemblyLimitsKey, assemblyLimitsKeys };
 }
 
 /** Encodes the signed fields for the manifest's schema version in fixed field order. */

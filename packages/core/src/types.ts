@@ -274,6 +274,7 @@ export interface PackLicenseMetadata {
   readonly disclaimer?: string;
   readonly disclaimerKey?: string;
   readonly assemblyLimitsKey?: string;
+  readonly assemblyLimitsKeys?: readonly string[];
 }
 
 export type DisclaimerSet = "dogami-or" | "wadnr-wa";
