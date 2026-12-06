@@ -6,9 +6,11 @@ Generalized from the legacy single-region ``prep_dogami.py``:
   or ``"*"`` in generator mode (all maps intersecting the domain).
 - Every emitted assembly point carries ``sourceId`` (``o1319-asm-<OBJECTID>``),
   ``tier: 1``, ``kind: "assembly-area"``, ``official: True``, and ``origin: "dogami"``.
+- Writes deterministic ``sources.json`` metadata covering every emitted prepared file
+  and pinned input hash.
 - All geometry and property transformations run on in-memory GeoJSON dicts using
-  only the Python standard library; GIS libraries (``fiona``, ``pyproj``) are
-  imported lazily inside file-reading functions only.
+  only the Python standard library; GIS libraries (``fiona``, ``pyproj``, ``shapely``)
+  are imported lazily inside file-reading functions only.
 """
 
 from __future__ import annotations
@@ -28,8 +30,10 @@ from .common import (
     point_in_bounds,
     quantize_coord,
     sha256_bytes,
+    sha256_file,
     sort_features,
     write_geojson,
+    write_sources_json,
 )
 from .settings import AssemblyMapFilter, Bounds, ConfigError, PackSettings, normalize_assembly_map
 
@@ -76,8 +80,10 @@ _REGION_TO_PROPS: dict[str, dict[str, Any]] = {
 def prepare_oregon_zones(
     feature_collection: Mapping[str, Any],
     bounds: Bounds,
+    *,
+    use_shapely_repair: bool = False,
 ) -> tuple[dict[str, Any], dict[str, int]]:
-    """Clip, quantize, and tag DOGAMI OTGC-1.0 layer 12 zone features to ``bounds``."""
+    """Clip, quantize, validate, and tag DOGAMI OTGC-1.0 layer 12 zone features to ``bounds``."""
     features = feature_collection.get("features")
     if not isinstance(features, Sequence):
         raise ValueError("Oregon zones input must be a GeoJSON FeatureCollection with 'features'")
@@ -88,7 +94,7 @@ def prepare_oregon_zones(
         geom = feat.get("geometry")
         if not isinstance(geom, Mapping):
             raise ValueError("Oregon zone feature is missing geometry")
-        clipped = clip_area_to_bounds(geom, bounds)
+        clipped = clip_area_to_bounds(geom, bounds, use_shapely_repair=use_shapely_repair)
         if clipped is None:
             continue
         props = feat.get("properties") or {}
@@ -219,6 +225,35 @@ def prepare_oregon_routes(
     return {"type": "FeatureCollection", "features": sort_features(emitted)}
 
 
+def _validate_source_meta(meta: Any, label: str) -> dict[str, Any]:
+    if not isinstance(meta, Mapping):
+        raise ConfigError(f"Oregon prep requires pinned source metadata object 'sources.{label}'")
+    required_str_fields = ("id", "dataset", "version", "pinnedUrl", "archivePath")
+    for field in required_str_fields:
+        val = meta.get(field)
+        if not isinstance(val, str) or not val.strip():
+            raise ConfigError(f"sources.{label}.{field} must be a non-empty string")
+    has_attr = isinstance(meta.get("attribution"), str) and bool(meta["attribution"].strip())
+    has_key = isinstance(meta.get("attributionKey"), str) and bool(meta["attributionKey"].strip())
+    if not has_attr and not has_key:
+        raise ConfigError(f"sources.{label} requires a non-empty 'attribution' or 'attributionKey'")
+    return dict(meta)
+
+
+def _with_file_pin_defaults(meta: Mapping[str, Any], src_path: Path) -> dict[str, Any]:
+    """Attach sha256/bytes of a pinned regular source file if archiveSha256 was not already provided."""
+    enriched = dict(meta)
+    if (
+        "archiveSha256" not in enriched
+        and "archiveBytes" not in enriched
+        and src_path.is_file()
+    ):
+        digest, size = sha256_file(src_path)
+        enriched["archiveSha256"] = digest
+        enriched["archiveBytes"] = size
+    return enriched
+
+
 def build_oregon_sources(
     *,
     zones_bytes: bytes,
@@ -237,6 +272,7 @@ def build_oregon_sources(
             version=str(zones_meta["version"]),
             origin=OREGON_ORIGIN,
             disclaimer_set=OREGON_DISCLAIMER_SET,
+            zone_semantics=OREGON_ZONE_SEMANTICS,
             license_id=zones_meta.get("license"),
             attribution=zones_meta.get("attribution"),
             attribution_key=zones_meta.get("attributionKey"),
@@ -334,6 +370,14 @@ def _read_oregon_routes_gdb(path: Path) -> dict[str, dict[str, Any]]:
     from shapely.geometry import mapping, shape  # type: ignore[import-not-found]
     from shapely.ops import transform as shp_transform  # type: ignore[import-not-found]
 
+    available_layers = list(fiona.listlayers(str(path)))
+    for layer_name, _ in DOGAMI_ROUTE_LAYERS:
+        if layer_name not in available_layers:
+            raise ConfigError(
+                f"Expected DOGAMI route layer {layer_name!r} not found in {path.name}; "
+                f"available layers: {available_layers!r}"
+            )
+
     transformer = Transformer.from_crs("EPSG:2994", "EPSG:4326", always_xy=True)
     scenarios: dict[str, dict[str, Any]] = {}
     for layer_name, scenario in DOGAMI_ROUTE_LAYERS:
@@ -375,32 +419,65 @@ def _resolve_required_path(settings: PackSettings, keys: Iterable[str], label: s
     raise ConfigError(f"Oregon prep requires one of {tuple(keys)!r} in config 'paths' for {label}")
 
 
+def _require_oregon_sources_config(
+    settings: PackSettings,
+    *,
+    has_routes: bool,
+) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any] | None]:
+    sources_cfg = settings.sources
+    if not isinstance(sources_cfg, Mapping):
+        raise ConfigError(
+            "Oregon prep requires a 'sources' config object with 'retrievedAt', 'zones', and 'safePoints'"
+        )
+    retrieved_at = sources_cfg.get("retrievedAt")
+    if not isinstance(retrieved_at, str) or not retrieved_at.strip():
+        raise ConfigError("sources.retrievedAt must be a non-empty ISO 8601 timestamp string")
+    zones_meta = _validate_source_meta(sources_cfg.get("zones"), "zones")
+    safe_points_meta = _validate_source_meta(sources_cfg.get("safePoints"), "safePoints")
+    routes_meta: dict[str, Any] | None = None
+    if has_routes:
+        routes_meta = _validate_source_meta(sources_cfg.get("routes"), "routes")
+    return retrieved_at.strip(), zones_meta, safe_points_meta, routes_meta
+
+
 def run_oregon_prep(settings: PackSettings, *, output_dir: Path | None = None) -> dict[str, Any]:
-    """Execute end-to-end Oregon prep using paths in ``settings`` and write outputs."""
+    """Execute end-to-end Oregon prep using paths and pinned source metadata in ``settings``."""
     out_dir = output_dir if output_dir is not None else settings.pack_path("work/prepared")
-    out_dir.mkdir(parents=True, exist_ok=True)
 
     zones_src_path = _resolve_required_path(settings, ("dogami_zones", "zones"), "zones")
     points_src_path = _resolve_required_path(
         settings, ("dogami_assembly_areas", "assembly_areas", "safe_points"), "safe points"
     )
+    routes_path = _resolve_routes_path(settings)
     assembly_map = settings.assembly_map
     if assembly_map is None:
         raise ConfigError("Oregon prep requires 'assemblyMap' (list of map names or '*')")
 
-    zones_fc, zone_stats = prepare_oregon_zones(_read_geojson_file(zones_src_path), settings.bounds)
+    retrieved_at, zones_meta, safe_points_meta, routes_meta = _require_oregon_sources_config(
+        settings, has_routes=routes_path is not None
+    )
+
+    extra = settings.extra or {}
+    use_shapely_repair = bool(extra.get("useShapelyRepair", False))
+
+    zones_fc, zone_stats = prepare_oregon_zones(
+        _read_geojson_file(zones_src_path),
+        settings.bounds,
+        use_shapely_repair=use_shapely_repair,
+    )
     points_fc, notes = prepare_oregon_safe_points(
         _read_oregon_points_file(points_src_path),
         settings.bounds,
         assembly_map,
     )
 
+    out_dir.mkdir(parents=True, exist_ok=True)
     zones_bytes, zones_sha = write_geojson(out_dir / "zones.geojson", zones_fc["features"])
     points_bytes, points_sha = write_geojson(out_dir / "safe-points.geojson", points_fc["features"])
     notes_bytes = canonical_json_bytes(notes)
     (out_dir / "safe-points-notes.json").write_bytes(notes_bytes)
 
-    routes_path = _resolve_routes_path(settings)
+    routes_bytes: bytes | None = None
     routes_summary: dict[str, Any] | None = None
     if routes_path is not None:
         routes_fc = prepare_oregon_routes(_read_oregon_routes_gdb(routes_path), settings.bounds)
@@ -413,9 +490,39 @@ def run_oregon_prep(settings: PackSettings, *, output_dir: Path | None = None) -
             "sha256": routes_sha,
         }
 
+    sources_inputs = build_oregon_sources(
+        zones_bytes=zones_bytes,
+        safe_points_bytes=points_bytes,
+        routes_bytes=routes_bytes,
+        retrieved_at=retrieved_at,
+        zones_meta=_with_file_pin_defaults(zones_meta, zones_src_path),
+        safe_points_meta=_with_file_pin_defaults(safe_points_meta, points_src_path),
+        routes_meta=(
+            _with_file_pin_defaults(routes_meta, routes_path)
+            if routes_meta is not None and routes_path is not None
+            else None
+        ),
+    )
+    sources_doc: dict[str, Any] = {
+        "region": settings.region,
+        "bounds": list(settings.bounds),
+        "disclaimerSet": OREGON_DISCLAIMER_SET,
+        "zoneSemantics": OREGON_ZONE_SEMANTICS,
+        "inputs": sources_inputs,
+    }
+    if settings.state is not None:
+        sources_doc["state"] = settings.state
+    for opt_key in ("packId", "packVersion"):
+        if opt_key in extra and isinstance(extra[opt_key], str) and extra[opt_key].strip():
+            sources_doc[opt_key] = extra[opt_key].strip()
+
+    sources_bytes, sources_sha = write_sources_json(out_dir / "sources.json", sources_doc)
+
     return {
         "region": settings.region,
         "bounds": list(settings.bounds),
+        "disclaimerSet": OREGON_DISCLAIMER_SET,
+        "zoneSemantics": OREGON_ZONE_SEMANTICS,
         "zones": {
             "path": str(out_dir / "zones.geojson"),
             "count": len(zones_fc["features"]),
@@ -431,4 +538,9 @@ def run_oregon_prep(settings: PackSettings, *, output_dir: Path | None = None) -
         },
         "routes": routes_summary,
         "routesSkipped": routes_summary is None,
+        "sources": {
+            "path": str(out_dir / "sources.json"),
+            "bytes": len(sources_bytes),
+            "sha256": sources_sha,
+        },
     }

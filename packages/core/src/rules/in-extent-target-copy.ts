@@ -63,7 +63,7 @@ export function formatInExtentPointName(template: string, pointName: string): st
   if (!cleaned) {
     throw new RangeError("pointName must be a non-empty string");
   }
-  return template.replaceAll(POINT_NAME_PLACEHOLDER, cleaned);
+  return template.replaceAll(POINT_NAME_PLACEHOLDER, () => cleaned);
 }
 
 /** Formats the verbatim WA in-extent arrival line for `pointName`. */

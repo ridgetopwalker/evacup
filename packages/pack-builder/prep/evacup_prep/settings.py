@@ -124,6 +124,7 @@ class PackSettings:
     assembly_map: AssemblyMapFilter | None = None
     topo_check_bounds: Bounds | None = None
     routes_archive_url: str | None = None
+    sources: Mapping[str, Any] | None = None
     extra: Mapping[str, Any] | None = None
 
     def get_path(self, key: str) -> Path | None:
@@ -191,6 +192,13 @@ def settings_from_dict(config: Mapping[str, Any], *, root: str | Path | None = N
             raise ConfigError("'routesArchiveUrl' must be a non-empty string when provided")
         routes_archive_url = routes_url_raw.strip()
 
+    sources_raw = config.get("sources")
+    sources: dict[str, Any] | None = None
+    if sources_raw is not None:
+        if not isinstance(sources_raw, Mapping):
+            raise ConfigError("'sources' must be a JSON object when provided")
+        sources = {str(k): v for k, v in sorted(sources_raw.items(), key=lambda kv: str(kv[0]))}
+
     resolved_root = Path(root).expanduser() if root is not None else Path.cwd()
     known = {
         "region",
@@ -202,6 +210,7 @@ def settings_from_dict(config: Mapping[str, Any], *, root: str | Path | None = N
         "assemblyMap",
         "topoCheckBounds",
         "routesArchiveUrl",
+        "sources",
     }
     extra = {str(k): v for k, v in sorted(config.items()) if k not in known}
 
@@ -215,6 +224,7 @@ def settings_from_dict(config: Mapping[str, Any], *, root: str | Path | None = N
         assembly_map=assembly_map,
         topo_check_bounds=topo_check_bounds,
         routes_archive_url=routes_archive_url,
+        sources=sources,
         extra=extra or None,
     )
 

@@ -14,22 +14,29 @@
  * qualify as improving the user's position when its route does not end outside
  * the modeled flooding extent.
  *
- * Rationale (proposed; Sean/Lawyer to confirm, and Lawyer re-checks before any
+ * Rationale (PROPOSED; Sean/Lawyer to confirm, and Lawyer re-checks before any
  * public release):
- * EvacUp samples elevations from NOAA coastal 5 m DEMs (3 m resampled to 5 m in
- * WA) with USGS 3DEP 1/3 arc-second (~10 m) gap-fill, bilinearly resampled onto
- * a 0.0001-degree (~8-11 m) grid rounded to 0.1 m and bilinearly interpolated
- * at routing nodes. USGS 3DEP non-vegetated vertical accuracy is ~0.53 m RMSEz
- * (~1.04 m at 95% confidence, higher in vegetated coastal dunes), NOAA coastal
- * DEM uncertainty is ~0.3-1.0 m, and horizontal GPS/snap error on coastal
- * slopes adds ~0.5-1.5 m. Combining two independent DEM samples (point minus
- * start) yields a 95% difference uncertainty of roughly 1.8-2.6 m. A 3 m
- * (~10 ft) threshold clears that DEM + resampling + rounding noise floor so
- * flat terrain is not falsely treated as higher ground, while remaining
- * achievable on low-relief barrier-peninsula dune ridges (e.g. Long Beach north
- * peninsula).
+ * EvacUp samples node elevations from NOAA coastal 5 m DEMs (with WA_South 3 m
+ * resampled to 5 m) and USGS 3DEP gap-fill tiles, bilinearly resampled onto a
+ * 0.0001-degree grid rounded to 0.1 m and bilinearly interpolated at routing
+ * nodes. Because two independent DEM samples (`point - start`) are subtracted
+ * after resampling, rounding, and horizontal GPS/snap offsets on coastal
+ * slopes, a 3 m (~9.8 ft) margin is proposed as a conservative buffer above
+ * expected vertical noise while remaining attainable on low-relief barrier-
+ * peninsula dune ridges (e.g. Long Beach north peninsula). Specific numeric
+ * vertical-accuracy budgets for the pinned NOAA and 3DEP tiles are unverified
+ * planning assumptions until checked against the pinned product accuracy
+ * metadata; this threshold must be confirmed by Sean and re-checked by Lawyer
+ * before any public release.
  */
 export const ELEVATION_MARGIN_M = 3;
+
+/**
+ * Hard strictly positive lower bound (meters) for any `elevationMarginM`
+ * override. Prevents zero, epsilon-sized, or sub-meter overrides from ever
+ * admitting equal-height or downhill in-extent targets.
+ */
+export const MIN_ELEVATION_MARGIN_M = 1;
 
 /**
  * Maximum additional travel time (integer seconds) within which a reachable
@@ -53,6 +60,7 @@ export type TargetQualificationReason =
 
 export type TargetExclusionReason =
   | "unreachable"
+  | "missing-travel-time"
   | "start-outside-extent"
   | "no-position-improvement";
 
@@ -85,7 +93,8 @@ export interface TargetCandidate {
   readonly vehicleReachable: boolean;
   /**
    * Travel time to this candidate in integer seconds (walk time when walk-reachable,
-   * or active-mode routing time). Null/undefined when no route exists.
+   * or active-mode routing time). Null/undefined when routing timing is unavailable.
+   * Non-integer or negative numeric values are rejected at the API boundary.
    */
   readonly travelTimeSec?: number | null;
   /** True when the route to this point ends outside the modeled flooding extent. */
@@ -95,7 +104,10 @@ export interface TargetCandidate {
 }
 
 export interface EvaluateTargetOptions {
-  /** Minimum elevation gain in meters. Defaults to {@link ELEVATION_MARGIN_M}. */
+  /**
+   * Minimum elevation gain in meters. Defaults to {@link ELEVATION_MARGIN_M}.
+   * Must be a finite number `>= MIN_ELEVATION_MARGIN_M` (strictly positive).
+   */
   readonly elevationMarginM?: number;
 }
 
@@ -108,7 +120,7 @@ export interface SelectTargetOptions extends EvaluateTargetOptions {
    */
   readonly mode?: SelectionMode;
   /**
-   * Tolerance in integer seconds within which a reachable out-of-extent target
+   * Tolerance in nonnegative integer seconds within which a reachable out-of-extent target
    * wins over a nearer in-extent target. Defaults to {@link OUT_OF_EXTENT_PREFERENCE_SEC}.
    */
   readonly outOfExtentPreferenceSec?: number;
@@ -164,8 +176,18 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-function isValidTravelTime(value: unknown): value is number {
-  return isFiniteNumber(value) && value >= 0;
+function isNonNegativeIntegerSec(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function resolveElevationMarginM(raw: number | undefined): number {
+  const marginM = raw ?? ELEVATION_MARGIN_M;
+  if (!isFiniteNumber(marginM) || marginM < MIN_ELEVATION_MARGIN_M) {
+    throw new RangeError(
+      `elevationMarginM must be a finite number >= ${MIN_ELEVATION_MARGIN_M} m`,
+    );
+  }
+  return marginM;
 }
 
 /**
@@ -187,23 +209,35 @@ export function evaluateTargetCandidate(
   candidate: TargetCandidate,
   options: EvaluateTargetOptions = {},
 ): CandidateEligibility {
-  const marginM = options.elevationMarginM ?? ELEVATION_MARGIN_M;
-  if (!isFiniteNumber(marginM) || marginM < 0) {
-    throw new RangeError("elevationMarginM must be a finite nonnegative number");
+  const marginM = resolveElevationMarginM(options.elevationMarginM);
+
+  // Enforce the integer-seconds contract (v3 §2.1) whenever a numeric travel time is supplied.
+  if (candidate.travelTimeSec !== undefined && candidate.travelTimeSec !== null) {
+    if (!isNonNegativeIntegerSec(candidate.travelTimeSec)) {
+      throw new RangeError(
+        `travelTimeSec for ${candidate.sourceId} must be a nonnegative integer number of seconds`,
+      );
+    }
   }
 
-  // Condition 4 (A1 + A2 #6): excluded if unreachable (no walk path and no vehicle access)
-  // or no valid travel time is available for routing.
-  if (!isPointAccessible(candidate) || !isValidTravelTime(candidate.travelTimeSec)) {
+  // Condition 4 (A1 + A2 #6): excluded if unreachable (no walk path and no vehicle access).
+  if (!isPointAccessible(candidate)) {
     return { eligible: false, candidate, reason: "unreachable" };
   }
 
-  // Out-of-extent points are always eligible targets when reachable.
+  // Distinguish missing/unavailable routing timing from physical inaccessibility.
+  if (candidate.travelTimeSec === undefined || candidate.travelTimeSec === null) {
+    return { eligible: false, candidate, reason: "missing-travel-time" };
+  }
+
+  const travelTimeSec = candidate.travelTimeSec;
+
+  // Out-of-extent points are always eligible targets when reachable with valid timing.
   if (!candidate.insideModeledExtent) {
     return {
       eligible: true,
       candidate,
-      travelTimeSec: candidate.travelTimeSec,
+      travelTimeSec,
       qualifiedBy: "out-of-extent",
     };
   }
@@ -218,20 +252,20 @@ export function evaluateTargetCandidate(
     return {
       eligible: true,
       candidate,
-      travelTimeSec: candidate.travelTimeSec,
+      travelTimeSec,
       qualifiedBy: "route-ends-outside-extent",
     };
   }
 
-  // Condition 1 (branch B): point is higher than start by at least ELEVATION_MARGIN_M.
+  // Condition 1 (branch B): point is strictly higher than start by at least marginM.
   // Unknown elevation (start or point) never qualifies on elevation.
   if (isFiniteNumber(start.elevationM) && isFiniteNumber(candidate.elevationM)) {
     const gainM = candidate.elevationM - start.elevationM;
-    if (gainM + ELEVATION_EPSILON_M >= marginM) {
+    if (gainM > 0 && gainM + ELEVATION_EPSILON_M >= marginM) {
       return {
         eligible: true,
         candidate,
-        travelTimeSec: candidate.travelTimeSec,
+        travelTimeSec,
         qualifiedBy: "elevation-margin",
       };
     }
@@ -265,10 +299,11 @@ export function selectEvacuationTarget(
   candidates: readonly TargetCandidate[],
   options: SelectTargetOptions = {},
 ): TargetSelectionResult {
+  resolveElevationMarginM(options.elevationMarginM);
   const mode: SelectionMode = options.mode ?? "auto";
   const preferenceSec = options.outOfExtentPreferenceSec ?? OUT_OF_EXTENT_PREFERENCE_SEC;
-  if (!isFiniteNumber(preferenceSec) || preferenceSec < 0) {
-    throw new RangeError("outOfExtentPreferenceSec must be a finite nonnegative number");
+  if (!isNonNegativeIntegerSec(preferenceSec)) {
+    throw new RangeError("outOfExtentPreferenceSec must be a nonnegative integer number of seconds");
   }
 
   // Sort deterministically by sourceId before evaluation so output is input-order independent.

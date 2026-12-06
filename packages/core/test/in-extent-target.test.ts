@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ELEVATION_MARGIN_M,
+  MIN_ELEVATION_MARGIN_M,
   OUT_OF_EXTENT_PREFERENCE_SEC,
   evaluateTargetCandidate,
   isPointAccessible,
@@ -32,6 +33,7 @@ function candidate(overrides: Partial<TargetCandidate> & Pick<TargetCandidate, "
 describe("A2 thresholds (proposed constants)", () => {
   it("exports documented literal thresholds", () => {
     expect(ELEVATION_MARGIN_M).toBe(3);
+    expect(MIN_ELEVATION_MARGIN_M).toBe(1);
     expect(OUT_OF_EXTENT_PREFERENCE_SEC).toBe(120);
   });
 });
@@ -93,6 +95,70 @@ describe("A2 condition 1: in-extent point must improve user position", () => {
     });
   });
 
+  it("rejects zero, negative, and sub-minimum elevationMarginM overrides and never admits equal-height or downhill targets", () => {
+    const equalHeight = candidate({ sourceId: "pt-equal", elevationM: 10 });
+    const downhill = candidate({ sourceId: "pt-downhill", elevationM: 8 });
+    const startAtTen: UserStartState = { insideModeledExtent: true, elevationM: 10 };
+
+    // Invalid overrides below MIN_ELEVATION_MARGIN_M (including 0 and epsilon-sized values) throw RangeError
+    for (const badMargin of [0, -1, 1e-10, 1e-9, 0.5, 0.99, Number.NaN, Infinity]) {
+      expect(() => evaluateTargetCandidate(startAtTen, equalHeight, { elevationMarginM: badMargin })).toThrow(
+        RangeError,
+      );
+      expect(() => selectEvacuationTarget(startAtTen, [equalHeight], { elevationMarginM: badMargin })).toThrow(
+        RangeError,
+      );
+      expect(() =>
+        selectEvacuationTarget(startAtTen, [equalHeight], {
+          mode: "manual",
+          manualSourceId: "pt-equal",
+          elevationMarginM: badMargin,
+        }),
+      ).toThrow(RangeError);
+    }
+
+    // Valid overrides (minimum 1 m and stricter 5 m) still reject equal-height and downhill in auto & manual modes
+    for (const validMargin of [MIN_ELEVATION_MARGIN_M, 5]) {
+      expect(evaluateTargetCandidate(startAtTen, equalHeight, { elevationMarginM: validMargin })).toMatchObject({
+        eligible: false,
+        reason: "no-position-improvement",
+      });
+      expect(evaluateTargetCandidate(startAtTen, downhill, { elevationMarginM: validMargin })).toMatchObject({
+        eligible: false,
+        reason: "no-position-improvement",
+      });
+
+      const autoRes = selectEvacuationTarget(startAtTen, [equalHeight, downhill], {
+        elevationMarginM: validMargin,
+      });
+      expect(autoRes.selected).toBeNull();
+      expect(autoRes.excluded).toEqual([
+        { sourceId: "pt-downhill", reason: "no-position-improvement" },
+        { sourceId: "pt-equal", reason: "no-position-improvement" },
+      ]);
+
+      const manualRes = selectEvacuationTarget(startAtTen, [equalHeight], {
+        mode: "manual",
+        manualSourceId: "pt-equal",
+        elevationMarginM: validMargin,
+      });
+      expect(manualRes.selected).toBeNull();
+      expect(manualRes.excluded).toEqual([{ sourceId: "pt-equal", reason: "no-position-improvement" }]);
+    }
+
+    // Stricter positive override (5 m) requires >= 5 m gain
+    const gainThree = candidate({ sourceId: "pt-gain-3", elevationM: 13 });
+    const gainFive = candidate({ sourceId: "pt-gain-5", elevationM: 15 });
+    expect(evaluateTargetCandidate(startAtTen, gainThree, { elevationMarginM: 5 })).toMatchObject({
+      eligible: false,
+      reason: "no-position-improvement",
+    });
+    expect(evaluateTargetCandidate(startAtTen, gainFive, { elevationMarginM: 5 })).toMatchObject({
+      eligible: true,
+      qualifiedBy: "elevation-margin",
+    });
+  });
+
   it("never qualifies on elevation when start or point elevation is unknown", () => {
     const unknownValues: readonly (number | null | undefined)[] = [undefined, null, Number.NaN, Infinity, -Infinity];
     for (const startElev of unknownValues) {
@@ -147,6 +213,29 @@ describe("A2 condition 2: start outside modeled extent never picks an in-extent 
 describe("A2 condition 3: prefer reachable out-of-extent when about as close (<= 120 s)", () => {
   const startIn: UserStartState = { insideModeledExtent: true, elevationM: 4 };
 
+  it("picks faster out-of-extent candidate with 'fastest-out-of-extent' over an eligible in-extent candidate", () => {
+    const eligibleIn = candidate({
+      sourceId: "in-slower",
+      tier: 2,
+      insideModeledExtent: true,
+      elevationM: 12,
+      travelTimeSec: 300,
+    });
+    const fasterOut = candidate({
+      sourceId: "out-faster",
+      tier: 1,
+      insideModeledExtent: false,
+      travelTimeSec: 240,
+    });
+    const res = selectEvacuationTarget(startIn, [eligibleIn, fasterOut]);
+    expect(res.selected?.sourceId).toBe("out-faster");
+    if (res.selected) {
+      expect(res.selectionReason).toBe("fastest-out-of-extent");
+      expect(res.showHazardWording).toBe(false);
+      expect(res.requireConfirm).toBe(false);
+    }
+  });
+
   it("prefers out-of-extent candidate when within tolerance, including exact 120 s boundary", () => {
     const nearIn = candidate({
       sourceId: "in-near",
@@ -193,10 +282,10 @@ describe("A2 condition 3: prefer reachable out-of-extent when about as close (<=
   });
 });
 
-describe("A2 condition 4 (with A1): accessibility and deterministic tie-breaks", () => {
+describe("A2 condition 4 (with A1): accessibility, routing-cost validation, and deterministic tie-breaks", () => {
   const startIn: UserStartState = { insideModeledExtent: true, elevationM: 4 };
 
-  it("excludes only unreachable points (neither walk nor vehicle access)", () => {
+  it("excludes unreachable points as 'unreachable' and accessible points lacking timing as 'missing-travel-time'", () => {
     const unreachable = candidate({
       sourceId: "pt-unreachable",
       insideModeledExtent: false,
@@ -210,6 +299,21 @@ describe("A2 condition 4 (with A1): accessibility and deterministic tie-breaks",
       walkReachable: false,
       vehicleReachable: false,
       travelTimeSec: 120,
+    });
+    const walkMissingTime = candidate({
+      sourceId: "pt-walk-no-time",
+      insideModeledExtent: false,
+      walkReachable: true,
+      vehicleReachable: false,
+      travelTimeSec: null,
+    });
+    const vehicleMissingTime = candidate({
+      sourceId: "pt-vehicle-no-time",
+      insideModeledExtent: true,
+      walkReachable: false,
+      vehicleReachable: true,
+      elevationM: 10,
+      travelTimeSec: undefined,
     });
     const walkOnly = candidate({
       sourceId: "pt-walk-only",
@@ -230,15 +334,45 @@ describe("A2 condition 4 (with A1): accessibility and deterministic tie-breaks",
 
     expect(isPointAccessible(unreachable)).toBe(false);
     expect(isPointAccessible(unreachableWithTime)).toBe(false);
+    expect(isPointAccessible(walkMissingTime)).toBe(true);
+    expect(isPointAccessible(vehicleMissingTime)).toBe(true);
     expect(isPointAccessible(walkOnly)).toBe(true);
     expect(isPointAccessible(vehicleOnly)).toBe(true);
 
-    const res = selectEvacuationTarget(startIn, [unreachable, unreachableWithTime, walkOnly, vehicleOnly]);
+    const res = selectEvacuationTarget(startIn, [
+      unreachable,
+      unreachableWithTime,
+      walkMissingTime,
+      vehicleMissingTime,
+      walkOnly,
+      vehicleOnly,
+    ]);
     expect(res.selected?.sourceId).toBe("pt-vehicle-only");
     expect(res.excluded).toEqual([
       { sourceId: "pt-unreachable", reason: "unreachable" },
       { sourceId: "pt-unreachable-with-time", reason: "unreachable" },
+      { sourceId: "pt-vehicle-no-time", reason: "missing-travel-time" },
+      { sourceId: "pt-walk-no-time", reason: "missing-travel-time" },
     ]);
+  });
+
+  it("enforces integer seconds at the API boundary for travelTimeSec and outOfExtentPreferenceSec", () => {
+    for (const badTime of [120.5, 0.1, -1, Number.NaN, Infinity]) {
+      const fractional = candidate({
+        sourceId: "pt-bad-time",
+        insideModeledExtent: false,
+        travelTimeSec: badTime,
+      });
+      expect(() => evaluateTargetCandidate(startIn, fractional)).toThrow(RangeError);
+      expect(() => selectEvacuationTarget(startIn, [fractional])).toThrow(RangeError);
+    }
+
+    const okPt = candidate({ sourceId: "pt-ok", insideModeledExtent: false, travelTimeSec: 120 });
+    for (const badPref of [120.5, -1, Number.NaN, Infinity]) {
+      expect(() => selectEvacuationTarget(startIn, [okPt], { outOfExtentPreferenceSec: badPref })).toThrow(
+        RangeError,
+      );
+    }
   });
 
   it("breaks exact time ties by tier 1 over tier 2, then lexicographic sourceId, independent of input order", () => {
@@ -271,7 +405,6 @@ describe("A2 condition 4 (with A1): accessibility and deterministic tie-breaks",
     expect(r2.selected?.sourceId).toBe("m-tier1");
     expect(r3.selected?.sourceId).toBe("m-tier1");
 
-    // Same tie-break among out-of-extent points
     const out2 = candidate({ sourceId: "a-out-t2", tier: 2, insideModeledExtent: false, travelTimeSec: 150 });
     const out1b = candidate({ sourceId: "b-out-t1", tier: 1, insideModeledExtent: false, travelTimeSec: 150 });
     const out1a = candidate({ sourceId: "a-out-t1", tier: 1, insideModeledExtent: false, travelTimeSec: 150 });
@@ -324,7 +457,6 @@ describe("A2 condition 5: hazard wording and manual vs auto confirm flags", () =
     expect(manualOut.showHazardWording).toBe(false);
     expect(manualOut.requireConfirm).toBe(false);
 
-    // Manual pick of a non-qualifying in-extent point (user outside extent) is still rejected
     const manualOutsideStart = selectEvacuationTarget(
       { insideModeledExtent: false, elevationM: 4 },
       [inPt],
@@ -373,6 +505,20 @@ describe("A2 verbatim Lawyer strings (in-extent-target-copy.ts)", () => {
 
     expect(() => formatInExtentArrivalCopy("   ")).toThrow(RangeError);
     expect(() => getInExtentTargetCopy("")).toThrow(RangeError);
+  });
+
+  it("replaces {point name} literally when point names contain dollar replacement sequences", () => {
+    expect(formatInExtentPointName("To {point name}", "A$&B")).toBe("To A$&B");
+    expect(formatInExtentPointName("To {point name}", "Camp $$1")).toBe("To Camp $$1");
+    expect(formatInExtentPointName("To {point name}", "Pt $`X$'Y")).toBe("To Pt $`X$'Y");
+
+    const dollarCopy = getInExtentTargetCopy("A$&B $$1");
+    expect(dollarCopy.routeNavCardHeading).toBe("To A$&B $$1");
+    expect(dollarCopy.goNowButtonSub).toBe("to A$&B $$1");
+    expect(dollarCopy.arrival).toBe(
+      "You've arrived at A$&B $$1. It's inside the modeled flooding area. Go higher or farther inland if you can, and follow official instructions.",
+    );
+    expect(dollarCopy.accessible.arrival).toBe(dollarCopy.arrival);
   });
 
   it("never contains forbidden words 'safe', 'out of danger', or 'evacuation zone'", () => {
