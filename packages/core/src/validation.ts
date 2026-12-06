@@ -1,4 +1,7 @@
-import type { AreaGeometry, LineGeometry, LinearRing, LngLat } from "./types.js";
+import type {
+  AreaFlags, AreaGeometry, BBox, CandidateReview, DisclaimerSet, JsonValue, LineGeometry, LinearRing, LngLat,
+  PointScore, SafePoint, SafePointKind, ZoneSemantics,
+} from "./types.js";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -8,10 +11,71 @@ export function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+export function isNonemptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 export function isLngLat(value: unknown): value is LngLat {
   return Array.isArray(value) && value.length === 2
     && isFiniteNumber(value[0]) && Math.abs(value[0]) <= 180
     && isFiniteNumber(value[1]) && Math.abs(value[1]) <= 90;
+}
+
+export function isBounds(value: unknown): value is BBox {
+  return Array.isArray(value) && value.length === 4 && isLngLat(value.slice(0, 2)) && isLngLat(value.slice(2))
+    && value[0] < value[2] && value[1] < value[3];
+}
+
+export function isDisclaimerSet(value: unknown): value is DisclaimerSet {
+  return value === "dogami-or" || value === "wadnr-wa";
+}
+
+export function isZoneSemantics(value: unknown): value is ZoneSemantics {
+  return value === "evacuation-zone" || value === "modeled-inundation";
+}
+
+export function isSafePointKind(value: unknown): value is SafePointKind {
+  return value === "assembly-area" || value === "published-local-assembly-area" || value === "route-high-end"
+    || value === "ves" || value === "computed-boundary-node";
+}
+
+function isJsonValue(value: unknown): value is JsonValue {
+  return value === null || typeof value === "string" || typeof value === "boolean" || isFiniteNumber(value)
+    || (Array.isArray(value) ? value.every(isJsonValue) : isJsonRecord(value));
+}
+
+function isJsonRecord(value: unknown): value is Readonly<Record<string, JsonValue>> {
+  return isRecord(value) && Object.values(value).every(isJsonValue);
+}
+
+function isPointScore(value: unknown): value is PointScore {
+  return isRecord(value) && isNonemptyString(value.rubricId)
+    && (isNonemptyString(value.rubricVersion) || isFiniteNumber(value.rubricVersion))
+    && isFiniteNumber(value.value) && isJsonRecord(value.components);
+}
+
+function isCandidateReview(value: unknown): value is CandidateReview {
+  return isRecord(value) && (value.verdict === "accept" || value.verdict === "doubtful" || value.verdict === "reject")
+    && isJsonRecord(value.checks)
+    && (value.reasons === undefined || (Array.isArray(value.reasons) && value.reasons.every(isNonemptyString)));
+}
+
+type PointMetadata = Pick<SafePoint, "tier" | "insideModeledHazard" | "attribution" | "attributionKey" | "score" | "candidateReview">;
+
+export function isPointMetadata(value: Record<string, unknown>): value is Record<string, unknown> & PointMetadata {
+  const { tier, insideModeledHazard, attribution, attributionKey, score, candidateReview } = value;
+  return (tier === undefined || tier === 1 || tier === 2)
+    && (insideModeledHazard === undefined || typeof insideModeledHazard === "boolean")
+    && (attribution === undefined || isNonemptyString(attribution))
+    && (attributionKey === undefined || isNonemptyString(attributionKey))
+    && (score === undefined || score === null || isPointScore(score))
+    && (candidateReview === undefined || isCandidateReview(candidateReview));
+}
+
+export function isAreaFlags(value: Record<string, unknown>): value is Record<string, unknown> & AreaFlags {
+  const { farFromAssemblyPoint, noWalkPath, bridgeDependent, tightTiming } = value;
+  return [farFromAssemblyPoint, noWalkPath, bridgeDependent, tightTiming]
+    .every((flag) => flag === undefined || typeof flag === "boolean");
 }
 
 export function isLinearRing(value: unknown): value is LinearRing {

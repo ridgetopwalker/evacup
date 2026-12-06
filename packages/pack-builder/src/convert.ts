@@ -1,13 +1,18 @@
-import { haversineDistance, isAreaGeometry, isLngLat, isRecord, pointInPolygon } from "@evacup/core";
+import {
+  haversineDistance, isAreaFlags, isAreaGeometry, isLngLat, isPointMetadata, isRecord, isSafePointKind, isZoneSemantics,
+  pointInPolygon,
+} from "@evacup/core";
 import type {
-  AreaGeometry, BBox, EdgeFlag, HazardType, LineGeometry, LngLat, RouteMode, RoutingEdge, RoutingGraph, RoutingNode,
-  SafePoint, SafePointKind, SafetyGeometry, SafetyGeometryCheck, SafetyInventoryLayer, WaterwayCollection, Zone,
+  AreaFlags, AreaGeometry, BBox, EdgeFlag, HazardType, LineGeometry, LngLat, RouteMode, RoutingEdge, RoutingGraph,
+  RoutingNode, SafePoint, SafetyGeometry, SafetyGeometryCheck, SafetyInventoryLayer, WaterwayCollection, Zone,
+  ZoneSemantics,
 } from "@evacup/core";
 import { areaTouchesBounds, clipArea, clipSegment, insideBounds, lineGeometry, mergeSegments, positionKey } from "./geometry.js";
 import { assertIndependentFeature, featureId, readFeatures, requiredText } from "./inputs.js";
 import type { Feature, InputArtifact } from "./inputs.js";
+import { publishedLocalAttributionKey, waNoticePlaceholders } from "./licenses.js";
 
-export type Overlay = {
+export type Overlay = AreaFlags & {
   id: string;
   sourceId: string;
   geometry: SafetyGeometry | { type: "Point"; coordinates: LngLat };
@@ -41,7 +46,7 @@ function convertLayer<T>(
   const audit = readFeatures(input).map((feature) => {
     const { id } = feature;
     try {
-      if (input.dogami) assertIndependentFeature(feature, "osm");
+      if (input.origin === "dogami") assertIndependentFeature(feature, "osm");
       else {
         if (input.origin === "osm") assertIndependentFeature(feature, "dogami");
         if (hasDogamiMarker(feature)) throw new Error("DOGAMI data found without a DOGAMI source declaration");
@@ -79,9 +84,23 @@ function hasDogamiMarker(feature: Feature): boolean {
 
 const hazards = new Set<HazardType>(["tsunami", "earthquake", "tornado", "flood", "hurricane", "volcano"]);
 
-export function convertZones(input: InputArtifact, bounds: BBox): LayerConversion<Zone[]> {
-  return convertLayer(input, ({ id, geometry, properties }) => {
+export function convertZones(
+  input: InputArtifact, bounds: BBox,
+): LayerConversion<Zone[]> & { zoneSemantics?: ZoneSemantics } {
+  const washington = input.source.disclaimerSet === "wadnr-wa";
+  let zoneSemantics = input.source.zoneSemantics ?? (washington ? "modeled-inundation" : undefined);
+  if (washington && zoneSemantics !== "modeled-inundation") {
+    throw new Error(input.path + " requires modeled-inundation zoneSemantics for Washington");
+  }
+  const result = convertLayer<Zone>(input, ({ id, geometry, properties }) => {
     if (!isAreaGeometry(geometry)) throw new Error("Expected Polygon or MultiPolygon");
+    const declared = properties.zoneSemantics;
+    if (declared !== undefined) {
+      if (!isZoneSemantics(declared) || (zoneSemantics !== undefined && declared !== zoneSemantics)) {
+        throw new Error("Invalid or mixed zoneSemantics in one layer");
+      }
+      zoneSemantics = declared;
+    }
     const clipped = clipArea(geometry, bounds);
     if (!clipped) return areaTouchesBounds(geometry, bounds) ? boundaryOnly : outside;
     const floodZones = input.path === "flood-zones.geojson";
@@ -99,6 +118,8 @@ export function convertZones(input: InputArtifact, bounds: BBox): LayerConversio
       geometry: { source: clipped, output: clipped },
     };
   });
+  return zoneSemantics === undefined ? result
+    : { ...result, zoneSemantics, output: result.output.map((zone) => ({ ...zone, zoneSemantics })) };
 }
 
 export function verifyZoneClassification(
@@ -114,8 +135,6 @@ export function verifyZoneClassification(
   }
 }
 
-const safePointKinds = new Set<SafePointKind>(["assembly-area", "route-high-end", "ves", "computed-boundary-node"]);
-
 export function convertSafePoints(input: InputArtifact, bounds: BBox): LayerConversion<SafePoint[]> {
   const officialSafePoints: NonNullable<SafetyInventoryLayer["officialSafePoints"]>[number][] = [];
   const result = convertLayer<SafePoint>(input, ({ id, geometry, properties }) => {
@@ -123,12 +142,21 @@ export function convertSafePoints(input: InputArtifact, bounds: BBox): LayerConv
       throw new Error("Expected Point with WGS84 coordinates");
     }
     if (!insideBounds(geometry.coordinates, bounds)) return outside;
-    const kind = (properties.kind ?? "assembly-area") as SafePointKind;
-    if (!safePointKinds.has(kind)) throw new Error("Invalid safe point kind");
-    if ((input.dogami && properties.nodeId !== undefined) || properties.wayId !== undefined) {
-      throw new Error("Stored OSM cross-reference on safe point");
+    const kind = properties.kind ?? "assembly-area";
+    if (!isSafePointKind(kind)) throw new Error("Invalid point kind");
+    if (!isPointMetadata(properties)) throw new Error("Invalid point metadata");
+    if ((input.origin === "dogami" && properties.nodeId !== undefined) || properties.wayId !== undefined) {
+      throw new Error("Stored OSM cross-reference on assembly or route point");
     }
-    const official = kind !== "computed-boundary-node" && (input.dogami || properties.official === true);
+    const publishedLocal = kind === "published-local-assembly-area";
+    const { tier, insideModeledHazard, score, candidateReview } = properties;
+    const attributionKey = properties.attributionKey ?? (publishedLocal ? input.source.attributionKey : undefined)
+      ?? (publishedLocal && properties.attribution === undefined ? publishedLocalAttributionKey : undefined);
+    const attribution = properties.attribution ?? (attributionKey === publishedLocalAttributionKey
+      ? waNoticePlaceholders[publishedLocalAttributionKey]
+      : attributionKey === undefined ? undefined : `[TEST ONLY: ${attributionKey}]`);
+    const official = kind !== "computed-boundary-node" && !publishedLocal
+      && (input.origin === "dogami" || properties.official === true || (input.origin === "wadnr" && tier === 1));
     const builtVes = official && kind === "ves" && properties.built === true;
     if (kind === "ves" && !builtVes) {
       const reason = "Vertical evacuation structure lacks official confirmation that it is built";
@@ -136,8 +164,12 @@ export function convertSafePoints(input: InputArtifact, bounds: BBox): LayerConv
       return { intersects: true, reason };
     }
     if (official) officialSafePoints.push({ featureId: id, safePointId: id, builtVes: builtVes || undefined });
-    const name = properties.name === undefined ? undefined : requiredText(properties.name, "safe point name");
-    return { intersects: true, value: { id, sourceId: input.source.id, coordinates: geometry.coordinates, kind, name } };
+    const name = properties.name === undefined ? undefined : requiredText(properties.name, "point name");
+    return {
+      intersects: true,
+      value: { id, sourceId: input.source.id, coordinates: geometry.coordinates, kind, name,
+        tier, insideModeledHazard, attribution, attributionKey, score, candidateReview },
+    };
   });
   return { ...result, layer: { ...result.layer, officialSafePoints } };
 }
@@ -198,9 +230,12 @@ export function convertOverlay(input: InputArtifact, bounds: BBox): LayerConvers
     }
     const name = properties.name === undefined ? undefined : requiredText(properties.name, "overlay name");
     const scenario = properties.scenario === undefined ? undefined : requiredText(properties.scenario, "overlay scenario");
+    if (!isAreaFlags(properties)) throw new Error("Invalid route flags");
+    const { farFromAssemblyPoint, noWalkPath, bridgeDependent, tightTiming } = properties;
     return {
       intersects: true, value: { id, sourceId: input.source.id, geometry: clipped, name, scenario,
-        minutes: typeof minutes === "number" && wave ? minutes : undefined },
+        minutes: typeof minutes === "number" && wave ? minutes : undefined,
+        farFromAssemblyPoint, noWalkPath, bridgeDependent, tightTiming },
       geometry: clipped.type === "Point" ? undefined : { source: clipped, output: clipped },
     };
   });

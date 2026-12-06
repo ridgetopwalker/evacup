@@ -18,9 +18,10 @@ function memorySource(entries: Record<string, Uint8Array>): PackSource {
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 
 describe("pack reader", () => {
-  it("verifies and loads every artifact in the synthetic pack", async () => {
+  it("verifies and loads the original schema-v1 Seaside sample", async () => {
     const pack = samplePack();
     const manifest = await pack.readManifest();
+    expect(manifest.schemaVersion).toBe(1);
     expect(manifest.region).toMatch(/SYNTHETIC/);
     expect(manifest.signature.value).toBe("");
     await expect(pack.verifyFiles(manifest)).resolves.toEqual({ ok: true });
@@ -145,7 +146,7 @@ describe("pack reader", () => {
     }
   });
 
-  it("binds v2 inventory, retrieval times, and file classes to the signed payload", async () => {
+  it("binds v2 inventory, source metadata and file classes to the signed payload", async () => {
     const source = fileSource("seaside-sample");
     const original = await samplePack().readManifest();
     const inventoryPath = "safety-inventory.json";
@@ -154,7 +155,10 @@ describe("pack reader", () => {
     const sha256 = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
     const unsigned: PackManifest = {
       ...original, schemaVersion: 2, safetyInventory: inventoryPath,
-      sources: original.sources.map((entry) => ({ ...entry, retrievedAt: original.builtAt })),
+      sources: original.sources.map((entry) => ({
+        ...entry, retrievedAt: original.builtAt, disclaimerSet: "wadnr-wa", zoneSemantics: "modeled-inundation",
+        zoneSemanticsKey: "wa.zoneSemantics.modeled-inundation", disclaimerKey: "wa.disclaimer.wadnr",
+      })),
       files: [
         ...original.files.map((file) => ({ ...file, class: "S" as const })),
         { path: inventoryPath, bytes: inventory.byteLength, sha256, class: "S" },
@@ -183,6 +187,10 @@ describe("pack reader", () => {
       { ...manifest, safetyInventory: undefined },
       { ...manifest, files: [{ ...manifest.files[0], class: "H" as const }, ...manifest.files.slice(1)] },
       { ...manifest, sources: [{ ...manifest.sources[0], retrievedAt: "2026-01-01T00:00:00Z" }] },
+      { ...manifest, sources: [{ ...manifest.sources[0], disclaimerSet: undefined }] },
+      { ...manifest, sources: [{ ...manifest.sources[0], zoneSemantics: undefined }] },
+      { ...manifest, sources: [{ ...manifest.sources[0], zoneSemanticsKey: undefined }] },
+      { ...manifest, sources: [{ ...manifest.sources[0], disclaimerKey: undefined }] },
     ]) {
       await expect(pack.verifySignature(changed)).resolves.toBe(false);
     }

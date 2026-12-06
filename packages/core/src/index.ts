@@ -1,4 +1,6 @@
 export type * from "./types.js";
+export type { AreaIndexAlerts, AreaIndexEntry, AreaIndexPlace, AreasIndex } from "./areas-index.js";
+export { parseAreasIndex } from "./areas-index.js";
 export type {
   AreaNameCounty, AreaNamePlace, AreaNameResult, AreaNames, AreaNameSource, NameAreaOptions,
 } from "./area-names.js";
@@ -21,4 +23,7 @@ export { checkSafetyInvariants, SAFETY_GEOMETRY_TOLERANCE_M, PACK_BUDGET_BYTES, 
 export { createRouter } from "./router/index.js";
 export { createRouteProgressTracker } from "./router/progress.js";
 export { evaluateRules, rulesV1 } from "./rules/index.js";
-export { isAreaGeometry, isLngLat, isRecord, isTimestamp } from "./validation.js";
+export {
+  isAreaFlags, isAreaGeometry, isDisclaimerSet, isLngLat, isPointMetadata, isRecord, isSafePointKind, isTimestamp,
+  isZoneSemantics,
+} from "./validation.js";

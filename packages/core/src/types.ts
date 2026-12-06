@@ -272,7 +272,12 @@ export interface PackLicenseMetadata {
   readonly offer?: string;
   readonly databaseType?: "Derivative Database";
   readonly disclaimer?: string;
+  readonly disclaimerKey?: string;
+  readonly assemblyLimitsKey?: string;
 }
+
+export type DisclaimerSet = "dogami-or" | "wadnr-wa";
+export type ZoneSemantics = "evacuation-zone" | "modeled-inundation";
 
 export interface PackInputProvenance {
   readonly inputPath: string;
@@ -292,6 +297,10 @@ export interface PackDatasetSource extends PackLicenseMetadata {
   /** Schema v2. ISO 8601 timestamp with an offset or Z. */
   readonly retrievedAt?: string;
   readonly input?: PackInputProvenance;
+  readonly disclaimerSet?: DisclaimerSet;
+  readonly attributionKey?: string;
+  readonly zoneSemantics?: ZoneSemantics;
+  readonly zoneSemanticsKey?: string;
 }
 
 export type PackFileClass = "S" | "H";
@@ -431,6 +440,7 @@ export interface Zone {
   readonly tsunamiSource?: Exclude<TsunamiSource, "unknown">;
   /** The official source identified this area as outside its hazard area. */
   readonly outsideHazard?: boolean;
+  readonly zoneSemantics?: ZoneSemantics;
 }
 
 export interface ZoneSet {
@@ -449,7 +459,24 @@ export interface WaterwayCollection {
   readonly _license?: PackLicenseMetadata;
 }
 
-export type SafePointKind = "assembly-area" | "route-high-end" | "ves" | "computed-boundary-node";
+export type SafePointKind =
+  | "assembly-area" | "published-local-assembly-area" | "route-high-end" | "ves" | "computed-boundary-node";
+
+export type JsonValue =
+  | null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue };
+
+export interface PointScore {
+  readonly rubricId: string;
+  readonly rubricVersion: string | number;
+  readonly value: number;
+  readonly components: Readonly<Record<string, JsonValue>>;
+}
+
+export interface CandidateReview {
+  readonly verdict: "accept" | "doubtful" | "reject";
+  readonly checks: Readonly<Record<string, JsonValue>>;
+  readonly reasons?: readonly string[];
+}
 
 export interface SafePoint {
   readonly id: string;
@@ -458,6 +485,20 @@ export interface SafePoint {
   readonly sourceId: string;
   readonly name?: string;
   readonly nodeId?: string;
+  readonly tier?: 1 | 2;
+  readonly insideModeledHazard?: boolean;
+  readonly attribution?: string;
+  readonly attributionKey?: string;
+  readonly score?: PointScore | null;
+  readonly candidateReview?: CandidateReview;
+}
+
+/** Display flags supplied by the area generator for cells and routes. */
+export interface AreaFlags {
+  readonly farFromAssemblyPoint?: boolean;
+  readonly noWalkPath?: boolean;
+  readonly bridgeDependent?: boolean;
+  readonly tightTiming?: boolean;
 }
 
 export type RouteMode = "walk" | "drive";
@@ -582,7 +623,7 @@ export interface RouteStep {
   readonly bearingAfterDeg?: number;
 }
 
-export type RouteResult =
+export type RouteResult = AreaFlags & (
   | {
     readonly status: "ok";
     readonly pathNodeIds: readonly string[];
@@ -597,7 +638,7 @@ export type RouteResult =
     readonly status: "unreachable";
     /** Present when the start snapped to a node but no eligible route was found. */
     readonly snapDistanceM?: number;
-  };
+  });
 
 export interface Router {
   route(request: RouteRequest): RouteResult;

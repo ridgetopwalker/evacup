@@ -15,6 +15,7 @@ const builtAt = "2026-12-03T00:00:00Z";
 const later = "2026-12-04T00:00:00Z";
 const packVersion = "synthetic-2026-12-03";
 const releaseUrl = "https://example.invalid/packs/" + packVersion;
+const seasideGoldenInput = process.env.EVACUP_SEASIDE_GOLDEN_INPUT;
 let directory: string;
 let inputDir: string;
 let outDir: string;
@@ -77,6 +78,13 @@ afterEach(async () => {
 });
 
 describe("synthetic pack builds", () => {
+  it("reproduces the pre-change synthetic Seaside manifest byte for byte", async () => {
+    await buildPack({ inputDir, outDir, builtAt, distribution: "local" });
+    const bytes = await readFile(join(outDir, "manifest.json"));
+    expect(createHash("sha256").update(bytes).digest("hex"))
+      .toBe("e482ccc48aeaef411910502c655f34a65449103b8b807fbde177a408f6605689");
+  });
+
   it("keeps name and ref on both directed edges and leaves untagged ways unnamed", async () => {
     await editInput("ways.geojson", (data) => {
       Object.assign(data.features.find(({ id }: { id: string }) => id === "creek-bridge").properties.tags,
@@ -524,7 +532,7 @@ describe("synthetic pack builds", () => {
     const layers = [
       { input: "zones.geojson", output: "zones.json", origin: "dogami", dataset: "OTGC-1.0 zones (layer 12)",
         attribution: "Synthetic DOGAMI OTGC-1.0 evacuation zones.", layerCredit: "layer 12", assembly: false },
-      { input: "safe-points.geojson", output: "safe-points.json", origin: "synthetic", dataset: "DOGAMI O-13-19 assembly areas",
+      { input: "safe-points.geojson", output: "safe-points.json", origin: "dogami", dataset: "DOGAMI O-13-19 assembly areas",
         attribution: "Synthetic Oregon DOGAMI O-13-19 assembly areas.", layerCredit: "O-13-19", assembly: true },
       { input: "routes.geojson", output: "routes.json", origin: "dogami", dataset: "DOGAMI O-15-02 routes",
         attribution: "Synthetic Oregon DOGAMI O-15-02 routes.", layerCredit: "O-15-02", assembly: false },
@@ -560,6 +568,7 @@ describe("synthetic pack builds", () => {
       expect(audit.sources[0].features[0]).toMatchObject({ id: "local-synthetic", status: "included" });
       const credits = new Set<string>();
       for (const layer of layers) {
+        expect(build.manifest.sources.find(({ id }) => id === layer.input)?.disclaimerSet).toBe("dogami-or");
         const metadata = (await json(join(build.outDir, layer.output)))._license;
         expect(metadata).toMatchObject({ license: layer.license, licenseUrl: layer.licenseUrl });
         expect(metadata.attribution).toContain(layer.attribution);
@@ -578,6 +587,128 @@ describe("synthetic pack builds", () => {
       expect(await readFile(join(build.outDir, "safe-points.json"), "utf8")).not.toContain("nodeId");
       expect(await readFile(join(build.outDir, "graph.json"), "utf8")).not.toMatch(/DOGAMI|assembly-east/);
     }
+  });
+
+  it("uses Washington notices even when both PMTiles layer lists contain tsunami_hazard", async () => {
+    const tilePath = "topo.pmtiles";
+    const metadata = Buffer.from('{"vector_layers":[{"id":"tsunami_hazard"}]}');
+    const header = Buffer.alloc(127);
+    header.write("PMTiles");
+    header[7] = 3;
+    header.writeBigUInt64LE(127n, 24);
+    header.writeBigUInt64LE(BigInt(metadata.byteLength), 32);
+    header[97] = 1;
+    header[99] = 1;
+    await writeFile(join(inputDir, tilePath), Buffer.concat([header, metadata]));
+    await editInput("sources.json", ({ inputs }) => {
+      Object.assign(inputs["zones.geojson"], {
+        origin: "wadnr", dataset: "Synthetic WGS DS-22 L29 and L28", attribution: "Synthetic WGS hazard data",
+        disclaimerSet: "wadnr-wa",
+      });
+      Object.assign(inputs["safe-points.geojson"], {
+        origin: "wadnr", dataset: "Synthetic WGS DS-22 L26", attribution: "Synthetic WGS assembly data",
+      });
+      Object.assign(inputs[tilePath], {
+        origin: "wadnr", dataset: "Synthetic WGS DS-22 L29", attribution: "Synthetic WGS hazard tiles",
+        layers: ["tsunami_hazard"],
+      });
+    });
+    await editInput("zones.geojson", ({ features }) => {
+      for (const zone of features) zone.properties.zoneSemantics = "modeled-inundation";
+    });
+    const { manifest, report } = await buildPack({ inputDir, outDir, builtAt, distribution: "local" });
+    expect(report.pmtilesLayerChecks).toContainEqual(expect.objectContaining({
+      path: tilePath, archiveLayers: ["tsunami_hazard"], declaredLayers: ["tsunami_hazard"], layerListMismatch: false,
+    }));
+    const reader = createPackReader(source(outDir));
+    await expect(reader.readManifest()).resolves.toMatchObject({ schemaVersion: 2 });
+    expect(manifest.sources.find(({ id }) => id === "synthetic-zones")).toMatchObject({
+      disclaimerSet: "wadnr-wa", zoneSemantics: "modeled-inundation", zoneSemanticsKey: "wa.zoneSemantics.modeled-inundation",
+      disclaimerKey: "wa.disclaimer.wadnr", disclaimer: "[TEST ONLY: Washington source disclaimer]",
+      attribution: "Synthetic WGS hazard data",
+    });
+    expect(manifest.files.find(({ path }) => path === "safe-points.json")).toMatchObject({
+      disclaimerKey: "wa.disclaimer.wadnr", assemblyLimitsKey: "wa.assemblyLimits.ds22",
+      disclaimer: "[TEST ONLY: Washington source disclaimer] [TEST ONLY: DS-22 L26 assembly area limits]",
+    });
+    expect(manifest.files.find(({ path }) => path === tilePath)).toMatchObject({
+      attribution: "Synthetic WGS hazard tiles", disclaimer: "[TEST ONLY: Washington source disclaimer]",
+    });
+    expect(manifest.sources.filter(({ disclaimerSet }) => disclaimerSet === "wadnr-wa").map(({ id }) => id))
+      .toEqual(["synthetic-zones", "synthetic-assembly", "synthetic-topo"]);
+    expect(JSON.stringify(manifest)).not.toMatch(/dogami|State of Oregon/i);
+    const inventory = await json(join(outDir, "safety-inventory.json"));
+    expect(inventory.layers.find(({ sourceId }: { sourceId: string }) => sourceId === "synthetic-assembly")).toMatchObject({
+      officialSafePoints: expect.arrayContaining([{
+        featureId: "assembly-island", safePointId: "assembly-island",
+        unreachableReason: "No open directed walking or driving route from a graph node in the modeled flooding area",
+      }]),
+    });
+    await expect(reader.loadZones()).resolves.toMatchObject({
+      zones: [
+        { id: "local-synthetic", zoneSemantics: "modeled-inundation" },
+        { id: "distant-synthetic", zoneSemantics: "modeled-inundation" },
+        { id: "outside-hazard-synthetic", zoneSemantics: "modeled-inundation" },
+      ],
+    });
+  });
+
+  it("passes published local point metadata and route flags through the builder", async () => {
+    const score = { rubricId: "test-walk", rubricVersion: "0.4-test", value: 18.25,
+      components: { elevation: { raw: 41.2, score: 17.5 }, access: 0.75, capacity: null } };
+    const candidateReview = { verdict: "doubtful", checks: { outsideHazard: false, walkAccess: { seconds: 241 } },
+      reasons: ["Synthetic review reason"] };
+    await editInput("sources.json", ({ inputs }) => {
+      Object.assign(inputs["safe-points.geojson"], {
+        origin: "other", dataset: "Synthetic published-local brochure", disclaimerSet: "wadnr-wa",
+      });
+      inputs["routes.geojson"] = {
+        ...inputs["zones.geojson"], id: "synthetic-routes", dataset: "Synthetic walking routes",
+      };
+    });
+    await editInput("safe-points.geojson", ({ features }) => {
+      features[0].properties = { kind: "published-local-assembly-area", tier: 2, insideModeledHazard: true, score, candidateReview };
+      Object.assign(features[1].properties, { tier: 1, insideModeledHazard: false, attribution: "Synthetic official point", score: null });
+    });
+    await writeFile(join(inputDir, "routes.geojson"), JSON.stringify({
+      type: "FeatureCollection", features: [{
+        type: "Feature", id: "route-test",
+        geometry: { type: "LineString", coordinates: [[-123.97, 45.99], [-123.9, 45.99]] },
+        properties: { farFromAssemblyPoint: true, noWalkPath: false, bridgeDependent: true, tightTiming: false },
+      }],
+    }));
+    const { manifest } = await buildPack({ inputDir, outDir, builtAt, distribution: "local" });
+    const reader = createPackReader(source(outDir));
+    const points = await reader.loadSafePoints();
+    expect(points).toMatchObject([
+      { id: "assembly-east", kind: "published-local-assembly-area", tier: 2, insideModeledHazard: true,
+        attributionKey: "published-local.attribution.default", attribution: "[TEST ONLY: published local assembly area attribution]" },
+      { id: "assembly-island", tier: 1, insideModeledHazard: false, attribution: "Synthetic official point", score: null },
+    ]);
+    expect(points[0].score).toEqual(score);
+    expect(points[0].candidateReview).toEqual(candidateReview);
+    expect(manifest.files.find(({ path }) => path === "safe-points.json")).toMatchObject({
+      assemblyLimitsKey: "wa.assemblyLimits.published-local",
+      disclaimer: "[TEST ONLY: Washington source disclaimer] [TEST ONLY: published local assembly area limits]",
+    });
+    expect(await json(join(outDir, "routes.json"))).toMatchObject({
+      features: [{ id: "route-test", farFromAssemblyPoint: true, noWalkPath: false, bridgeDependent: true, tightTiming: false }],
+    });
+  });
+
+  it("uses the point kind as well as the dataset for assembly limits", async () => {
+    await editInput("sources.json", ({ inputs }) => {
+      Object.assign(inputs["safe-points.geojson"], {
+        origin: "wadnr", dataset: "Synthetic WGS DS-22 L26", attribution: "Synthetic WGS point data",
+      });
+    });
+    await editInput("safe-points.geojson", ({ features }) => {
+      for (const point of features) point.properties.kind = "route-high-end";
+    });
+    const { manifest } = await buildPack({ inputDir, outDir, builtAt, distribution: "local" });
+    const file = manifest.files.find(({ path }) => path === "safe-points.json");
+    expect(file?.disclaimer).toBe("[TEST ONLY: Washington source disclaimer]");
+    expect(file?.assemblyLimitsKey).toBeUndefined();
   });
 
   it.each([
@@ -738,6 +869,18 @@ describe("synthetic pack builds", () => {
       budget: { ok: false }, invariants: { ok: false, failures: [{ code: "budget-exceeded" }] },
     });
   });
+});
+
+it.skipIf(!seasideGoldenInput)("matches the prepared Seaside pre-change golden manifest apart from disclaimerSet", { timeout: 0 }, async () => {
+  const { manifest } = await buildPack({
+    inputDir: seasideGoldenInput!, outDir, builtAt, packId: "seaside-or", bounds: SEASIDE_BOUNDS, distribution: "local",
+  });
+  expect(manifest.sources.filter(({ disclaimerSet }) => disclaimerSet === "dogami-or").map(({ id }) => id))
+    .toEqual(["dogami-otgc1-zones", "dogami-o1319-assembly", "dogami-o1502-routes", "dogami-otgc1-wave-arrival"]);
+  const fromDisk = await json(join(outDir, "manifest.json"));
+  for (const entry of fromDisk.sources) delete entry.disclaimerSet;
+  const sha256 = createHash("sha256").update(JSON.stringify(fromDisk) + "\n").digest("hex");
+  expect(sha256).toBe("aa331d093cb2a7fa792de0579247e0cad9578c670d2aebd1d47b62c6396f1172");
 });
 
 describe("build-side signing and device trust", () => {

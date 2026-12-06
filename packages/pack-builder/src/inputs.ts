@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { isLngLat, isRecord, isTimestamp } from "@evacup/core";
+import { isDisclaimerSet, isLngLat, isRecord, isTimestamp, isZoneSemantics } from "@evacup/core";
 import type { BBox, LngLat, PackDatasetSource, PackInputProvenance, PackLicenseMetadata } from "@evacup/core";
 import { readPmtilesMetadata } from "./pmtiles.js";
 
@@ -50,13 +50,12 @@ export const inputPaths = [
 type GnisInputPath = `gnis/DomesticNames_${string}.txt`;
 const isGnisInputPath = (path: string): path is GnisInputPath => /^gnis\/DomesticNames_[A-Z]{2}\.txt$/.test(path);
 export type InputPath = typeof inputPaths[number] | GnisInputPath;
-type Origin = "dogami" | "osm" | "elevation" | "census" | "gnis" | "synthetic" | "other";
+type Origin = "dogami" | "wadnr" | "osm" | "elevation" | "census" | "gnis" | "synthetic" | "other";
 export interface InputArtifact {
   path: InputPath;
   filePath: string;
   source: PackDatasetSource & { input: PackInputProvenance; retrievedAt: string };
   origin: Origin;
-  dogami: boolean;
   layers?: readonly string[];
   archiveLayers?: readonly string[];
   raster?: boolean;
@@ -118,9 +117,15 @@ export function readFeatures(input: InputArtifact): Feature[] {
   });
 }
 
-const origins = new Set<unknown>(["dogami", "osm", "elevation", "census", "gnis", "synthetic", "other"]);
-const dogamiText = /dogami|department of geology and mineral industries|\botgc[-_. ]?1|\bo[-_. ]?(?:13[-_. ]?19|15[-_. ]?02)\b/i;
-const dogamiLayer = /dogami|tsunami|assembly[-_. ]?areas?|evacuation|wave[-_. ]?arrival/i;
+const origins = new Set<unknown>(["dogami", "wadnr", "osm", "elevation", "census", "gnis", "synthetic", "other"]);
+
+/** Guard against explicit DOGAMI references in inputs that must remain independent of DOGAMI. */
+export function referencesDogami({ origin, source, layers, archiveLayers }: InputArtifact): boolean {
+  const { id, dataset, version, license, attribution, input } = source;
+  const dogami = /dogami|department of geology and mineral industries|\botgc[-_. ]?1|\bo[-_. ]?(?:13[-_. ]?19|15[-_. ]?02)\b/i;
+  return origin === "dogami" || [id, dataset, version, license, attribution, input.pinnedUrl, input.archivePath,
+    ...(layers ?? []), ...(archiveLayers ?? [])].some((field) => dogami.test(field));
+}
 
 export function assertIndependentFeature(feature: Feature, foreign: "dogami" | "osm"): void {
   const idPattern = foreign === "dogami" ? /^dogami/i : /^(?:osm(?:[\W_]|id\b|way|node|relation|\d)|openstreetmap)/i;
@@ -216,7 +221,24 @@ function readSource(entry: unknown, path: InputPath) {
   const dataset = requiredText(entry.dataset, path + " dataset");
   const version = requiredText(entry.version, path + " version");
   const license = requiredText(entry.license, path + " license");
-  const attribution = requiredText(entry.attribution, path + " attribution");
+  const origin = entry.origin as Origin;
+  if (entry.disclaimerSet !== undefined && !isDisclaimerSet(entry.disclaimerSet)) {
+    throw new Error(path + " has an invalid disclaimerSet");
+  }
+  const disclaimerSet = entry.disclaimerSet ?? (origin === "dogami" ? "dogami-or" : origin === "wadnr" ? "wadnr-wa" : undefined);
+  if ((disclaimerSet === "dogami-or" && origin !== "dogami")
+    || (origin === "dogami" && disclaimerSet !== "dogami-or")) {
+    throw new Error(path + " has an invalid disclaimerSet for its origin");
+  }
+  const attributionKey = entry.attributionKey === undefined ? undefined : requiredText(entry.attributionKey, path + " attributionKey");
+  const attribution = disclaimerSet === "wadnr-wa" && attributionKey && entry.attribution === undefined
+    ? `[TEST ONLY: ${attributionKey}]`
+    : requiredText(entry.attribution, path + " attribution");
+  const { zoneSemantics } = entry;
+  if (zoneSemantics !== undefined && (!isZoneSemantics(zoneSemantics)
+    || (path !== "zones.geojson" && path !== "flood-zones.geojson"))) {
+    throw new Error(path + " has invalid zoneSemantics for this input");
+  }
   const licenseUrl = entry.licenseUrl === undefined ? undefined : requiredText(entry.licenseUrl, path + " license URL");
   const url = pinnedUrl(entry.pinnedUrl, path);
   const archivePath = requiredText(entry.archivePath, path + " archive path");
@@ -226,17 +248,15 @@ function readSource(entry: unknown, path: InputPath) {
       || typeof archiveBytes !== "number" || !Number.isSafeInteger(archiveBytes) || archiveBytes < 0)) {
     throw new Error(path + " requires both archiveSha256 and archiveBytes when pinning a distinct upstream archive");
   }
-  const origin = entry.origin as Origin;
   const layers = entry.layers;
   if (layers !== undefined && (!path.endsWith(".pmtiles") || !Array.isArray(layers)
     || !layers.every((layer) => typeof layer === "string" && layer.trim()))) {
     throw new Error(path + " layers must list PMTiles layer names");
   }
-  const dogami = origin === "dogami" || [id, dataset, version, license, attribution, url, archivePath]
-    .some((field) => dogamiText.test(field)) || (layers?.some((layer) => dogamiLayer.test(layer)) ?? false);
   return {
-    origin, dogami, layers: (layers as string[] | undefined)?.map((layer) => layer.trim()),
-    source: { id, dataset, version, license, licenseUrl, attribution, retrievedAt: entry.retrievedAt },
+    origin, layers: (layers as string[] | undefined)?.map((layer) => layer.trim()),
+    source: { id, dataset, version, license, licenseUrl, attribution, retrievedAt: entry.retrievedAt,
+      disclaimerSet, attributionKey, zoneSemantics } satisfies Omit<InputArtifact["source"], "input">,
     provenance: { inputPath: path, pinnedUrl: url, archivePath,
       archiveSha256: typeof archiveSha256 === "string" ? archiveSha256 : undefined,
       archiveBytes: typeof archiveBytes === "number" ? archiveBytes : undefined },
@@ -318,21 +338,21 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
       if (await fileStatus(filePath)) throw new Error("Missing source metadata for " + path);
       continue;
     }
-    const { source, provenance, origin, dogami, layers } = readSource(sources[path], path);
+    const { source, provenance, origin, layers } = readSource(sources[path], path);
     if (seenIds.has(source.id)) throw new Error("Duplicate or reserved source ID " + source.id);
     seenIds.add(source.id);
     const glyph = path.startsWith("glyphs/");
     const census = path.startsWith("census/");
     const gnis = isGnisInputPath(path);
-    if ((origin === "census") !== census || (census && (dogami || provenance.archiveSha256 === undefined))) {
+    if ((origin === "census") !== census || (census && provenance.archiveSha256 === undefined)) {
       throw new Error(path + " requires matching Census origin and pinned archive provenance for Census inputs");
     }
-    if ((origin === "gnis") !== gnis || (gnis && (dogami || provenance.archiveSha256 === undefined))) {
+    if ((origin === "gnis") !== gnis || (gnis && provenance.archiveSha256 === undefined)) {
       throw new Error(path + " requires matching GNIS origin and pinned archive provenance for GNIS inputs");
     }
     const sprite = path.startsWith("sprites/");
     const assetLicense = glyph ? "OFL-1.1" : sprite ? lightSpriteLicense : undefined;
-    if (assetLicense && (origin !== "other" || dogami || source.license !== assetLicense)) {
+    if (assetLicense && (origin !== "other" || source.license !== assetLicense)) {
       throw new Error(path + " requires an " + assetLicense + " source with origin other");
     }
     const format = census || gnis ? "area-names"
@@ -346,7 +366,6 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     if (sprite && format === "json") validateSpriteIndex(data, path, path === "sprites/light@2x.json" ? 2 : 1);
     artifacts.push({
       path, filePath, data, origin, layers, archiveLayers, raster,
-      dogami: dogami || (archiveLayers?.some((layer) => dogamiLayer.test(layer)) ?? false),
       source: { ...source, input: { ...provenance, bytes, sha256 } },
     });
   }

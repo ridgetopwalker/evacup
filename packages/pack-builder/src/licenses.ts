@@ -1,4 +1,4 @@
-import type { PackLicenseMetadata } from "@evacup/core";
+import type { PackLicenseMetadata, SafePointKind } from "@evacup/core";
 import type { InputArtifact } from "./inputs.js";
 import { licenseOf, lightSpriteLicense } from "./inputs.js";
 
@@ -6,6 +6,20 @@ const odblUrl = "https://opendatacommons.org/licenses/odbl/1-0/";
 const copyrightUrl = "https://www.openstreetmap.org/copyright";
 export const dogamiDisclaimer = "DOGAMI data is for informational purposes and may not have been prepared for or be suitable for legal, engineering, surveying, or site-specific purposes. DOGAMI reserves the right to update data without notification as new information becomes available. EvacUp is not an official emergency information source. Follow Wireless Emergency Alerts, sirens, and instructions from emergency officials. EvacUp is an independent project of RidgetopWalker LLC and is not affiliated with or endorsed by DOGAMI or the State of Oregon.";
 const assemblyAreaLimits = "Assembly areas were determined for emergency planning and preparedness. There is no guarantee of safety at temporary assembly areas, and some are on private property where access may not be granted outside a disaster.";
+
+const waDisclaimerKey = "wa.disclaimer.wadnr";
+const waAssemblyLimitsKey = "wa.assemblyLimits.ds22";
+const publishedLocalLimitsKey = "wa.assemblyLimits.published-local";
+export const waZoneSemanticsKey = "wa.zoneSemantics.modeled-inundation";
+export const publishedLocalAttributionKey = "published-local.attribution.default";
+
+export const waNoticePlaceholders = {
+  [waDisclaimerKey]: "[TEST ONLY: Washington source disclaimer]",
+  [waAssemblyLimitsKey]: "[TEST ONLY: DS-22 L26 assembly area limits]",
+  [publishedLocalLimitsKey]: "[TEST ONLY: published local assembly area limits]",
+  [waZoneSemanticsKey]: "[TEST ONLY: modeled flooding label]",
+  [publishedLocalAttributionKey]: "[TEST ONLY: published local assembly area attribution]",
+} as const;
 
 export const metadataId = "pack-metadata";
 export const censusLicense = {
@@ -70,8 +84,27 @@ export function isOdblDerivative(input: InputArtifact): boolean {
   return input.origin === "osm" || input.source.license.toLowerCase() === "odbl-1.0";
 }
 
+function sourceNotices(input: InputArtifact, pointKinds?: ReadonlySet<SafePointKind>): Partial<PackLicenseMetadata> {
+  const { disclaimerSet, id, dataset, attributionKey } = input.source;
+  const disclaimerKey = disclaimerSet === "wadnr-wa" ? waDisclaimerKey : undefined;
+  const general = disclaimerSet === "dogami-or" ? dogamiDisclaimer
+    : disclaimerKey === undefined ? undefined : waNoticePlaceholders[disclaimerKey];
+  const datasetIdentity = id + " " + dataset;
+  const o1319 = /\bo[-_. ]?13[-_. ]?19\b/i.test(datasetIdentity);
+  const ds22 = /\b(?:ds[-_. ]?22|digital data series 22|wadnr[-_. ]l26)\b/i.test(datasetIdentity);
+  const publishedLocal = disclaimerSet === "wadnr-wa" && (attributionKey?.startsWith("published-local.attribution.")
+    || /\b(?:published[-_. ]local|brochure)\b/i.test(datasetIdentity));
+  const assemblyArea = pointKinds?.has("assembly-area");
+  const assemblyLimitsKey = assemblyArea && ds22 ? waAssemblyLimitsKey
+    : pointKinds?.has("published-local-assembly-area") && publishedLocal ? publishedLocalLimitsKey : undefined;
+  const limits = assemblyLimitsKey === undefined ? undefined : waNoticePlaceholders[assemblyLimitsKey];
+  const disclaimer = [general, assemblyArea && o1319 ? assemblyAreaLimits : undefined, limits].filter(Boolean).join(" ");
+  return disclaimer ? { disclaimer, disclaimerKey, assemblyLimitsKey } : {};
+}
+
 export function sourceLicense(
   input: InputArtifact, elevation: InputArtifact, offer: { packVersion: string; releaseUrl?: string }, outputPath?: string,
+  pointKinds?: ReadonlySet<SafePointKind>,
 ): PackLicenseMetadata {
   if (input.origin === "census") {
     if (input.source.license !== censusLicense.license || input.source.attribution !== censusLicense.attribution) {
@@ -85,14 +118,9 @@ export function sourceLicense(
     }
     return gnisLicense;
   }
-  if (input.dogami) {
-    const assemblyAreas = /\bo[-_. ]?13[-_. ]?19\b|\bassembly[-_. ]+areas?\b/i.test(
-      input.source.id + " " + input.source.dataset,
-    );
-    return {
-      ...licenseOf(input.source), attribution: dogamiAttribution(input.source),
-      disclaimer: assemblyAreas ? `${dogamiDisclaimer} ${assemblyAreaLimits}` : dogamiDisclaimer,
-    };
+  const notices = sourceNotices(input, pointKinds);
+  if (input.source.disclaimerSet === "dogami-or") {
+    return { ...licenseOf(input.source), attribution: dogamiAttribution(input.source), ...notices };
   }
   if (isOdblDerivative(input)) {
     const routing = outputPath === "graph.json";
@@ -112,6 +140,7 @@ export function sourceLicense(
       attribution: credit + dem,
       offer: outputPath === undefined ? undefined
         : `${offerCredit} (\`${outputPath}\`)${osm ? " is © OpenStreetMap contributors and" : ""} is available under the Open Database License (ODbL) 1.0: ${odblUrl}. ${availability}`,
+      ...notices,
     };
   }
   const license = licenseOf(input.source);
@@ -119,5 +148,5 @@ export function sourceLicense(
   if (!licenseUrl && license.license !== lightSpriteLicense) {
     throw new Error(input.path + " requires a licenseUrl for " + license.license);
   }
-  return { ...license, licenseUrl };
+  return { ...license, licenseUrl, ...notices };
 }

@@ -3,17 +3,15 @@ import type {
   PackDatasetSource, PackFile, PackFileError, PackLicenseMetadata, PackManifest, PackReader, PackReaderOptions,
   PackSignature, PackSignatureVerifier, PackSource, RoutingGraph, SafePoint, WaterwayCollection, ZoneSet,
 } from "../types.js";
-import { isAreaGeometry, isFiniteNumber, isLineGeometry, isLngLat, isRecord, isTimestamp } from "../validation.js";
+import {
+  isAreaGeometry, isBounds, isDisclaimerSet, isFiniteNumber, isLineGeometry, isLngLat, isNonemptyString as nonempty,
+  isPointMetadata, isRecord, isSafePointKind, isTimestamp, isZoneSemantics,
+} from "../validation.js";
 
 const digestPattern = /^[a-f0-9]{64}$/i;
 const hazards = new Set(["tsunami", "earthquake", "tornado", "flood", "hurricane", "volcano"]);
-const safePointKinds = new Set(["assembly-area", "route-high-end", "ves", "computed-boundary-node"]);
 const edgeModes = new Set(["walk", "drive"]);
 const edgeFlags = new Set(["bridge", "closed", "unpaved", "water"]);
-
-function nonempty(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
-}
 
 function unique<T>(items: readonly T[], key: (item: T) => string): boolean {
   return new Set(items.map(key)).size === items.length;
@@ -40,7 +38,8 @@ function isSignature(value: unknown): value is PackSignature {
 }
 
 function validLicenseFields(value: Partial<PackLicenseMetadata>): boolean {
-  return [value.license, value.attribution, value.licenseUrl, value.offer, value.disclaimer]
+  return [value.license, value.attribution, value.licenseUrl, value.offer, value.disclaimer,
+    value.disclaimerKey, value.assemblyLimitsKey]
     .every((field) => field === undefined || nonempty(field))
     && (value.databaseType === undefined || value.databaseType === "Derivative Database");
 }
@@ -69,14 +68,17 @@ function isManifest(value: unknown): value is PackManifest {
   if (value.schemaVersion === 1) return true;
   const { bounds, distribution, attribution } = value;
   return value.sources.every((entry) => (entry.retrievedAt === undefined || isTimestamp(entry.retrievedAt))
+      && (entry.disclaimerSet === undefined || isDisclaimerSet(entry.disclaimerSet))
+      && (entry.attributionKey === undefined || nonempty(entry.attributionKey))
+      && (entry.zoneSemantics === undefined || isZoneSemantics(entry.zoneSemantics))
+      && (entry.zoneSemanticsKey === undefined || nonempty(entry.zoneSemanticsKey))
       && validLicenseFields(entry) && validInput(entry.input))
     && value.files.every((file) => (file.class === undefined || file.class === "S" || file.class === "H")
       && validLicenseFields(file) && (file.sourceId === undefined || nonempty(file.sourceId))
       && validLandcover(file.landcoverDetected))
     && (value.packVersion === undefined || nonempty(value.packVersion))
     && (value.license === undefined || nonempty(value.license))
-    && (bounds === undefined || (Array.isArray(bounds) && bounds.length === 4
-      && isLngLat(bounds.slice(0, 2)) && isLngLat(bounds.slice(2)) && bounds[0] < bounds[2] && bounds[1] < bounds[3]))
+    && (bounds === undefined || isBounds(bounds))
     && (distribution === undefined || distribution === "public" || distribution === "local-only")
     && (attribution === undefined || (Array.isArray(attribution) && attribution.every((entry) =>
       isRecord(entry) && [entry.id, entry.license, entry.attribution].every(nonempty)
@@ -94,6 +96,7 @@ function isZones(value: unknown): value is ZoneSet {
     && typeof zone.hazard === "string" && hazards.has(zone.hazard)
     && (zone.tsunamiSource === undefined || zone.tsunamiSource === "local" || zone.tsunamiSource === "distant")
     && (zone.outsideHazard === undefined || typeof zone.outsideHazard === "boolean")
+    && (zone.zoneSemantics === undefined || isZoneSemantics(zone.zoneSemantics))
     && isAreaGeometry(zone.geometry)) && unique(value.zones, (zone) => zone.id);
 }
 
@@ -108,7 +111,7 @@ function parseSafePoints(value: unknown, schemaVersion: number): readonly SafePo
   const points = schemaVersion === 2 && isRecord(value) ? value.safePoints : value;
   return Array.isArray(points) && points.every((point) =>
     isRecord(point) && nonempty(point.id) && nonempty(point.sourceId) && isLngLat(point.coordinates)
-    && typeof point.kind === "string" && safePointKinds.has(point.kind)
+    && isSafePointKind(point.kind) && isPointMetadata(point)
     && (point.name === undefined || typeof point.name === "string")
     && (point.nodeId === undefined || nonempty(point.nodeId))) && unique(points, (point) => point.id)
     ? points : null;
@@ -136,8 +139,10 @@ function parseJson(bytes: Uint8Array): unknown {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
 }
 
-function licensePayload({ licenseUrl, offer, databaseType, disclaimer }: Partial<PackLicenseMetadata>) {
-  return { licenseUrl, offer, databaseType, disclaimer };
+function licensePayload({
+  licenseUrl, offer, databaseType, disclaimer, disclaimerKey, assemblyLimitsKey,
+}: Partial<PackLicenseMetadata>) {
+  return { licenseUrl, offer, databaseType, disclaimer, disclaimerKey, assemblyLimitsKey };
 }
 
 /** Encodes the signed fields for the manifest's schema version in fixed field order. */
@@ -148,10 +153,11 @@ export function packSignaturePayload(manifest: PackManifest): Uint8Array {
   return new TextEncoder().encode(JSON.stringify({
     schemaVersion, packId, region, builtAt,
     sources: sources.map((entry) => {
-      const { id, dataset, version, license, attribution, retrievedAt, input } = entry;
+      const { id, dataset, version, license, attribution, retrievedAt, input,
+        disclaimerSet, attributionKey, zoneSemantics, zoneSemanticsKey } = entry;
       return {
         id, dataset, version, license, attribution, retrievedAt: v2 ? retrievedAt : undefined,
-        ...(v2 && licensePayload(entry)),
+        ...(v2 && { ...licensePayload(entry), disclaimerSet, attributionKey, zoneSemantics, zoneSemanticsKey }),
         input: v2 && input ? {
           inputPath: input.inputPath, pinnedUrl: input.pinnedUrl, archivePath: input.archivePath,
           sha256: input.sha256, bytes: input.bytes, archiveSha256: input.archiveSha256, archiveBytes: input.archiveBytes,

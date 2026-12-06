@@ -10,7 +10,7 @@ import {
 } from "@evacup/core";
 import type {
   BBox, LngLat, PackAttributionSource, PackFile, PackFileClass, PackLicenseMetadata, PackManifest,
-  SafetyInvariantInput, SafetyInvariantResult, SafetyInventory,
+  SafetyInvariantInput, SafetyInvariantResult, SafetyInventory, ZoneSemantics,
 } from "@evacup/core";
 import { buildCensusAreaNames } from "./census-area-names.js";
 import {
@@ -20,12 +20,12 @@ import {
 import { insideBounds } from "./geometry.js";
 import {
   censusInputPaths, digest, fileStatus, loadInputs, notoGlyphPaths, offlineAssetSets, openInput,
-  parseBounds, requiredText, spritePaths,
+  parseBounds, referencesDogami, requiredText, spritePaths,
 } from "./inputs.js";
 import type { InputArtifact, InputPath } from "./inputs.js";
 import {
   isOdblDerivative, metadataId, metadataLicense, protomapsStyleCredit, sourceLicense, thirdPartyNoticesPath,
-  thirdPartyNoticesSource, worldCoverId, worldCoverLicense,
+  thirdPartyNoticesSource, waZoneSemanticsKey, worldCoverId, worldCoverLicense,
 } from "./licenses.js";
 import { signManifest } from "./signing.js";
 
@@ -104,7 +104,7 @@ function packSize(files: readonly PackOutput[], manifestBytes: number) {
   return { files, manifestBytes, totalBytes: files.reduce((sum, file) => sum + file.bytes, manifestBytes) };
 }
 
-function withReachabilityReasons(input: SafetyInvariantInput): SafetyInventory {
+function withReachabilityReasons(input: SafetyInvariantInput, zoneSemantics?: ZoneSemantics): SafetyInventory {
   const reachability = checkSafetyInvariants({
     ...input, geometryChecks: [],
     inventory: { layers: input.inventory.layers.map((layer) => ({ ...layer, geometryFeatureIds: [] })) },
@@ -117,11 +117,14 @@ function withReachabilityReasons(input: SafetyInvariantInput): SafetyInventory {
     ids.add(failure.featureId);
     missing.set(failure.sourceId, ids);
   }
+  const unreachableReason = zoneSemantics === "modeled-inundation"
+    ? "No open directed walking or driving route from a graph node in the modeled flooding area"
+    : "No open directed walking or driving route from an evacuation-zone graph node";
   return {
     layers: input.inventory.layers.map((layer) => ({
       ...layer,
       officialSafePoints: layer.officialSafePoints?.map((point) => missing.get(layer.sourceId)?.has(point.featureId)
-        ? { ...point, unreachableReason: "No open directed walking or driving route from an evacuation-zone graph node" }
+        ? { ...point, unreachableReason }
         : point),
     })),
   };
@@ -226,7 +229,8 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const get = (path: InputPath) => byPath.get(path)!;
   const elevation = get("elevation.json");
   const ways = get("ways.geojson");
-  if (ways.dogami || elevation.dogami || inputs.artifacts.some((input) => isOdblDerivative(input) && input.dogami)) {
+  if (referencesDogami(ways) || referencesDogami(elevation)
+    || inputs.artifacts.some((input) => isOdblDerivative(input) && referencesDogami(input))) {
     throw new Error("DOGAMI data cannot be stored in an OSM derivative database or used in the routing elevation grid");
   }
 
@@ -260,16 +264,24 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     zoneTestPoints, safePoints: snapped, graph: graph.output, evacuationStartNodeIds,
     pack: { files: [], manifestBytes: 0 },
   };
-  const inventory = withReachabilityReasons(invariantInput);
+  const inventory = withReachabilityReasons(invariantInput, zones.zoneSemantics);
 
+  const pointKinds = new Set(points.output.map(({ kind }) => kind));
   const sourceOutputs = new Map<string, { path: string; license: PackLicenseMetadata }>();
   function outputLicense(input: InputArtifact, path: string) {
-    const license = sourceLicense(input, elevation, offer, path);
+    const license = sourceLicense(input, elevation, offer, path, input === pointsInput ? pointKinds : undefined);
     sourceOutputs.set(input.source.id, { path, license });
     return license;
   }
   const license = (input: InputArtifact) => sourceOutputs.get(input.source.id)?.license
     ?? sourceLicense(input, elevation, offer, input === elevation ? "graph.json" : undefined);
+  function sourceMetadata(input: InputArtifact) {
+    const zoneSemantics = input === zonesInput ? zones.zoneSemantics
+      : input === floodZonesInput ? floodZones?.zoneSemantics : undefined;
+    const zoneSemanticsKey = zoneSemantics === "modeled-inundation" && input.source.disclaimerSet === "wadnr-wa"
+      ? waZoneSemanticsKey : undefined;
+    return { ...input.source, ...license(input), zoneSemantics, zoneSemanticsKey };
+  }
   function outputFor(input: InputArtifact, path: string, data: object) {
     return jsonOutput(path, input.source.id, outputLicense(input, path), data);
   }
@@ -408,7 +420,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     const manifest = {
       ...manifestBase, areaNames, files, attribution,
       sources: [
-        ...included.map((input) => ({ ...input.source, ...license(input) })),
+        ...included.map(sourceMetadata),
         { id: metadataId, dataset: "EvacUp pack metadata", version: "1", ...metadataLicense },
         ...(includeNotices ? [thirdPartyNoticesSource] : []),
         ...(styleSource ? [styleSource] : []),
@@ -458,7 +470,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     await writeFile(join(temporary, "source-manifest.json"), auditJson({
       _license: metadataLicense, packId, region, bounds, config: inputs.config,
       sources: inputs.artifacts.map((input) => ({
-        ...input.source, ...license(input),
+        ...sourceMetadata(input),
         status: trimmed.some(({ path }) => path === (sourceOutputs.get(input.source.id)?.path ?? input.path))
           ? "trimmed: pack budget" : "used",
         layers: input.layers, archiveLayers: input.archiveLayers,

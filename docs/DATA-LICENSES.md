@@ -20,6 +20,18 @@ The terms below reflect the approved engineering plan dated December 3, 2026. Da
 
 Public builds require `releaseUrl` in `sources.json` or `--release-url`. The ODbL §4.6 offer uses that URL and the pack version. Make the URL live before release and publish the shipped derivatives, build scripts, and pinned inputs there. Local builds can mark the downloads “not yet published.” [Pack builder](PACK-BUILDER.md)
 
+## Source notices
+
+The manifest records a `disclaimerSet` per source. `dogami-or` carries the existing Oregon notice, with the existing limits for `assembly-area` points from O-13-19. Washington test sources use `wadnr-wa`. The following keys carry visibly labeled test text pending legal wording.
+
+| Key | Applies to |
+| --- | --- |
+| `wa.disclaimer.wadnr` | Sources using the Washington notice |
+| `wa.assemblyLimits.ds22` | DS-22 assembly areas |
+| `wa.assemblyLimits.published-local` | Published local assembly areas from a Washington local publication |
+| `wa.zoneSemantics.modeled-inundation` | Washington modeled flooding layers |
+| `published-local.attribution.default` | Published local assembly points when a source attribution key or text is unavailable |
+
 ## npm tooling licenses
 
 There are no npm runtime dependencies in the core or Worker. Direct dev dependencies and their installed versions are listed here. The lockfile records the packages and their license identifiers.
