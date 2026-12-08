@@ -1053,13 +1053,22 @@ class TestPublishedLocal(unittest.TestCase):
     def test_source_profiles_by_state_matches_core_json(self) -> None:
         core_profiles_path = REPO_ROOT / "packages" / "core" / "regions" / "source-profiles.json"
         core_doc = json.loads(core_profiles_path.read_text(encoding="utf-8"))
-        expected: dict[str, dict[str, str]] = {}
-        for profile_id, profile in core_doc["profiles"].items():
-            expected[profile["state"]] = {
-                "disclaimerSet": profile_id,
-                "zoneSemantics": profile["zoneSemantics"],
-            }
-        self.assertEqual(SOURCE_PROFILES_BY_STATE, expected)
+        core_profiles = core_doc["profiles"]
+
+        self.assertTrue(SOURCE_PROFILES_BY_STATE)
+        self.assertIn("WA", SOURCE_PROFILES_BY_STATE)
+        self.assertNotIn("OR", SOURCE_PROFILES_BY_STATE)
+        for state, entry in SOURCE_PROFILES_BY_STATE.items():
+            self.assertEqual(set(entry.keys()), {"disclaimerSet", "zoneSemantics"})
+            profile_id = entry["disclaimerSet"]
+            self.assertIn(
+                profile_id,
+                core_profiles,
+                f"Profile {profile_id!r} missing from core source-profiles.json",
+            )
+            core_profile = core_profiles[profile_id]
+            self.assertEqual(state, core_profile["state"])
+            self.assertEqual(entry["zoneSemantics"], core_profile["zoneSemantics"])
 
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "unknown-state"
@@ -1078,6 +1087,46 @@ class TestPublishedLocal(unittest.TestCase):
                 hashed_inputs={},
             )
             sources = json.loads((out_dir / "sources.json").read_text(encoding="utf-8"))
+            self.assertNotIn("disclaimerSet", sources)
+            self.assertNotIn("zoneSemantics", sources)
+
+    def test_oregon_published_local_produces_no_disclaimer_set_or_zone_semantics(self) -> None:
+        ds = load_osm_fixture_json(SYNTHETIC_OSM_PATH)
+        dem = CallableDemAccessor(lambda _x, _y: 18.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            or_doc = json.loads(OCEAN_PARK_DOC_PATH.read_text(encoding="utf-8"))
+            or_doc["docId"] = "local-brochure-oregon-test-2026"
+            or_doc["state"] = "OR"
+            or_doc["agency"] = "City of Test Emergency Management"
+            or_doc["attributionKey"] = "published-local.attribution.or-local-test"
+            or_doc_path = root / "or-brochure.json"
+            or_doc_path.write_text(json.dumps(or_doc), encoding="utf-8")
+
+            fake_pbf = root / "synthetic.osm.pbf"
+            fake_pbf.write_bytes(b"pbf")
+            fake_dem = root / "synthetic.tif"
+            fake_dem.write_bytes(b"dem")
+            pins_path = root / "pins.json"
+            _write_pins_file(
+                pins_path, pbf=fake_pbf, hz=SYNTHETIC_HZ_PATH, dem=fake_dem, doc=or_doc_path
+            )
+            out_dir = root / "out-or"
+
+            run_published_local_cli(
+                doc_path=or_doc_path,
+                pbf_path=fake_pbf,
+                hz_path=SYNTHETIC_HZ_PATH,
+                dem_path=fake_dem,
+                out_dir=out_dir,
+                distribution="local",
+                pins_path=pins_path,
+                osm_dataset_override=ds,
+                dem_override=dem,
+            )
+            sources = json.loads((out_dir / "sources.json").read_text(encoding="utf-8"))
+            self.assertEqual(sources["state"], "OR")
             self.assertNotIn("disclaimerSet", sources)
             self.assertNotIn("zoneSemantics", sources)
 

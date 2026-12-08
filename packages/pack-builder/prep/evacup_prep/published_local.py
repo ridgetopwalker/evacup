@@ -56,9 +56,11 @@ PUBLISHED_LOCAL_KIND = "published-local-assembly-area"
 PUBLISHED_LOCAL_TIER = 2
 VALID_DISTRIBUTIONS = frozenset({"local", "preview", "public"})
 
-# SPECIAL CASE: agency legal profiles (Lawyer-approved text per agency; mirrors packages/core/regions/source-profiles.json).
+# SPECIAL CASE: agency legal profiles for published-local brochures (Lawyer-approved text per agency;
+# mirrors the applicable subset of packages/core/regions/source-profiles.json).
+# Only WA (wadnr-wa) is mapped here; OR is intentionally absent because DOGAMI is not the publisher of
+# local brochures (tagging OR brochures with dogami-or would misattribute DOGAMI's legal identity).
 SOURCE_PROFILES_BY_STATE: dict[str, dict[str, str]] = {
-    "OR": {"disclaimerSet": "dogami-or", "zoneSemantics": "evacuation-zone"},
     "WA": {"disclaimerSet": "wadnr-wa", "zoneSemantics": "modeled-inundation"},
 }
 
