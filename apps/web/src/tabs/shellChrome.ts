@@ -9,6 +9,7 @@ export type TabId = "home" | "map" | "points" | "more";
 /** Tab bar order (spec v3): Home, Map, GO NOW (centre), Points, More. */
 export type TabSlot = TabId | "gonow";
 
+// Inline SVG for each tab's icon (the centre GO NOW tab has its own arrow, UP_ARROW_TAB below).
 const TAB_ICON: Record<TabId, string> = {
   home: `<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false"><path d="M3 11.2 12 3.5l9 7.7V21h-6v-6H9v6H3Z" fill="currentColor"/></svg>`,
   map: `<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false"><path d="M3 6.2 9 3.5l6 2.7 6-2.7v14.3l-6 2.7-6-2.7-6 2.7Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 3.5v14.3M15 6.2v14.3" stroke="currentColor" stroke-width="2"/></svg>`,
@@ -16,6 +17,7 @@ const TAB_ICON: Record<TabId, string> = {
   more: `<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="2.3" fill="currentColor"/><circle cx="12" cy="12" r="2.3" fill="currentColor"/><circle cx="19" cy="12" r="2.3" fill="currentColor"/></svg>`,
 };
 
+// Visible and accessible name of each tab, from tabsCopy.
 const TAB_LABEL: Record<TabId, string> = {
   home: tabsCopy.tabHome,
   map: tabsCopy.tabMap,
@@ -23,6 +25,8 @@ const TAB_LABEL: Record<TabId, string> = {
   more: tabsCopy.tabMore,
 };
 
+// Note: the scenario is left out of the query when it is the default one (the ordinary
+// no-alert Home), and `extra` entries are added last, so an extra key replaces a same-named one.
 /** Query that keeps the preview alert scenario and practice flag across tabs. */
 export function scenarioQuery(scenario: ScenarioId, practice: boolean, extra: Record<string, string> = {}): string {
   const q = new URLSearchParams();
@@ -33,10 +37,12 @@ export function scenarioQuery(scenario: ScenarioId, practice: boolean, extra: Re
   return s ? `?${s}` : "";
 }
 
+/** Hash link to a tab, keeping the scenario and practice flag in the query. */
 export function tabHref(tab: TabId, scenario: ScenarioId, practice: boolean): string {
   return `#/${tab}${scenarioQuery(scenario, practice)}`;
 }
 
+// Arrow icon for the centre GO NOW tab.
 const UP_ARROW_TAB = `<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><path d="M12 3l8 9h-5v9H9v-9H4Z" fill="currentColor"/></svg>`;
 
 /**
@@ -60,6 +66,7 @@ export function tabBarHtml(active: TabId | null, scenario: ScenarioId, practice:
   return `<nav class="tab-bar" aria-label="Main" data-tab-count="5">${tab("home")}${tab("map")}${goNow}${tab("points")}${tab("more")}</nav>`;
 }
 
+// Right-pointing chevron used at the end of the GO NOW bar and the official alert banner.
 const CHEVRON_RIGHT = `<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 /**
@@ -84,6 +91,7 @@ export function chromeBarsHtml(active: TabId | null, alert: AlertState, scenario
   return goNowBarHtml(alert, scenario, practice) + tabBarHtml(active, scenario, practice, alert);
 }
 
+// The banner uses the shared text from ui/testBanner.ts; `visible` comes from the banner rules in testNotice.ts.
 /** Test-build banner in layout flow at the top of the app. */
 export function testBannerFlowHtml(visible: boolean): string {
   if (!visible) return "";
@@ -113,6 +121,7 @@ export function officialAlertBannerHtml(
   }</span><span class="oab-chev" aria-hidden="true">${CHEVRON_RIGHT}</span></a>`;
 }
 
+// This reads layout (scrollWidth vs clientWidth), so it has to run after the bar is in the page.
 /**
  * Label fit (spec v3 section 2): if any tab label does not fit its cell, or the viewport is under
  * 340dp, inactive tabs show icon only (their aria-label stays) and GO NOW keeps its label.

@@ -4,8 +4,10 @@ import type { DistanceUnits } from "../nav/units";
 
 import type { DeviceFix } from "../location/locationSource";
 
+// The eight compass words, clockwise from north, in 45 degree steps.
 const DIRECTIONS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"] as const;
 
+// Mean Earth radius in metres (the same value core uses as earthRadiusM).
 const R = 6371008.8;
 const rad = (d: number) => (d * Math.PI) / 180;
 
@@ -22,6 +24,7 @@ export function straightLine(from: DeviceFix, to: LngLat): { meters: number; bea
   return { meters, bearing };
 }
 
+/** The compass word for a bearing in degrees. Any number is accepted; it is wrapped into 0-360 first. */
 export function directionWord(bearing: number): string {
   return DIRECTIONS[Math.round((((bearing % 360) + 360) % 360) / 45) % 8]!;
 }

@@ -16,6 +16,7 @@ export interface ArrivalState {
   alertKind: AlertKind;
 }
 
+/** Read the saved arrival. Returns null when nothing valid is saved (a record missing its ID or name is rejected). */
 export function loadArrival(store: KeyValueStore = browserStore()): ArrivalState | null {
   const raw = readJson(store, ARRIVAL_KEY);
   if (!raw || typeof raw !== "object") return null;
@@ -30,10 +31,12 @@ export function loadArrival(store: KeyValueStore = browserStore()): ArrivalState
   };
 }
 
+/** Save the arrival on this device (localStorage by default). */
 export function saveArrival(state: ArrivalState, store: KeyValueStore = browserStore()): void {
   store.set(ARRIVAL_KEY, JSON.stringify(state));
 }
 
+/** Clear the saved arrival (an empty string is written; it reads back as no arrival). */
 export function clearArrival(store: KeyValueStore = browserStore()): void {
   store.set(ARRIVAL_KEY, "");
 }

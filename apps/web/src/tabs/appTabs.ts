@@ -10,14 +10,18 @@ import { stopConfirmHtml } from "./detailsScreen";
 import { getLastWalkRoute } from "../adapter/coreAdapter";
 import { createRouteProgressTracker } from "@evacup/core";
 
+// Which page chrome a screen uses: none, a tab screen (with its tab and scenario), or a
+// "takeover" screen that hides the tab bar (the GO NOW start screen, or the nav start card).
 export type ChromeSpec =
   | { kind: "none" }
   | { kind: "tab"; tab: TabId; scenario: ScenarioId }
   | { kind: "takeover"; startScreen?: boolean; navStartCard?: boolean };
 
+// sessionStorage keys: the last tab visited, and (with the tab name added) its scroll position.
 const TAB_MEMORY_KEY = "evacup.tabs.last.v1";
 const SCROLL_PREFIX = "evacup.tabs.scroll.";
 
+/** Load the decision and alert detail for a scenario and build the alert state. A failed detail load is treated as no detail. */
 export async function loadAlertState(core: EvacCoreAdapter, scenario: ScenarioId, practice: boolean): Promise<AlertState> {
   const decision = await core.getDecision(scenario, { practice });
   let detail;
@@ -29,6 +33,7 @@ export async function loadAlertState(core: EvacCoreAdapter, scenario: ScenarioId
   return buildAlertState(scenario, decision, detail, practice);
 }
 
+// sessionStorage, or null when blocked. Reads and writes here are best effort.
 function session(): Storage | null {
   try {
     return globalThis.sessionStorage ?? null;
@@ -46,6 +51,7 @@ export function rememberTab(tab: TabId): void {
   }
 }
 
+/** Link back to the last tab visited (Home if none was recorded), keeping scenario and practice. */
 export function previousTabHref(scenario: ScenarioId, practice: boolean): string {
   let tab: string | null = null;
   try {
@@ -57,11 +63,13 @@ export function previousTabHref(scenario: ScenarioId, practice: boolean): string
   return `#/${t}${scenarioQuery(scenario, practice)}`;
 }
 
+/** A Back header for pushed screens, drawn without any screenshot-mode chrome. */
 export function backHeaderHtml(backHref: string): string {
   const frame: FrameOpts = { frame: false, mockPill: false };
   return backHeader(backHref, frame);
 }
 
+/** Remember a tab's scroll position for this browser tab. */
 export function saveTabScroll(tab: TabId, root: HTMLElement): void {
   const body = root.querySelector<HTMLElement>(".phone > .body");
   try {
@@ -71,6 +79,7 @@ export function saveTabScroll(tab: TabId, root: HTMLElement): void {
   }
 }
 
+/** Scroll a tab back to its saved position, if one was saved. */
 export function restoreTabScroll(tab: TabId, root: HTMLElement): void {
   const body = root.querySelector<HTMLElement>(".phone > .body");
   if (!body) return;
@@ -82,6 +91,9 @@ export function restoreTabScroll(tab: TabId, root: HTMLElement): void {
   }
 }
 
+// Module state: the progress tracker and the route it was built from. A different route
+// object (a new or changed route) builds a new tracker. Note the route comes from
+// getLastWalkRoute(), so this follows the walking route.
 /**
  * Along-route distance from core's progress tracker, for the 50 m start-card close.
  * The tracker is created lazily from the last core walk route. Position stays on device.
@@ -107,6 +119,9 @@ export function alongRouteDistanceM(lat: number, lon: number, accuracyM: number)
   }
 }
 
+// Everything the tab handlers need: a render function, the current route name, the
+// scenario and practice flag, the alert state, the route view (or a getter for the
+// latest one), and callbacks for ending navigation and releasing the wake lock.
 export interface TabsBindOpts {
   render: () => Promise<void>;
   routeName: string;
@@ -120,11 +135,19 @@ export interface TabsBindOpts {
   releaseWakeLock?: () => void;
 }
 
+// Navigate to a hash route, skipping the assignment if it is already the current one.
 function go(hash: string): void {
   if (location.hash === hash) return;
   location.hash = hash;
 }
 
+// Binds every click and key handler for the tabs shell and returns one function that removes
+// them all. Handlers, in order: tab memory and scroll, the test-notice switch, the start
+// card, "I've arrived", the Stop directions confirmation (Keep is the default and takes
+// focus, Escape and Back cancel it, Tab stays inside the dialog), clearing the chosen
+// destination on every new GO NOW, clearing the arrival state when directions start
+// again, and the history entry that makes the system Back button open Details on the nav
+// screen instead of leaving navigation.
 /** Click and key handling for the tabs shell, start card, arrival, Details and Stop confirm. */
 export function bindTabsInteractions(root: HTMLElement, o: TabsBindOpts): () => void {
   const cleanups: Array<() => void> = [];
@@ -159,6 +182,8 @@ export function bindTabsInteractions(root: HTMLElement, o: TabsBindOpts): () => 
     void o.render();
   });
 
+  // The arrival record uses the route's destination ID, or the destination name when the
+  // route view has no ID. It is tied to the active official alert (if any).
   // "I've arrived": ends navigation, lands on Home, stores the arrival on the device.
   root.querySelectorAll<HTMLElement>("[data-arrived]").forEach((btn) => {
     on(btn, "click", () => {
@@ -180,6 +205,7 @@ export function bindTabsInteractions(root: HTMLElement, o: TabsBindOpts): () => 
 
   // Stop directions (Details): opens the confirm. Keep directions is default.
   const stopOpen = root.querySelector<HTMLButtonElement>("[data-stop-open]");
+  // Opening the dialog also adds a history entry, so the system Back button cancels it.
   const showConfirm = () => {
     if (root.querySelector("[data-stop-scrim]")) return;
     const phone = root.querySelector<HTMLElement>(".phone") ?? root;
@@ -202,6 +228,7 @@ export function bindTabsInteractions(root: HTMLElement, o: TabsBindOpts): () => 
       hideConfirm(false);
       return;
     }
+    // Confirmed Stop: ends the session, releases the wake lock and opens the Map tab.
     if (target.closest("[data-stop-confirm]")) {
       endNavSession();
       o.onEndNav?.();

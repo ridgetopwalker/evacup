@@ -2,6 +2,8 @@ import type { EvacPoint } from "../adapter/types";
 import { tabsCopy } from "./tabsCopy";
 import { fillTemplate } from "./tabsCopy";
 
+// sessionStorage slots for this trip: the chosen point's ID, a change being computed, a
+// one-time toast, and IDs of points whose risk checks already passed.
 /**
  * Chosen destination (Lawyer 3:17 PM PT).
  * - The default is the nearest official assembly area.
@@ -14,6 +16,7 @@ const PENDING_SLOT = "evacup.dest.pending.v1";
 const TOAST_SLOT = "evacup.dest.toast.v1";
 const PASSED_SLOT = "evacup.dest.passed.v1";
 
+// Same best-effort sessionStorage helpers as in navSession.ts: errors are swallowed.
 function ss(): Storage | null {
   try {
     return globalThis.sessionStorage ?? null;
@@ -55,9 +58,11 @@ export function chooseDestinationEnabled(): boolean {
   }
 }
 
+/** The ID the user chose for this trip, or null (also null while the feature flag is off). */
 export function getChosenId(): string | null {
   return chooseDestinationEnabled() ? get(CHOSEN_SLOT) : null;
 }
+/** Remember the chosen point for this trip. Stored even when the flag is off; reads then ignore it. */
 export function setChosenId(id: string): void {
   set(CHOSEN_SLOT, id);
 }
@@ -77,6 +82,7 @@ export function isPassed(id: string): boolean {
     return false;
   }
 }
+/** Record that a point's risk checks passed, so it is not asked about again this trip. */
 export function markPassed(id: string): void {
   let list: string[] = [];
   try {
@@ -96,7 +102,10 @@ export function getPendingChange(): string | null {
   return get(PENDING_SLOT);
 }
 
+// A one-time message about a destination change: "finding" (computing a new way), "changed"
+// or "failed". `hazard` is an optional extra line for a destination inside the hazard zone.
 export type DestToast = { kind: "changed" | "failed" | "finding"; text: string; hazard?: string };
+/** Store the toast for the next render, or clear it with null. */
 export function setDestToast(t: DestToast | null): void {
   set(TOAST_SLOT, t ? JSON.stringify(t) : null);
 }
@@ -117,10 +126,13 @@ export function choosablePoints(points: readonly EvacPoint[]): EvacPoint[] {
   return points.filter((p) => Boolean(p.location) && (p.kind === "official" || p.kind === "custom"));
 }
 
+/** True for the user's own saved point (as opposed to an official assembly area). */
 export function isCustom(p: Pick<EvacPoint, "kind">): boolean {
   return p.kind === "custom";
 }
 
+// With no distance text, the " · {distance} {direction}, straight line" part is cut from the
+// template. Otherwise the text is split at its last space into distance and direction words.
 /** Start-screen sub line (Lawyer verbatim). The distance part is dropped without a fix. */
 export function destinationSub(p: EvacPoint, chosen: boolean, distanceText: string): string {
   const template = isCustom(p) ? tabsCopy.subChosenCustom : chosen ? tabsCopy.subChosenOfficial : tabsCopy.subNearest;

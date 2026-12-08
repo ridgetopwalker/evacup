@@ -11,6 +11,7 @@ import type { EvacPoint } from "../adapter/types";
 import { destinationSub, isCustom } from "./destination";
 import { pointTagsHtml } from "./destinationUi";
 
+// The up-arrow icon used on the start button.
 const UP = (size: number) => icon("up-arrow", size);
 
 /**
@@ -27,6 +28,9 @@ export interface StartDestination {
   canChange: boolean;
 }
 
+// The "Going to" block: the point's name, a sub line (nearest or chosen, with distance when
+// there is a fix), a note for the user's own points, hazard tags for a point inside the
+// hazard zone, and the Change link when the feature flag allows it.
 function destinationBlockHtml(d: StartDestination, o: { scenario: ScenarioId; practice: boolean }): string {
   const sub = destinationSub(d.point, d.chosen, d.distanceText);
   const advice = isCustom(d.point)
@@ -44,6 +48,11 @@ function destinationBlockHtml(d: StartDestination, o: { scenario: ScenarioId; pr
   }</div>${change}</section>`;
 }
 
+// Builds the GO NOW start screen. During an advisory or other official notice it shows only
+// the notice headline and a Back link, with no start button. Otherwise it shows the
+// fresh or stale status, the destination block when there is one, and the big GO NOW
+// button that starts directions (`start=1`). The button's sub-label names the point when
+// it is the user's own point or lies in the hazard zone; otherwise it says "to high ground".
 export function goNowStartScreen(
   frame: FrameOpts,
   o: { alert: AlertState; scenario: ScenarioId; practice: boolean; backHref: string; destination?: StartDestination },
