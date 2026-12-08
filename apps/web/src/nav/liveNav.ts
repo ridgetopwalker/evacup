@@ -194,7 +194,8 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   /** Timer for a bearing change held back by the reduced-motion limit. */
   let pendingBearing: ReturnType<typeof setTimeout> | undefined;
   // Follow starts off so the map keeps GO NOW's whole-route view. Live fixes never turn it
-  // on; only a compass tap into heading up, a Recenter tap, or a restored session does.
+  // on; only a compass tap into heading up, a Recenter tap, or a restored heading-up session
+  // that was following does. A restored north-up session starts with follow off.
   let follow = false;
   let destroyed = false;
   let lastPos: [number, number] | null = null;
@@ -309,9 +310,12 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   };
 
   // Compass tap. From heading up: back to north up. From north up: outside Practice, ask
-  // for orientation first (iOS shows its prompt here); granted adds the listener, refused
-  // shows the compass prompt if the screen has one. Either way heading up then turns on,
-  // follow starts, and the map turns (unless the session was destroyed meanwhile).
+  // for orientation first (iOS shows its prompt here); granted adds the listener. Refused
+  // unhides `[data-compass-prompt]`, but no screen that runs liveNav has that element (only
+  // the Details screen draws it, and liveNav is not bound there), so a refusal shows nothing.
+  // That is a gap, not a design choice. Either way heading up then turns on, follow starts, and the
+  // map tilts (30 degrees, or 0 under reduced motion); it also turns only when a device
+  // heading or a GPS course is known. Nothing happens if the session was destroyed meanwhile.
   // A second tap while the request is open is ignored.
   const onCompass = async () => {
     if (asking) return;
@@ -342,7 +346,9 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   cleanups.push(() => compassBtn?.removeEventListener("click", onCompass));
 
   // Same trip, new screen render: keep heading up and the last bearing (no spin back to 0).
-  // Orientation was allowed by the earlier tap; adding the listener again never prompts.
+  // Outside Practice, when the orientation API exists, the orientation listener is added
+  // again whether or not the earlier tap was granted permission; adding a listener does not
+  // show a prompt. Follow is restored only here, for a heading-up session.
   if (options.restore?.headingUp) {
     headingUp = true;
     follow = options.restore.follow;
@@ -410,7 +416,8 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   // up), then reports to the screen with DOM events: "evacup:nav-fix" (position and
   // progress), "evacup:arrived" (once per arrival) and "evacup:reroute" (off route and not
   // arrived). An "outside" fix (outside the loaded map's area) is reported as a plain fix
-  // only, with no progress, arrival or reroute. Follow, when on, eases to the snapped position.
+  // only, with no progress, arrival or reroute. Follow, when on, eases to the snapped position,
+  // or to the raw fix when progress has no snapped position.
   cleanups.push(subscribe(({ fix, status }) => {
     if (destroyed || !fix) return;
     fixSource = fix.source;
