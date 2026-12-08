@@ -5,7 +5,15 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { cacheNameFor, digestAssets, injectCsp, injectPrecache, CSP, toShell } from "../scripts/evacup-sw";
-import { FakeCacheStorage } from "./offline-helpers";
+import { memoryStore } from "../src/adapter/storage";
+import { createAreaDownloads } from "../src/offline/areaDownloads";
+import {
+  buildSignedTestPack,
+  createFakeFetch,
+  FakeCacheStorage,
+  generateTestSigningKey,
+  mountPackRoutes,
+} from "./offline-helpers";
 
 const swPath = join(dirname(fileURLToPath(import.meta.url)), "../public/sw.js");
 
@@ -213,5 +221,217 @@ describe("service worker A3 offline-area preservation and 206 handling", () => {
     const fullRes = await harness.dispatchFetch(new Request(fullUrl));
     expect(fullRes?.status).toBe(200);
     expect(fakeCaches.peek("evacup-shell-dev")?.storedUrls()).toEqual([fullUrl]);
+  });
+
+  it("treats no-store requests as network-only: bypasses area/shell caches, writes nothing, and never falls back on error (B1)", async () => {
+    const fakeCaches = new FakeCacheStorage();
+    const manifestUrl = "https://evacup.test/packs/or-seaside/manifest.json";
+
+    const areaCache = await fakeCaches.open("evacup-area-or-seaside__0000000000000001");
+    await areaCache.put(manifestUrl, new Response("v1-area", { status: 200 }));
+    const shellCache = await fakeCaches.open("evacup-shell-dev");
+    await shellCache.put(manifestUrl, new Response("v1-shell", { status: 200 }));
+
+    let shouldFail = false;
+    const fakeFetch: typeof fetch = async () => {
+      if (shouldFail) throw new TypeError("Network offline");
+      return new Response("v2-network", { status: 200 });
+    };
+
+    const harness = loadServiceWorker(sw, fakeCaches, fakeFetch);
+
+    // Online no-store fetch returns v2 from network and does not mutate any cache.
+    const res = await harness.dispatchFetch(new Request(manifestUrl, { cache: "no-store" }));
+    expect(res?.status).toBe(200);
+    expect(await res?.text()).toBe("v2-network");
+    expect(await (await areaCache.match(manifestUrl))?.text()).toBe("v1-area");
+    expect(await (await shellCache.match(manifestUrl))?.text()).toBe("v1-shell");
+    expect((await fakeCaches.keys()).sort()).toEqual([
+      "evacup-area-or-seaside__0000000000000001",
+      "evacup-shell-dev",
+    ]);
+
+    // Network failure on no-store rejects without falling back to cached v1.
+    shouldFail = true;
+    await expect(
+      harness.dispatchFetch(new Request(manifestUrl, { cache: "no-store" })),
+    ).rejects.toThrow("Network offline");
+  });
+
+  it("never saves /packs/ into the shell cache and purges pre-existing /packs/ shell entries on activate (M1)", async () => {
+    const fakeCaches = new FakeCacheStorage();
+    const shellCache = await fakeCaches.open("evacup-shell-dev");
+    await shellCache.put("https://evacup.test/index.html", new Response("<html></html>"));
+    await shellCache.put(
+      "https://evacup.test/packs/or-seaside/graph.json",
+      new Response('{"old":true}'),
+    );
+    const areaCache = await fakeCaches.open("evacup-area-or-other__1111111111111111");
+    await areaCache.put(
+      "https://evacup.test/packs/or-other/graph.json",
+      new Response('{"keep":true}'),
+    );
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      return new Response(`net:${url}`, { status: 200 });
+    };
+
+    const harness = loadServiceWorker(sw, fakeCaches, fakeFetch);
+    await harness.activate();
+
+    // Activate purged /packs/ from shell cache while keeping index.html and area caches intact.
+    expect(shellCache.storedUrls()).toEqual(["https://evacup.test/index.html"]);
+    expect(areaCache.storedUrls()).toEqual(["https://evacup.test/packs/or-other/graph.json"]);
+
+    // Subsequent online fetch of a /packs/ URL must not be saved into the shell cache.
+    const packRes = await harness.dispatchFetch(
+      new Request("https://evacup.test/packs/or-seaside/zones.json"),
+    );
+    expect(await packRes?.text()).toBe("net:https://evacup.test/packs/or-seaside/zones.json");
+    expect(shellCache.storedUrls()).toEqual(["https://evacup.test/index.html"]);
+
+    // Non-pack asset still caches into shell cache as expected.
+    await harness.dispatchFetch(new Request("https://evacup.test/assets/chunk.js"));
+    expect(shellCache.storedUrls()).toEqual([
+      "https://evacup.test/assets/chunk.js",
+      "https://evacup.test/index.html",
+    ]);
+  });
+
+  it("never serves unverified staging caches via caches.match (M4)", async () => {
+    const fakeCaches = new FakeCacheStorage();
+    const targetUrl = "https://evacup.test/packs/or-seaside/basemap.pmtiles";
+
+    const newStaging = await fakeCaches.open("evacup-area-staging__or-seaside__abcd1234abcd1234");
+    await newStaging.put(targetUrl, new Response("unverified-new", { status: 200 }));
+    const legacyStaging = await fakeCaches.open("evacup-area-staging-or-seaside");
+    await legacyStaging.put(targetUrl, new Response("unverified-legacy", { status: 200 }));
+
+    let online = true;
+    const harness = loadServiceWorker(sw, fakeCaches, async () => {
+      if (!online) throw new TypeError("Offline");
+      return new Response("verified-network", { status: 200 });
+    });
+
+    // Online: ignores staging caches and fetches from network.
+    const onlineRes = await harness.dispatchFetch(new Request(targetUrl));
+    expect(await onlineRes?.text()).toBe("verified-network");
+
+    // Offline: does not fall back to staging caches.
+    online = false;
+    await expect(harness.dispatchFetch(new Request(targetUrl))).rejects.toThrow("Offline");
+  });
+
+  it("runs download -> update (v1 to v2) -> remove through the SW harness with zero leftover pack entries (B1, M1)", async () => {
+    const key = await generateTestSigningKey("k-sw-e2e");
+    const v1 = await buildSignedTestPack({
+      packId: "or-seaside",
+      region: "Seaside, Oregon",
+      builtAt: "2026-06-01T00:00:00Z",
+      townName: "Seaside V1",
+      state: "OR",
+      countyName: "Clatsop County",
+      signingKey: key,
+      basemapSize: 32,
+    });
+    const v2 = await buildSignedTestPack({
+      packId: "or-seaside",
+      region: "Seaside, Oregon",
+      builtAt: "2026-07-01T00:00:00Z",
+      townName: "Seaside V2",
+      state: "OR",
+      countyName: "Clatsop County",
+      signingKey: key,
+      basemapSize: 64,
+    });
+
+    const routes = new Map<string, Uint8Array>();
+    mountPackRoutes(routes, "https://evacup.test/", "packs/or-seaside/", v1);
+
+    let networkOnline = true;
+    const { fetch: rawNetworkFetch } = createFakeFetch(routes, {
+      onRequest() {
+        if (!networkOnline) throw new TypeError("Offline");
+        return undefined;
+      },
+    });
+
+    const fakeCaches = new FakeCacheStorage();
+    const shellCache = await fakeCaches.open("evacup-shell-dev");
+    await shellCache.put("https://evacup.test/index.html", new Response("<html></html>"));
+    // Pre-populate stale pack file in shell cache from earlier online use.
+    await shellCache.put(
+      "https://evacup.test/packs/or-seaside/manifest.json",
+      new Response(new Uint8Array(v1.files["manifest.json"]), { status: 200 }),
+    );
+
+    const harness = loadServiceWorker(sw, fakeCaches, rawNetworkFetch, "https://evacup.test");
+    await harness.activate();
+
+    const swFetch: typeof fetch = async (input, init) => {
+      const req =
+        input instanceof Request
+          ? new Request(input, init)
+          : new Request(input instanceof URL ? input.href : input, init);
+      const res = await harness.dispatchFetch(req);
+      if (res) return res;
+      return rawNetworkFetch(req);
+    };
+
+    const downloads = createAreaDownloads({
+      fetch: swFetch,
+      caches: fakeCaches,
+      store: memoryStore(),
+      baseUrl: "https://evacup.test/",
+      expectedOrigin: "https://evacup.test",
+      verifySignature: key.verifySignature,
+      activeAreaId: () => undefined,
+      onActiveRemoved: () => {},
+    });
+
+    // 1. Download v1 through SW.
+    const savedV1 = await downloads.download({
+      areaId: "or-seaside",
+      name: "Seaside",
+      dir: "packs/or-seaside/",
+    });
+    expect(savedV1.builtAt).toBe("2026-06-01T00:00:00Z");
+    expect(shellCache.storedUrls()).toEqual(["https://evacup.test/index.html"]);
+
+    // 2. Server updates to v2; re-download through SW MUST receive v2 (not cached v1).
+    routes.clear();
+    mountPackRoutes(routes, "https://evacup.test/", "packs/or-seaside/", v2);
+    const savedV2 = await downloads.download({
+      areaId: "or-seaside",
+      name: "Seaside",
+      dir: "packs/or-seaside/",
+    });
+    expect(savedV2.builtAt).toBe("2026-07-01T00:00:00Z");
+    expect(savedV2.bytes).not.toBe(savedV1.bytes);
+    expect(shellCache.storedUrls()).toEqual(["https://evacup.test/index.html"]);
+
+    // 3. Offline request through SW serves v2 basemap from the area cache.
+    networkOnline = false;
+    const offlineBasemap = await harness.dispatchFetch(
+      new Request("https://evacup.test/packs/or-seaside/basemap.pmtiles"),
+    );
+    expect(offlineBasemap?.status).toBe(200);
+    expect((await offlineBasemap?.arrayBuffer())?.byteLength).toBe(64);
+
+    // 4. Remove area -> zero packs/or-seaside entries in ANY cache, and offline SW fetch fails.
+    const removed = await downloads.remove("or-seaside");
+    expect(removed).toEqual({ removed: true, wasActive: false });
+
+    for (const cacheName of await fakeCaches.keys()) {
+      const urls = fakeCaches.peek(cacheName)?.storedUrls() ?? [];
+      expect(urls.filter((u) => u.includes("packs/or-seaside/"))).toEqual([]);
+    }
+    await expect(
+      harness.dispatchFetch(new Request("https://evacup.test/packs/or-seaside/basemap.pmtiles")),
+    ).rejects.toThrow("Offline");
+    await expect(
+      harness.dispatchFetch(new Request("https://evacup.test/packs/or-seaside/manifest.json")),
+    ).rejects.toThrow("Offline");
   });
 });

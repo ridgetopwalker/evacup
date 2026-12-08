@@ -60,7 +60,7 @@ export class FakeCache implements Cache {
     if (this.onPut) {
       await this.onPut(this.name, url, response);
     }
-    const buf = new Uint8Array(await response.clone().arrayBuffer());
+    const buf = new Uint8Array(await response.arrayBuffer());
     const headers: Record<string, string> = {};
     response.headers.forEach((value, key) => {
       headers[key] = value;
@@ -121,18 +121,33 @@ export class FakeCache implements Cache {
   }
 }
 
+export interface FakeCacheStorageHooks {
+  onPut?: (cacheName: string, url: string, response: Response) => void | Promise<void>;
+  onOpen?: (cacheName: string) => void | Promise<void>;
+  onDelete?: (cacheName: string) => boolean | void | Promise<boolean | void>;
+}
+
 export class FakeCacheStorage implements CacheStorage {
   private readonly store = new Map<string, FakeCache>();
   readonly deletedNames: string[] = [];
+  private readonly hooks: FakeCacheStorageHooks;
 
   constructor(
-    private readonly onPut?: (cacheName: string, url: string, response: Response) => void | Promise<void>,
-  ) {}
+    onPutOrHooks?:
+      | ((cacheName: string, url: string, response: Response) => void | Promise<void>)
+      | FakeCacheStorageHooks,
+  ) {
+    this.hooks =
+      typeof onPutOrHooks === "function" ? { onPut: onPutOrHooks } : (onPutOrHooks ?? {});
+  }
 
-  async open(cacheName: string): Promise<Cache> {
+  async open(cacheName: string): Promise<FakeCache> {
+    if (this.hooks.onOpen) {
+      await this.hooks.onOpen(cacheName);
+    }
     let cache = this.store.get(cacheName);
     if (!cache) {
-      cache = new FakeCache(cacheName, this.onPut);
+      cache = new FakeCache(cacheName, this.hooks.onPut);
       this.store.set(cacheName, cache);
     }
     return cache;
@@ -144,6 +159,13 @@ export class FakeCacheStorage implements CacheStorage {
 
   async delete(cacheName: string): Promise<boolean> {
     this.deletedNames.push(cacheName);
+    if (this.hooks.onDelete) {
+      const override = await this.hooks.onDelete(cacheName);
+      if (typeof override === "boolean") {
+        if (override) this.store.delete(cacheName);
+        return override;
+      }
+    }
     return this.store.delete(cacheName);
   }
 
@@ -376,7 +398,7 @@ export interface RecordedFetchCall {
 export function createFakeFetch(
   routes: Map<string, Uint8Array>,
   opts?: {
-    onRequest?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined;
+    onRequest?: (url: string, init?: RequestInit) => Response | undefined | Promise<Response | undefined>;
   },
 ): { fetch: typeof fetch; calls: RecordedFetchCall[] } {
   const calls: RecordedFetchCall[] = [];
@@ -411,5 +433,68 @@ export function mountPackRoutes(
 ): void {
   for (const [path, bytes] of Object.entries(pack.files)) {
     routes.set(new URL(dir + path, baseUrl).href, bytes);
+  }
+}
+
+/**
+ * Minimal in-memory LockManager implementing exclusive Web Locks and
+ * `{ ifAvailable: true }` for cross-tab concurrency tests.
+ */
+export class FakeLockManager {
+  private readonly held = new Set<string>();
+  private readonly queues = new Map<string, (() => void)[]>();
+  readonly requestedNames: string[] = [];
+
+  async request<T>(
+    name: string,
+    optionsOrCallback: LockOptions | ((lock: Lock | null) => Promise<T> | T),
+    maybeCallback?: (lock: Lock | null) => Promise<T> | T,
+  ): Promise<T> {
+    this.requestedNames.push(name);
+    const opts = typeof optionsOrCallback === "function" ? {} : optionsOrCallback;
+    const callback =
+      typeof optionsOrCallback === "function" ? optionsOrCallback : maybeCallback!;
+
+    if (opts.ifAvailable && this.held.has(name)) {
+      return await callback(null);
+    }
+
+    if (this.held.has(name)) {
+      await new Promise<void>((resolve) => {
+        const q = this.queues.get(name) ?? [];
+        q.push(resolve);
+        this.queues.set(name, q);
+      });
+    }
+
+    this.held.add(name);
+    const lock: Lock = { name, mode: opts.mode ?? "exclusive" };
+    try {
+      return await callback(lock);
+    } finally {
+      const q = this.queues.get(name);
+      if (q && q.length > 0) {
+        const next = q.shift()!;
+        if (q.length === 0) this.queues.delete(name);
+        next();
+      } else {
+        this.held.delete(name);
+      }
+    }
+  }
+
+  /** Test helper to simulate holding a lock from another live tab until released. */
+  holdExternal(name: string): () => void {
+    this.held.add(name);
+    return () => {
+      const q = this.queues.get(name);
+      if (q && q.length > 0) {
+        const next = q.shift()!;
+        if (q.length === 0) this.queues.delete(name);
+        next();
+      } else {
+        this.held.delete(name);
+      }
+    };
   }
 }

@@ -1,29 +1,90 @@
 import type { PackSource } from "@evacup/core";
 
 export const AREA_CACHE_PREFIX = "evacup-area-";
-export const AREA_STAGING_CACHE_PREFIX = "evacup-area-staging-";
+export const AREA_STAGING_CACHE_PREFIX = "evacup-area-staging__";
+const LEGACY_AREA_STAGING_CACHE_PREFIX = "evacup-area-staging-";
 
 const DIR_SEGMENT_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+const VERSION_TOKEN_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-export function areaCacheName(areaId: string): string {
-  return `${AREA_CACHE_PREFIX}${areaId}`;
+export function areaCacheName(areaId: string, version?: string): string {
+  return version ? `${AREA_CACHE_PREFIX}${areaId}__${version}` : `${AREA_CACHE_PREFIX}${areaId}`;
 }
 
-export function areaStagingCacheName(areaId: string): string {
-  return `${AREA_STAGING_CACHE_PREFIX}${areaId}`;
+export function areaStagingCacheName(areaId: string, token?: string): string {
+  return token
+    ? `${AREA_STAGING_CACHE_PREFIX}${areaId}__${token}`
+    : `${AREA_STAGING_CACHE_PREFIX}${areaId}`;
 }
 
-export function parseBaseUrl(baseUrl: unknown): URL | null {
+export function isAreaCacheName(cacheName: string): boolean {
+  return cacheName.startsWith(AREA_CACHE_PREFIX);
+}
+
+export function isStagingCacheName(cacheName: string): boolean {
+  return (
+    cacheName.startsWith(AREA_STAGING_CACHE_PREFIX) ||
+    cacheName.startsWith(LEGACY_AREA_STAGING_CACHE_PREFIX)
+  );
+}
+
+export function isValidLiveCacheNameForArea(cacheName: string, areaId: string): boolean {
+  if (isStagingCacheName(cacheName)) return false;
+  if (cacheName === `${AREA_CACHE_PREFIX}${areaId}`) return true;
+  const versionedPrefix = `${AREA_CACHE_PREFIX}${areaId}__`;
+  if (!cacheName.startsWith(versionedPrefix)) return false;
+  const token = cacheName.slice(versionedPrefix.length);
+  return VERSION_TOKEN_PATTERN.test(token);
+}
+
+export function cacheBelongsToArea(cacheName: string, areaId: string): boolean {
+  if (isValidLiveCacheNameForArea(cacheName, areaId)) return true;
+  if (cacheName === `${LEGACY_AREA_STAGING_CACHE_PREFIX}${areaId}`) return true;
+  if (cacheName === `${AREA_STAGING_CACHE_PREFIX}${areaId}`) return true;
+  if (cacheName.startsWith(`${AREA_STAGING_CACHE_PREFIX}${areaId}__`)) return true;
+  return false;
+}
+
+function resolveExpectedOrigin(expectedOrigin?: string): string | null | undefined {
+  if (expectedOrigin !== undefined) {
+    if (typeof expectedOrigin !== "string" || expectedOrigin.trim().length === 0) return null;
+    try {
+      const parsed = new URL(expectedOrigin);
+      if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.origin === "null") {
+        return null;
+      }
+      return parsed.origin;
+    } catch {
+      return null;
+    }
+  }
+  const locOrigin =
+    typeof globalThis.location === "object" && globalThis.location !== null
+      ? globalThis.location.origin
+      : undefined;
+  if (typeof locOrigin === "string" && locOrigin.length > 0 && locOrigin !== "null") {
+    return locOrigin;
+  }
+  return undefined;
+}
+
+export function parseBaseUrl(baseUrl: unknown, expectedOrigin?: string): URL | null {
   if (typeof baseUrl !== "string" || baseUrl.trim().length === 0) return null;
+  let parsed: URL;
   try {
-    const parsed = new URL(baseUrl);
+    parsed = new URL(baseUrl);
     if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.origin === "null") {
       return null;
     }
-    return parsed;
   } catch {
     return null;
   }
+  const requiredOrigin = resolveExpectedOrigin(expectedOrigin);
+  if (requiredOrigin === null) return null;
+  if (requiredOrigin !== undefined && parsed.origin !== requiredOrigin) {
+    return null;
+  }
+  return parsed;
 }
 
 /**
@@ -140,7 +201,7 @@ export interface CachePackSourceOptions {
 export function createCachePackSource(opts: CachePackSourceOptions): PackSource {
   const { caches, cacheName, baseUrl, getDirUrl, setDirUrl } = opts;
 
-  async function getBytes(path: string): Promise<Uint8Array> {
+  async function matchResponse(path: string): Promise<Response> {
     if (!(await caches.has(cacheName))) {
       throw new Error("missing-cache");
     }
@@ -169,6 +230,11 @@ export function createCachePackSource(opts: CachePackSourceOptions): PackSource 
     if (!res) {
       throw new Error("missing-entry");
     }
+    return res;
+  }
+
+  async function getBytes(path: string): Promise<Uint8Array> {
+    const res = await matchResponse(path);
     return new Uint8Array(await res.arrayBuffer());
   }
 
@@ -181,8 +247,16 @@ export function createCachePackSource(opts: CachePackSourceOptions): PackSource 
     ) {
       throw new Error("invalid-range");
     }
-    const bytes = await getBytes(path);
-    return bytes.slice(start, endExclusive);
+    const res = await matchResponse(path);
+    if (typeof res.blob === "function") {
+      const blob = await res.blob();
+      const sliced = blob.slice(start, endExclusive);
+      if (typeof sliced.arrayBuffer === "function") {
+        return new Uint8Array(await sliced.arrayBuffer());
+      }
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return bytes.subarray(start, endExclusive);
   }
 
   return { getBytes, getRange };

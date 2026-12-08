@@ -17,6 +17,27 @@ const SHELL = [
 
 const NAV_TIMEOUT_MS = 2500;
 const AREA_CACHE_PREFIX = "evacup-area-";
+const AREA_STAGING_PREFIXES = ["evacup-area-staging__", "evacup-area-staging-"];
+
+function isStagingCache(name) {
+  return AREA_STAGING_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
+
+function isPackPath(pathname) {
+  return pathname.includes("/packs/");
+}
+
+async function matchServingCaches(req) {
+  const keys = await caches.keys();
+  for (const key of keys) {
+    if (isStagingCache(key)) continue;
+    if (key !== CACHE && !key.startsWith(AREA_CACHE_PREFIX)) continue;
+    const cache = await caches.open(key);
+    const hit = await cache.match(req, { ignoreVary: true });
+    if (hit) return hit;
+  }
+  return undefined;
+}
 
 function fetchWithTimeout(request, ms) {
   const ctrl = new AbortController();
@@ -47,14 +68,30 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(
-          keys.filter((k) => k !== CACHE && !k.startsWith(AREA_CACHE_PREFIX)).map((k) => caches.delete(k)),
-        ),
-      )
-      .then(() => self.clients.claim()),
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((k) => k !== CACHE && !k.startsWith(AREA_CACHE_PREFIX))
+          .map((k) => caches.delete(k)),
+      );
+      if (await caches.has(CACHE)) {
+        const shellCache = await caches.open(CACHE);
+        const reqs = await shellCache.keys();
+        await Promise.all(
+          reqs
+            .filter((req) => {
+              try {
+                return isPackPath(new URL(req.url).pathname);
+              } catch {
+                return false;
+              }
+            })
+            .map((req) => shellCache.delete(req)),
+        );
+      }
+      await self.clients.claim();
+    })(),
   );
 });
 
@@ -81,22 +118,28 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  if (req.cache === "no-store" || req.cache === "reload") {
+    event.respondWith(fetch(req));
+    return;
+  }
+
   const isRange = req.headers.has("range");
+  const isPack = isPackPath(url.pathname);
   event.respondWith(
     (async () => {
       // ignoreVary: Vite (and some CDNs) send Vary: Origin, which would
       // otherwise miss precached JS/CSS on a CORS module request.
-      const hit = await caches.match(req, { ignoreVary: true });
+      const hit = await matchServingCaches(req);
       if (hit) return hit;
       try {
         const res = await fetch(req);
-        if (res.ok && res.status !== 206 && !isRange) {
+        if (res.ok && res.status !== 206 && !isRange && !isPack) {
           const cache = await caches.open(CACHE);
           await cache.put(req.url, res.clone());
         }
         return res;
       } catch (err) {
-        const again = await caches.match(req, { ignoreVary: true });
+        const again = await matchServingCaches(req);
         if (again) return again;
         throw err;
       }

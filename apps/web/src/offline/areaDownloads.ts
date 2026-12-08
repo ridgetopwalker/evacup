@@ -13,7 +13,10 @@ import {
   AREA_STAGING_CACHE_PREFIX,
   areaCacheName,
   areaStagingCacheName,
+  cacheBelongsToArea,
   createCachePackSource,
+  isAreaCacheName,
+  isStagingCacheName,
   parseBaseUrl,
   resolvePackDirUrl,
   resolvePackFileUrl,
@@ -21,9 +24,11 @@ import {
 import {
   DOWNLOADS_STORAGE_KEY,
   isValidAreaId,
-  readDownloadRegistry,
-  writeDownloadRegistry,
+  readStoredDownloadRegistry,
+  toPublicDownloadedArea,
+  writeStoredDownloadRegistry,
   type DownloadedArea,
+  type StoredDownloadedArea,
 } from "./downloadRegistry";
 
 export {
@@ -41,10 +46,17 @@ export interface DownloadableArea {
   dir: string;
 }
 
+export interface AreaCleanupResult {
+  removedEntries: number;
+  deletedOrphanCaches: number;
+  deletedStagingCaches: number;
+}
+
 export type AreaDownloadErrorCode =
   | "offline"
   | "network"
   | "quota"
+  | "storage"
   | "unsigned"
   | "signature"
   | "verification"
@@ -74,6 +86,7 @@ export interface AreaDownloads {
     },
   ): Promise<DownloadedArea>;
   remove(areaId: string): Promise<{ removed: boolean; wasActive: boolean }>;
+  cleanup(): Promise<AreaCleanupResult>;
   packSource(areaId: string): PackSource | undefined;
   storageEstimate(): Promise<{ usage?: number; quota?: number }>;
 }
@@ -83,9 +96,77 @@ export interface AreaDownloadsDeps {
   caches: CacheStorage;
   store: KeyValueStore;
   baseUrl: string;
+  expectedOrigin?: string;
   verifySignature: PackSignatureVerifier;
   activeAreaId: () => string | undefined;
   onActiveRemoved: () => void;
+}
+
+const REGISTRY_LOCK_NAME = "evacup-downloads-registry";
+const CACHE_HOLD_LOCK_PREFIX = "evacup-cache-hold:";
+
+/** In-process fallback mutex when navigator.locks is unavailable. */
+let fallbackRegistryLockTail: Promise<void> = Promise.resolve();
+
+/**
+ * Tracks staging and uncommitted live caches actively owned by this runtime
+ * so concurrent cleanup() calls in the same process never delete them.
+ */
+const inFlightCaches = new Set<string>();
+
+let fallbackTokenCounter = 0;
+
+function randomHexToken(): string {
+  const bytes = new Uint8Array(8);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  fallbackTokenCounter += 1;
+  return `${Date.now().toString(16)}${fallbackTokenCounter.toString(16).padStart(6, "0")}`;
+}
+
+function getWebLocks(): LockManager | undefined {
+  if (typeof navigator === "undefined") return undefined;
+  const locks = navigator.locks;
+  if (!locks || typeof locks.request !== "function") return undefined;
+  return locks;
+}
+
+async function withFallbackRegistryLock<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = fallbackRegistryLockTail;
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fallbackRegistryLockTail = prev.then(() => next);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
+async function withRegistryLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = getWebLocks();
+  if (locks) {
+    return locks.request(REGISTRY_LOCK_NAME, () => fn());
+  }
+  return withFallbackRegistryLock(fn);
+}
+
+async function withCacheHold<T>(cacheName: string, fn: () => Promise<T>): Promise<T> {
+  inFlightCaches.add(cacheName);
+  try {
+    const locks = getWebLocks();
+    if (locks) {
+      return await locks.request(`${CACHE_HOLD_LOCK_PREFIX}${cacheName}`, () => fn());
+    }
+    return await fn();
+  } finally {
+    inFlightCaches.delete(cacheName);
+  }
 }
 
 function isAbortError(err: unknown): boolean {
@@ -103,9 +184,28 @@ function isQuotaError(err: unknown): boolean {
   );
 }
 
+function toStorageError(err: unknown): AreaDownloadError {
+  if (err instanceof AreaDownloadError) return err;
+  if (isQuotaError(err)) return new AreaDownloadError("quota", { cause: err });
+  return new AreaDownloadError("storage", { cause: err });
+}
+
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) {
     throw new AreaDownloadError("aborted");
+  }
+}
+
+function reportProgress(
+  onProgress: ((doneBytes: number, totalBytes: number) => void) | undefined,
+  doneBytes: number,
+  totalBytes: number,
+): void {
+  if (!onProgress) return;
+  try {
+    onProgress(doneBytes, totalBytes);
+  } catch {
+    // Ignore progress observer exceptions so a UI callback bug never corrupts downloads.
   }
 }
 
@@ -116,8 +216,46 @@ function responseHeaders(res: Response): Headers | undefined {
 }
 
 function makeCachedResponse(bytes: Uint8Array, headers?: Headers): Response {
-  const copy = new Uint8Array(bytes);
-  return headers ? new Response(copy, { status: 200, headers }) : new Response(copy, { status: 200 });
+  const body =
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength &&
+    bytes.buffer instanceof ArrayBuffer
+      ? bytes.buffer
+      : bytes.slice().buffer;
+  return headers ? new Response(body, { status: 200, headers }) : new Response(body, { status: 200 });
+}
+
+function isValidAttributionJson(bytes: Uint8Array, headers?: Headers): boolean {
+  if (bytes.byteLength === 0) return false;
+  const contentType = headers?.get("content-type")?.toLowerCase();
+  if (contentType && contentType.includes("text/html")) return false;
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return parsed !== null && typeof parsed === "object";
+  } catch {
+    return false;
+  }
+}
+
+function hasDuplicateManifestPaths(manifest: PackManifest): boolean {
+  const seen = new Set<string>();
+  for (const file of manifest.files) {
+    if (seen.has(file.path)) return true;
+    seen.add(file.path);
+  }
+  return false;
+}
+
+function assertNotRollback(nextBuiltAt: string, existingBuiltAt: string | undefined): void {
+  const nextMs = Date.parse(nextBuiltAt);
+  if (!Number.isFinite(nextMs)) {
+    throw new AreaDownloadError("verification");
+  }
+  if (existingBuiltAt === undefined) return;
+  const existingMs = Date.parse(existingBuiltAt);
+  if (!Number.isFinite(existingMs) || nextMs < existingMs) {
+    throw new AreaDownloadError("rollback");
+  }
 }
 
 function manifestMemorySource(manifestBytes: Uint8Array): PackSource {
@@ -127,17 +265,85 @@ function manifestMemorySource(manifestBytes: Uint8Array): PackSource {
       return new Uint8Array(manifestBytes);
     },
     async getRange(path: string, start: number, endExclusive: number) {
-      return (await this.getBytes(path)).slice(start, endExclusive);
+      return (await this.getBytes(path)).subarray(start, endExclusive);
     },
   };
 }
 
+async function listCacheKeys(caches: CacheStorage): Promise<string[]> {
+  try {
+    return await caches.keys();
+  } catch (err) {
+    throw toStorageError(err);
+  }
+}
+
+async function openAreaCache(caches: CacheStorage, cacheName: string): Promise<Cache> {
+  try {
+    return await caches.open(cacheName);
+  } catch (err) {
+    throw toStorageError(err);
+  }
+}
+
+async function deleteAreaCacheStrict(caches: CacheStorage, cacheName: string): Promise<boolean> {
+  if (!isAreaCacheName(cacheName)) return false;
+  try {
+    const deleted = await caches.delete(cacheName);
+    if (!deleted && (await caches.has(cacheName))) {
+      throw new AreaDownloadError("storage");
+    }
+    return deleted;
+  } catch (err) {
+    throw toStorageError(err);
+  }
+}
+
 async function safeDeleteAreaCache(caches: CacheStorage, cacheName: string): Promise<void> {
-  if (!cacheName.startsWith(AREA_CACHE_PREFIX)) return;
+  if (!isAreaCacheName(cacheName)) return;
   try {
     await caches.delete(cacheName);
   } catch {
-    // Best-effort cleanup.
+    // Best-effort cleanup of transient or superseded caches.
+  }
+}
+
+async function tryDeleteUnheldCache(
+  caches: CacheStorage,
+  cacheName: string,
+  strict: boolean,
+): Promise<"deleted" | "held" | "missing"> {
+  if (!isAreaCacheName(cacheName)) return "missing";
+  if (inFlightCaches.has(cacheName)) return "held";
+  const locks = getWebLocks();
+  if (locks) {
+    return locks.request(
+      `${CACHE_HOLD_LOCK_PREFIX}${cacheName}`,
+      { ifAvailable: true },
+      async (lock) => {
+        if (!lock || inFlightCaches.has(cacheName)) return "held";
+        if (strict) {
+          const deleted = await deleteAreaCacheStrict(caches, cacheName);
+          return deleted ? "deleted" : "missing";
+        }
+        try {
+          const deleted = await caches.delete(cacheName);
+          return deleted ? "deleted" : "missing";
+        } catch {
+          return "missing";
+        }
+      },
+    );
+  }
+  if (strict) {
+    const deleted = await deleteAreaCacheStrict(caches, cacheName);
+    return deleted ? "deleted" : "missing";
+  }
+  try {
+    const deleted = await caches.delete(cacheName);
+    return deleted ? "deleted" : "missing";
+  } catch {
+    return "missing";
   }
 }
 
@@ -150,39 +356,71 @@ function removeStoredAreaChoice(): void {
 }
 
 export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
-  const parsedBaseUrl = parseBaseUrl(deps.baseUrl);
-  const dirsByAreaId = new Map<string, string>();
-  const locks = new Map<string, Promise<void>>();
+  const parsedBaseUrl = parseBaseUrl(deps.baseUrl, deps.expectedOrigin);
+  const dirsByCacheName = new Map<string, string>();
+  const areaLocks = new Map<string, Promise<void>>();
+  const activeDownloadControllers = new Map<string, Set<AbortController>>();
+
+  function registerDownloadController(areaId: string, controller: AbortController): () => void {
+    let set = activeDownloadControllers.get(areaId);
+    if (!set) {
+      set = new Set<AbortController>();
+      activeDownloadControllers.set(areaId, set);
+    }
+    set.add(controller);
+    return () => {
+      const current = activeDownloadControllers.get(areaId);
+      if (!current) return;
+      current.delete(controller);
+      if (current.size === 0) {
+        activeDownloadControllers.delete(areaId);
+      }
+    };
+  }
+
+  function abortActiveDownloads(areaId: string): void {
+    const controllers = activeDownloadControllers.get(areaId);
+    if (!controllers) return;
+    for (const ctrl of [...controllers]) {
+      ctrl.abort();
+    }
+  }
 
   async function withAreaLock<T>(areaId: string, fn: () => Promise<T>): Promise<T> {
-    const prev = locks.get(areaId) ?? Promise.resolve();
+    const prev = areaLocks.get(areaId) ?? Promise.resolve();
     let release!: () => void;
     const next = new Promise<void>((resolve) => {
       release = resolve;
     });
     const tail = prev.then(() => next);
-    locks.set(areaId, tail);
+    areaLocks.set(areaId, tail);
     await prev;
     try {
       return await fn();
     } finally {
       release();
-      if (locks.get(areaId) === tail) {
-        locks.delete(areaId);
+      if (areaLocks.get(areaId) === tail) {
+        areaLocks.delete(areaId);
       }
     }
   }
 
-  async function fetchSameOriginBytes(
+  async function fetchSameOriginResponse(
     url: URL,
     baseUrl: URL,
     signal: AbortSignal | undefined,
     optional: boolean,
-  ): Promise<{ bytes: Uint8Array; headers?: Headers } | null> {
+  ): Promise<Response | null> {
     throwIfAborted(signal);
     let res: Response;
+    const init: RequestInit = {
+      cache: "no-store",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      ...(signal ? { signal } : {}),
+    };
     try {
-      res = signal ? await deps.fetch(url.href, { signal }) : await deps.fetch(url.href);
+      res = await deps.fetch(url.href, init);
     } catch (err) {
       if (signal?.aborted || isAbortError(err)) {
         throw new AreaDownloadError("aborted", { cause: err });
@@ -209,6 +447,17 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
       if (optional && !res.ok && res.status >= 400 && res.status < 500) return null;
       throw new AreaDownloadError("network");
     }
+    return res;
+  }
+
+  async function fetchSameOriginBytes(
+    url: URL,
+    baseUrl: URL,
+    signal: AbortSignal | undefined,
+    optional: boolean,
+  ): Promise<{ bytes: Uint8Array; headers?: Headers } | null> {
+    const res = await fetchSameOriginResponse(url, baseUrl, signal, optional);
+    if (!res) return null;
     let buf: ArrayBuffer;
     try {
       buf = await res.arrayBuffer();
@@ -226,102 +475,211 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
     try {
       await cache.put(url, res);
     } catch (err) {
-      if (isQuotaError(err)) {
-        throw new AreaDownloadError("quota", { cause: err });
-      }
-      throw err;
+      throw toStorageError(err);
     }
   }
 
-  async function verifyManifestBytes(manifestBytes: Uint8Array): Promise<PackManifest> {
+  async function streamSameOriginIntoCache(
+    url: URL,
+    baseUrl: URL,
+    signal: AbortSignal | undefined,
+    cache: Cache,
+    onChunk: (chunkBytes: number) => void,
+  ): Promise<void> {
+    const res = await fetchSameOriginResponse(url, baseUrl, signal, false);
+    if (!res) {
+      throw new AreaDownloadError("network");
+    }
+    const headers = responseHeaders(res);
+
+    if (res.body && typeof res.body.getReader === "function") {
+      const reader = res.body.getReader();
+      let streamReadError: AreaDownloadError | null = null;
+      const onAbort = () => {
+        void reader.cancel().catch(() => {});
+      };
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          throw new AreaDownloadError("aborted");
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      const passThrough = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          if (signal?.aborted) {
+            await reader.cancel().catch(() => {});
+            streamReadError = new AreaDownloadError("aborted");
+            controller.error(streamReadError);
+            return;
+          }
+          let result: ReadableStreamReadResult<Uint8Array>;
+          try {
+            result = await reader.read();
+          } catch (err) {
+            streamReadError =
+              signal?.aborted || isAbortError(err)
+                ? new AreaDownloadError("aborted", { cause: err })
+                : new AreaDownloadError("network", { cause: err });
+            controller.error(streamReadError);
+            return;
+          }
+          if (signal?.aborted) {
+            await reader.cancel().catch(() => {});
+            streamReadError = new AreaDownloadError("aborted");
+            controller.error(streamReadError);
+            return;
+          }
+          if (result.done) {
+            controller.close();
+            return;
+          }
+          if (result.value && result.value.byteLength > 0) {
+            onChunk(result.value.byteLength);
+            controller.enqueue(result.value);
+          }
+        },
+        async cancel(reason) {
+          await reader.cancel(reason).catch(() => {});
+        },
+      });
+      const cachedRes = headers
+        ? new Response(passThrough, { status: 200, headers })
+        : new Response(passThrough, { status: 200 });
+      try {
+        await cache.put(url.href, cachedRes);
+      } catch (err) {
+        if (streamReadError) throw streamReadError;
+        if (signal?.aborted || isAbortError(err)) {
+          throw new AreaDownloadError("aborted", { cause: err });
+        }
+        throw toStorageError(err);
+      } finally {
+        signal?.removeEventListener("abort", onAbort);
+        try {
+          reader.releaseLock();
+        } catch {
+          // Ignore if reader is already released or has a pending cancel.
+        }
+      }
+      if (streamReadError) throw streamReadError;
+      throwIfAborted(signal);
+      return;
+    }
+
+    let buf: ArrayBuffer;
+    try {
+      buf = await res.arrayBuffer();
+    } catch (err) {
+      if (signal?.aborted || isAbortError(err)) {
+        throw new AreaDownloadError("aborted", { cause: err });
+      }
+      throw new AreaDownloadError("network", { cause: err });
+    }
+    throwIfAborted(signal);
+    if (buf.byteLength > 0) {
+      onChunk(buf.byteLength);
+    }
+    const cachedRes = headers
+      ? new Response(buf, { status: 200, headers })
+      : new Response(buf, { status: 200 });
+    await putIntoCache(cache, url.href, cachedRes);
+  }
+
+  async function verifyManifestBytes(
+    manifestBytes: Uint8Array,
+    expectedAreaId: string,
+  ): Promise<PackManifest> {
     const reader = createPackReader(manifestMemorySource(manifestBytes), {
       verifySignature: deps.verifySignature,
       allowUnsigned: false,
     });
+    let manifest: PackManifest;
     try {
-      return await reader.readManifest();
+      manifest = await reader.readManifest();
     } catch (err) {
       if (err instanceof PackSignatureError) {
-        throw new AreaDownloadError(err.reason === "unsigned" ? "unsigned" : "signature", { cause: err });
+        throw new AreaDownloadError(err.reason === "unsigned" ? "unsigned" : "signature", {
+          cause: err,
+        });
       }
       throw new AreaDownloadError("verification", { cause: err });
     }
+    if (manifest.packId !== expectedAreaId || hasDuplicateManifestPaths(manifest)) {
+      throw new AreaDownloadError("verification");
+    }
+    return manifest;
   }
 
-  async function commitStagingToLive(
-    stagingName: string,
-    liveName: string,
-    stagedUrls: readonly string[],
-    hadExisting: boolean,
-  ): Promise<Map<string, Response> | null> {
-    const stagingCache = await deps.caches.open(stagingName);
-    const liveExisted = hadExisting && (await deps.caches.has(liveName));
-    const liveCache = await deps.caches.open(liveName);
+  async function runCleanupUnderRegistryLock(): Promise<{
+    entries: StoredDownloadedArea[];
+    result: AreaCleanupResult;
+  }> {
+    const entries = readStoredDownloadRegistry(deps.store);
+    const cacheKeys = await listCacheKeys(deps.caches);
+    const cacheKeySet = new Set(cacheKeys);
 
-    let backup: Map<string, Response> | null = null;
-    if (liveExisted) {
-      backup = new Map<string, Response>();
-      const existingKeys = await liveCache.keys();
-      for (const req of existingKeys) {
-        const hit = await liveCache.match(req);
-        if (hit) backup.set(req.url, hit.clone());
-      }
-    }
-
-    const writtenUrls: string[] = [];
-    try {
-      for (const url of stagedUrls) {
-        const stagedRes = await stagingCache.match(url);
-        if (!stagedRes) {
-          throw new AreaDownloadError("verification");
-        }
-        await putIntoCache(liveCache, url, stagedRes.clone());
-        writtenUrls.push(url);
-      }
-      const nextUrlSet = new Set(stagedUrls);
-      const currentKeys = await liveCache.keys();
-      for (const req of currentKeys) {
-        if (!nextUrlSet.has(req.url)) {
-          await liveCache.delete(req);
-        }
-      }
-      return backup;
-    } catch (err) {
-      if (backup) {
-        await restoreLiveCache(liveCache, backup, writtenUrls);
+    const liveEntries: StoredDownloadedArea[] = [];
+    let removedEntries = 0;
+    for (const entry of entries) {
+      if (cacheKeySet.has(entry.cacheName)) {
+        liveEntries.push(entry);
       } else {
-        await safeDeleteAreaCache(deps.caches, liveName);
+        removedEntries += 1;
+        dirsByCacheName.delete(entry.cacheName);
       }
-      throw err;
     }
-  }
 
-  async function restoreLiveCache(
-    liveCache: Cache,
-    backup: ReadonlyMap<string, Response>,
-    writtenUrls: readonly string[],
-  ): Promise<void> {
-    try {
-      for (const url of writtenUrls) {
-        if (!backup.has(url)) {
-          await liveCache.delete(url);
+    if (removedEntries > 0) {
+      try {
+        writeStoredDownloadRegistry(deps.store, liveEntries);
+      } catch (err) {
+        throw toStorageError(err);
+      }
+    }
+
+    const referencedCaches = new Set(liveEntries.map((entry) => entry.cacheName));
+    let deletedOrphanCaches = 0;
+    let deletedStagingCaches = 0;
+
+    for (const key of cacheKeys) {
+      if (!isAreaCacheName(key)) continue;
+      if (isStagingCacheName(key)) {
+        const outcome = await tryDeleteUnheldCache(deps.caches, key, false);
+        if (outcome === "deleted") {
+          deletedStagingCaches += 1;
+        }
+      } else if (!referencedCaches.has(key)) {
+        const outcome = await tryDeleteUnheldCache(deps.caches, key, false);
+        if (outcome === "deleted") {
+          deletedOrphanCaches += 1;
+          dirsByCacheName.delete(key);
         }
       }
-      for (const [url, res] of backup.entries()) {
-        await liveCache.put(url, res.clone());
-      }
-    } catch {
-      // Best-effort rollback of live cache on quota/storage failure.
     }
+
+    return {
+      entries: liveEntries,
+      result: {
+        removedEntries,
+        deletedOrphanCaches,
+        deletedStagingCaches,
+      },
+    };
   }
 
   return {
     async list(): Promise<DownloadedArea[]> {
-      return readDownloadRegistry(deps.store);
+      try {
+        const { entries } = await withRegistryLock(() => runCleanupUnderRegistryLock());
+        return entries.map(toPublicDownloadedArea);
+      } catch (err) {
+        throw toStorageError(err);
+      }
     },
 
     async totalBytes(): Promise<number> {
-      const entries = readDownloadRegistry(deps.store);
+      const entries = await this.list();
       let sum = 0;
       for (const entry of entries) sum += entry.bytes;
       return sum;
@@ -329,9 +687,23 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
 
     async isDownloaded(areaId: string): Promise<boolean> {
       if (!isValidAreaId(areaId)) return false;
-      const entries = readDownloadRegistry(deps.store);
-      if (!entries.some((entry) => entry.areaId === areaId)) return false;
-      return deps.caches.has(areaCacheName(areaId));
+      const entries = readStoredDownloadRegistry(deps.store);
+      const entry = entries.find((item) => item.areaId === areaId);
+      if (!entry) return false;
+      try {
+        return await deps.caches.has(entry.cacheName);
+      } catch (err) {
+        throw toStorageError(err);
+      }
+    },
+
+    async cleanup(): Promise<AreaCleanupResult> {
+      try {
+        const { result } = await withRegistryLock(() => runCleanupUnderRegistryLock());
+        return result;
+      } catch (err) {
+        throw toStorageError(err);
+      }
     },
 
     async download(area, opts): Promise<DownloadedArea> {
@@ -349,226 +721,363 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
         throw new AreaDownloadError("invalid-area");
       }
 
-      const signal = opts?.signal;
-      throwIfAborted(signal);
+      const externalSignal = opts?.signal;
+      throwIfAborted(externalSignal);
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         throw new AreaDownloadError("offline");
       }
 
-      return withAreaLock(area.areaId, async () => {
-        throwIfAborted(signal);
-        if (typeof navigator !== "undefined" && navigator.onLine === false) {
-          throw new AreaDownloadError("offline");
-        }
+      const internalCtrl = new AbortController();
+      const combinedCtrl = new AbortController();
+      const forwardAbort = () => combinedCtrl.abort();
+      if (externalSignal?.aborted) {
+        combinedCtrl.abort();
+      } else if (externalSignal) {
+        externalSignal.addEventListener("abort", forwardAbort, { once: true });
+      }
+      internalCtrl.signal.addEventListener("abort", forwardAbort, { once: true });
+      const effectiveSignal = combinedCtrl.signal;
+      const unregisterController = registerDownloadController(area.areaId, internalCtrl);
 
-        const manifestUrl = resolvePackFileUrl("manifest.json", dirUrl, parsedBaseUrl);
-        if (!manifestUrl) {
-          throw new AreaDownloadError("invalid-area");
-        }
+      try {
+        return await withAreaLock(area.areaId, async () => {
+          throwIfAborted(effectiveSignal);
+          if (typeof navigator !== "undefined" && navigator.onLine === false) {
+            throw new AreaDownloadError("offline");
+          }
 
-        const fetchedManifest = await fetchSameOriginBytes(manifestUrl, parsedBaseUrl, signal, false);
-        if (!fetchedManifest) {
-          throw new AreaDownloadError("network");
-        }
-        const manifest = await verifyManifestBytes(fetchedManifest.bytes);
+          const manifestUrl = resolvePackFileUrl("manifest.json", dirUrl, parsedBaseUrl);
+          if (!manifestUrl) {
+            throw new AreaDownloadError("invalid-area");
+          }
 
-        const existingEntries = readDownloadRegistry(deps.store);
-        const existing = existingEntries.find((entry) => entry.areaId === area.areaId);
-        if (existing && Date.parse(manifest.builtAt) < Date.parse(existing.builtAt)) {
-          throw new AreaDownloadError("rollback");
-        }
-
-        const stagingName = areaStagingCacheName(area.areaId);
-        const liveName = areaCacheName(area.areaId);
-        const stagedUrls: string[] = [];
-
-        await safeDeleteAreaCache(deps.caches, stagingName);
-        try {
-          throwIfAborted(signal);
-          const stagingCache = await deps.caches.open(stagingName);
-
-          await putIntoCache(
-            stagingCache,
-            manifestUrl.href,
-            makeCachedResponse(fetchedManifest.bytes, fetchedManifest.headers),
+          const fetchedManifest = await fetchSameOriginBytes(
+            manifestUrl,
+            parsedBaseUrl,
+            effectiveSignal,
+            false,
           );
-          stagedUrls.push(manifestUrl.href);
-
-          const extras: Record<string, number> = {
-            "manifest.json": fetchedManifest.bytes.byteLength,
-          };
-          let extraFilesCount = 1; // manifest.json
-
-          const attributionListed = manifest.files.some((file) => file.path === "attribution.json");
-          if (!attributionListed) {
-            const attrUrl = resolvePackFileUrl("attribution.json", dirUrl, parsedBaseUrl);
-            if (attrUrl) {
-              const fetchedAttr = await fetchSameOriginBytes(attrUrl, parsedBaseUrl, signal, true);
-              if (fetchedAttr && fetchedAttr.bytes.byteLength > 0) {
-                await putIntoCache(
-                  stagingCache,
-                  attrUrl.href,
-                  makeCachedResponse(fetchedAttr.bytes, fetchedAttr.headers),
-                );
-                stagedUrls.push(attrUrl.href);
-                extras["attribution.json"] = fetchedAttr.bytes.byteLength;
-                extraFilesCount += 1;
-              }
-            }
+          if (!fetchedManifest) {
+            throw new AreaDownloadError("network");
           }
+          const manifest = await verifyManifestBytes(fetchedManifest.bytes, area.areaId);
 
-          const totalBytes = packSizeBytesFromManifest(manifest, extras);
-          let doneBytes =
-            fetchedManifest.bytes.byteLength + (extras["attribution.json"] ?? 0);
-          opts?.onProgress?.(doneBytes, totalBytes);
+          // Fast-fail rollback check before downloading payload files.
+          const initialEntries = readStoredDownloadRegistry(deps.store);
+          const initialExisting = initialEntries.find((entry) => entry.areaId === area.areaId);
+          assertNotRollback(manifest.builtAt, initialExisting?.builtAt);
 
-          for (const file of manifest.files) {
-            throwIfAborted(signal);
-            const fileUrl = resolvePackFileUrl(file.path, dirUrl, parsedBaseUrl);
-            if (!fileUrl) {
-              throw new AreaDownloadError("verification");
-            }
-            const fetchedFile = await fetchSameOriginBytes(fileUrl, parsedBaseUrl, signal, false);
-            if (!fetchedFile) {
-              throw new AreaDownloadError("network");
-            }
-            await putIntoCache(
-              stagingCache,
-              fileUrl.href,
-              makeCachedResponse(fetchedFile.bytes, fetchedFile.headers),
-            );
-            stagedUrls.push(fileUrl.href);
-            doneBytes = Math.min(totalBytes, doneBytes + file.bytes);
-            opts?.onProgress?.(doneBytes, totalBytes);
-          }
+          const stagingName = areaStagingCacheName(area.areaId, randomHexToken());
+          const stagedUrls: string[] = [];
 
-          throwIfAborted(signal);
+          return await withCacheHold(stagingName, async () => {
+            try {
+              throwIfAborted(effectiveSignal);
+              const stagingCache = await openAreaCache(deps.caches, stagingName);
 
-          // Verify the staged cache through core's PackReader (signature + byte lengths + SHA-256).
-          const stagingSource = createCachePackSource({
-            caches: deps.caches,
-            cacheName: stagingName,
-            baseUrl: parsedBaseUrl,
-            getDirUrl: () => dirUrl.href,
-          });
-          const stagingReader = createPackReader(stagingSource, {
-            verifySignature: deps.verifySignature,
-            allowUnsigned: false,
-          });
-          let verifiedManifest: PackManifest;
-          try {
-            verifiedManifest = await stagingReader.readManifest();
-          } catch (err) {
-            if (err instanceof PackSignatureError) {
-              throw new AreaDownloadError(
-                err.reason === "unsigned" ? "unsigned" : "signature",
-                { cause: err },
+              await putIntoCache(
+                stagingCache,
+                manifestUrl.href,
+                makeCachedResponse(fetchedManifest.bytes, fetchedManifest.headers),
               );
+              stagedUrls.push(manifestUrl.href);
+
+              const extras: Record<string, number> = {
+                "manifest.json": fetchedManifest.bytes.byteLength,
+              };
+              let extraFilesCount = 1; // manifest.json
+
+              const attributionListed = manifest.files.some(
+                (file) => file.path === "attribution.json",
+              );
+              if (!attributionListed) {
+                const attrUrl = resolvePackFileUrl("attribution.json", dirUrl, parsedBaseUrl);
+                if (attrUrl) {
+                  const fetchedAttr = await fetchSameOriginBytes(
+                    attrUrl,
+                    parsedBaseUrl,
+                    effectiveSignal,
+                    true,
+                  );
+                  if (
+                    fetchedAttr &&
+                    isValidAttributionJson(fetchedAttr.bytes, fetchedAttr.headers)
+                  ) {
+                    await putIntoCache(
+                      stagingCache,
+                      attrUrl.href,
+                      makeCachedResponse(fetchedAttr.bytes, fetchedAttr.headers),
+                    );
+                    stagedUrls.push(attrUrl.href);
+                    extras["attribution.json"] = fetchedAttr.bytes.byteLength;
+                    extraFilesCount += 1;
+                  }
+                }
+              }
+
+              const totalBytes = packSizeBytesFromManifest(manifest, extras);
+              let doneBytes =
+                fetchedManifest.bytes.byteLength + (extras["attribution.json"] ?? 0);
+              reportProgress(opts?.onProgress, doneBytes, totalBytes);
+
+              for (const file of manifest.files) {
+                throwIfAborted(effectiveSignal);
+                const fileUrl = resolvePackFileUrl(file.path, dirUrl, parsedBaseUrl);
+                if (!fileUrl) {
+                  throw new AreaDownloadError("verification");
+                }
+                const fileStartDone = doneBytes;
+                let fileReceived = 0;
+                await streamSameOriginIntoCache(
+                  fileUrl,
+                  parsedBaseUrl,
+                  effectiveSignal,
+                  stagingCache,
+                  (chunkBytes) => {
+                    fileReceived += chunkBytes;
+                    const nextDone = Math.min(
+                      totalBytes,
+                      fileStartDone + Math.min(file.bytes, fileReceived),
+                    );
+                    if (nextDone > doneBytes) {
+                      doneBytes = nextDone;
+                      reportProgress(opts?.onProgress, doneBytes, totalBytes);
+                    }
+                  },
+                );
+                stagedUrls.push(fileUrl.href);
+                const targetDone = Math.min(totalBytes, fileStartDone + file.bytes);
+                if (targetDone > doneBytes) {
+                  doneBytes = targetDone;
+                  reportProgress(opts?.onProgress, doneBytes, totalBytes);
+                }
+              }
+
+              throwIfAborted(effectiveSignal);
+
+              // Verify the staged cache through core's PackReader (signature + byte lengths + SHA-256).
+              const stagingSource = createCachePackSource({
+                caches: deps.caches,
+                cacheName: stagingName,
+                baseUrl: parsedBaseUrl,
+                getDirUrl: () => dirUrl.href,
+              });
+              const stagingReader = createPackReader(stagingSource, {
+                verifySignature: deps.verifySignature,
+                allowUnsigned: false,
+              });
+              let verifiedManifest: PackManifest;
+              try {
+                verifiedManifest = await stagingReader.readManifest();
+              } catch (err) {
+                if (err instanceof PackSignatureError) {
+                  throw new AreaDownloadError(
+                    err.reason === "unsigned" ? "unsigned" : "signature",
+                    { cause: err },
+                  );
+                }
+                throw new AreaDownloadError("verification", { cause: err });
+              }
+              if (
+                verifiedManifest.packId !== area.areaId ||
+                hasDuplicateManifestPaths(verifiedManifest)
+              ) {
+                throw new AreaDownloadError("verification");
+              }
+              const verification = await stagingReader.verifyFiles(verifiedManifest);
+              if (!verification.ok) {
+                throw new AreaDownloadError("verification");
+              }
+
+              throwIfAborted(effectiveSignal);
+
+              // Atomic versioned commit: copy verified files into a brand-new per-version cache
+              // so any existing version stays completely untouched until the registry flips.
+              let liveName = areaCacheName(area.areaId, randomHexToken());
+              if (initialExisting && liveName === initialExisting.cacheName) {
+                liveName = areaCacheName(area.areaId, randomHexToken());
+              }
+
+              let previousCacheName: string | undefined;
+              let committedEntry!: StoredDownloadedArea;
+
+              await withCacheHold(liveName, async () => {
+                let committed = false;
+                try {
+                  const liveCache = await openAreaCache(deps.caches, liveName);
+                  for (const url of stagedUrls) {
+                    throwIfAborted(effectiveSignal);
+                    const stagedRes = await stagingCache.match(url);
+                    if (!stagedRes) {
+                      throw new AreaDownloadError("verification");
+                    }
+                    await putIntoCache(liveCache, url, stagedRes);
+                  }
+
+                  throwIfAborted(effectiveSignal);
+
+                  await withRegistryLock(async () => {
+                    throwIfAborted(effectiveSignal);
+                    const freshEntries = readStoredDownloadRegistry(deps.store);
+                    const freshExisting = freshEntries.find(
+                      (item) => item.areaId === area.areaId,
+                    );
+                    assertNotRollback(verifiedManifest.builtAt, freshExisting?.builtAt);
+
+                    committedEntry = {
+                      areaId: area.areaId,
+                      name: area.name,
+                      packId: verifiedManifest.packId,
+                      builtAt: verifiedManifest.builtAt,
+                      bytes: totalBytes,
+                      files: verifiedManifest.files.length + extraFilesCount,
+                      cacheName: liveName,
+                    };
+
+                    const updatedEntries = [
+                      ...freshEntries.filter((item) => item.areaId !== area.areaId),
+                      committedEntry,
+                    ];
+                    try {
+                      writeStoredDownloadRegistry(deps.store, updatedEntries);
+                    } catch (err) {
+                      throw toStorageError(err);
+                    }
+
+                    committed = true;
+                    if (freshExisting && freshExisting.cacheName !== liveName) {
+                      previousCacheName = freshExisting.cacheName;
+                    }
+                    dirsByCacheName.set(liveName, dirUrl.href);
+                  });
+                } catch (err) {
+                  if (!committed) {
+                    await safeDeleteAreaCache(deps.caches, liveName);
+                    dirsByCacheName.delete(liveName);
+                  }
+                  throw err;
+                }
+              });
+
+              await safeDeleteAreaCache(deps.caches, stagingName);
+              if (previousCacheName) {
+                await safeDeleteAreaCache(deps.caches, previousCacheName);
+                dirsByCacheName.delete(previousCacheName);
+              }
+
+              return toPublicDownloadedArea(committedEntry);
+            } catch (err) {
+              await safeDeleteAreaCache(deps.caches, stagingName);
+              if (err instanceof AreaDownloadError) throw err;
+              if (effectiveSignal.aborted || isAbortError(err)) {
+                throw new AreaDownloadError("aborted", { cause: err });
+              }
+              throw toStorageError(err);
             }
-            throw new AreaDownloadError("verification", { cause: err });
-          }
-          const verification = await stagingReader.verifyFiles(verifiedManifest);
-          if (!verification.ok) {
-            throw new AreaDownloadError("verification");
-          }
-
-          throwIfAborted(signal);
-
-          const backup = await commitStagingToLive(
-            stagingName,
-            liveName,
-            stagedUrls,
-            Boolean(existing),
-          );
-
-          await safeDeleteAreaCache(deps.caches, stagingName);
-
-          const entry: DownloadedArea = {
-            areaId: area.areaId,
-            name: area.name,
-            packId: verifiedManifest.packId,
-            builtAt: verifiedManifest.builtAt,
-            bytes: totalBytes,
-            files: verifiedManifest.files.length + extraFilesCount,
-          };
-
-          const updatedEntries = [
-            ...existingEntries.filter((item) => item.areaId !== area.areaId),
-            entry,
-          ];
-          try {
-            writeDownloadRegistry(deps.store, updatedEntries);
-          } catch (err) {
-            if (backup) {
-              const liveCache = await deps.caches.open(liveName);
-              await restoreLiveCache(liveCache, backup, stagedUrls);
-            } else {
-              await safeDeleteAreaCache(deps.caches, liveName);
-            }
-            if (isQuotaError(err)) {
-              throw new AreaDownloadError("quota", { cause: err });
-            }
-            throw err;
-          }
-
-          dirsByAreaId.set(area.areaId, dirUrl.href);
-          return { ...entry };
-        } catch (err) {
-          await safeDeleteAreaCache(deps.caches, stagingName);
-          if (err instanceof AreaDownloadError) throw err;
-          if (signal?.aborted || isAbortError(err)) {
-            throw new AreaDownloadError("aborted", { cause: err });
-          }
-          if (isQuotaError(err)) {
-            throw new AreaDownloadError("quota", { cause: err });
-          }
-          throw err;
+          });
+        });
+      } catch (err) {
+        if (err instanceof AreaDownloadError) throw err;
+        if (effectiveSignal.aborted || isAbortError(err)) {
+          throw new AreaDownloadError("aborted", { cause: err });
         }
-      });
+        throw toStorageError(err);
+      } finally {
+        unregisterController();
+        externalSignal?.removeEventListener("abort", forwardAbort);
+        internalCtrl.signal.removeEventListener("abort", forwardAbort);
+      }
     },
 
     async remove(areaId: string): Promise<{ removed: boolean; wasActive: boolean }> {
       if (!isValidAreaId(areaId)) {
         return { removed: false, wasActive: false };
       }
-      return withAreaLock(areaId, async () => {
-        const entries = readDownloadRegistry(deps.store);
-        const present = entries.some((entry) => entry.areaId === areaId);
-        if (!present) {
-          return { removed: false, wasActive: false };
-        }
 
-        const liveName = areaCacheName(areaId);
-        const stagingName = areaStagingCacheName(areaId);
-        await safeDeleteAreaCache(deps.caches, liveName);
-        await safeDeleteAreaCache(deps.caches, stagingName);
-        dirsByAreaId.delete(areaId);
+      // Immediately cancel any in-flight download of this area in this tab (m4).
+      abortActiveDownloads(areaId);
 
-        writeDownloadRegistry(
-          deps.store,
-          entries.filter((entry) => entry.areaId !== areaId),
+      try {
+        return await withAreaLock(areaId, () =>
+          withRegistryLock(async () => {
+            const entries = readStoredDownloadRegistry(deps.store);
+            const existing = entries.find((entry) => entry.areaId === areaId);
+            const allKeys = await listCacheKeys(deps.caches);
+
+            const cachesToDelete = new Set<string>();
+            for (const key of allKeys) {
+              if (cacheBelongsToArea(key, areaId)) {
+                cachesToDelete.add(key);
+              }
+            }
+            if (existing) {
+              cachesToDelete.add(existing.cacheName);
+            }
+
+            if (!existing && cachesToDelete.size === 0) {
+              return { removed: false, wasActive: false };
+            }
+
+            let deletedAnyCache = false;
+            for (const cacheName of cachesToDelete) {
+              if (isStagingCacheName(cacheName) || (existing && cacheName !== existing.cacheName) || !existing) {
+                const outcome = await tryDeleteUnheldCache(deps.caches, cacheName, true);
+                if (outcome === "deleted") {
+                  deletedAnyCache = true;
+                  dirsByCacheName.delete(cacheName);
+                }
+              } else {
+                const deleted = await deleteAreaCacheStrict(deps.caches, cacheName);
+                if (deleted) {
+                  deletedAnyCache = true;
+                }
+                dirsByCacheName.delete(cacheName);
+              }
+            }
+
+            if (existing) {
+              try {
+                writeStoredDownloadRegistry(
+                  deps.store,
+                  entries.filter((entry) => entry.areaId !== areaId),
+                );
+              } catch (err) {
+                throw toStorageError(err);
+              }
+
+              const wasActive = deps.activeAreaId() === areaId;
+              if (wasActive) {
+                removeStoredAreaChoice();
+                try {
+                  deps.onActiveRemoved();
+                } catch {
+                  // Deletion already succeeded; do not reject on caller callback failure.
+                }
+              }
+              return { removed: true, wasActive };
+            }
+
+            return { removed: deletedAnyCache, wasActive: false };
+          }),
         );
-
-        const wasActive = deps.activeAreaId() === areaId;
-        if (wasActive) {
-          removeStoredAreaChoice();
-          deps.onActiveRemoved();
-        }
-        return { removed: true, wasActive };
-      });
+      } catch (err) {
+        throw toStorageError(err);
+      }
     },
 
     packSource(areaId: string): PackSource | undefined {
       if (!parsedBaseUrl || !isValidAreaId(areaId)) return undefined;
-      const entries = readDownloadRegistry(deps.store);
-      if (!entries.some((entry) => entry.areaId === areaId)) return undefined;
+      const entries = readStoredDownloadRegistry(deps.store);
+      const entry = entries.find((item) => item.areaId === areaId);
+      if (!entry) return undefined;
+      const cacheName = entry.cacheName;
       return createCachePackSource({
         caches: deps.caches,
-        cacheName: areaCacheName(areaId),
+        cacheName,
         baseUrl: parsedBaseUrl,
-        getDirUrl: () => dirsByAreaId.get(areaId),
+        getDirUrl: () => dirsByCacheName.get(cacheName),
         setDirUrl: (dirUrl) => {
-          dirsByAreaId.set(areaId, dirUrl);
+          dirsByCacheName.set(cacheName, dirUrl);
         },
       });
     },

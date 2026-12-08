@@ -1,3 +1,4 @@
+// @vitest-environment-options { "url": "https://evacup.test/" }
 import { createPackReader, PackSignatureError } from "@evacup/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { memoryStore } from "../src/adapter/storage";
@@ -17,6 +18,32 @@ import {
 } from "./offline-helpers";
 
 const BASE_URL = "https://evacup.test/";
+const originalStorageDescriptor = Object.getOwnPropertyDescriptor(navigator, "storage");
+const originalLocksDescriptor = Object.getOwnPropertyDescriptor(navigator, "locks");
+
+function restoreNavigatorProperty(
+  prop: "storage" | "locks",
+  descriptor: PropertyDescriptor | undefined,
+): void {
+  if (descriptor) {
+    Object.defineProperty(navigator, prop, descriptor);
+  } else {
+    delete (navigator as unknown as Record<string, unknown>)[prop];
+  }
+}
+
+function expectVersionedAreaCache(cacheName: string, areaId: string): void {
+  expect(cacheName).toMatch(new RegExp(`^evacup-area-${areaId}__[0-9a-f]{16}$`));
+}
+
+async function findAreaCacheName(caches: FakeCacheStorage, areaId: string): Promise<string> {
+  const matches = (await caches.keys()).filter((k) =>
+    k.startsWith(`evacup-area-${areaId}__`),
+  );
+  expect(matches).toHaveLength(1);
+  expectVersionedAreaCache(matches[0], areaId);
+  return matches[0];
+}
 
 function expectDownloadErrorCode(err: unknown, code: AreaDownloadError["code"]): void {
   expect(err).toBeInstanceOf(AreaDownloadError);
@@ -27,6 +54,8 @@ function expectDownloadErrorCode(err: unknown, code: AreaDownloadError["code"]):
 describe("offline multi-area downloads (A3)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    restoreNavigatorProperty("storage", originalStorageDescriptor);
+    restoreNavigatorProperty("locks", originalLocksDescriptor);
     localStorage.clear();
   });
 
@@ -122,11 +151,12 @@ describe("offline multi-area downloads (A3)", () => {
     await expect(downloads.isDownloaded("or-cannon")).resolves.toBe(true);
     await expect(downloads.isDownloaded("or-unknown")).resolves.toBe(false);
 
-    expect((await caches.keys()).sort()).toEqual([
-      "evacup-area-or-cannon",
-      "evacup-area-or-seaside",
-    ]);
-    expect(caches.peek("evacup-area-or-seaside")?.storedUrls()).toEqual([
+    const cacheKeys = (await caches.keys()).sort();
+    expect(cacheKeys).toHaveLength(2);
+    const cannonCache = await findAreaCacheName(caches, "or-cannon");
+    const seasideCache = await findAreaCacheName(caches, "or-seaside");
+    expect(cacheKeys).toEqual([cannonCache, seasideCache].sort());
+    expect(caches.peek(seasideCache)?.storedUrls()).toEqual([
       "https://evacup.test/packs/or-seaside/area-names.json",
       "https://evacup.test/packs/or-seaside/basemap.pmtiles",
       "https://evacup.test/packs/or-seaside/graph.json",
@@ -134,7 +164,7 @@ describe("offline multi-area downloads (A3)", () => {
       "https://evacup.test/packs/or-seaside/safe-points.json",
       "https://evacup.test/packs/or-seaside/zones.json",
     ]);
-    expect(caches.peek("evacup-area-or-cannon")?.storedUrls()).toEqual([
+    expect(caches.peek(cannonCache)?.storedUrls()).toEqual([
       "https://evacup.test/packs/or-cannon/area-names.json",
       "https://evacup.test/packs/or-cannon/basemap.pmtiles",
       "https://evacup.test/packs/or-cannon/graph.json",
@@ -272,9 +302,11 @@ describe("offline multi-area downloads (A3)", () => {
     await expect(downloads.totalBytes()).resolves.toBe(4142);
     await expect(downloads.isDownloaded("or-florence")).resolves.toBe(false);
 
+    const astoriaCache = await findAreaCacheName(caches, "or-astoria");
+    const seasideCache = await findAreaCacheName(caches, "or-seaside");
     expect((await caches.keys()).sort()).toEqual([
-      "evacup-area-or-astoria",
-      "evacup-area-or-seaside",
+      astoriaCache,
+      seasideCache,
       "evacup-shell-abc1234567",
       "other-app-v1",
     ]);
@@ -522,7 +554,8 @@ describe("offline multi-area downloads (A3)", () => {
 
     // v1 is still listed, staging is gone, and v1 is readable from packSource.
     await expect(downloads.list()).resolves.toEqual([first]);
-    expect(await caches.keys()).toEqual(["evacup-area-or-seaside"]);
+    const v1CacheName = await findAreaCacheName(caches, "or-seaside");
+    expect(await caches.keys()).toEqual([v1CacheName]);
     const source = downloads.packSource("or-seaside");
     expect(source).toBeDefined();
     const reader = createPackReader(source!, {
@@ -600,7 +633,8 @@ describe("offline multi-area downloads (A3)", () => {
       rollbackErr = err;
     }
     expectDownloadErrorCode(rollbackErr, "rollback");
-    expect(await caches.keys()).toEqual(["evacup-area-or-seaside"]);
+    const v2CacheName = await findAreaCacheName(caches, "or-seaside");
+    expect(await caches.keys()).toEqual([v2CacheName]);
     await expect(downloads.list()).resolves.toEqual([savedV2]);
 
     // Same builtAt (v2) accepted
@@ -923,7 +957,8 @@ describe("offline multi-area downloads (A3)", () => {
     expect(Array.from(range)).toEqual([37, 54, 71, 88]);
 
     // Tamper cached area-names.json -> loadAreaNames and verifyFiles must reject.
-    const areaCache = caches.peek("evacup-area-or-seaside")!;
+    const areaCacheName = await findAreaCacheName(caches, "or-seaside");
+    const areaCache = caches.peek(areaCacheName)!;
     areaCache.tamper("https://evacup.test/packs/custom-seaside-dir/area-names.json", (bytes) => {
       bytes[1] ^= 0x01;
       return bytes;
@@ -987,7 +1022,8 @@ describe("offline multi-area downloads (A3)", () => {
       bytes: 2102,
       files: 7,
     });
-    expect(caches.peek("evacup-area-or-attr")?.storedUrls()).toContain(
+    const attrCacheName = await findAreaCacheName(caches, "or-attr");
+    expect(caches.peek(attrCacheName)?.storedUrls()).toContain(
       "https://evacup.test/packs/or-attr/attribution.json",
     );
   });
@@ -1032,7 +1068,8 @@ describe("offline multi-area downloads (A3)", () => {
       dir: "packs/or-1a2b3c/",
     });
 
-    // Privacy spy: every fetched URL is same-origin under dir with no query/hash/headers/coordinates.
+    // Privacy spy: every fetched URL is same-origin under dir with no query/hash/headers/coordinates,
+    // and hardened with cache:"no-store", credentials:"omit", referrerPolicy:"no-referrer".
     expect(calls.length).toBeGreaterThan(0);
     const expectedDirPrefix = "https://evacup.test/packs/or-1a2b3c/";
     for (const call of calls) {
@@ -1042,10 +1079,25 @@ describe("offline multi-area downloads (A3)", () => {
       expect(parsed.search).toBe("");
       expect(parsed.hash).toBe("");
       expect(call.init?.headers).toBeUndefined();
+      expect(call.init?.cache).toBe("no-store");
+      expect(call.init?.credentials).toBe("omit");
+      expect(call.init?.referrerPolicy).toBe("no-referrer");
       expect(call.url).not.toMatch(/[-+]?\d{1,3}\.\d{3,}/);
     }
 
-    // Registry JSON contains only exact DownloadedArea fields and no coordinate-like numbers.
+    // Public list() exposes only the 6 DownloadedArea fields; persisted registry adds only
+    // the versioned cacheName (no coordinates, URLs, or user identifiers).
+    const listed = await downloads.list();
+    expect(listed).toHaveLength(1);
+    expect(Object.keys(listed[0]).sort()).toEqual([
+      "areaId",
+      "builtAt",
+      "bytes",
+      "files",
+      "name",
+      "packId",
+    ]);
+
     const rawRegistry = store.get(DOWNLOADS_STORAGE_KEY);
     expect(rawRegistry).not.toBeNull();
     expect(rawRegistry!).not.toMatch(/[-+]?\d{1,3}\.\d{2,}/);
@@ -1055,10 +1107,12 @@ describe("offline multi-area downloads (A3)", () => {
       "areaId",
       "builtAt",
       "bytes",
+      "cacheName",
       "files",
       "name",
       "packId",
     ]);
+    expectVersionedAreaCache(String(parsedRegistry[0].cacheName), "or-1a2b3c");
 
     // storageEstimate works when present and never calls persist().
     await expect(downloads.storageEstimate()).resolves.toEqual({
@@ -1076,7 +1130,7 @@ describe("offline multi-area downloads (A3)", () => {
     await expect(downloads.storageEstimate()).resolves.toEqual({});
   });
 
-  it("restores the prior cached version if quota is exceeded during re-download commit", async () => {
+  it("keeps the prior versioned cache completely untouched if quota is exceeded on the last file during re-download commit (M2)", async () => {
     const key = await generateTestSigningKey("k-commit-q");
     const v1 = await buildSignedTestPack({
       packId: "or-seaside",
@@ -1099,10 +1153,21 @@ describe("offline multi-area downloads (A3)", () => {
       basemapSize: 48,
     });
 
+    let v1CacheName = "";
     let failOnLiveCommit = false;
+    const writesDuringV2: string[] = [];
     const caches = new FakeCacheStorage((cacheName, url) => {
-      if (failOnLiveCommit && cacheName === "evacup-area-or-seaside" && url.endsWith("/graph.json")) {
-        throw new DOMException("Quota exceeded on commit", "QuotaExceededError");
+      if (failOnLiveCommit) {
+        writesDuringV2.push(`${cacheName}:${url}`);
+        // Fail on the LAST file written to the new live version cache (after manifest, zones,
+        // safe-points, graph, and area-names were already copied).
+        if (
+          cacheName.startsWith("evacup-area-or-seaside__") &&
+          cacheName !== v1CacheName &&
+          url.endsWith("/basemap.pmtiles")
+        ) {
+          throw new DOMException("Quota exceeded on commit", "QuotaExceededError");
+        }
       }
     });
     const routes = new Map<string, Uint8Array>();
@@ -1123,6 +1188,7 @@ describe("offline multi-area downloads (A3)", () => {
       name: "Seaside",
       dir: "packs/or-seaside/",
     });
+    v1CacheName = await findAreaCacheName(caches, "or-seaside");
 
     routes.clear();
     mountPackRoutes(routes, BASE_URL, "packs/or-seaside/", v2);
@@ -1139,16 +1205,20 @@ describe("offline multi-area downloads (A3)", () => {
       caught = err;
     }
     expectDownloadErrorCode(caught, "quota");
+    // v1 cache was NEVER written to at all during the v2 attempt (no in-place overwrite).
+    expect(writesDuringV2.some((entry) => entry.startsWith(`${v1CacheName}:`))).toBe(false);
     await expect(downloads.list()).resolves.toEqual([first]);
-    expect(await caches.keys()).toEqual(["evacup-area-or-seaside"]);
+    expect(await caches.keys()).toEqual([v1CacheName]);
 
-    const reader = createPackReader(downloads.packSource("or-seaside")!, {
+    const source = downloads.packSource("or-seaside")!;
+    const reader = createPackReader(source, {
       verifySignature: key.verifySignature,
       allowUnsigned: false,
     });
     const manifest = await reader.readManifest();
     expect(manifest.builtAt).toBe("2026-06-01T00:00:00Z");
     expect((await reader.loadAreaNames())?.places[0]?.name).toBe("Seaside V1");
+    expect((await source.getBytes("basemap.pmtiles")).byteLength).toBe(32);
     await expect(reader.verifyFiles(manifest)).resolves.toEqual({ ok: true });
   });
 });
