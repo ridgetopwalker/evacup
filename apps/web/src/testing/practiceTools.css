@@ -64,6 +64,11 @@
 .drive-toast > button { margin-top: 8px; }
 .drive-toast > button[hidden] { display: none; }
 .body > .drive-toast:has([data-drive-alert]:not(:empty)) { margin-block: 8px; }
+/* Home rhythm (WWD-42): the toast takes the same gap as every block; empty, it takes none. */
+.body.home-rhythm > .drive-toast:has([data-drive-alert]:not(:empty)) { margin-block: 0; }
+.body.home-rhythm > .drive-toast:not(:has([data-drive-stopped]:not(:empty), [data-drive-alert]:not(:empty))) {
+  margin-bottom: calc(var(--home-gap) * -1);
+}
 .tab-map .drive-toast,
 .route-map .drive-toast,
 .desk-map-full .drive-toast {

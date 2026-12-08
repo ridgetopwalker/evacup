@@ -43,7 +43,7 @@ import type { AreaCreditsEntry } from "./adapter/packCredits";
 import type { AreaDownloads } from "./offline/areaDownloads";
 import type { PracticeTools } from "./testing/practiceTools";
 import { bindDangerZoneToggles, registerDangerZoneMap, syncDangerZoneToggles, unregisterDangerZoneMap } from "./ui/dangerZoneToggle";
-import { bindLiveNav, bindVoiceToggle, type LiveNavSession, type NavFixDetail } from "./nav/liveNav";
+import { bindLiveNav, bindVoiceToggle, type LiveNavCompassState, type LiveNavSession, type NavFixDetail } from "./nav/liveNav";
 import { getLastWalkRoute, noRouteView, rerouteWalk, routeViewFromCore } from "./adapter/coreAdapter";
 import { CoreNavProgress, navProgress, setNavProgressProvider } from "./nav/navProgress";
 import { aboutScreen } from "./screens/credits";
@@ -252,6 +252,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: Creat
   let downloadManager: DownloadManagerHandle | null = null;
   let deletedAreaNotice: string | undefined;
   let liveNav: LiveNavSession | null = null;
+  /** Compass mode of the current trip, carried across nav re-renders (in memory only). */
+  let navCompass: LiveNavCompassState | undefined;
   let setMapVisibility: ((v: LayerVisibility) => void) | null = null;
   let renderSeq = 0;
   let lastDesktop = typeof window !== "undefined" && window.innerWidth >= desktopMin;
@@ -424,7 +426,11 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: Creat
       void opts?.onSelectArea?.(choice.packId);
       closePicker();
     }
-    if (import.meta.env.VITE_TEST_TOOLS === "1" && target.dataset.driveAction) tools?.action(target.dataset.driveAction);
+    if (import.meta.env.VITE_TEST_TOOLS === "1" && target.dataset.driveAction) {
+      tools?.action(target.dataset.driveAction);
+      // Simulate drive Stop: the map goes back to north up (Pause keeps the bearing).
+      if (target.dataset.driveAction === "stop") liveNav?.northUp();
+    }
     switch (target.dataset.areaAction) {
       case "open": openPicker(); break;
       case "read":
@@ -488,6 +494,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: Creat
       unmountMap();
       unmountMap = null;
     }
+    // A nav re-render (start card closing, route found, reroute) keeps the compass mode (WWD-42).
+    if (liveNav) navCompass = liveNav.compassState();
     liveNav?.destroy();
     liveNav = null;
     setMapVisibility = null;
@@ -1100,7 +1108,10 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: Creat
     clearMap();
     downloadManager?.destroy();
     downloadManager = null;
-    if (route.name !== "nav" && (!isNavActive() || !["details", "choose"].includes(route.name))) clearNavigationWatch();
+    if (route.name !== "nav" && (!isNavActive() || !["details", "choose"].includes(route.name))) {
+      clearNavigationWatch();
+      navCompass = undefined;
+    }
     const alertState: AlertState = alert ?? { kind: "none-fresh", fresh: true, alertId: null, eventName: "", issuerLine: "" };
     area.setOfficial(isOfficialAlert(alertState.kind));
     const showBanner = bannerVisible({
@@ -1493,7 +1504,11 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: Creat
           refreshAreaUi();
         });
         if (routeView.outsideArea) updateOutsideNotice(root, true);
-        liveNav = bindLiveNav(root, handle, routeView.start, locationSource, navArrived, locationSource.subscribe);
+        liveNav = bindLiveNav(root, handle, routeView.start, locationSource, navArrived, locationSource.subscribe, {
+          // Practice position (demo location, Simulate drive): course from the simulated fixes only.
+          simulated: () => Boolean(tools?.active()),
+          restore: navCompass,
+        });
         if (!stopNavigationWatch) {
           stopNavigationWatch = locationSource.startNavigationWatch(!navWatchBound && !interruptedDemo);
           navWatchBound = true;

@@ -28,6 +28,8 @@
   --shadow: 0 4px 0 #0b2c4b;
   --radius: 16px;
   --side: 20px;
+  /* One vertical rhythm on Home: the gap between every block (WWD-42). */
+  --home-gap: 16px;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
