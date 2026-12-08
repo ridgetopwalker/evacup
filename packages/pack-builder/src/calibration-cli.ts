@@ -1,3 +1,9 @@
+/**
+ * `calibrate` command: reads a built pack plus calibration inputs and writes
+ * calibration.json and calibration.md to a new directory outside the pack.
+ * Files are created owner-only (0700 directory, 0600 files) and never
+ * overwritten. Note: the pack is read without a signature check.
+ */
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
@@ -34,6 +40,7 @@ export async function runCalibration(args: string[]): Promise<void> {
   const packDir = await realpath(values.pack);
   const outputPath = resolve(values.out);
   const outDir = join(await realpath(dirname(outputPath)), basename(outputPath));
+  // Refuse an output directory inside the pack, which would change the pack's files.
   const fromPack = relative(packDir, outDir);
   if (fromPack !== ".." && !fromPack.startsWith(".." + sep) && !isAbsolute(fromPack)) {
     throw new Error("Calibration output must be outside the pack");

@@ -1,3 +1,13 @@
+/**
+ * License, attribution, and disclaimer text for every pack source.
+ * Legal wording is reviewed separately (docs/DATA-LICENSES.md), so text here
+ * should not be edited casually.
+ *
+ * Washington notice keys: the final Washington wording is not written yet, so
+ * those notices ship as labeled "[TEST ONLY: ...]" placeholders (docs/PACK-BUILDER.md:
+ * "pending release wording"). Each placeholder has a stable notice key, recorded in
+ * the manifest and covered by the schema-2 signature (docs/DATA-LICENSES.md).
+ */
 import type { PackLicenseMetadata, SafePointKind } from "@evacup/core";
 import type { InputArtifact } from "./inputs.js";
 import { licenseOf, lightSpriteLicense } from "./inputs.js";
@@ -7,6 +17,8 @@ const copyrightUrl = "https://www.openstreetmap.org/copyright";
 export const dogamiDisclaimer = "DOGAMI data is for informational purposes and may not have been prepared for or be suitable for legal, engineering, surveying, or site-specific purposes. DOGAMI reserves the right to update data without notification as new information becomes available. EvacUp is not an official emergency information source. Follow Wireless Emergency Alerts, sirens, and instructions from emergency officials. EvacUp is an independent project of RidgetopWalker LLC and is not affiliated with or endorsed by DOGAMI or the State of Oregon.";
 const assemblyAreaLimits = "Assembly areas were determined for emergency planning and preparedness. There is no guarantee of safety at temporary assembly areas, and some are on private property where access may not be granted outside a disaster.";
 
+// Stable notice keys (WA DNR = Washington State Department of Natural Resources;
+// DS-22 is its assembly-area dataset).
 const waDisclaimerKey = "wa.disclaimer.wadnr";
 const waAssemblyLimitsKey = "wa.assemblyLimits.ds22";
 const publishedLocalLimitsKey = "wa.assemblyLimits.published-local";
@@ -21,6 +33,7 @@ export const waNoticePlaceholders = {
   [publishedLocalAttributionKey]: "[TEST ONLY: published local assembly area attribution]",
 } as const;
 
+// Reserved source ID for files the builder writes itself (inventory, attribution).
 export const metadataId = "pack-metadata";
 export const censusLicense = {
   license: "U.S. Government work, no copyright (17 U.S.C. 105)",
@@ -44,6 +57,7 @@ export const worldCoverLicense = {
   attribution: "Land cover: © ESA WorldCover project 2020/2021 / Contains modified Copernicus Sentinel data (2020/2021) processed by ESA WorldCover consortium. Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/",
 } satisfies PackLicenseMetadata;
 
+// The repository's third-party notices file, copied into packs that ship fonts, sprites, or the style.
 export const thirdPartyNoticesPath = "THIRD-PARTY-NOTICES";
 export const thirdPartyNoticesSource = {
   id: "third-party-notices",
@@ -60,6 +74,7 @@ export const protomapsStyleCredit = {
   attribution: "Copyright 2019-2023 Protomaps LLC, Kelso Cartography",
 };
 
+// Default license URLs, so sources with these SPDX license IDs need not list one.
 const standardLicenseUrls: ReadonlyMap<string, string> = new Map([
   ["Apache-2.0", metadataLicense.licenseUrl],
   ["CC-BY-4.0", worldCoverLicense.licenseUrl],
@@ -68,6 +83,10 @@ const standardLicenseUrls: ReadonlyMap<string, string> = new Map([
   ["MIT", "https://spdx.org/licenses/MIT.html"],
 ]);
 
+/**
+ * For DOGAMI OTGC-1 data, appends the source layer numbers named in the dataset
+ * title (e.g. "layers 3 and 5") to the credit, unless the credit already names them.
+ */
 function dogamiAttribution({ dataset, attribution }: InputArtifact["source"]): string {
   if (!/\bOTGC[-_. ]?1\b/i.test(dataset) || /\blayers?\s+\d/i.test(attribution)) return attribution;
   const layers = new Set<number>();
@@ -80,10 +99,19 @@ function dogamiAttribution({ dataset, attribution }: InputArtifact["source"]): s
   return `${credit} ${layers.size === 1 ? "Source layer" : "Source layers"} ${layerList}.`;
 }
 
+/** OSM data, or anything licensed ODbL-1.0, makes the output an ODbL derivative database. */
 export function isOdblDerivative(input: InputArtifact): boolean {
   return input.origin === "osm" || input.source.license.toLowerCase() === "odbl-1.0";
 }
 
+/**
+ * Builds the disclaimer for one source:
+ * - the general DOGAMI disclaimer, or the Washington placeholder;
+ * - the assembly-area limits text when DOGAMI O-13-19 data yields assembly areas;
+ * - Washington DS-22 limits when DS-22 data yields assembly areas, and published
+ *   local limits when Washington data yields published local assembly areas.
+ * The notice keys used are recorded so the app can find the reviewed wording.
+ */
 function sourceNotices(input: InputArtifact, pointKinds?: ReadonlySet<SafePointKind>): Partial<PackLicenseMetadata> {
   const { disclaimerSet, id, dataset } = input.source;
   const disclaimerKey = disclaimerSet === "wadnr-wa" ? waDisclaimerKey : undefined;
@@ -108,6 +136,15 @@ function sourceNotices(input: InputArtifact, pointKinds?: ReadonlySet<SafePointK
   };
 }
 
+/**
+ * License metadata for one source's output file.
+ * - Census and GNIS must match their fixed public-domain credit exactly.
+ * - DOGAMI keeps its own license plus layer credit and disclaimers.
+ * - ODbL sources get the OpenStreetMap credit and an ODbL "offer": a statement of
+ *   where the derived database can be downloaded. The routing graph credit also
+ *   names the elevation source used for its node elevations.
+ * - Other sources need a license URL (given, or a known SPDX default).
+ */
 export function sourceLicense(
   input: InputArtifact, elevation: InputArtifact, offer: { packVersion: string; releaseUrl?: string }, outputPath?: string,
   pointKinds?: ReadonlySet<SafePointKind>,

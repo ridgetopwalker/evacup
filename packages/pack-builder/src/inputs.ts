@@ -1,3 +1,15 @@
+/**
+ * Reading and validating the pack's source inputs.
+ *
+ * A prepared input directory holds fixed file names (`inputPaths`) and a
+ * sources.json that must describe every file present: its origin, dataset,
+ * version, license, retrieval time, and a pinned (dated, never "latest") upstream
+ * URL. That keeps every build reproducible and its licenses auditable
+ * (docs/PACK-BUILDER.md, docs/DATA-LICENSES.md).
+ *
+ * Input files are opened read-only, without following symlinks, must be regular
+ * files, and are hashed. Any change while the build reads them fails the build.
+ */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
@@ -6,6 +18,8 @@ import { isDisclaimerSet, isLngLat, isRecord, isTimestamp, isZoneSemantics } fro
 import type { BBox, LngLat, PackDatasetSource, PackInputProvenance, PackLicenseMetadata } from "@evacup/core";
 import { readPmtilesMetadata } from "./pmtiles.js";
 
+// Map label fonts in MapLibre's glyph format (.pbf files of 256 code points each),
+// plus the font license. Two font sets are supported: the older EvacUp Sans and Noto Sans.
 export const legacyGlyphPaths = [
   "glyphs/EvacUpSans-Regular/0-255.pbf",
   "glyphs/EvacUpSans-Regular/256-511.pbf",
@@ -22,10 +36,12 @@ export const notoGlyphPaths = [
   "glyphs/OFL.txt",
 ] as const;
 
+// Map icon sheets (index JSON and image, at 1x and 2x pixel density).
 export const spritePaths = [
   "sprites/light.json", "sprites/light.png", "sprites/light@2x.json", "sprites/light@2x.png",
 ] as const;
 export const lightSpriteLicense = "MIT AND Apache-2.0";
+// Icons the app's map style uses. "US:S-Nchar" are state-route shields for N-character route numbers.
 const requiredSpriteIds = [
   "school", "hospital", "fire", "police",
   "US:S-1char", "US:S-2char", "US:S-3char", "US:S-4char", "US:S-5char",
@@ -34,6 +50,7 @@ const requiredSpriteIds = [
 const glyphSets = [legacyGlyphPaths, notoGlyphPaths] as const;
 export const offlineAssetSets = [...glyphSets, spritePaths] as const;
 
+// U.S. Census files for place and county names (Gazetteer places, county boundary shapefile).
 export const censusInputPaths = [
   "census/2024_Gaz_place_national.txt",
   "census/cb_2024_us_county_500k.shp",
@@ -41,16 +58,21 @@ export const censusInputPaths = [
   "census/cb_2024_us_county_500k.shx",
 ] as const;
 
+// Every supported input file name. The first four are required; the rest are optional.
 export const inputPaths = [
   "zones.geojson", "safe-points.geojson", "ways.geojson", "elevation.json",
   "routes.geojson", "wave-arrival.geojson", "basemap.pmtiles", "seaside-base.pmtiles", "topo.pmtiles",
   "flood-zones.geojson", "waterways.geojson", "hillshade.pmtiles", ...legacyGlyphPaths, ...notoGlyphPaths, ...spritePaths,
   ...censusInputPaths,
 ] as const;
+// GNIS (USGS Geographic Names Information System) state files, e.g. gnis/DomesticNames_OR.txt.
 type GnisInputPath = `gnis/DomesticNames_${string}.txt`;
 const isGnisInputPath = (path: string): path is GnisInputPath => /^gnis\/DomesticNames_[A-Z]{2}\.txt$/.test(path);
 export type InputPath = typeof inputPaths[number] | GnisInputPath;
+// Where an input comes from. The origin selects license rules: "dogami" is Oregon
+// DOGAMI, "wadnr" is Washington DNR, "osm" is OpenStreetMap.
 type Origin = "dogami" | "wadnr" | "osm" | "elevation" | "census" | "gnis" | "synthetic" | "other";
+/** One loaded input: its metadata from sources.json, provenance, hash, and parsed content when JSON. */
 export interface InputArtifact {
   path: InputPath;
   filePath: string;
@@ -82,11 +104,16 @@ export interface Feature {
 
 export const digest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
+/** Returns the trimmed string, or throws naming the missing field. */
 export function requiredText(value: unknown, field: string): string {
   if (typeof value !== "string" || !value.trim()) throw new Error("Expected " + field);
   return value.trim();
 }
 
+/**
+ * Validates a [west, south, east, north] bbox. It must not cross the
+ * antimeridian (±180° longitude) and must be less than 180° wide.
+ */
 export function parseBounds(value: unknown): BBox {
   if (!Array.isArray(value) || value.length !== 4 || !isLngLat(value.slice(0, 2)) || !isLngLat(value.slice(2))
     || value[0] >= value[2] || value[1] >= value[3] || value[2] - value[0] >= 180) {
@@ -95,10 +122,12 @@ export function parseBounds(value: unknown): BBox {
   return [value[0], value[1], value[2], value[3]];
 }
 
+/** Feature IDs may be exact JavaScript integers or nonempty strings, and are always used as text. */
 export function featureId(value: unknown): string {
   return typeof value === "number" && Number.isSafeInteger(value) ? String(value) : requiredText(value, "feature ID");
 }
 
+/** Reads a GeoJSON FeatureCollection, requiring a unique ID on every feature. */
 export function readFeatures(input: InputArtifact): Feature[] {
   const { data, path } = input;
   if (!isRecord(data) || data.type !== "FeatureCollection" || !Array.isArray(data.features)) {
@@ -127,6 +156,11 @@ export function referencesDogami({ origin, source, layers, archiveLayers }: Inpu
     ...(layers ?? []), ...(archiveLayers ?? [])].some((field) => dogami.test(field));
 }
 
+/**
+ * Throws if a feature carries an ID or property that points at the other data
+ * family (DOGAMI or OSM), searching nested values. License rule: DOGAMI and
+ * OSM-derived data may not be linked or merged.
+ */
 export function assertIndependentFeature(feature: Feature, foreign: "dogami" | "osm"): void {
   const idPattern = foreign === "dogami" ? /^dogami/i : /^(?:osm(?:[\W_]|id\b|way|node|relation|\d)|openstreetmap)/i;
   const keyPattern = foreign === "dogami" ? /dogami/i : /(?:^|[\W_])osm|openstreetmap/i;
@@ -141,6 +175,11 @@ export function assertIndependentFeature(feature: Feature, foreign: "dogami" | "
   }
 }
 
+/**
+ * Requires a reproducible upstream URL: http(s), no credentials, and nothing
+ * named "latest". Known hosts must use dated file names (Protomaps daily builds
+ * as YYYYMMDD.pmtiles, Geofabrik extracts with a -YYMMDD or -YYYYMMDD date).
+ */
 function pinnedUrl(value: unknown, path: InputPath): string {
   const text = requiredText(value, path + " pinnedUrl");
   try {
@@ -157,6 +196,11 @@ function pinnedUrl(value: unknown, path: InputPath): string {
   }
 }
 
+/**
+ * Opens an input read-only. O_NOFOLLOW rejects a symlink as the final path part;
+ * O_NONBLOCK keeps a named pipe from hanging the open, and the regular-file check
+ * then rejects it.
+ */
 export async function openInput(path: string) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
@@ -168,6 +212,7 @@ export async function openInput(path: string) {
   }
 }
 
+/** lstat that returns undefined for a missing path instead of throwing. */
 export async function fileStatus(path: string) {
   try {
     return await lstat(path);
@@ -177,6 +222,12 @@ export async function fileStatus(path: string) {
   }
 }
 
+/**
+ * Reads and hashes an input. JSON must be strict UTF-8. Large binary files
+ * (tiles, glyphs, sprite images) are streamed rather than kept in memory, and
+ * their size and modification times are compared before and after to catch a
+ * file that changed during the read.
+ */
 async function readInput(path: string, format: "json" | "pmtiles" | "binary" | "area-names" = "json") {
   const file = await openInput(path);
   try {
@@ -213,6 +264,18 @@ async function readInput(path: string, format: "json" | "pmtiles" | "binary" | "
   }
 }
 
+/**
+ * Validates one sources.json entry and normalizes it into source metadata plus
+ * provenance. Rules:
+ * - The disclaimer set defaults from the origin (DOGAMI -> "dogami-or",
+ *   WA DNR -> "wadnr-wa"). DOGAMI must use "dogami-or" and nothing else may;
+ *   Census and GNIS take none.
+ * - A Washington source with an attribution key but no attribution text gets
+ *   a "[TEST ONLY: <key>]" placeholder.
+ * - Zone semantics may be set only on zone layers.
+ * - A pinned archive needs both its SHA-256 and its byte size.
+ * - A layer list is allowed only for PMTiles inputs.
+ */
 function readSource(entry: unknown, path: InputPath) {
   if (!isRecord(entry) || !origins.has(entry.origin) || !isTimestamp(entry.retrievedAt)) {
     throw new Error(path + " requires origin and an ISO 8601 retrievedAt");
@@ -264,6 +327,7 @@ function readSource(entry: unknown, path: InputPath) {
   };
 }
 
+/** Checks that a sprite index has every icon the style needs, at the right pixel ratio. */
 function validateSpriteIndex(data: unknown, path: InputPath, pixelRatio: number) {
   if (!isRecord(data)) throw new Error(path + " must be a sprite index object");
   for (const id of requiredSpriteIds) {
@@ -276,6 +340,15 @@ function validateSpriteIndex(data: unknown, path: InputPath, pixelRatio: number)
   }
 }
 
+/**
+ * Loads sources.json and every input it declares. Rules enforced here:
+ * - Declared and present files must match: an undeclared file is an error, and so
+ *   is a declared file that is missing.
+ * - Only one basemap. Glyph and sprite sets are all-or-nothing.
+ * - Census needs all four files, each pinned by SHA-256. GNIS needs Census.
+ * - Source IDs are unique and may not reuse the builder's reserved IDs.
+ * - Sprites require the Protomaps style version, for the style credit.
+ */
 export async function loadInputs(directory: string): Promise<BuildInputs> {
   const { data: config, bytes, sha256 } = await readInput(join(directory, "sources.json"));
   if (!isRecord(config) || !isRecord(config.inputs)) throw new Error("sources.json must have an inputs object");
@@ -289,6 +362,7 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
   for (const path of declaredPaths) {
     if (!names.has(path) && !isGnisInputPath(path)) throw new Error("Unsupported declared input " + path);
   }
+  // The zones, evacuation points, ways, and elevation inputs are required in every pack.
   for (const path of inputPaths.slice(0, 4)) {
     if (!Object.hasOwn(sources, path)) throw new Error("Missing source metadata for " + path);
   }
@@ -331,6 +405,7 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     if (!(await fileStatus(join(directory, path)))?.isFile()) throw new Error("Missing or non-regular GNIS input: " + path);
   }
   if (gnisPaths.length && !censusDeclared) throw new Error("GNIS input requires the complete pinned Census input set");
+  // IDs the builder uses for its own attribution entries (licenses.ts).
   const seenIds = new Set(["pack-metadata", "esa-worldcover", "protomaps-style", "third-party-notices"]);
   const artifacts: InputArtifact[] = [];
   for (const path of [...inputPaths, ...gnisPaths]) {
@@ -385,6 +460,7 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
   };
 }
 
+/** Copies only the license fields from a larger record. */
 export function licenseOf(entry: PackLicenseMetadata): PackLicenseMetadata {
   const { license, licenseUrl, attribution, offer, databaseType, disclaimer } = entry;
   return { license, licenseUrl, attribution, offer, databaseType, disclaimer };

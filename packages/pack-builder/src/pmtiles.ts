@@ -1,10 +1,18 @@
+/**
+ * Minimal PMTiles v3 header and metadata reader, used only to list an archive's
+ * vector layers (for example, to detect a landcover layer that needs the ESA
+ * WorldCover credit). Any problem yields an empty result instead of an error;
+ * the caller then treats the layer list as unknown.
+ */
 import type { FileHandle } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { isRecord } from "@evacup/core";
 
+// Fixed PMTiles v3 header size; the metadata JSON is capped at 4 MiB.
 const headerBytes = 127;
 const maxMetadataBytes = 4 * 1024 * 1024;
 
+/** Reads exactly `length` bytes at `position`, or undefined if the file ends early. */
 async function readRange(file: FileHandle, position: number, length: number): Promise<Buffer | undefined> {
   const buffer = Buffer.alloc(length);
   let offset = 0;
@@ -16,6 +24,12 @@ async function readRange(file: FileHandle, position: number, length: number): Pr
   return buffer;
 }
 
+/**
+ * Returns `raster: true` for image tile archives, or the `vector_layers` IDs from
+ * the metadata JSON for vector archives.
+ * Header offsets used: 24 = metadata offset, 32 = metadata length,
+ * 97 = internal compression (1 none, 2 gzip), 99 = tile type.
+ */
 export async function readPmtilesMetadata(file: FileHandle): Promise<{ layers?: readonly string[]; raster?: boolean }> {
   try {
     const header = await readRange(file, 0, headerBytes);

@@ -1,3 +1,9 @@
+/**
+ * Command-line entry point: `build` makes a pack, `calibrate` runs the
+ * walk-time calibration harness. The signing key path comes from --key-file or
+ * the EVACUP_PACK_SIGNING_KEY_FILE environment variable; the key itself never
+ * appears on the command line.
+ */
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { isRecord } from "@evacup/core";
@@ -15,6 +21,7 @@ const usage = [
   calibrationUsage,
 ].join("\n");
 
+/** Reads just the file list (path, SHA-256, size) from an earlier manifest for the change report. */
 async function previousManifest(path: string): Promise<Pick<PackManifest, "files">> {
   try {
     const value: unknown = JSON.parse(await readFile(path, "utf8"));
@@ -28,6 +35,7 @@ async function previousManifest(path: string): Promise<Pick<PackManifest, "files
   }
 }
 
+/** Parses arguments; command-line values override the optional region config file. */
 async function main(args: string[]): Promise<void> {
   if (args.length === 1 && args[0] === "--help") {
     console.log(usage);
@@ -68,6 +76,7 @@ async function main(args: string[]): Promise<void> {
   const packId = values["pack-id"] ?? (configPath === undefined ? undefined : requiredText(config.packId, "region config packId"));
   const region = values.region ?? (configPath === undefined ? undefined : requiredText(config.region, "region config region"));
   const bbox = values.bbox?.split(",");
+  // An empty bbox part becomes NaN so parseBounds rejects it (Number("") would be 0).
   const bounds = bbox ? parseBounds(bbox.map((part) => part.trim() === "" ? NaN : Number(part)))
     : configPath === undefined ? undefined : parseBounds(config.bounds);
   const result = await buildPack({

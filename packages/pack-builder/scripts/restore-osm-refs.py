@@ -7,6 +7,10 @@ from pathlib import Path
 import osmium
 
 
+# Copies each way's `ref` (route number, used for shields and directions) from
+# the same pinned OSM extract back onto the prepared ways, matched by way ID.
+# Every prepared way must exist in the extract. A ref already in the prepared
+# data is kept when the extract has none. The output file must not already exist.
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("extract", type=Path)
@@ -21,6 +25,8 @@ def main():
         if not match or int(match[1]) in tags_by_id:
             parser.error("Expected unique OSM way IDs (integer or osm-w<ID>)")
         properties = feature["properties"]
+        # Tags may sit under properties.tags or directly in properties; the dict is
+        # shared with `prepared`, so writing a ref below updates the output data.
         tags_by_id[int(match[1])] = properties.get("tags", properties)
 
     matched = set()

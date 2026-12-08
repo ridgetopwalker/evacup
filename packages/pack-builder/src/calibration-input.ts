@@ -1,3 +1,10 @@
+/**
+ * Parsers for the walk-time calibration inputs (docs/WALK-TIME-CALIBRATION.md):
+ * - design: start candidates, random seed, sample count, road-closure scenarios;
+ * - reference: observed times from an official or regional source;
+ * - oracle: results from an independent router (Valhalla or GraphHopper).
+ * Every field is validated and anything malformed is rejected.
+ */
 import { isAreaGeometry, isLngLat, isRecord } from "@evacup/core";
 import type { AreaGeometry, LngLat } from "@evacup/core";
 
@@ -21,6 +28,10 @@ interface Observation {
   readonly destination?: LngLat;
 }
 
+/**
+ * Observations for one scenario. `reachableArea` is a polygon of starts that can
+ * reach an assembly area within `timeLimitSeconds`, so it requires that limit.
+ */
 export interface ComparisonScenario {
   readonly id: string;
   readonly timeLimitSeconds?: number;

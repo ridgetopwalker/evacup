@@ -1,3 +1,12 @@
+/**
+ * Walk-time calibration harness (local analysis only; never shipped). Routes from
+ * sample starts inside the Local tsunami zone at two flat walking speeds and
+ * compares the results with reference observations and, optionally, an
+ * independent router. The report recommends whether to keep the default speed.
+ *
+ * "Local" tsunami: one from a nearby earthquake (Cascadia), as opposed to a
+ * distant one from across the ocean. Details: docs/WALK-TIME-CALIBRATION.md.
+ */
 import { createHash } from "node:crypto";
 import { createRouter, haversineDistance, pointInPolygon } from "@evacup/core";
 import type { AreaGeometry, LngLat, PackManifest, RouteResult, RoutingGraph, SafePoint, ZoneSet } from "@evacup/core";
@@ -6,6 +15,8 @@ import type {
 } from "./calibration-input.js";
 import { dogamiDisclaimer } from "./licenses.js";
 
+// 1.12 m/s is the core default; 1.22 m/s is DOGAMI O-15-02's modeled 4 ft/s,
+// rounded (docs/WALK-TIME-CALIBRATION.md). Both use the same core grade factor.
 const flatSpeedsMps = { default: 1.12, comparison: 1.22 } as const;
 type Pace = keyof typeof flatSpeedsMps;
 type ByPace<T> = Readonly<Record<Pace, T>>;
@@ -124,6 +135,7 @@ function indexComparisons(
   }), ({ id }) => id, label + " scenario");
 }
 
+/** All Local tsunami zone polygons merged into one MultiPolygon (the start area and hazard zone). */
 function localZone(zones: ZoneSet): AreaGeometry {
   const polygons = zones.zones.flatMap((zone) => {
     if (zone.hazard !== "tsunami" || zone.tsunamiSource !== "local" || zone.outsideHazard) return [];
@@ -133,6 +145,11 @@ function localZone(zones: ZoneSet): AreaGeometry {
   return { type: "MultiPolygon", coordinates: polygons };
 }
 
+/**
+ * DOGAMI credit and disclaimer for the report when it uses DOGAMI data: taken
+ * from the pack's metadata when present, or a fixed credit for the O-15-02
+ * evacuation-route reference.
+ */
 function dogamiSourceNotice({ reference, pack, zones }: WalkTimeCalibrationInput): WalkTimeCalibrationReport["dogami"] {
   const routeReference = reference.source === "dogami-o-15-02";
   const metadata = routeReference
@@ -159,6 +176,12 @@ function routeMetrics(route: RouteResult): CalibrationRoute {
   return { status, coordinates, distanceM, etaSeconds, snapDistanceM };
 }
 
+/**
+ * Compares both routed paces with one observed sample. Observed reachability is
+ * taken, in order, from the sample's flag, the reachable-area polygon, or its ETA
+ * versus the time limit. A route counts as reachable when it exists and fits
+ * the time limit.
+ */
 function comparison(
   scenario: IndexedComparison | undefined, start: CalibrationStart, routes: ByPace<CalibrationRoute>,
 ): Comparison | undefined {
@@ -200,6 +223,11 @@ function errorStats(values: readonly number[]): ErrorStats {
   return { count: values.length, mean: sum / values.length, meanAbsolute: sumAbsolute / values.length, min, max };
 }
 
+/**
+ * Totals agreement for one source and pace: reachability matches, false
+ * "reachable" (EvacUp says yes, observation says no), false "unreachable", and
+ * error statistics for ETA, distance, and end point.
+ */
 function summarize(rows: readonly CalibrationRow[], source: "reference" | "oracle", pace: Pace): Summary {
   let count = 0;
   let agreed = 0;
@@ -234,6 +262,12 @@ export function referenceName(reference: WalkTimeCalibrationReport["reference"])
   }[reference.source];
 }
 
+/**
+ * Recommendation rule: keep 1.12 m/s unless both a real reference and a real
+ * (non-synthetic) oracle have paired ETAs, and 1.22 m/s lowers mean absolute ETA
+ * error in at least one comparison, raises it in none, and adds no reachability
+ * errors. Even then it only suggests 1.22 m/s for independent review.
+ */
 function recommend(scenarios: readonly ScenarioReport[], reference: CalibrationReference, oracle?: CalibrationOracle): string {
   const retain = "Retain 1.12 m/s and the current grade factor.";
   if (reference.source === "synthetic" || !oracle || oracle.synthetic) {
@@ -268,6 +302,8 @@ function recommend(scenarios: readonly ScenarioReport[], reference: CalibrationR
   return retain + " The 1.22 m/s run did not improve paired ETA error consistently with the observed reachability.";
 }
 
+// Sample selection is deterministic: candidates are ranked by SHA-256 of
+// "seed:id" and the first `sampleCount` are used, so a seed always picks the same starts.
 /** Run both paces with the existing core grade model and compare local observations in memory. */
 export function calibrateWalkTime(input: WalkTimeCalibrationInput): WalkTimeCalibrationReport {
   const { graph, safePoints, zones, design, reference, oracle, pack } = input;

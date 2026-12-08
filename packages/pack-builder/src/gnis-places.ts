@@ -1,10 +1,22 @@
+/**
+ * Reads populated-place names from GNIS (USGS Geographic Names Information
+ * System) pipe-delimited state files, to fill in small communities that the
+ * Census place list lacks.
+ */
 import { haversineDistance, isLngLat } from "@evacup/core";
 import type { AreaNamePlace } from "@evacup/core";
 
 const columns = ["feature_id", "feature_name", "feature_class", "state_name", "prim_lat_dec", "prim_long_dec"];
 const decimal = /^[+-]?\d+(?:\.\d+)?$/;
+// Places with the same normalized name in the same state within 8 km are treated as duplicates.
 const duplicateDistanceM = 8_000;
 
+/**
+ * Keeps only "Populated Place" rows that are not marked "(historical)". Rows with
+ * malformed coordinates, or a latitude or longitude of exactly 0 (a common
+ * stand-in for "missing"), are skipped. Rows with the wrong field count or a bad
+ * ID, name, or state fail the build.
+ */
 export function readGnisPlaces(bytes: Buffer, path: string): AreaNamePlace[] {
   let text: string;
   try {
@@ -34,6 +46,10 @@ export function readGnisPlaces(bytes: Buffer, path: string): AreaNamePlace[] {
   return places;
 }
 
+/**
+ * Duplicate-matching key: state plus the name lowercased, without punctuation,
+ * with spaces collapsed, and with one trailing "s" removed.
+ */
 function nameKey({ name, state }: AreaNamePlace): string {
   const normalized = name.toLowerCase().replace(/\p{P}/gu, "").trim().replace(/\s+/g, " ").replace(/s$/, "");
   return JSON.stringify([state, normalized]);

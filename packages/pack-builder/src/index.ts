@@ -1,3 +1,7 @@
+/**
+ * Public API of @evacup/pack-builder: build and sign offline area packs, and
+ * run the walk-time calibration harness. Node-only (it reads and writes files).
+ */
 import type { BBox } from "@evacup/core";
 import seaside from "@evacup/core/regions/seaside-or.json" with { type: "json" };
 import { parseBounds } from "./inputs.js";

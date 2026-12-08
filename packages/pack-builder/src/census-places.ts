@@ -1,6 +1,12 @@
+/**
+ * Reads the Census Gazetteer place file: names and representative points for
+ * cities, towns, and CDPs (census-designated places, unincorporated communities
+ * the Census tracks).
+ */
 import type { AreaNamePlace } from "@evacup/core";
 import { isLngLat } from "@evacup/core";
 
+// State and territory FIPS codes (numeric Census IDs) with their USPS abbreviations and names.
 const jurisdictions = [
   ["01", "AL", "Alabama"], ["02", "AK", "Alaska"], ["04", "AZ", "Arizona"],
   ["05", "AR", "Arkansas"], ["06", "CA", "California"], ["08", "CO", "Colorado"],
@@ -28,6 +34,7 @@ const statesByFips = new Map<string, { usps: string; name: string }>(
   jurisdictions.map(([fips, usps, name]) => [fips, { usps, name }]),
 );
 
+/** Full state name for a FIPS code, checked against the USPS abbreviation. */
 export function censusState(usps: string, fips: string): string {
   const state = statesByFips.get(fips);
   if (!state || state.usps !== usps) throw new Error("Unknown or inconsistent Census state " + usps + "/" + fips);
@@ -42,6 +49,11 @@ const lsads = new Map<string, string>([
   ["CN", "corporation"], ["MG", "metropolitan government"], ["UC", "urban county"], ["UG", "unified government"],
 ]);
 
+/**
+ * Removes the legal/statistical area suffix (LSAD) from a place name, for example
+ * "Seaside city" -> "Seaside" with kind "city". The name must end with the suffix
+ * its LSAD code implies.
+ */
 export function stripPlaceSuffix(name: string, lsad: string): Pick<AreaNamePlace, "name" | "kind"> {
   const suffix = lsads.get(lsad);
   if (suffix === undefined) throw new Error("Unknown Census place LSAD " + lsad + " for " + name);
@@ -52,6 +64,10 @@ export function stripPlaceSuffix(name: string, lsad: string): Pick<AreaNamePlace
   return { name: name.slice(0, -(suffix.length + 1)), kind: suffix };
 }
 
+/**
+ * Parses the tab-separated Gazetteer. Every row is validated, but only places
+ * with functional status A (active government) or S (statistical entity) are kept.
+ */
 export function readGazetteer(bytes: Buffer): AreaNamePlace[] {
   let text: string;
   try {

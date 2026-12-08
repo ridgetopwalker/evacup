@@ -1,7 +1,9 @@
+/** Renders the calibration report as Markdown tables for people to review. */
 import { referenceName } from "./calibration.js";
 import type { LngLat } from "@evacup/core";
 import type { WalkTimeCalibrationReport } from "./calibration.js";
 
+/** Escapes Markdown special characters so input text cannot break or style a table. */
 function cell(value: string): string {
   return value.replace(/[\\|`*_~<>\[\]&]/g, "\\$&");
 }

@@ -1,7 +1,13 @@
+/**
+ * Strict reader for the Census county boundary shapefile (ESRI .shp geometry,
+ * .shx index, .dbf attribute table). It accepts only the exact pinned export
+ * format and fails on anything unexpected rather than guessing.
+ */
 import { boundingBox, isLngLat, pointInPolygon } from "@evacup/core";
 import type { AreaGeometry, BBox, LinearRing, LngLat } from "@evacup/core";
 import { insideBounds } from "./geometry.js";
 
+// Shapefile header size, and shape type 5 (Polygon).
 const headerBytes = 100;
 const polygonType = 5;
 const countyFields = ["STATEFP", "COUNTYFP", "GEOID", "NAME", "NAMELSAD", "STUSPS"] as const;
@@ -12,6 +18,11 @@ function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error("Invalid Census county " + message);
 }
 
+/**
+ * Checks the shapefile header: file code 9994, version 1000, Polygon type, and a
+ * length field matching the file. The format mixes byte orders (big-endian
+ * code and length, little-endian version and type), and lengths are in 16-bit words.
+ */
 function checkShapeHeader(file: Buffer, extension: ".shp" | ".shx"): void {
   check(file.length >= headerBytes, extension + " header is truncated");
   check(file.readInt32BE(0) === 9994 && file.readInt32LE(28) === 1000
@@ -19,6 +30,12 @@ function checkShapeHeader(file: Buffer, extension: ".shp" | ".shx"): void {
   check(file.readInt32BE(24) * 2 === file.length, extension + " length does not match its header");
 }
 
+/**
+ * Reads the dBASE III attribute table. Layout: a 32-byte header, 32-byte field
+ * descriptors ending with 0x0D, then fixed-width rows that each start with a
+ * deletion flag (space = live). An optional 0x1A end marker may follow. Only the
+ * county fields are read, and each must be a text field (type "C").
+ */
 function readDbf(file: Buffer): CountyAttributes[] {
   check(file.length >= 33 && file[0] === 3, ".dbf requires a dBASE III header");
   const count = file.readUInt32LE(4);
@@ -66,6 +83,7 @@ function readDbf(file: Buffer): CountyAttributes[] {
   return rows;
 }
 
+/** Signed shoelace area of a closed ring, in square degrees (counterclockwise positive). */
 export function ringArea(ring: LinearRing): number {
   const [x, y] = ring[0];
   let twiceArea = 0;
@@ -77,6 +95,11 @@ export function ringArea(ring: LinearRing): number {
   return twiceArea / 2;
 }
 
+/**
+ * Groups shapefile rings into polygons. In shapefiles, outer rings are clockwise
+ * (negative area here) and holes counterclockwise. Each hole goes to the smallest
+ * outer ring that contains its first point.
+ */
 function groupRings(rings: readonly LinearRing[], record: string): AreaGeometry {
   const shells = [];
   const holes = [];
@@ -106,6 +129,11 @@ function groupRings(rings: readonly LinearRing[], record: string): AreaGeometry 
     : { type: "MultiPolygon", coordinates: shells.map(({ polygon }) => polygon.coordinates) };
 }
 
+/**
+ * Decodes one Polygon record: bounding box, part count, point count, part start
+ * offsets, then x/y doubles. Every part must be a closed ring of at least four
+ * points lying inside the record's bounding box.
+ */
 function readPolygon(content: Buffer, record: string): AreaGeometry {
   check(content.length >= 44 && content.readInt32LE(0) === polygonType, record + " must contain a polygon");
   const bounds: BBox = [
@@ -140,6 +168,8 @@ function readPolygon(content: Buffer, record: string): AreaGeometry {
   return groupRings(rings, record);
 }
 
+// Walks the .shx index and the .dbf rows together. Records must be contiguous,
+// numbered in order, and agree with their index entries, with no trailing data.
 /** Reads the UTF-8 dBASE III and Polygon type 5 files from the pinned Census export. */
 export function* readCountyShapefile(shp: Buffer, dbf: Buffer, shx: Buffer) {
   checkShapeHeader(shp, ".shp");

@@ -1,3 +1,9 @@
+/**
+ * Builds area-names.json: place names and county outlines near the pack, used
+ * to label a position offline (for example "near Seaside, Clatsop County").
+ * Places come from the Census Gazetteer, with GNIS communities added when
+ * supplied; counties come from the Census county shapefile, simplified.
+ */
 import { AREA_RADIUS_M, boundingBox, haversineDistance, isAreaNameGeometry, parseAreaNames, pointInPolygon } from "@evacup/core";
 import type { AreaGeometry, AreaNameCounty, AreaNames, BBox, LinearRing, LngLat } from "@evacup/core";
 import { censusState, readGazetteer } from "./census-places.js";
@@ -6,10 +12,13 @@ import { areaTouchesBounds, insideBounds } from "./geometry.js";
 import { dedupeGnisPlaces, readGnisPlaces } from "./gnis-places.js";
 import { censusLicense } from "./licenses.js";
 
+// Simplification tolerance in degrees (about 220 m north-south). Rings smaller
+// than a tolerance-sized triangle are treated as slivers and dropped.
 const tolerance = 0.002;
 const sliverArea = tolerance * tolerance / 2;
 const radians = Math.PI / 180;
 
+/** Rounds to 6 decimal places (about 0.1 m); `|| 0` turns -0 into 0. */
 function round(value: number): number {
   return Number(value.toFixed(6)) || 0;
 }
@@ -40,6 +49,7 @@ function countyIntersects(geometry: AreaGeometry, bounds: BBox): boolean {
     && (areaTouchesBounds(geometry, bounds) || pointInPolygon([west, south], geometry));
 }
 
+/** Squared planar distance from a point to segment a–b (in squared degrees). */
 function squaredSegmentDistance(point: LngLat, a: LngLat, b: LngLat): number {
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
@@ -50,6 +60,13 @@ function squaredSegmentDistance(point: LngLat, a: LngLat, b: LngLat): number {
   return (x - fraction * dx) ** 2 + (y - fraction * dy) ** 2;
 }
 
+/**
+ * Douglas–Peucker simplification of a closed ring. Because the first and last
+ * points are the same, the ring is first split at the point farthest from the
+ * start; each half is then simplified, keeping points more than `epsilon` from
+ * the chord. Uses an explicit stack instead of recursion. If fewer than four
+ * points would remain, the ring is returned unchanged.
+ */
 function simplifyRing(ring: LinearRing, epsilon: number): LinearRing {
   const last = ring.length - 1;
   const anchor = ring[0];
@@ -78,6 +95,7 @@ function simplifyRing(ring: LinearRing, epsilon: number): LinearRing {
   return kept.size >= 4 ? ring.filter((_, index) => kept.has(index)) : ring;
 }
 
+/** Rounds every position and drops consecutive duplicates created by rounding. */
 function quantize(ring: LinearRing): LinearRing {
   const closed: LngLat[] = [];
   for (const [lon, lat] of ring) {
@@ -88,6 +106,12 @@ function quantize(ring: LinearRing): LinearRing {
   return closed;
 }
 
+/**
+ * Simplifies one county for labeling. Sliver polygons and holes are dropped
+ * (keeping the largest polygon if all are slivers). The tolerance is then halved
+ * step by step, down to no simplification, until the result passes core's
+ * area-name geometry check.
+ */
 function simplifyCounty(geometry: AreaGeometry, geoid: string): AreaGeometry {
   const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
   const retained = polygons.filter(([shell]) => Math.abs(ringArea(shell)) >= sliverArea);
@@ -105,6 +129,11 @@ function simplifyCounty(geometry: AreaGeometry, geoid: string): AreaGeometry {
   throw new Error("Cannot simplify Census county GEOID " + geoid + " to valid label geometry");
 }
 
+/**
+ * Keeps places within AREA_RADIUS_M (15 miles) of the pack bbox and counties
+ * that overlap it. GNIS places that duplicate a Census place are dropped. Output
+ * is sorted by GEOID so the same inputs always give the same bytes.
+ */
 export function buildCensusAreaNames(
   [gazetteer, shp, dbf, shx]: readonly [Buffer, Buffer, Buffer, Buffer], bounds: BBox,
   gnis: readonly { path: string; bytes: Buffer }[] = [],

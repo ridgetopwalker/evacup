@@ -1,3 +1,14 @@
+/**
+ * Converts source GeoJSON layers into pack data: evacuation zones, assembly
+ * areas, the routing graph, overlays, and waterways. Each feature is clipped to
+ * the pack bbox and checked for license separation, and every feature's fate
+ * (included, excluded and why, or outside the bbox) is recorded for the audit
+ * and the core pack checks.
+ *
+ * Terms: an "inundation zone" (Washington calls it a "modeled flooding area") is
+ * the area a tsunami model expects to flood. A VES (vertical evacuation structure)
+ * is a building or berm built to be climbed above tsunami waves.
+ */
 import {
   haversineDistance, isAreaFlags, isAreaGeometry, isLngLat, isPointMetadata, isRecord, isSafePointKind, isZoneSemantics,
   pointInPolygon,
@@ -12,6 +23,7 @@ import { assertIndependentFeature, featureId, readFeatures, requiredText } from 
 import type { Feature, InputArtifact } from "./inputs.js";
 import { publishedLocalAttributionKey, waNoticePlaceholders } from "./licenses.js";
 
+/** A route line or wave-arrival feature (area, line, or point) drawn on the map as context. */
 export type Overlay = AreaFlags & {
   id: string;
   sourceId: string;
@@ -21,6 +33,11 @@ export type Overlay = AreaFlags & {
   scenario?: string;
 };
 
+/**
+ * Result of converting one input layer: the pack data, the inventory entry for
+ * the core checks, geometry pairs (source vs output) for the clipping checks,
+ * and a per-feature audit trail.
+ */
 export interface LayerConversion<T> {
   output: T;
   layer: SafetyInventoryLayer;
@@ -29,10 +46,19 @@ export interface LayerConversion<T> {
 }
 
 type Outcome = { intersects: boolean; reason?: string };
+// What a per-feature converter returns: whether it touches the bbox, an exclusion
+// reason if any, the converted value, and the geometry to check.
 type Retained<T> = Outcome & { value?: T; geometry?: { source: SafetyGeometry; output: SafetyGeometry } };
 const outside: Outcome = { intersects: false };
 const boundaryOnly: Outcome = { intersects: true, reason: "Intersection has no polygon area" };
 
+/**
+ * Shared loop over a layer's features. Before conversion it enforces license
+ * separation: DOGAMI features may not carry OSM references, OSM features may not
+ * carry DOGAMI references, and no undeclared source may contain DOGAMI markers.
+ * Any error is rethrown with the file and feature ID so the build log points at
+ * the bad feature.
+ */
 function convertLayer<T>(
   input: InputArtifact,
   convert: (feature: Feature) => Retained<T>,
@@ -52,6 +78,7 @@ function convertLayer<T>(
         if (hasDogamiMarker(feature)) throw new Error("DOGAMI data found without a DOGAMI source declaration");
       }
       const { intersects, value, geometry, reason } = convert(feature);
+      // Features outside the bbox are not counted as inputs of this pack at all.
       if (!intersects) return { id, intersects, status: "outside bbox" };
       inputFeatureIds.push(id);
       if (reason) {
@@ -75,6 +102,11 @@ function convertLayer<T>(
   };
 }
 
+/**
+ * Looks for DOGAMI in the feature ID, any property key, or the value of a
+ * source/provider/agency/dataset/license property. "OTGC-1" is a DOGAMI
+ * dataset code.
+ */
 function hasDogamiMarker(feature: Feature): boolean {
   const dogamiReference = /\bdogami\b|^dogami|department of geology and mineral industries|\botgc[-_. ]?1/i;
   return dogamiReference.test(feature.id) || Object.entries(feature.properties).some(([key, value]) =>
@@ -84,6 +116,12 @@ function hasDogamiMarker(feature: Feature): boolean {
 
 const hazards = new Set<HazardType>(["tsunami", "earthquake", "tornado", "flood", "hurricane", "volcano"]);
 
+/**
+ * Converts hazard zone polygons, clipped to the bbox. Zones default to hazard
+ * "tsunami" (or "flood" in flood-zones.geojson). Zone semantics say what a
+ * polygon means: Washington (WA DNR) layers must be "modeled-inundation", and one
+ * layer may not mix semantics. A feature-level value applies to the whole layer.
+ */
 export function convertZones(
   input: InputArtifact, bounds: BBox,
 ): LayerConversion<Zone[]> & { zoneSemantics?: ZoneSemantics } {
@@ -102,6 +140,8 @@ export function convertZones(
       zoneSemantics = declared;
     }
     const clipped = clipArea(geometry, bounds);
+    // Touching the bbox only along an edge or a corner counts as intersecting but
+    // yields no area, so it is recorded as an exclusion rather than silently dropped.
     if (!clipped) return areaTouchesBounds(geometry, bounds) ? boundaryOnly : outside;
     const floodZones = input.path === "flood-zones.geojson";
     const hazard = (properties.hazard ?? (floodZones ? "flood" : "tsunami")) as HazardType;
@@ -122,6 +162,11 @@ export function convertZones(
     : { ...result, zoneSemantics, output: result.output.map((zone) => ({ ...zone, zoneSemantics })) };
 }
 
+/**
+ * Clipping check: at each fixed test point, being inside the clipped zone must
+ * match being inside the original unclipped zone. A mismatch means the clipper
+ * damaged the polygon, and the build stops.
+ */
 export function verifyZoneClassification(
   input: InputArtifact, zones: readonly Zone[], testPoints: readonly LngLat[],
 ): void {
@@ -135,6 +180,19 @@ export function verifyZoneClassification(
   }
 }
 
+/**
+ * Converts assembly areas and other evacuation points (point features inside the bbox).
+ *
+ * Rules:
+ * - "Official" means from DOGAMI, flagged `official: true`, or WA DNR tier 1
+ *   (tier 1 is official agency data). Official points are listed in the inventory so
+ *   the core checks can confirm none was lost.
+ * - A VES is used only if official data confirms it is built (`built: true`);
+ *   otherwise it is excluded with a reason.
+ * - Points may not store OSM node or way IDs (license separation).
+ * - Published local assembly areas get an attribution key. When no attribution
+ *   text exists yet, a "[TEST ONLY: ...]" placeholder is used (licenses.ts).
+ */
 export function convertSafePoints(input: InputArtifact, bounds: BBox): LayerConversion<SafePoint[]> {
   const officialSafePoints: NonNullable<SafetyInventoryLayer["officialSafePoints"]>[number][] = [];
   const result = convertLayer<SafePoint>(input, ({ id, geometry, properties }) => {
@@ -174,6 +232,7 @@ export function convertSafePoints(input: InputArtifact, bounds: BBox): LayerConv
   return { ...result, layer: { ...result.layer, officialSafePoints } };
 }
 
+/** Reads a LineString or MultiLineString as a list of paths, each with at least two positions. */
 function readPaths(geometry: unknown): readonly (readonly LngLat[])[] {
   if (!isRecord(geometry) || (geometry.type !== "LineString" && geometry.type !== "MultiLineString")) {
     throw new Error("Expected LineString or MultiLineString");
@@ -186,10 +245,12 @@ function readPaths(geometry: unknown): readonly (readonly LngLat[])[] {
   return paths;
 }
 
+/** Clips each consecutive pair of positions to the bbox; null marks a segment that is fully outside. */
 function segments(path: readonly LngLat[], bounds: BBox) {
   return path.slice(1).map((end, index) => clipSegment([path[index], end], bounds));
 }
 
+/** Clips a line feature and rejoins the clipped pieces into continuous paths. */
 function clipLines(geometry: unknown, bounds: BBox): Retained<LineGeometry> {
   const clippedLines = readPaths(geometry).map((path) => segments(path, bounds));
   const paths = clippedLines.flatMap(mergeSegments);
@@ -198,6 +259,7 @@ function clipLines(geometry: unknown, bounds: BBox): Retained<LineGeometry> {
     ? { intersects: true, reason: "Only touches the bbox at a point" } : outside;
 }
 
+/** Converts waterway lines (used by the flood assessment's distance-to-water check). */
 export function convertWaterways(input: InputArtifact, bounds: BBox) {
   return convertLayer<WaterwayCollection["features"][number]>(input, ({ id, geometry }) => {
     const { value: clipped, ...outcome } = clipLines(geometry, bounds);
@@ -209,6 +271,12 @@ export function convertWaterways(input: InputArtifact, bounds: BBox) {
   });
 }
 
+/**
+ * Converts route lines (routes.geojson) and wave-arrival features
+ * (wave-arrival.geojson: areas or points with nonnegative `minutes`). Route lines
+ * carry the area flags (far from an assembly area, no walk path, bridge-dependent,
+ * tight timing).
+ */
 export function convertOverlay(input: InputArtifact, bounds: BBox): LayerConversion<Overlay[]> {
   return convertLayer(input, ({ id, geometry, properties }) => {
     const wave = input.path === "wave-arrival.geojson";
@@ -244,6 +312,19 @@ export function convertOverlay(input: InputArtifact, bounds: BBox): LayerConvers
   });
 }
 
+/**
+ * Builds a function that reads ground elevation from a regular grid (the DEM,
+ * digital elevation model, prepared as elevation.json).
+ *
+ * Grid layout: `origin` is the [lng, lat] of rows[0][0]; column x is at
+ * origin lng + x * step[0], and row y at origin lat + y * step[1]. With a positive
+ * step, row 0 is the southern edge.
+ *
+ * Values are bilinearly interpolated from the four surrounding cells. Positions
+ * within 1e-9 cells of a grid line snap to it, so rounding error never reads past
+ * the edge. Every routing node must be covered, and any needed cell that is
+ * null (no data) fails the build rather than guessing.
+ */
 export function elevationSampler(input: InputArtifact): (point: LngLat) => number {
   const grid = input.data;
   if (!isRecord(grid) || !isLngLat(grid.origin) || !Array.isArray(grid.step) || grid.step.length !== 2
@@ -274,6 +355,8 @@ export function elevationSampler(input: InputArtifact): (point: LngLat) => numbe
     const dx = ix - x0;
     const dy = iy - y0;
     let elevation = 0;
+    // Bilinear weights. A zero weight skips the cell, so a node exactly on the last
+    // row or column never reads past the grid.
     for (const [row, vertical] of [[y0, 1 - dy], [y0 + 1, dy]]) {
       for (const [column, horizontal] of [[x0, 1 - dx], [x0 + 1, dx]]) {
         const weight = vertical * horizontal;
@@ -288,14 +371,25 @@ export function elevationSampler(input: InputArtifact): (point: LngLat) => numbe
   };
 }
 
+// OSM `highway` values treated as roads (drivable by default).
 const roadHighways = new Set(["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified",
   "residential", "living_street", "service", "track", "road", "motorway_link", "trunk_link", "primary_link",
   "secondary_link", "tertiary_link"]);
+// OSM `highway` values for paths, walkable by default.
 const footHighways = new Set(["path", "footway", "pedestrian", "steps", "cycleway", "bridleway", "corridor"]);
+// OSM access values that block a mode, and values that explicitly allow it.
 const blocked = new Set(["no", "private", "use_sidepath"]);
 const permitted = new Set(["yes", "designated", "permissive", "destination"]);
 const isAffirmative = (value: unknown) => value === "yes" || value === "true" || value === true || value === "1";
 
+/**
+ * Decides walk and drive access from OSM tags. Walking defaults to allowed on
+ * paths and on roads except motorways and trunk roads; driving defaults to
+ * allowed on roads. A mode-specific tag (`foot`, or `motorcar` / `motor_vehicle`
+ * / `vehicle`, most specific first) that explicitly allows a mode always wins.
+ * Otherwise a blocking value on the mode tag or on the general `access` tag
+ * removes the default.
+ */
 function travelModes(tags: Record<string, unknown>): RouteMode[] {
   const highway = typeof tags.highway === "string" ? tags.highway : "";
   const road = roadHighways.has(highway);
@@ -308,6 +402,13 @@ function travelModes(tags: Record<string, unknown>): RouteMode[] {
   return modes;
 }
 
+/**
+ * Filters modes for one travel direction along the way. Walking follows only
+ * `oneway:foot`; driving follows `oneway:motor_vehicle`, then `oneway`, and treats
+ * roundabouts and motorways as one-way by default. "yes", "true", or "1" mean
+ * one-way along the drawing direction, "-1" one-way against it, and anything
+ * else (including "reversible") two-way.
+ */
 function directionalModes(modes: RouteMode[], tags: Record<string, unknown>, reverse: boolean): RouteMode[] {
   return modes.filter((mode) => {
     const direction = mode === "walk" ? tags["oneway:foot"]
@@ -316,6 +417,12 @@ function directionalModes(modes: RouteMode[], tags: Record<string, unknown>, rev
   });
 }
 
+/**
+ * Hazard flags for an edge, from OSM tags. "bridge" covers a bridge tag, or a
+ * raised `layer` with no bridge tag and no tunnel. Bridge flags are kept as
+ * evacuation-critical data (docs/RELEVANCE.md). Also: closed, water (ford),
+ * and unpaved surfaces.
+ */
 function edgeFlags(tags: Record<string, unknown>): EdgeFlag[] {
   const flags: EdgeFlag[] = [];
   const negative = ["no", "false", "0"];
@@ -330,6 +437,17 @@ function edgeFlags(tags: Record<string, unknown>): EdgeFlag[] {
   return flags;
 }
 
+/**
+ * Builds the routing graph from way lines. Each clipped segment becomes up to two
+ * directed edges (forward "/f" and reverse "/r") carrying the allowed modes.
+ *
+ * Node IDs:
+ * - "osm-node:<id>" when the position is an original OSM node (OSM ways must
+ *   supply `nodeIds`, so ways that share a node join up);
+ * - "clip:<edge>/<end>" for a new end point created by bbox clipping;
+ * - "coord:<lng,lat>" for synthetic ways without node IDs (joined by position).
+ * Every node gets a ground elevation from the DEM sampler.
+ */
 export function convertGraph(
   input: InputArtifact, bounds: BBox, sampleElevation: (point: LngLat) => number,
 ): LayerConversion<RoutingGraph> {
@@ -353,6 +471,7 @@ export function convertGraph(
 
     const rawIds = properties.nodeIds;
     if (input.origin === "osm" && rawIds === undefined) throw new Error("OSM ways require explicit nodeIds");
+    // `nodeIds` mirrors the geometry: one list per path, one ID per position.
     const ids = rawIds === undefined ? undefined
       : isRecord(geometry) && geometry.type === "LineString" ? [rawIds] : rawIds;
     if (ids !== undefined && (!Array.isArray(ids) || ids.length !== paths.length
@@ -367,6 +486,7 @@ export function convertGraph(
       return mergeSegments(parts.map((segment, index) => {
         if (!segment || positionKey(segment[0]) === positionKey(segment[1])) return null;
         const edgeId = encodeURIComponent(id) + "/" + part + "/" + index;
+        // Find or create the node at one end of this segment (end 0 = start, 1 = finish).
         function getNode(point: LngLat, end: number): RoutingNode {
           const originalIndex = index + end;
           const onSourceNode = positionKey(point) === positionKey(path[originalIndex]);
@@ -401,6 +521,12 @@ export function convertGraph(
   return { ...result, output: { nodes: [...nodes.values()], edges: result.output.flat() } };
 }
 
+/**
+ * Attaches each assembly area to its nearest graph node by straight-line distance.
+ * Nodes are sorted by ID first so ties always resolve the same way. There is no
+ * maximum distance, so a point far from every road still gets a node.
+ * Linear scan: O(points × nodes).
+ */
 export function snapForSafety(graph: RoutingGraph, points: readonly SafePoint[]): SafePoint[] {
   const nodes = [...graph.nodes].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   return points.map((point) => {

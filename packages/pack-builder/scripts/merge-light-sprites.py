@@ -9,6 +9,8 @@ import cairosvg
 from PIL import Image
 
 SOURCE_DIR = Path(__file__).resolve().parent.parent / "assets" / "sprites"
+# Sprite name in the map style -> EvacUp's own SVG in assets/sprites.
+# "US:S-<n>char" are state-route shields sized for n-character route numbers.
 ICONS = {
     **{f"US:S-{length}char": f"state-route-{length}char" for length in range(1, 6)},
     "hospital": "hospital",
@@ -17,6 +19,9 @@ ICONS = {
 }
 
 
+# Appends EvacUp's icons as a new row below the upstream sheet at this pixel ratio
+# and adds their entries to the index. Refuses an index that already has these
+# names, or lacks "school" (a sign it is not the upstream light sheet).
 def merge(upstream: Path, output: Path, ratio: int):
     stem = "light" if ratio == 1 else "light@2x"
     index_path = f"{stem}.json"
@@ -35,6 +40,7 @@ def merge(upstream: Path, output: Path, ratio: int):
                 icon = rendered_icon.convert("RGBA")
             width, height = icon.size
             entry = {"height": height, "pixelRatio": ratio, "width": width, "x": x, "y": y}
+            # `content` is the box the route number may fill, inside the shield border.
             if name.startswith("US:S-"):
                 entry["content"] = [4 * ratio, 3 * ratio, width - 4 * ratio, height - 3 * ratio]
             index[name] = entry
