@@ -185,11 +185,13 @@ export function verifyZoneClassification(
  *
  * Rules:
  * - "Official" means from DOGAMI, flagged `official: true`, or WA DNR tier 1
- *   (tier 1 is official agency data). Official points are listed in the inventory so
- *   the core checks can confirm none was lost.
+ *   (tier 1 is official agency data), excluding `computed-boundary-node` and
+ *   `published-local-assembly-area` points. Official points are listed in the
+ *   inventory so the core checks can confirm none was lost.
  * - A VES is used only if official data confirms it is built (`built: true`);
  *   otherwise it is excluded with a reason.
- * - Points may not store OSM node or way IDs (license separation).
+ * - Points may not store `wayId`, and DOGAMI points may not store `nodeId`
+ *   (license separation).
  * - Published local assembly areas get an attribution key. When no attribution
  *   text exists yet, a "[TEST ONLY: ...]" placeholder is used (licenses.ts).
  */

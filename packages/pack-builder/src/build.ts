@@ -6,9 +6,10 @@
  * 1. Load and validate every declared input (inputs.ts).
  * 2. Convert evacuation-critical layers (zones, assembly areas, routing graph,
  *    optional routes, wave arrival, flood zones, waterways) clipped to the pack bbox.
- * 3. Run the core pack checks (pack/safety.ts in @evacup/core) on what will ship.
- * 4. Add helpful extras (map tiles, glyphs, sprites, area names) and drop the largest
- *    of those groups until the pack fits the byte budget.
+ * 3. Run the reachability check to record `unreachableReason` on official points,
+ *    then add helpful extras (map tiles, glyphs, sprites, area names) and drop the
+ *    largest of those groups until the pack fits the byte budget.
+ * 4. Run the full core pack checks (pack/safety.ts in @evacup/core) on what will ship.
  * 5. Write the audit files, then fail if any check failed, then sign and write the pack.
  *
  * Terms: class "S" files are evacuation-critical and may never be dropped; class "H"
