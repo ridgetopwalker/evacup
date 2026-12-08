@@ -32,7 +32,7 @@
           "An official evacuation order applies here."
         ],
         "firstActions": [
-          "Follow officials to the designated shelter."
+          "Follow officials to a public shelter or a safe room."
         ]
       },
       "citationId": "ready-tornado"
@@ -124,7 +124,8 @@
           "Alert or pack data is missing or stale. Follow official instructions."
         ]
       },
-      "citationId": "ready-alerts"
+      "citationId": "ready-alerts",
+      "citationIds": ["ready-tsunami"]
     },
     {
       "id": "tsunami-distant-warning-timed",
@@ -138,16 +139,17 @@
         }
       },
       "decision": {
-        "action": "GO",
+        "action": "GO_NOW",
         "mode": "foot",
         "reasons": [
           "A distant tsunami warning applies and an evacuation time window was supplied."
         ],
         "firstActions": [
-          "Follow the official evacuation instructions within the reported time window."
+          "Go to high ground or inland now. Follow official instructions. The reported time window is about {timeWindowMinutes} minutes."
         ]
       },
-      "citationId": "wgs-tsunami"
+      "citationId": "wgs-tsunami",
+      "citationIds": ["ready-tsunami"]
     },
     {
       "id": "tsunami-local-warning",
@@ -191,6 +193,45 @@
         ]
       },
       "citationId": "ready-tsunami"
+    },
+    {
+      "id": "tsunami-warning-outside-zone",
+      "conditions": {
+        "hazard": "tsunami",
+        "zoneStatus": "outside",
+        "alert": {
+          "event": "Tsunami Warning"
+        }
+      },
+      "decision": {
+        "action": "STAY",
+        "mode": null,
+        "reasons": [
+          "You are outside the tsunami hazard zone."
+        ],
+        "firstActions": [
+          "Stay where you are unless officials tell you otherwise."
+        ]
+      },
+      "citationId": "ready-tsunami"
+    },
+    {
+      "id": "tsunami-warning-unknown-zone",
+      "conditions": {
+        "hazard": "tsunami",
+        "alert": {
+          "event": "Tsunami Warning"
+        }
+      },
+      "decision": {
+        "action": "NO_DATA",
+        "mode": null,
+        "reasons": [
+          "Available information does not establish a recommendation. Follow official instructions."
+        ]
+      },
+      "citationId": "ready-alerts",
+      "citationIds": ["ready-tsunami"]
     },
     {
       "id": "tsunami-distant-advisory",
@@ -237,6 +278,7 @@
       "id": "flash-flood-warning",
       "conditions": {
         "hazard": "flood",
+        "lowLying": true,
         "alert": {
           "event": "Flash Flood Warning"
         }
@@ -248,7 +290,28 @@
           "A flash flood warning applies here."
         ],
         "firstActions": [
-          "Move to higher ground or a higher floor as conditions allow. Avoid flooded roads and paths."
+          "Move to higher ground now. Do not walk or drive through floodwater."
+        ]
+      },
+      "citationId": "ready-flood"
+    },
+    {
+      "id": "flash-flood-warning-shelter",
+      "conditions": {
+        "hazard": "flood",
+        "lowLying": false,
+        "alert": {
+          "event": "Flash Flood Warning"
+        }
+      },
+      "decision": {
+        "action": "STAY",
+        "mode": "shelter",
+        "reasons": [
+          "A flash flood warning applies here."
+        ],
+        "firstActions": [
+          "Move to higher ground or a higher floor. Do not walk or drive through floodwater."
         ]
       },
       "citationId": "ready-flood"
@@ -263,7 +326,8 @@
           "Available information does not establish a recommendation. Follow official instructions."
         ]
       },
-      "citationId": "ready-alerts"
+      "citationId": "ready-alerts",
+      "citationIds": ["ready-tsunami"]
     }
   ]
 }

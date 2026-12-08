@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { AreaGeometry, RoutingGraph, SafePoint } from "../src/index.js";
-import { createRouter } from "../src/index.js";
+import { indexPolygon } from "../src/geo/polygon-index.js";
+import type { AreaGeometry, LngLat, RoutingGraph, SafePoint } from "../src/index.js";
+import { createRouter, distanceToPolygonBoundary, pointInPolygon } from "../src/index.js";
 
 const graph: RoutingGraph = {
   nodes: [
@@ -17,6 +18,26 @@ const point = (node: number): SafePoint => ({
   id: graph.nodes[node].id, coordinates: graph.nodes[node].coordinates,
   nodeId: graph.nodes[node].id, sourceId: "synthetic", kind: "assembly-area",
 });
+
+function referenceDepth(point: LngLat, hazardZone: AreaGeometry): number {
+  return pointInPolygon(point, hazardZone) ? distanceToPolygonBoundary(point, hazardZone) ?? 0 : 0;
+}
+
+function referenceDeeperM(shape: readonly LngLat[], hazardZone: AreaGeometry): number {
+  let deeperM = 0;
+  let last = referenceDepth(shape[0], hazardZone);
+  for (let index = 1; index < shape.length; index++) {
+    const [a, b] = [shape[index - 1], shape[index]];
+    const delta = ((b[0] - a[0] + 540) % 360) - 180;
+    const midpoint: LngLat = [((a[0] + delta / 2 + 540) % 360) - 180, (a[1] + b[1]) / 2];
+    for (const point of [midpoint, b]) {
+      const next = referenceDepth(point, hazardZone);
+      deeperM += Math.max(0, next - last - 0.01);
+      last = next;
+    }
+  }
+  return deeperM;
+}
 
 describe("router", () => {
   it("respects edge direction and reports the snapped distance when unreachable", () => {
@@ -78,5 +99,110 @@ describe("router", () => {
     expect(router.route({ ...start, closedEdgeIds: ["ad"] })).toMatchObject({ status: "ok", targetSafePointId: "c" });
     const computed = { ...point(2), kind: "computed-boundary-node" } as const;
     expect(createRouter(exitGraph, [computed], { hazardZone }).route(start)).toMatchObject({ status: "unreachable" });
+  });
+
+  it("matches full ring scans across the antimeridian, holes, overlapping polygons, and the pole", () => {
+    const hazardZone: AreaGeometry = {
+      type: "MultiPolygon",
+      coordinates: [
+        [
+          [[179, -2], [179.5, -2], [180, -2], [-179.5, -2], [-179, -2], [-179, 0],
+            [-179, 2], [-179.5, 2], [180, 2], [179.5, 2], [179, 2], [179, 0], [179, -2]],
+          [[179.7, -0.5], [-179.7, -0.5], [-179.7, 0.5], [179.7, 0.5], [179.7, -0.5]],
+        ],
+        [[[179.5, 0.75], [179.6, 0.75], [179.6, 1], [179.5, 1], [179.5, 0.75]]],
+        [[[10, 89], [20, 89], [20, 90], [10, 90], [10, 89]]],
+      ],
+    };
+    const index = indexPolygon(hazardZone);
+    const samples: LngLat[] = [
+      [179.49, 0.8], [179.51, 0.8], [179.7, 0], [180, 0], [-180, 1], [-178.99, 1],
+      [179 - 5e-11, 1], [179 - 2e-10, 1], [100, 90], [100, 89.999], [15, 89.9],
+    ];
+    for (const point of samples) {
+      expect(index.contains(point)).toBe(pointInPolygon(point, hazardZone));
+      expect(index.distanceToBoundary(point)).toBe(distanceToPolygonBoundary(point, hazardZone));
+    }
+    // A ring from a different polygon is the nearest boundary for this interior point.
+    const overlappingPolygon: AreaGeometry = { type: "Polygon", coordinates: hazardZone.coordinates[1] };
+    expect(referenceDepth(samples[0], hazardZone)).toBe(distanceToPolygonBoundary(samples[0], overlappingPolygon));
+  });
+
+  it("chooses the same shaped edges as the full-scan depth reference", () => {
+    const hazardZone: AreaGeometry = {
+      type: "Polygon",
+      coordinates: [[[-0.0002, 0.0008], [0.0002, 0.0008], [0.0002, 0.0012], [-0.0002, 0.0012], [-0.0002, 0.0008]]],
+    };
+    const start: LngLat = [-0.002, 0];
+    const end: LngLat = [0.002, 0];
+    const nodes = [
+      { id: "start", coordinates: start, elevationM: 0 },
+      { id: "end", coordinates: end, elevationM: 0 },
+    ];
+    const edges = [
+      // All vertices are outside, but the first midpoint is inside the hazard.
+      { id: "midpoint", lengthM: 100, coordinates: [start, [0.002, 0.002], end] as const },
+      // Both midpoints are outside, but the interior vertex is inside the hazard.
+      { id: "vertex", lengthM: 200, coordinates: [start, [0.0001, 0.001], end] as const },
+      { id: "clear", lengthM: 300, coordinates: [start, end] as const },
+    ].map((edge) => ({ ...edge, from: "start", to: "end", modes: ["walk"] as const, flags: [] }));
+    const target: SafePoint = { id: "end", nodeId: "end", coordinates: end, sourceId: "synthetic", kind: "assembly-area" };
+    const router = createRouter({ nodes, edges }, [target], { hazardZone });
+    const ranked = edges.map((edge) => ({ ...edge, deeperM: referenceDeeperM(edge.coordinates, hazardZone) }))
+      .sort((a, b) => a.deeperM - b.deeperM || a.lengthM - b.lengthM);
+    expect(ranked.map((edge) => edge.id)).toEqual(["clear", "vertex", "midpoint"]);
+    const closedEdgeIds: string[] = [];
+    for (const edge of ranked) {
+      expect(router.route({ start, mode: "walk", closedEdgeIds }))
+        .toMatchObject({ status: "ok", distanceM: edge.lengthM, coordinates: edge.coordinates });
+      closedEdgeIds.push(edge.id);
+    }
+  });
+
+  it("reroutes from the fix to the selected safe point and keeps the hazard preference", () => {
+    const oldStart: LngLat = [-0.003, 0];
+    const current: LngLat = [-0.002, 0];
+    const end: LngLat = [0.002, 0];
+    const other: LngLat = [-0.002, -0.001];
+    const nodes = [
+      { id: "old", coordinates: oldStart, elevationM: 0 },
+      { id: "current", coordinates: current, elevationM: 0 },
+      { id: "end", coordinates: end, elevationM: 0 },
+      { id: "other", coordinates: other, elevationM: 0 },
+    ];
+    const edges = [
+      { id: "original", from: "old", to: "end", lengthM: 500 },
+      { id: "clear", from: "current", to: "end", lengthM: 300 },
+      { id: "deep", from: "current", to: "end", lengthM: 100, coordinates: [current, [0, 0.001], end] as const },
+      { id: "nearby", from: "current", to: "other", lengthM: 10 },
+    ].map((edge) => ({ ...edge, modes: ["walk"] as const, flags: [] }));
+    const targets = nodes.slice(-2).map(({ id, coordinates }) => ({
+      id, nodeId: id, coordinates, sourceId: "synthetic", kind: "assembly-area" as const,
+    }));
+    const hazardZone: AreaGeometry = {
+      type: "Polygon",
+      coordinates: [[[-0.0002, 0.0008], [0.0002, 0.0008], [0.0002, 0.0012], [-0.0002, 0.0012], [-0.0002, 0.0008]]],
+    };
+    const router = createRouter({ nodes, edges }, targets, { hazardZone });
+    const walk = { mode: "walk" as const };
+    const previous = router.route({ ...walk, start: oldStart });
+    if (previous.status !== "ok") throw new Error("Expected the initial route");
+    expect(previous.targetSafePointId).toBe("end");
+    expect(router.route({ ...walk, start: current })).toMatchObject({ status: "ok", targetSafePointId: "other" });
+
+    const fix = { lon: current[0], lat: 0.00005, accuracyM: 6 };
+    expect(router.reroute(previous, fix, walk)).toMatchObject({
+      status: "ok", targetSafePointId: "end", pathNodeIds: ["current", "end"], distanceM: 300,
+    });
+    expect(router.reroute(previous, fix, { ...walk, closedEdgeIds: ["clear", "deep"] }))
+      .toMatchObject({ status: "unreachable", reason: "no-route" });
+    expect(router.reroute(previous, fix, walk, { maxSnapDistanceM: 5 }))
+      .toMatchObject({ status: "unreachable", reason: "off-graph" });
+    expect(router.reroute(previous, { ...fix, lat: 0.1 }, walk))
+      .toMatchObject({ status: "unreachable", reason: "off-graph" });
+    expect(router.reroute(previous, { ...fix, lon: NaN }, walk))
+      .toEqual({ status: "unreachable", reason: "invalid-position" });
+    expect(router.reroute({ ...previous, targetSafePointId: "missing" }, fix, walk))
+      .toMatchObject({ status: "unreachable", reason: "no-route" });
   });
 });

@@ -1,0 +1,27 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "synthetic-l29-1",
+      "properties": {
+        "hazard": "tsunami",
+        "origin": "wadnr",
+        "tsunamiSource": "local",
+        "zoneSemantics": "modeled-inundation"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-10.005, -0.003],
+            [-10.001, -0.003],
+            [-10.001, 0.005],
+            [-10.005, 0.005],
+            [-10.005, -0.003]
+          ]
+        ]
+      }
+    }
+  ]
+}

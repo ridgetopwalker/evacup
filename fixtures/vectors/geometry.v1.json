@@ -1055,6 +1055,39 @@
         "zoneStatus": "inside",
         "boundaryM": 0
       }
+    },
+    {
+      "id": "local-tsunami-zone-overrides-optional-outside-hazard-area",
+      "input": {
+        "point": [0.015, 0.015],
+        "zoneSet": {
+          "zones": [
+            {
+              "id": "optional-outside-hazard-area",
+              "sourceId": "synthetic-tsunami-zones",
+              "hazard": "tsunami",
+              "outsideHazard": true,
+              "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[0.01, 0.01], [0.03, 0.01], [0.03, 0.03], [0.01, 0.03], [0.01, 0.01]]]
+              }
+            },
+            {
+              "id": "local-xxl1",
+              "sourceId": "synthetic-tsunami-zones",
+              "hazard": "tsunami",
+              "tsunamiSource": "local",
+              "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[0, 0], [0.02, 0], [0.02, 0.02], [0, 0.02], [0, 0]]]
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "zoneStatus": "inside"
+      }
     }
   ]
 }

@@ -61,7 +61,10 @@ describe("rule properties", () => {
     }
     for (const timeWindowMinutes of [5, 25, 120]) {
       expect(evaluateRules(rulesV1, { ...situation, timeWindowMinutes }))
-        .toMatchObject({ action: "GO", mode: "foot", timeWindowMinutes });
+        .toMatchObject({
+          action: "GO_NOW", mode: "foot", timeWindowMinutes,
+          firstActions: [expect.stringContaining("about " + timeWindowMinutes + " minutes")],
+        });
     }
   });
 
@@ -71,6 +74,8 @@ describe("rule properties", () => {
     expect(result.action).toBe("STAY");
     expect(result.firstActions?.[0]).toMatch(/stay away from beaches/i);
     expect(evaluateRules(rulesV1, { ...situation, alerts: [fixtureAlert("watch")] }).action).toBe("NO_DATA");
+    expect(evaluateRules(rulesV1, { ...situation, zoneStatus: "unknown", alerts: [advisory, warning] }))
+      .toMatchObject({ action: "NO_DATA", matchedRuleId: "tsunami-warning-unknown-zone" });
   });
 
   it("rejects drive recommendations for a tornado even in a supplied custom table", () => {
@@ -105,6 +110,30 @@ describe("rule properties", () => {
     }
   });
 
+  it("requires flood-zone coverage alongside complete waterways and terrain data", async () => {
+    const tsunamiZones = await samplePack().loadZones();
+    const situation: Situation = {
+      ...base, hazard: "flood", location: [0, 0], alerts: [{
+        ...warning, info: [{ ...warning.info[0], event: "Flash Flood Warning" }],
+      }],
+    };
+    const floodPack = {
+      bounds: [-0.02, -0.02, 0.02, 0.02],
+      waterways: { type: "FeatureCollection", features: [] },
+      graph: { nodes: [
+        { id: "near", coordinates: [0, 0], elevationM: 12 },
+        { id: "farther", coordinates: [0.002, 0], elevationM: 15 },
+      ], edges: [] },
+    } as const;
+    expect(evaluateRules(rulesV1, { ...situation, floodPack: { ...floodPack, zones: tsunamiZones } }))
+      .toMatchObject({ action: "GO_NOW", avoidWater: true, reasons: [
+        "A flash flood warning applies here.",
+        "Pack data is insufficient to assess your location. Treat it as low-lying.",
+      ] });
+    expect(evaluateRules(rulesV1, { ...situation, floodPack: { ...floodPack, zones: { zones: [] } } }))
+      .toMatchObject({ action: "STAY", mode: "shelter" });
+  });
+
   it("fences off Exercise and Test alerts from live evaluation", () => {
     for (const type of ["exercise", "test"]) {
       const alert = fixtureAlert(type);
@@ -128,6 +157,8 @@ describe("rule properties", () => {
 
   it("resolves every row citation to a documented source ID", () => {
     const docs = readFileSync(new URL("../../../docs/RULES.md", import.meta.url), "utf8");
-    for (const row of rulesV1.rows) expect(docs).toContain('<a id="' + row.citationId + '"></a>');
+    for (const row of rulesV1.rows) for (const id of [row.citationId, ...(row.citationIds ?? [])]) {
+      expect(docs).toContain('<a id="' + id + '"></a>');
+    }
   });
 });

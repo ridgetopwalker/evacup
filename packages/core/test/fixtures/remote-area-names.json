@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "id": "synthetic",
+    "gazetteer": "Synthetic representative points",
+    "counties": "Synthetic county shapes",
+    "attribution": "EvacUp test fixture"
+  },
+  "radiusMi": 15,
+  "places": [
+    { "geoid": "2200001", "name": "Faraway", "state": "Louisiana", "kind": "city", "lat": 32, "lon": -92 }
+  ],
+  "counties": [
+    {
+      "geoid": "22001",
+      "name": "Remote Parish",
+      "state": "Louisiana",
+      "geometry": {
+        "type": "MultiPolygon",
+        "coordinates": [
+          [
+            [[-93, 30], [-92, 30], [-92, 31], [-93, 31], [-93, 30]],
+            [[-92.7, 30.2], [-92.7, 30.4], [-92.5, 30.4], [-92.5, 30.2], [-92.7, 30.2]]
+          ],
+          [
+            [[-91.5, 30.3], [-91.3, 30.3], [-91.3, 30.5], [-91.5, 30.5], [-91.5, 30.3]]
+          ]
+        ]
+      }
+    }
+  ]
+}

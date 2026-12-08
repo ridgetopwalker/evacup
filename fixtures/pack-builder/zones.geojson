@@ -1,0 +1,145 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "local-synthetic",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -124,
+              45.97
+            ],
+            [
+              -123.915,
+              45.97
+            ],
+            [
+              -123.915,
+              46.01
+            ],
+            [
+              -124,
+              46.01
+            ],
+            [
+              -124,
+              45.97
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "hazard": "tsunami",
+        "tsunamiSource": "local"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "distant-synthetic",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -123.965,
+              45.97
+            ],
+            [
+              -123.935,
+              45.97
+            ],
+            [
+              -123.935,
+              46.01
+            ],
+            [
+              -123.965,
+              46.01
+            ],
+            [
+              -123.965,
+              45.97
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "hazard": "tsunami",
+        "tsunamiSource": "distant"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "outside-hazard-synthetic",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -123.909,
+              45.98
+            ],
+            [
+              -123.88,
+              45.98
+            ],
+            [
+              -123.88,
+              46.01
+            ],
+            [
+              -123.909,
+              46.01
+            ],
+            [
+              -123.909,
+              45.98
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "hazard": "tsunami",
+        "outsideHazard": true
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "outside-bbox-synthetic",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -123.82,
+              45.93
+            ],
+            [
+              -123.81,
+              45.93
+            ],
+            [
+              -123.81,
+              45.97
+            ],
+            [
+              -123.82,
+              45.97
+            ],
+            [
+              -123.82,
+              45.93
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "hazard": "tsunami",
+        "tsunamiSource": "distant"
+      }
+    }
+  ]
+}

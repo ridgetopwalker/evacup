@@ -1,0 +1,185 @@
+import { readUnitsPreference, resolveUnits, type DistanceUnits } from "./units";
+import { createRouteProgressTracker, type LngLat, type RouteResult } from "@evacup/core";
+import type { RouteStep } from "../adapter/types";
+import { fillCopy, navCopy } from "./navCopy";
+
+/**
+ * Progress along a route the core router already returned.
+ *
+ * TODO(Sol): replace PlaceholderNavProgress with the core nav-progress API
+ * (current step from GPS, distance-to-turn, off-route, arrival, re-route).
+ * The UI must not grow its own routing or geometry engine.
+ */
+export interface NavProgress {
+  /** Index into the step list for the maneuver the user is approaching. */
+  currentStepIndex: number;
+  /** Metres until that maneuver. */
+  distanceToManeuverM: number;
+  offRoute: boolean;
+  arrived: boolean;
+  /** Position snapped to the route by core, when a live fix was applied. */
+  snappedPosition?: LngLat;
+  alongRouteDistanceM?: number;
+  distanceRemainingM?: number;
+}
+
+export interface NavProgressInput {
+  steps: readonly RouteStep[];
+  routeGeometry: readonly LngLat[];
+  /** Device position, if the user allowed location. Never sent to a server. */
+  position?: LngLat;
+  /** Horizontal accuracy in metres, when the fix reports it. */
+  accuracyM?: number;
+}
+
+export interface NavProgressProvider {
+  getProgress(input: NavProgressInput): NavProgress;
+}
+
+function firstManeuverIndex(steps: readonly RouteStep[]): number {
+  const idx = steps.findIndex((s) => s.maneuver && s.maneuver !== "start");
+  if (idx >= 0) return idx;
+  return steps.length ? 0 : 0;
+}
+
+/**
+ * Placeholder until Sol's progress API lands.
+ * Uses the first non-start step already returned by core, and that step's distanceM.
+ * Ignores live position.
+ */
+export class PlaceholderNavProgress implements NavProgressProvider {
+  getProgress(input: NavProgressInput): NavProgress {
+    const index = firstManeuverIndex(input.steps);
+    const step = input.steps[index];
+    return {
+      currentStepIndex: index,
+      distanceToManeuverM: step?.distanceM ?? 0,
+      offRoute: false,
+      arrived: step?.maneuver === "arrive",
+    };
+  }
+}
+
+/**
+ * Wraps core createRouteProgressTracker (312b50d). Falls back to the placeholder
+ * until a core route and a device fix are both available. Position stays on device.
+ */
+export class CoreNavProgress implements NavProgressProvider {
+  private tracker: ReturnType<typeof createRouteProgressTracker> | null = null;
+  constructor(route: Extract<RouteResult, { status: "ok" }> | null) {
+    if (route) {
+      try {
+        this.tracker = createRouteProgressTracker(route);
+      } catch {
+        this.tracker = null;
+      }
+    }
+  }
+  getProgress(input: NavProgressInput): NavProgress {
+    if (!this.tracker || !input.position) return new PlaceholderNavProgress().getProgress(input);
+    try {
+      const snap = this.tracker.update({
+        lat: input.position[1],
+        lon: input.position[0],
+        accuracyM: input.accuracyM ?? 0,
+      });
+      return {
+        currentStepIndex: snap.stepIndex,
+        distanceToManeuverM: snap.distanceToNextManeuverM,
+        offRoute: snap.offRoute,
+        arrived: snap.arrived,
+        snappedPosition: snap.snappedPosition,
+        alongRouteDistanceM: snap.alongRouteDistanceM,
+        distanceRemainingM: snap.distanceRemainingM,
+      };
+    } catch {
+      return new PlaceholderNavProgress().getProgress(input);
+    }
+  }
+}
+
+export let navProgress: NavProgressProvider = new PlaceholderNavProgress();
+
+export function setNavProgressProvider(provider: NavProgressProvider): void {
+  navProgress = provider;
+}
+
+
+export type { DistanceUnits };
+
+const FEET_PER_METER = 3.280839895;
+const METERS_PER_MILE = 1609.344;
+
+function trimNumber(n: number): string {
+  return String(Math.round(n * 10) / 10);
+}
+
+/**
+ * Short maneuver distance. Imperial: feet rounded to 10 ft under 1000 ft, then miles
+ * to one decimal ("400 ft", "0.3 mi"). Metric: metres / km as before.
+ */
+export function formatDistance(meters: number, units: DistanceUnits = resolveUnits(readUnitsPreference())): string {
+  if (!Number.isFinite(meters) || meters <= 0) return "";
+  if (units === "metric") {
+    if (meters >= 1000) {
+      const km = meters / 1000;
+      const n = km >= 10 ? Math.round(km) : Math.round(km * 10) / 10;
+      return `${n} km`;
+    }
+    const n = meters >= 100 ? Math.round(meters / 10) * 10 : Math.round(meters);
+    return `${n} m`;
+  }
+  const feet = meters * FEET_PER_METER;
+  if (feet < 1000) {
+    const n = Math.max(10, Math.round(feet / 10) * 10);
+    return `${n} ft`;
+  }
+  const mi = meters / METERS_PER_MILE;
+  return `${mi >= 10 ? Math.round(mi) : trimNumber(mi)} mi`;
+}
+
+export function streetOf(step: RouteStep | undefined): string {
+  return (step?.name ?? step?.edgeName ?? step?.ref ?? "").trim();
+}
+
+export function maneuverPhrase(step: RouteStep | undefined): string {
+  const street = streetOf(step);
+  switch (step?.maneuver) {
+    case "turn-left":
+      return street ? fillCopy(navCopy.turnLeftOnto, { street }) : navCopy.turnLeft;
+    case "turn-right":
+      return street ? fillCopy(navCopy.turnRightOnto, { street }) : navCopy.turnRight;
+    case "continue":
+      return street ? fillCopy(navCopy.continueOnStreet, { street }) : (step?.instruction ?? "").replace(/\.$/, "");
+    case "arrive":
+      return "";
+    case "u-turn":
+      return (step?.instruction ?? "").replace(/\.$/, "").trim();
+    default: {
+      const text = (step?.instruction ?? "").replace(/\.$/, "").trim();
+      return text;
+    }
+  }
+}
+
+/** Banner line using Lawyer-cleared patterns. */
+export function maneuverBannerText(
+  step: RouteStep | undefined,
+  distanceToManeuverM: number,
+  opts: { destinationName?: string; inHazardZone?: boolean; offRoute?: boolean; routeFound?: boolean; noRoute?: boolean } = {},
+): string {
+  if (opts.noRoute) return navCopy.noRoute;
+  if (opts.offRoute) return navCopy.offRouteFinding;
+  if (opts.routeFound) return navCopy.newRouteFound;
+  if (step?.maneuver === "arrive") {
+    const point = (opts.destinationName ?? "").trim() || "the evacuation point";
+    const base = fillCopy(navCopy.arrived, { "point name": point });
+    return opts.inHazardZone ? `${base} ${navCopy.arrivedInHazard}` : base;
+  }
+  const phrase = maneuverPhrase(step);
+  const distance = formatDistance(distanceToManeuverM);
+  if (step?.maneuver === "continue" || !distance) return phrase;
+  if (!phrase) return "";
+  const lowered = phrase.charAt(0).toLowerCase() + phrase.slice(1);
+  return fillCopy(navCopy.bannerInDistance, { distance, maneuver: lowered });
+}

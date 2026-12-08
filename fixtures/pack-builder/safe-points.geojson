@@ -1,0 +1,68 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "assembly-east",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -123.9,
+          45.99
+        ]
+      },
+      "properties": {
+        "kind": "assembly-area",
+        "name": "Synthetic East Assembly Area",
+        "official": true
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "assembly-island",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -123.89,
+          46.03
+        ]
+      },
+      "properties": {
+        "kind": "assembly-area",
+        "name": "Synthetic Isolated Assembly Area",
+        "official": true
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "planned-ves",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -123.92,
+          45.99
+        ]
+      },
+      "properties": {
+        "kind": "ves",
+        "official": true,
+        "built": false
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "point-outside",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -123.83,
+          45.99
+        ]
+      },
+      "properties": {
+        "kind": "assembly-area",
+        "official": true
+      }
+    }
+  ]
+}

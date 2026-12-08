@@ -1,0 +1,37 @@
+{
+  "zones": [
+    {
+      "id": "bay-local-strip",
+      "hazard": "tsunami",
+      "tsunamiSource": "local",
+      "sourceId": "synthetic-bay",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -122.46,
+              37.79
+            ],
+            [
+              -122.445,
+              37.79
+            ],
+            [
+              -122.445,
+              37.808
+            ],
+            [
+              -122.46,
+              37.808
+            ],
+            [
+              -122.46,
+              37.79
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

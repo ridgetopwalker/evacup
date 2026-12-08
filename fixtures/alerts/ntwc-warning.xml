@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>synthetic-ntwc-warning</identifier>
+  <sender>ntwc-fixture@example.invalid</sender>
+  <sent>2026-01-02T02:00:00Z</sent>
+  <status>Actual</status>
+  <msgType>Alert</msgType>
+  <scope>Public</scope>
+  <info>
+    <category>Geo</category>
+    <event>Tsunami Warning</event>
+    <urgency>Immediate</urgency>
+    <severity>Severe</severity>
+    <certainty>Likely</certainty>
+    <expires>2026-01-02T04:00:00Z</expires>
+    <headline> SYNTHETIC Tsunami Warning &amp; drill </headline>
+    <description><![CDATA[SYNTHETIC <coastal> exercise text.
+Second line.]]></description>
+    <instruction>  Follow the fictional drill procedure.&#10;</instruction>
+    <area>
+      <areaDesc>Washington coast; northern Oregon coast</areaDesc>
+      <circle>50.0,-140.0 0.0</circle>
+    </area>
+  </info>
+</alert>

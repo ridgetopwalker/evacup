@@ -1,0 +1,34 @@
+{
+  "nodes": [
+    {
+      "id": "start",
+      "coordinates": [
+        -122.455,
+        37.8
+      ],
+      "elevationM": 8
+    },
+    {
+      "id": "end",
+      "coordinates": [
+        -122.441,
+        37.805
+      ],
+      "elevationM": 40
+    }
+  ],
+  "edges": [
+    {
+      "id": "start-end",
+      "from": "start",
+      "to": "end",
+      "lengthM": 1400,
+      "modes": [
+        "walk",
+        "drive"
+      ],
+      "flags": [],
+      "name": "Bay Ridge Road"
+    }
+  ]
+}

@@ -1,0 +1,1427 @@
+import { t } from "./i18n/en";
+import type { EvacCoreAdapter, EvacPoint, LngLat, MapLayerData, RouteView, ScenarioId, WeatherView } from "./adapter/types";
+import { GPS_FLOOD_FIXTURE_LOCATION, GPS_FLOOD_ZONE_PACK, GPS_NOT_LOW_LYING_PACK } from "./adapter/floodFixtures";
+import { toLowLyingAnswer } from "./adapter/floodDistant";
+import { loadLayerVisibility, toggleLayer } from "./map/layerPrefs";
+import type { LayerVisibility, MapLayerId } from "./map/layers";
+import { syncLayerToggles } from "./ui/mapOverlays";
+import { browserStore, type KeyValueStore } from "./adapter/storage";
+import { aboutBackHref, parseRoute, type ParsedRoute } from "./router";
+import { decisionScreen } from "./screens/decision";
+import { navDesktopScreen, navPhoneScreen } from "./screens/nav";
+import { licencesScreen } from "./screens/licences";
+import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./screens/other";
+import { phoneShell, type FrameOpts } from "./screens/shell";
+import { esc } from "./ui/html";
+import { mountMap, type MapHandle } from "./ui/map";
+import { pointCardHtml } from "./map/pointCard";
+import { bindNavToast, bindNavViewSwitch, showNavToast, updateNavCard, updateNavDestination } from "./nav/navDom";
+import {
+  chooseDestinationEnabled,
+  choosablePoints,
+  clearChosen,
+  getChosenId,
+  getPendingChange,
+  setChosenId,
+  setPendingChange,
+  takeDestToast,
+} from "./tabs/destination";
+import { chooserScreen, confirmPick, type ChooserRow } from "./tabs/destinationUi";
+import { fillTemplate, tabsCopy } from "./tabs/tabsCopy";
+import { getNavView } from "./tabs/navSession";
+import type { NavToast } from "./screens/nav";
+import { distanceDirectionText, sortNearestFirst } from "./tabs/pointsFix";
+import { coordinates, createLocationSource, type DeviceFix, type LocationStatus } from "./location/locationSource";
+import { areaCopy } from "./area/areaCopy";
+import { createAreaState, sameArea, type AreaPack, type AreaState } from "./area/areaState";
+import { areaPickerScreen, areaResults, areaSuggestionHtml, closeLocationInstructions, homeAreaHtml, mapAreaHtml, mapLocateHtml, navAreaSuggestion, showLocationInstructions } from "./area/areaUi";
+import type { PracticeTools } from "./testing/practiceTools";
+import { bindDangerZoneToggles, registerDangerZoneMap, syncDangerZoneToggles, unregisterDangerZoneMap } from "./ui/dangerZoneToggle";
+import { bindLiveNav, bindVoiceToggle, type LiveNavSession, type NavFixDetail } from "./nav/liveNav";
+import { getLastWalkRoute, noRouteView, rerouteWalk, routeViewFromCore } from "./adapter/coreAdapter";
+import { CoreNavProgress, navProgress, setNavProgressProvider } from "./nav/navProgress";
+import { aboutScreen } from "./screens/credits";
+import { settingsScreen } from "./screens/settings";
+import { layerRowsHtml } from "./screens/nav";
+import { writeUnitsPreference, type UnitsPreference } from "./nav/units";
+import { homeTabScreen, withTabChrome } from "./tabs/homeTabs";
+import { mapTabScreen } from "./tabs/mapTab";
+import { moreTabScreen } from "./tabs/moreTab";
+import { goNowStartScreen } from "./tabs/startScreen";
+import { detailsScreen } from "./tabs/detailsScreen";
+import type { AlertState } from "./tabs/alertState";
+import { allowHideTestNotice, bannerVisible, loadShowTestNotice } from "./tabs/testNotice";
+import { arrivalApplies, clearArrival, loadArrival } from "./tabs/arrival";
+import { ensureNavSession, isNavActive, isStartCardOpen, startNavSession } from "./tabs/navSession";
+import { chromeBarsHtml, fitTabLabels, officialAlertBannerHtml, scenarioQuery, testBannerFlowHtml } from "./tabs/shellChrome";
+import { backHeaderHtml, bindTabsInteractions, loadAlertState, maybeCloseStartCardByDistance, previousTabHref, type ChromeSpec } from "./tabs/appTabs";
+import { bindNavNoticeControls, isOutsidePackBounds, reexpandNoRoute, setNoRouteCollapsed, syncNoRouteControls, updateOutsideNotice } from "./nav/navNotices";
+import { isOfficialAlert, isTsunamiAlert } from "./tabs/alertState";
+
+const DESKTOP_MIN_WIDTH = 900;
+
+export interface AppHandle {
+  render: () => Promise<void>;
+  destroy: () => void;
+}
+
+export interface BindOpts {
+  core: EvacCoreAdapter;
+  render: () => Promise<void>;
+  /** Called after a layer toggle changes; applies visibility to the mounted map. */
+  onLayersChanged?: (visibility: LayerVisibility) => void;
+  store?: KeyValueStore;
+  onAccordionOpen?: (acc: HTMLElement) => void | Promise<void>;
+  onDownloadMaps?: () => void | Promise<void>;
+  getPointLocation?: () => Promise<LngLat | undefined>;
+}
+
+function setOpen(el: Element, open: boolean) {
+  el.classList.toggle("open", open);
+  const btn = el.querySelector<HTMLElement>("[aria-expanded]");
+  if (btn) btn.setAttribute("aria-expanded", String(open));
+}
+
+/** Row expand, sheet, settings toggle, and add-point form. Exported for tests. */
+export function bindInteractions(root: HTMLElement, opts: BindOpts): void {
+  root.querySelectorAll<HTMLInputElement>("[data-units-option]").forEach((input) => {
+    input.addEventListener("change", () => {
+      if (!input.checked) return;
+      const value = input.value;
+      if (value === "automatic" || value === "imperial" || value === "metric") {
+        writeUnitsPreference(value as UnitsPreference);
+      }
+    });
+  });
+
+  const { core, render } = opts;
+  bindDangerZoneToggles(root);
+  syncDangerZoneToggles(root);
+  root.querySelectorAll<HTMLButtonElement>("[data-layer-toggle]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.layerToggle as MapLayerId;
+      const next = toggleLayer(id, opts.store ?? browserStore());
+      syncLayerToggles(root, next);
+      opts.onLayersChanged?.(next);
+    });
+  });
+  root.querySelectorAll<HTMLButtonElement>(".acc-row").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const acc = btn.closest(".acc");
+      if (!acc) return;
+      const open = !acc.classList.contains("open");
+      setOpen(acc, open);
+      if (open) void opts.onAccordionOpen?.(acc as HTMLElement);
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-download-maps]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      void opts.onDownloadMaps?.();
+    });
+  });
+  root.querySelectorAll<HTMLElement>("[data-sheet-toggle]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sheet = btn.closest(".sheet-slim");
+      if (sheet) setOpen(sheet, !sheet.classList.contains("open"));
+    });
+  });
+  const toggle = root.querySelector<HTMLElement>("[data-toggle-autodownload]");
+  if (toggle) {
+    const flip = async (e: Event) => {
+      e.stopPropagation();
+      const on = toggle.getAttribute("aria-checked") !== "true";
+      toggle.setAttribute("aria-checked", String(on));
+      toggle.setAttribute("aria-label", `${t("autoDownloadState")}, ${on ? t("on") : t("off")}`);
+      toggle.classList.toggle("off", !on);
+      await core.setAutoDownload(on);
+    };
+    toggle.addEventListener("click", (e) => void flip(e));
+  }
+  const addBtn = root.querySelector<HTMLElement>("[data-add-point]");
+  const form = root.querySelector<HTMLFormElement>("#add-point-form");
+  if (addBtn && form) {
+    let saving = false;
+    addBtn.addEventListener("click", () => {
+      form.hidden = false;
+      form.querySelector<HTMLInputElement>("input")?.focus();
+    });
+    form.querySelector<HTMLElement>("[data-cancel-add]")?.addEventListener("click", () => {
+      form.hidden = true;
+      addBtn.focus();
+    });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = form.querySelector<HTMLInputElement>("input");
+      const name = input?.value.trim() ?? "";
+      if (!name || saving) return;
+      saving = true;
+      try {
+        const location = await opts.getPointLocation?.();
+        await core.addCustomPoint(location ? { name, location } : { name });
+        await render();
+      } finally {
+        saving = false;
+      }
+    });
+  }
+}
+
+function titleFor(name: string): string {
+  const t: Record<string, string> = {
+    home: "EvacUp",
+    area: `${areaCopy.C1} · EvacUp`,
+    go: "GO · EvacUp",
+    "go-now": "GO NOW · EvacUp",
+    nav: "Route to high ground · EvacUp",
+    stay: "STAY · EvacUp",
+    alert: "Alert detail · EvacUp",
+    practice: "Practice · EvacUp",
+    points: "My evacuation points · EvacUp",
+    maps: "Offline maps · EvacUp",
+    "no-data": "Not enough data · EvacUp",
+    about: "About · EvacUp",
+    licences: "Open-source licences · EvacUp",
+    layers: "Layers · EvacUp",
+    credits: "About · EvacUp",
+    flood: "Flash-flood warning · EvacUp",
+    distant: "Distant tsunami warning · EvacUp",
+  };
+  return t[name] ?? "EvacUp";
+}
+
+
+const OFFLINE_MAPS_CACHE = "evacup-offline-maps";
+
+async function saveOfflineMaps(core: EvacCoreAdapter): Promise<void> {
+  const urls = await core.listOfflineMapUrls();
+  if (typeof caches !== "undefined" && urls.length) {
+    const cache = await caches.open(OFFLINE_MAPS_CACHE);
+    await Promise.all(
+      urls.map(async (url) => {
+        const hit = await cache.match(url);
+        if (hit) return;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error("offline map file failed");
+        await cache.put(url, res);
+      }),
+    );
+  }
+  await core.markOfflineMapsSaved();
+}
+
+/** Old collapse / "Map only" state. Dropped by the map-first layout (Sean 12:42 PT); clear any saved copy. */
+const LEGACY_NAV_CHROME_KEY = "evacup.nav.chrome.v1";
+
+function clearLegacyNavChrome(): void {
+  try {
+    globalThis.localStorage?.removeItem(LEGACY_NAV_CHROME_KEY);
+  } catch {
+    // Restricted storage: nothing to clear.
+  }
+}
+
+/** Create the PWA app. `render` is token-cancelled so a stale route or map does not overwrite a newer one. */
+export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { desktopMinWidth?: number }): AppHandle {
+  const desktopMin = opts?.desktopMinWidth ?? DESKTOP_MIN_WIDTH;
+  let unmountMap: (() => void) | null = null;
+  let liveNav: LiveNavSession | null = null;
+  let setMapVisibility: ((v: LayerVisibility) => void) | null = null;
+  let renderSeq = 0;
+  let lastDesktop = typeof window !== "undefined" && window.innerWidth >= desktopMin;
+  let destroyed = false;
+  let tabsCleanup: (() => void) | null = null;
+  let disposeDestinationDialog: (() => void) | undefined;
+  let packBounds: readonly [number, number, number, number] | undefined;
+  /** Active route view held for the current navigation trip (including GPS-start reroutes). */
+  let activeRoute: RouteView | null = null;
+
+  const packPromise: Promise<AreaPack> = core.getAreaPack?.() ?? core.getMapPack().then((pack) => ({
+    packId: pack.name, region: pack.regionName,
+  }));
+  let area: AreaState | undefined;
+  let areaReason: LocationStatus | undefined;
+  let areaBack: string | undefined;
+  let areaQuery = "";
+  let browseOutside = false;
+  let areaBusy = false;
+  let requestVersion = 0;
+  let requiredGuard = false;
+  let quietHash: string | undefined;
+  let skipNextQuietRead = false;
+  let tools: PracticeTools | undefined;
+  let startTools: Promise<PracticeTools> | undefined;
+  let mapHandle: MapHandle | undefined;
+  let queuedLocate: DeviceFix | undefined;
+  let locationZone: string | undefined;
+  let currentRoute: ParsedRoute | undefined;
+  let activeRouteHasFix = false;
+  let startingRoute = false;
+  let navArrived = false;
+  let navWatchBound = false;
+  let stopNavigationWatch: (() => void) | undefined;
+  let refreshAreaUi = () => {};
+  let refreshToolsUi = () => {};
+
+  const locationSource = createLocationSource((fix) => isOutsidePackBounds(fix.lat, fix.lon, packBounds));
+  const stopAreaFixes = locationSource.subscribe((result) => {
+    if (result.status === "granted") browseOutside = false;
+    area?.accept(result);
+    locationZone = undefined;
+    refreshAreaUi();
+    if (result.status === "granted" && core.getAreaZoneStatus && root.querySelector("[data-home-area]")) {
+      void core.getAreaZoneStatus([result.fix.lon, result.fix.lat]).then((zone) => {
+        if (destroyed || locationSource.current() !== result) return;
+        locationZone = zone === "inside" ? t("inZone") : zone === "outside" ? t("outsideZone") : undefined;
+        refreshAreaUi();
+      }).catch(() => undefined);
+    }
+  });
+  const currentFix = () => locationSource.current()?.fix;
+  const routingStart = () => coordinates(currentFix());
+  const inPackFix = () => locationSource.current()?.status === "granted" ? currentFix() : undefined;
+  function centerOnFix(fix: DeviceFix) {
+    if (mapHandle) mapHandle.easeToCenter?.([fix.lon, fix.lat]);
+    else queuedLocate = fix;
+  }
+
+  function withoutMapFocus(href: string) {
+    const [screen, raw] = href.split("?");
+    if (screen !== "#/map" || !raw) return href;
+    const query = new URLSearchParams(raw);
+    query.delete("focus");
+    return query.size ? `${screen}?${query}` : screen;
+  }
+
+  function closePicker() {
+    const route = currentRoute ?? parseRoute(location.hash, location.search);
+    const back = areaBack ?? `#/${route.from === "map" ? "map" : "home"}${scenarioQuery(route.scenario, route.practice)}`;
+    if (requiredGuard) {
+      window.removeEventListener("popstate", guardArea);
+      requiredGuard = false;
+    }
+    areaBack = undefined;
+    areaQuery = "";
+    areaReason = undefined;
+    navigateHash(withoutMapFocus(back), true);
+  }
+
+  function openPicker(reason?: LocationStatus, from?: ParsedRoute) {
+    const route = from ?? parseRoute(location.hash, location.search);
+    if (route.name !== "area") {
+      areaBack = location.hash || "#/home";
+      areaQuery = "";
+    }
+    areaReason = reason;
+    navigateHash(`#/area${scenarioQuery(route.scenario, route.practice, { from: route.name === "map" ? "map" : "home" })}`);
+  }
+
+  async function requestArea(intent: "tap" | "granted-only", route: ParsedRoute, locate = false) {
+    const version = ++requestVersion;
+    const requestedHash = location.hash;
+    let requested = false;
+    const result = await locationSource.read(intent, () => {
+      requested = true;
+      areaBusy = true;
+      refreshAreaUi();
+      if (route.name === "area") void render();
+    });
+    if (version !== requestVersion || destroyed) return;
+    areaBusy = false;
+    if (requestedHash !== location.hash) {
+      refreshAreaUi();
+      return;
+    }
+    if (result.status === "granted") {
+      const live = area?.live();
+      const different = Boolean(live && area?.selected() && !sameArea(live, area.selected()));
+      if (intent === "tap" && live && area) {
+        if (different) area.suggestLive();
+        else area.select(live, result.fix.source === "device" ? "detected" : "demo");
+      }
+      if (route.name === "area") {
+        if (different) {
+          areaReason = undefined;
+          void render();
+        } else if (area?.selected()) {
+          skipNextQuietRead = true;
+          closePicker();
+        }
+      } else {
+        refreshAreaUi();
+        if (locate) centerOnFix(result.fix);
+      }
+    } else if (intent === "tap" || requested) {
+      areaReason = result.status;
+      if (route.name === "area") void render();
+      else if (!isNavActive() && (intent === "tap" || !area?.isOfficial())) {
+        openPicker(result.status, route);
+        if (locate && result.status === "denied") showInstructionsOnRender = true;
+      }
+    }
+    refreshAreaUi();
+  }
+
+  let showInstructionsOnRender = false;
+  const onAreaAction = (event: Event) => {
+    const target = (event.target as HTMLElement | null)?.closest<HTMLElement>(import.meta.env.VITE_TEST_TOOLS === "1"
+      ? "[data-area-action], [data-area-pick], [data-drive-action]" : "[data-area-action], [data-area-pick]");
+    if (!target || !currentRoute || !area) return;
+    if (target.dataset.areaPick !== undefined) {
+      const choice = area.options[Number(target.dataset.areaPick)];
+      if (!choice) return;
+      requestVersion += 1;
+      skipNextQuietRead = areaBusy;
+      areaBusy = false;
+      browseOutside = locationSource.current()?.status === "outside";
+      area.select(choice, "chosen");
+      closePicker();
+    }
+    if (import.meta.env.VITE_TEST_TOOLS === "1" && target.dataset.driveAction) tools?.action(target.dataset.driveAction);
+    switch (target.dataset.areaAction) {
+      case "open": openPicker(); break;
+      case "read":
+        target.closest("dialog")?.remove();
+        void requestArea("tap", currentRoute);
+        break;
+      case "locate": {
+        const fix = inPackFix();
+        if (fix) centerOnFix(fix);
+        else void requestArea("tap", currentRoute, true);
+        break;
+      }
+      case "switch": {
+        const suggestion = area.suggestion();
+        if (!suggestion || (isNavActive() && !navArrived)) break;
+        const source = currentFix()?.source;
+        area.select(suggestion, tools?.active() || source === "demo" || source === "sim" ? "demo" : "detected");
+        if (currentRoute.name === "area") {
+          skipNextQuietRead = true;
+          closePicker();
+        } else if (currentRoute.name === "map" && currentRoute.focus) navigateHash(withoutMapFocus(location.hash), true);
+        else void render();
+        break;
+      }
+      case "keep":
+        area.keep();
+        refreshAreaUi();
+        break;
+      case "instructions": showLocationInstructions(root, target); break;
+      case "close-instructions": closeLocationInstructions(target.closest("dialog")!); break;
+      case "clear": {
+        const input = root.querySelector<HTMLInputElement>("[data-area-search]");
+        if (input) {
+          input.value = "";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.focus();
+        }
+        break;
+      }
+    }
+  };
+  const onSpeed = (event: Event) => {
+    const input = event.target as HTMLInputElement;
+    if (input.name === "drive-speed" && input.checked) tools?.setSpeed(Number(input.value));
+  };
+  const guardArea = () => {
+    if (!requiredGuard || area?.selected()) return;
+    if (!location.hash.startsWith("#/area")) history.replaceState(null, "", "#/area");
+    history.pushState(null, "", location.href);
+  };
+  root.addEventListener("click", onAreaAction);
+  if (import.meta.env.VITE_TEST_TOOLS === "1") root.addEventListener("change", onSpeed);
+
+  const navigateHash = (hash: string, replace?: boolean) => {
+    if (replace) location.replace(hash);
+    else location.hash = hash;
+  };
+
+  function clearMap() {
+    if (unmountMap) {
+      unmountMap();
+      unmountMap = null;
+    }
+    liveNav?.destroy();
+    liveNav = null;
+    setMapVisibility = null;
+    mapHandle = undefined;
+  }
+
+  function clearNavigationWatch() {
+    stopNavigationWatch?.();
+    stopNavigationWatch = undefined;
+  }
+
+  function clearDestinationDialog() {
+    disposeDestinationDialog?.();
+    disposeDestinationDialog = undefined;
+  }
+
+  function pickDestination(
+    point: EvacPoint,
+    context: Parameters<typeof confirmPick>[2],
+    commit: Parameters<typeof confirmPick>[3],
+  ) {
+    if (root.querySelector("[data-risk-scrim], [data-hazard-scrim]")) return;
+    disposeDestinationDialog = confirmPick(root, point, context, commit);
+  }
+
+  /** The one Map screen: area view, evacuation points, optional focus and the point card. */
+  async function mountMapScreen(
+    el: HTMLElement,
+    points: EvacPoint[],
+    fix: DeviceFix | null,
+    focus: EvacPoint | undefined,
+    layers: MapLayerData,
+    ctx: { warning: boolean; alertActive: boolean; nearestId?: string; scenario: ScenarioId; practice: boolean },
+    seq: number,
+  ): Promise<void> {
+    const host = el.closest<HTMLElement>(".tab-map") ?? el.parentElement!;
+    const custom = points.filter((p) => p.kind === "custom" && p.location);
+    let handle: MapHandle | undefined;
+    const closeCard = () => {
+      host.querySelectorAll("[data-map-point-card],[data-poi-card]").forEach((c) => c.remove());
+      host.dataset.cardOpen = "0";
+    };
+    const showCard = (p: EvacPoint, moveFocus: boolean) => {
+      closeCard();
+      host.insertAdjacentHTML("beforeend", pointCardHtml(p, distanceDirectionText(fix, p.location), { canGo: chooseDestinationEnabled(), warning: ctx.warning }));
+      host.dataset.cardOpen = "1";
+      const card = host.querySelector<HTMLElement>("[data-map-point-card]");
+      card?.querySelector("[data-point-card-close]")?.addEventListener("click", closeCard);
+      if (moveFocus) card?.querySelector<HTMLElement>("[data-point-name]")?.focus({ preventScroll: true });
+    };
+    // Go here = the GO NOW tab with this destination. No Warning: the start screen (never one-tap nav).
+    // Warning: straight to the nav start card. A hazard-zone point in a Warning needs a confirm first.
+    host.addEventListener("click", (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-point-go]");
+      if (!btn || !chooseDestinationEnabled()) return;
+      const p = points.find((x) => x.id === btn.dataset.pointGoId);
+      if (!p) return;
+      pickDestination(p, { alertActive: ctx.alertActive, nearestId: ctx.nearestId, currentId: getChosenId() ?? ctx.nearestId }, (usedHistory) => {
+        setChosenId(p.id);
+        navigateHash(
+          ctx.warning
+            ? `#/nav${scenarioQuery(ctx.scenario, ctx.practice, { start: "1" })}`
+            : `#/start${scenarioQuery(ctx.scenario, ctx.practice)}`,
+          usedHistory,
+        );
+      });
+    });
+    handle = await mountMap(el, undefined, {
+      layers,
+      ...(focus?.location ? { focus: { location: focus.location, name: focus.name } } : {}),
+      visibility: loadLayerVisibility(),
+      areaCenter: area?.current()?.center,
+      customPoints: {
+        type: "FeatureCollection",
+        features: custom.map((p) => ({
+          type: "Feature" as const,
+          properties: { id: p.id, name: p.name },
+          geometry: { type: "Point" as const, coordinates: [p.location![0], p.location![1]] },
+        })),
+      },
+      onPointTap: (id) => {
+        const p = points.find((x) => x.id === id);
+        if (!p) return;
+        showCard(p, true);
+        if (p.location) handle?.focusPoint?.(p.location, p.name);
+      },
+    });
+    if (seq !== renderSeq || destroyed) {
+      handle.destroy();
+      return;
+    }
+    registerDangerZoneMap(handle);
+    mapHandle = handle;
+    if (queuedLocate) {
+      centerOnFix(queuedLocate);
+      queuedLocate = undefined;
+    }
+    const detachTools = tools?.attachMap(handle);
+    refreshAreaUi();
+    unmountMap = () => {
+      detachTools?.();
+      unregisterDangerZoneMap(handle!);
+      handle!.destroy();
+    };
+    host.querySelector<HTMLElement>("[data-map-compass]")?.addEventListener("click", () => handle?.setBearing?.(0));
+    if (focus) {
+      // The camera focus is applied by mountMap on load (opts.focus).
+      host.querySelector("[data-point-card-close]")?.addEventListener("click", closeCard);
+      host.querySelector<HTMLElement>("[data-point-name]")?.focus({ preventScroll: true });
+    }
+  }
+
+  /**
+   * The route for this trip: the chosen destination when there is one (this trip only), else the
+   * nearest official assembly area. Never clears a chosen destination while a live route exists.
+   */
+  async function resolveRoute(scenario: ScenarioId, start = routingStart()): Promise<RouteView> {
+    const chosen = getChosenId();
+    if (chosen) {
+      const alt = await core.getRouteTo(chosen, start);
+      if (!alt.noRoute) return alt;
+      if (!activeRoute) clearChosen();
+    }
+    return core.getRoute(scenario, start);
+  }
+
+  async function render(): Promise<void> {
+    if (destroyed) return;
+    clearDestinationDialog();
+    const seq = ++renderSeq;
+    let route = parseRoute(location.hash, location.search);
+    const frame: FrameOpts = { frame: route.frame, mockPill: route.frame };
+    document.body.classList.toggle("framed", route.frame);
+    try {
+
+    const pack = await packPromise;
+    if (seq !== renderSeq || destroyed) return;
+    packBounds = pack.bounds;
+    area ??= createAreaState(pack);
+    if (!area.selected()) {
+      if (route.name !== "area") {
+        history.replaceState(null, "", `#/area${scenarioQuery(route.scenario, false)}`);
+        route = { ...route, name: "area", practice: false, from: undefined };
+      }
+      if (!requiredGuard) {
+        history.pushState(null, "", location.href);
+        requiredGuard = true;
+        window.addEventListener("popstate", guardArea);
+      }
+    }
+    if (import.meta.env.VITE_TEST_TOOLS === "1" && currentRoute?.name !== route.name) tools?.screenChanged();
+    currentRoute = route;
+    const practice = route.practice;
+    const scenario: ScenarioId = route.name === "go" || route.name === "go-now" || route.name === "stay"
+      ? route.name : route.scenario;
+    // The existing go-now Practice link selects the exercise fixture. Other
+    // official scenarios still interrupt Practice, including Watch/Advisory.
+    const getAlert = async () => {
+      const realAlert = practice && scenario !== "go-now"
+        ? await loadAlertState(core, scenario, false) : undefined;
+      return realAlert && isOfficialAlert(realAlert.kind)
+        ? realAlert : loadAlertState(core, scenario, practice);
+    };
+    // For a live nav start, resolve the route first. Practice tools need the
+    // latest official-alert status before they can supply a position.
+    const deferAlert = route.name === "nav" && !practice && !tools?.active();
+    const reconciledAlert = deferAlert ? undefined : await getAlert();
+    if (seq !== renderSeq || destroyed) return;
+    if (reconciledAlert) area.setOfficial(isOfficialAlert(reconciledAlert.kind));
+    let interruptedDemo = false;
+    if (import.meta.env.VITE_TEST_TOOLS === "1") {
+      startTools ??= import("./testing/practiceTools").then(({ createPracticeTools }) => createPracticeTools({
+        core, pack, location: locationSource, refresh: () => refreshToolsUi(),
+        onDemoOff: () => {
+          area?.clearFix();
+          locationZone = undefined;
+          refreshAreaUi();
+          if (!stopNavigationWatch) void locationSource.read("granted-only");
+        },
+        showDrive: (navigating) => {
+          const name = navigating ? "nav" : "map";
+          if (currentRoute?.name !== name) navigateHash(`#/${name}${scenarioQuery(currentRoute?.scenario ?? "safe", true)}`);
+        },
+        activeGeometry: () => isNavActive() && activeRoute && !activeRoute.noRoute && !activeRoute.outsideArea
+          ? activeRoute.geometry : undefined,
+      }));
+      tools = await startTools;
+      if (destroyed) { tools.destroy(); return; }
+      if (seq !== renderSeq) return;
+      const official = isOfficialAlert(reconciledAlert?.kind ?? "none-fresh");
+      interruptedDemo = tools.active() && official;
+      tools.reconcile(practice || route.name === "practice", official);
+    }
+    const willQuietRead = area.selected() && ["home", "go", "go-now", "stay", "no-data", "map"].includes(route.name)
+      && quietHash !== location.hash && !tools?.active() && !browseOutside;
+    if (willQuietRead) {
+      quietHash = location.hash;
+      if (!skipNextQuietRead) void requestArea("granted-only", route);
+      skipNextQuietRead = false;
+    }
+
+    let alert: AlertState = { kind: "none-fresh", fresh: true, alertId: null, eventName: "", issuerLine: "" };
+    const areaChrome = () => {
+      const selected = area?.current();
+      return selected && area ? { area: selected, setup: area, busy: areaBusy, demo: tools?.active() ?? false,
+        located: inPackFix(), official: isOfficialAlert(alert.kind) } : undefined;
+    };
+    const mapHref = `#/map${scenarioQuery(scenario, practice, { from: "home" })}`;
+    let homeZone: string | undefined;
+    let warningTakeover = false;
+    let html = "";
+    let chrome: ChromeSpec = { kind: "none" };
+    let routeView: RouteView | undefined;
+    let layerData: MapLayerData | undefined;
+    let weather: WeatherView | undefined;
+    let mapPoints: EvacPoint[] = [];
+    let mapFix: DeviceFix | null = null;
+    let mapFocus: EvacPoint | undefined;
+    let finding: EvacPoint | undefined;
+    let chooser: { points: EvacPoint[]; from: "start" | "nav" | "details"; alertActive: boolean; nearestId: string | undefined; activeId: string | undefined; scenario: ScenarioId; practice: boolean } | undefined;
+    switch (route.name) {
+      case "area": {
+        alert = reconciledAlert ?? await getAlert();
+        const back = area.selected()
+          ? areaBack ?? `#/${route.from === "map" ? "map" : "home"}${scenarioQuery(route.scenario, practice)}` : undefined;
+        html = areaPickerScreen(frame, { back, first: !area.selected(), reason: areaReason, busy: areaBusy });
+        break;
+      }
+      case "home":
+      case "go":
+      case "go-now":
+      case "stay":
+      case "no-data": {
+        // Tabs layout: these hashes all show the Home tab for their preview alert scenario.
+        alert = reconciledAlert ?? await getAlert();
+        const homeDecision = await core.getDecision("safe", { practice, location: coordinates(inPackFix()) });
+        homeZone = inPackFix() ? homeDecision.inZoneText : undefined;
+        const warningDecision = alert.kind === "warning" ? await core.getDecision("go-now", { location: routingStart() }) : undefined;
+        const stored = loadArrival();
+        const arrival = arrivalApplies(stored, alert) ? stored : null;
+        warningTakeover = alert.kind === "warning" && !arrival;
+        // Warning ended (cancelled or downgraded to no alert): clear the stored arrival.
+        if (stored && !arrival && alert.kind === "none-fresh") clearArrival();
+        const ac = areaChrome();
+        html = homeTabScreen(frame, { alert, arrival, scenario, practice, homeRows: homeDecision.rows, warningDecision,
+          areaName: ac?.area.display,
+          areaHtml: ac ? homeAreaHtml({ ...ac, zone: locationZone ?? homeZone }, mapHref, warningTakeover) : undefined,
+        });
+        chrome = { kind: "tab", tab: "home", scenario };
+        break;
+      }
+      case "map": {
+        alert = reconciledAlert ?? await getAlert();
+        layerData = await core.getMapLayers();
+        if (locationSource.current()?.status === "outside" && !browseOutside) {
+          layerData = { ...layerData, safePoints: { type: "FeatureCollection", features: [] } };
+        } else {
+          mapPoints = await core.listPoints();
+        }
+        mapFix = inPackFix() ?? null;
+        const focused = route.focus ? mapPoints.find((p) => p.id === route.focus) : undefined;
+        mapFocus = focused;
+        const ac = areaChrome();
+        html = mapTabScreen(frame, {
+          areaHtml: ac ? mapAreaHtml(ac) : undefined,
+          locateHtml: ac ? mapLocateHtml(ac) : undefined,
+          scenario: route.scenario,
+          practice,
+          alert,
+          returnTo: route.from === "points" || route.from === "home" ? route.from : undefined,
+          cardHtml: focused ? pointCardHtml(focused, distanceDirectionText(mapFix, focused.location), { canGo: chooseDestinationEnabled(), warning: alert.kind === "warning" }) : "",
+        });
+        chrome = { kind: "tab", tab: "map", scenario: route.scenario };
+        break;
+      }
+      case "more": {
+        alert = reconciledAlert ?? await getAlert();
+        html = moreTabScreen(frame, {
+          alert,
+          scenario: route.scenario,
+          practice,
+          showSwitch: allowHideTestNotice(),
+          switchOn: loadShowTestNotice(),
+        });
+        chrome = { kind: "tab", tab: "more", scenario: route.scenario };
+        break;
+      }
+      case "start": {
+        alert = reconciledAlert ?? await getAlert();
+        if (alert.kind === "warning") {
+          // During a Warning the GO NOW bar starts directions directly; no start screen.
+          location.replace(`#/home${scenarioQuery(route.scenario, practice)}`);
+          return;
+        }
+        const canChange = chooseDestinationEnabled();
+        let destination: Parameters<typeof goNowStartScreen>[1]["destination"];
+        if (!isOfficialAlert(alert.kind)) {
+          const startFix = (await locationSource.read("granted-only")).fix;
+          const allPoints = await core.listPoints();
+          const chosenPoint = canChange && locationSource.current()?.status !== "outside" ? allPoints.find((p) => p.id === getChosenId() && p.location) : undefined;
+          if (canChange && getChosenId() && !chosenPoint) clearChosen();
+          const nearest = locationSource.current()?.status === "outside" ? undefined : chosenPoint ?? (await core.getNearestPoint(coordinates(startFix)));
+          if (nearest) {
+            destination = {
+              point: nearest,
+              chosen: Boolean(chosenPoint),
+              distanceText: distanceDirectionText(startFix ?? null, nearest.location),
+              canChange,
+            };
+          }
+        }
+        html = goNowStartScreen(frame, {
+          alert,
+          scenario: route.scenario,
+          practice,
+          backHref: previousTabHref(route.scenario, practice),
+          destination,
+        });
+        chrome = { kind: "takeover", startScreen: true };
+        break;
+      }
+      case "details": {
+        alert = reconciledAlert ?? await getAlert();
+        if (!isNavActive()) activeRoute = null;
+        routeView = activeRoute ?? (await resolveRoute(route.scenario));
+        weather = await core.getWeather();
+        const detailsChosen = getChosenId() === routeView.destinationId;
+        html = detailsScreen(routeView, frame, {
+          canChange: chooseDestinationEnabled(),
+          destinationTag: routeView.destinationCustom ? tabsCopy.tagCustom : undefined,
+          destinationHazardLine: detailsChosen && routeView.destinationInHazardZone ? tabsCopy.toastHazard : undefined,
+          scenario: route.scenario,
+          practice,
+          layers: loadLayerVisibility(),
+          weather,
+          alert,
+          confirmStop: route.confirmStop,
+        });
+        chrome = { kind: "takeover" };
+        break;
+      }
+      case "flood": {
+        const demo = route.floodDemo;
+        const hasGps = Boolean(route.gps) || demo !== undefined;
+        html = decisionScreen(
+          await core.getDecision("flash-flood", {
+            practice,
+            lowLyingAnswer: toLowLyingAnswer(route.lowLying),
+            dismissFloodAsk: route.dismissFloodAsk,
+            ...(hasGps
+              ? {
+                  location: demo ? GPS_FLOOD_FIXTURE_LOCATION : await core.getDefaultLocation(),
+                  floodPack: demo === "not-low-lying" ? GPS_NOT_LOW_LYING_PACK : demo === "low-lying" ? GPS_FLOOD_ZONE_PACK : undefined,
+                }
+              : {}),
+          }),
+          frame,
+        );
+        break;
+      }
+      case "distant":
+        html = decisionScreen(await core.getDecision("distant", { practice }), frame);
+        break;
+      case "nav": {
+        const startingNew = location.hash.includes("start=1");
+        if (startingNew) {
+          clearNavigationWatch();
+          activeRoute = null;
+          activeRouteHasFix = false;
+          navArrived = false;
+          navWatchBound = false;
+          startNavSession();
+          // A new navigation start is a new route attempt: show the full fallback again.
+          setNoRouteCollapsed(false);
+          // Consume the flag so a re-render (Got it, layer toggle) does not reopen the start card.
+          const cleaned = location.hash.replace(/([?&])start=1(&|$)/, (_m, a: string, b: string) => (b ? a : "")).replace(/[?&]$/, "");
+          history.replaceState(history.state, "", cleaned || "#/nav");
+        } else {
+          if (!isNavActive()) {
+            clearNavigationWatch();
+            activeRoute = null;
+            activeRouteHasFix = false;
+            navArrived = false;
+            navWatchBound = false;
+          }
+          ensureNavSession();
+        }
+        if (activeRoute) {
+          routeView = activeRoute;
+        } else {
+          if (!currentFix()) await locationSource.read("granted-only");
+          const start = routingStart();
+          routeView = await resolveRoute(route.scenario, start);
+          if (seq !== renderSeq || destroyed) return;
+          activeRouteHasFix = Boolean(start) && !routeView.outsideArea;
+          activeRoute = routeView;
+          setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
+        }
+        layerData = await core.getMapLayers();
+        weather = await core.getWeather();
+        const desktop = route.desktop || window.innerWidth >= desktopMin;
+        const pack = await core.getMapPack();
+        alert = reconciledAlert ?? await getAlert();
+        // Review/screenshot helper: simulate the no-route fallback inside the pack.
+        if (/[?&]sim=noroute/.test(location.hash)) routeView = noRouteView(routeView);
+        // Mid-trip change (from the chooser): show "Finding a way to …" while the new route is computed.
+        const pendingId = chooseDestinationEnabled() ? getPendingChange() : null;
+        const pendingPoint = pendingId ? (await core.listPoints()).find((p) => p.id === pendingId) : undefined;
+        if (pendingId && !pendingPoint) setPendingChange(null);
+        finding = pendingPoint;
+        const stored = takeDestToast();
+        const navToast: NavToast | undefined = pendingPoint
+          ? { kind: "finding", text: fillTemplate(tabsCopy.finding, { "point name": pendingPoint.name }) }
+          : stored
+            ? { kind: stored.kind, text: stored.text, hazard: stored.hazard }
+            : undefined;
+        const chosenNow = getChosenId() === routeView.destinationId;
+        const navOpts = {
+          view: getNavView(),
+          toast: navToast,
+          canChange: chooseDestinationEnabled(),
+          destinationTag: routeView.destinationCustom ? tabsCopy.tagCustom : undefined,
+          destinationHazardLine: chosenNow && routeView.destinationInHazardZone ? tabsCopy.toastHazard : undefined,
+          practice,
+          scenario: route.scenario,
+          desktop: route.desktop,
+          layers: loadLayerVisibility(),
+          weather,
+          mapAttribution: pack.mapAttribution,
+          startCard: isStartCardOpen(),
+          detailsHref: `#/details${scenarioQuery(route.scenario, practice)}`,
+          alertActive: isOfficialAlert(alert.kind),
+          demoLocation: tools?.active() ?? false,
+          testTools: Boolean(tools),
+        };
+        html = desktop ? navDesktopScreen(routeView, frame, navOpts) : navPhoneScreen(routeView, frame, navOpts);
+        chrome = { kind: "takeover", navStartCard: !desktop && isStartCardOpen() };
+        break;
+      }
+      case "alert":
+        alert = reconciledAlert ?? await getAlert();
+        html = withTabChrome(
+          alertDetailScreen(await core.getAlertDetail(route.scenario, { practice }), frame, previousTabHref(route.scenario, practice)),
+          chromeBarsHtml(null, alert, route.scenario, practice),
+        );
+        break;
+      case "practice": {
+        alert = reconciledAlert ?? await getAlert();
+        const back = previousTabHref(route.scenario, false);
+        const official = isOfficialAlert(alert.kind);
+        const startHref = official ? `#/home${scenarioQuery(route.scenario, alert.kind !== "warning")}` : undefined;
+        html = withTabChrome(
+          practiceScreen(frame, tools?.card(official), startHref).replace('<div class="tape" aria-hidden="true"></div>', backHeaderHtml(back)),
+          chromeBarsHtml("home", alert, route.scenario, false),
+        );
+        break;
+      }
+      case "points":
+        alert = reconciledAlert ?? await getAlert();
+        const listResult = await locationSource.read("granted-only");
+        const listed = listResult.status === "outside" && !browseOutside ? [] : await core.listPoints();
+        const listFix = listResult.status === "granted" ? listResult.fix : null;
+        const ordered = sortNearestFirst(listed, listFix);
+        const distances: Record<string, string> = {};
+        for (const p of ordered) {
+          const text = distanceDirectionText(listFix, p.location);
+          if (text) distances[p.id] = text;
+        }
+        html = withTabChrome(
+          pointsScreen(ordered, frame, { practice, scenario: route.scenario, desktop: route.desktop }, { tab: true, distances }),
+          chromeBarsHtml("points", alert, route.scenario, practice),
+        );
+        break;
+      case "maps":
+        alert = reconciledAlert ?? await getAlert();
+        html = withTabChrome(
+          mapsScreen(await core.getMapPack(), frame, { practice, scenario: route.scenario, desktop: route.desktop }, `#/more${scenarioQuery(route.scenario, practice)}`),
+          chromeBarsHtml("more", alert, route.scenario, practice),
+        );
+        break;
+      case "about":
+      case "credits":
+        alert = reconciledAlert ?? await getAlert();
+        html = withTabChrome(
+          aboutScreen(
+            frame,
+            aboutBackHref(route),
+            await core.getMapPack(),
+            `#/licences${scenarioQuery(route.scenario, practice, route.from === "more" ? { from: "more" } : {})}`,
+          ),
+          chromeBarsHtml(route.from === "more" ? "more" : null, alert, route.scenario, practice),
+        );
+        break;
+      case "licences":
+        alert = reconciledAlert ?? await getAlert();
+        html = withTabChrome(
+          licencesScreen(
+            frame,
+            route.from === "more" ? `#/more${scenarioQuery(route.scenario, practice)}` : `#/about${scenarioQuery(route.scenario, practice)}`,
+            await core.getLicenceTexts(),
+          ),
+          chromeBarsHtml("more", alert, route.scenario, practice),
+        );
+        break;
+      case "choose": {
+        if (!chooseDestinationEnabled()) {
+          location.replace(`#/home${scenarioQuery(route.scenario, practice)}`);
+          return;
+        }
+        alert = reconciledAlert ?? await getAlert();
+        const from = route.from === "nav" || route.from === "details" ? route.from : "start";
+        const all = choosablePoints(await core.listPoints());
+        const chooserResult = await locationSource.read("granted-only");
+        const chooserFix = chooserResult.status === "granted" ? chooserResult.fix : null;
+        const nearestPoint = chooserResult.status === "outside" ? undefined : await core.getNearestPoint(coordinates(chooserFix));
+        if (!isNavActive()) activeRoute = null;
+        const activeId =
+          from === "start"
+            ? (getChosenId() ?? nearestPoint?.id)
+            : activeRoute
+              ? activeRoute.destinationId
+              : (await resolveRoute(route.scenario)).destinationId;
+        const ordered = sortNearestFirst(all, chooserFix);
+        const rows: ChooserRow[] = ordered.map((p) => ({
+          point: p,
+          distanceText: distanceDirectionText(chooserFix, p.location),
+          current: p.id === activeId,
+          nearest: p.id === nearestPoint?.id,
+        }));
+        const back = from === "start" ? "#/start" : from === "details" ? "#/details" : "#/nav";
+        html = chooserScreen(frame, { rows, backHref: `${back}${scenarioQuery(route.scenario, practice)}`, scenario: route.scenario, practice });
+        chrome = { kind: "takeover", startScreen: from === "start" };
+        chooser = { points: all, from, alertActive: isTsunamiAlert(alert), nearestId: nearestPoint?.id, activeId, scenario: route.scenario, practice };
+        break;
+      }
+      case "layers":
+        alert = reconciledAlert ?? await getAlert();
+        html = withTabChrome(
+          phoneShell({
+            frame,
+            top: backHeaderHtml(`#/more${scenarioQuery(route.scenario, practice)}`),
+            body: `<div class="body"><h1 class="h-status page-title-tight">${esc(t("layers"))}</h1><ul class="layer-list layers-page" data-layers-page>${layerRowsHtml(
+              loadLayerVisibility(),
+            )}</ul><p class="fine">${esc(t("layerSafetyNote"))}</p><div class="spacer"></div></div>`,
+          }),
+          chromeBarsHtml("more", alert, route.scenario, practice),
+        );
+        break;
+      case "settings":
+        html = settingsScreen(frame, route.from === "nav" ? "#/nav" : "#/home");
+        break;
+      default:
+        if (seq !== renderSeq) return;
+        location.replace("#/home");
+        return;
+    }
+    if (seq !== renderSeq || destroyed) return;
+    clearDestinationDialog();
+    clearMap();
+    if (route.name !== "nav" && (!isNavActive() || !["details", "choose"].includes(route.name))) clearNavigationWatch();
+    const alertState: AlertState = alert ?? { kind: "none-fresh", fresh: true, alertId: null, eventName: "", issuerLine: "" };
+    area.setOfficial(isOfficialAlert(alertState.kind));
+    const showBanner = bannerVisible({
+      alertKind: alertState.kind,
+      startScreen: chrome.kind === "takeover" && chrome.startScreen,
+      navStartCard: chrome.kind === "takeover" && chrome.navStartCard,
+    });
+    const officialBanner = route.name === "start"
+      ? ""
+      : officialAlertBannerHtml(alertState, route.scenario, practice, { compact: route.name === "nav" || route.name === "details" });
+    root.innerHTML = testBannerFlowHtml(showBanner) + (import.meta.env.VITE_TEST_TOOLS === "1" && tools ? '<div data-practice-demo></div>' : "") + officialBanner + html
+      + '<div class="sr-only" role="status" aria-live="polite" data-area-suggestion-status></div>';
+    const phone = root.querySelector<HTMLElement>("#stage");
+    const mapChrome = root.querySelector<HTMLElement>(".tab-map");
+    const navChrome = root.querySelector<HTMLElement>(".route-map, .desk-map-full");
+    const mapOverlay = mapChrome ?? navChrome;
+    mapOverlay?.insertAdjacentHTML("beforeend", '<div class="area-suggestion area-map-toast nav-area-toast" role="status" aria-live="polite" data-area-nav-info></div>');
+    if (import.meta.env.VITE_TEST_TOOLS === "1" && tools) {
+      mapOverlay?.insertAdjacentHTML("beforeend", '<div data-drive-legend></div>' + tools.toastShell());
+      if (!mapOverlay) (phone?.querySelector(".body") ?? phone)?.insertAdjacentHTML("afterbegin", tools.toastShell());
+      if (mapChrome || navChrome) {
+        const bottom = mapChrome ?? navChrome;
+        bottom?.insertAdjacentHTML("afterend", '<div data-drive-panel></div>');
+      }
+    }
+    const renderedMarkup = new WeakMap<HTMLElement, string>();
+    const setHtml = (selector: string, markup: string) => {
+      const slot = root.querySelector<HTMLElement>(selector);
+      if (slot && renderedMarkup.get(slot) !== markup) {
+        renderedMarkup.set(slot, markup);
+        slot.innerHTML = markup;
+      }
+    };
+    const setText = (selector: string, value: string) => {
+      const slot = root.querySelector(selector);
+      if (slot && slot.textContent !== value) slot.textContent = value;
+    };
+    refreshAreaUi = () => {
+      const ac = areaChrome();
+      if (!ac) return;
+      const navOngoing = isNavActive() && !navArrived;
+      const ownSurface = navOngoing && route.name !== "nav" ? { ...ac, setup: { ...ac.setup, suggestion: () => undefined } } : ac;
+      setHtml("[data-home-area]", homeAreaHtml({ ...ownSurface, zone: locationZone ?? homeZone }, mapHref, warningTakeover));
+      setHtml("[data-area-picker-suggestion]", areaSuggestionHtml(ownSurface, "home"));
+      setHtml("[data-map-area]", mapAreaHtml(ownSurface));
+      setHtml("[data-map-locate]", mapLocateHtml(ac));
+      setText("[data-area-suggestion-status]", root.querySelector("[data-area-suggestion-copy]")?.textContent ?? "");
+      setText("[data-area-nav-info]", navOngoing && route.name === "nav" ? navAreaSuggestion(ac, activeRoute?.destinationName) : "");
+      mapHandle?.showPosition?.(tools?.driveState() ? undefined : coordinates(inPackFix()));
+    };
+    let alertToastPending = false;
+    refreshToolsUi = () => {
+      if (import.meta.env.VITE_TEST_TOOLS !== "1" || !tools) return;
+      setHtml("[data-practice-demo]", tools.demoLine());
+      setText("[data-drive-stopped]", tools.stoppedToast());
+      const alertToast = root.querySelector<HTMLElement>("[data-drive-alert]");
+      const closeAlertToast = root.querySelector<HTMLButtonElement>('[data-drive-action="dismiss-alert"]');
+      if (alertToast && closeAlertToast) {
+        const message = tools.alertToast();
+        if (!message) {
+          alertToast.textContent = "";
+          closeAlertToast.hidden = true;
+        } else if (!alertToast.textContent && !alertToastPending) {
+          // Give assistive technology time to register the empty region before announcing C66.
+          alertToastPending = true;
+          setTimeout(() => {
+            alertToastPending = false;
+            if (destroyed || !alertToast.isConnected || tools?.alertToast() !== message) return;
+            alertToast.textContent = message;
+            closeAlertToast.hidden = false;
+          }, 0);
+        }
+      }
+      setHtml("[data-drive-legend]", tools.legend());
+      setHtml("[data-practice-tools]", tools.card(isOfficialAlert(alertState.kind)));
+      const state = tools.driveState() ?? "";
+      const panel = root.querySelector<HTMLElement>("[data-drive-panel]");
+      if (panel) {
+        const compact = Boolean(navChrome);
+        if (panel.dataset.state !== state) {
+          panel.dataset.state = state;
+          panel.innerHTML = tools.panel(compact);
+        }
+        tools.syncPanel(panel);
+      }
+      refreshAreaUi();
+    };
+    refreshAreaUi();
+    refreshToolsUi();
+    const areaInput = root.querySelector<HTMLInputElement>("[data-area-search]");
+    if (areaInput) {
+      areaInput.value = areaQuery;
+      const updateResults = () => {
+        areaQuery = areaInput.value;
+        const results = areaResults(area!, areaQuery);
+        setHtml("[data-area-results]", results.html);
+        setText("[data-area-search-status]", results.announcement);
+        const clear = root.querySelector<HTMLElement>('.area-search [data-area-action="clear"]');
+        if (clear) clear.hidden = !areaQuery;
+      };
+      areaInput.addEventListener("input", updateResults);
+      updateResults();
+      if (showInstructionsOnRender) {
+        showInstructionsOnRender = false;
+        showLocationInstructions(root);
+      }
+    }
+    document.body.classList.toggle("has-test-banner", showBanner);
+    fitTabLabels(root);
+    tabsCleanup?.();
+    const unbindTabs = bindTabsInteractions(root, {
+      render,
+      routeName: route.name,
+      scenario: route.scenario,
+      practice,
+      alert: alertState,
+      routeView,
+      getRouteView: () => activeRoute ?? routeView,
+      onEndNav: () => {
+        clearNavigationWatch();
+        activeRoute = null;
+        activeRouteHasFix = false;
+        tools?.leaveNavigation();
+      },
+      releaseWakeLock: () => liveNav?.releaseWakeLock(),
+    });
+    const unbindVoice = route.name === "details" ? bindVoiceToggle(root) : null;
+    tabsCleanup = () => {
+      unbindVoice?.();
+      unbindTabs();
+    };
+    bindInteractions(root, {
+      core,
+      render,
+      getPointLocation: locationSource.pointLocation,
+      onLayersChanged: (v) => setMapVisibility?.(v),
+      onDownloadMaps: async () => {
+        try {
+          await saveOfflineMaps(core);
+          await render();
+        } catch {
+          const clicked = root.querySelector<HTMLElement>("[data-download-maps]");
+          const nudge = clicked?.closest<HTMLElement>(".area-map-nudge");
+          const row = root.querySelector<HTMLElement>(".acc-maps");
+          const host = nudge ?? row?.parentElement ?? root;
+          if (!root.querySelector("[data-maps-save-error]")) {
+            const p = document.createElement("p");
+            p.className = "fineprint maps-save-error";
+            p.setAttribute("data-maps-save-error", "1");
+            p.setAttribute("role", "status");
+            p.textContent = t("mapsSaveFailed");
+            if (nudge) nudge.appendChild(p);
+            else if (row) row.insertAdjacentElement("afterend", p);
+            else host.appendChild(p);
+          }
+        }
+      },
+    });
+
+    if (chooser) {
+      const c = chooser;
+      root.querySelectorAll<HTMLElement>("[data-choose-id]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const p = c.points.find((x) => x.id === btn.dataset.chooseId);
+          if (!p) return;
+          pickDestination(p, { alertActive: c.alertActive, nearestId: c.nearestId, currentId: c.activeId }, (usedHistory) => {
+            if (c.from === "start") {
+              setChosenId(p.id);
+              navigateHash(`#/start${scenarioQuery(c.scenario, c.practice)}`, usedHistory);
+            } else {
+              // During the trip: pick reroutes at once, no stop and no restart. Same point = just go back.
+              if (p.id !== c.activeId) setPendingChange(p.id);
+              navigateHash(`#/nav${scenarioQuery(c.scenario, c.practice)}`, usedHistory);
+            }
+          });
+        });
+      });
+      root.querySelector<HTMLElement>(`[data-choose-id="${c.activeId ?? ""}"]`)?.focus?.();
+    }
+    const screenMapEl = root.querySelector<HTMLElement>("[data-map-screen]");
+    if (screenMapEl) {
+      try {
+        const layers = layerData ?? (await core.getMapLayers());
+        if (seq !== renderSeq || destroyed) return;
+        const nearest = locationSource.current()?.status === "outside" ? undefined : await core.getNearestPoint(routingStart());
+        if (seq !== renderSeq || destroyed) return;
+        await mountMapScreen(
+          screenMapEl,
+          mapPoints,
+          mapFix,
+          mapFocus,
+          layers,
+          {
+            warning: alert.kind === "warning",
+            alertActive: isTsunamiAlert(alert),
+            nearestId: nearest?.id,
+            scenario: route.scenario,
+            practice,
+          },
+          seq,
+        );
+      } catch {
+        /* map unavailable: the screen still shows the tab bar */
+      }
+    }
+    const mapEl = root.querySelector<HTMLElement>("[data-map]");
+    if (mapEl && routeView) {
+      const handle = await mountMap(mapEl, routeView, { layers: layerData, visibility: loadLayerVisibility() });
+      if (seq !== renderSeq || destroyed) {
+        handle.destroy();
+        return;
+      }
+      registerDangerZoneMap(handle);
+      unmountMap = () => {
+        unregisterDangerZoneMap(handle);
+        handle.destroy();
+      };
+      setMapVisibility = handle.setVisibility;
+      clearLegacyNavChrome();
+      packBounds ??= layerData?.bounds;
+      const view = root.querySelector<HTMLElement>(".route-view, [data-nav-route]");
+      if (view) {
+        tools?.followNavigation(routeView.noRoute || routeView.outsideArea ? undefined : routeView.geometry);
+        const detachTools = tools?.attachMap(handle);
+        const unbindSwitch = bindNavViewSwitch(root, () => handle.resize?.());
+        let unbindToast = bindNavToast(root);
+        const unbindNotices = bindNavNoticeControls(root, {
+          onDemoLocation: () => {
+            void tools?.turnOnDemo();
+            if (routeView?.start) handle.easeToCenter?.(routeView.start);
+          },
+        });
+        const prevUnmount = unmountMap;
+        unmountMap = () => {
+          unbindSwitch();
+          unbindToast();
+          unbindNotices();
+          detachTools?.();
+          prevUnmount?.();
+        };
+        if (finding) {
+          const target = finding;
+          view?.setAttribute("data-finding", "1");
+          const main = root.querySelector<HTMLElement>("[data-instr-text]");
+          if (main) main.textContent = fillTemplate(tabsCopy.finding, { "point name": target.name });
+          const currentName = routeView.destinationName;
+          const mySeq = seq;
+          setTimeout(async () => {
+            if (mySeq !== renderSeq || destroyed) return;
+            const fix = currentFix() ?? (await locationSource.read("granted-only")).fix;
+            if (mySeq !== renderSeq || destroyed) return;
+            const next = await core.getRouteTo(target.id, coordinates(fix));
+            if (mySeq !== renderSeq || destroyed) return;
+            setPendingChange(null);
+            view?.removeAttribute("data-finding");
+            unbindToast();
+            if (next.noRoute || next.outsideArea) {
+              // Keep the current route, router, and destination untouched; show failure toast in place.
+              updateNavCard(root, routeView!);
+              unbindToast = showNavToast(root, {
+                kind: "failed",
+                text: fillTemplate(tabsCopy.toastFailed, { "point name": target.name, "current point name": currentName }),
+              });
+            } else {
+              routeView = next;
+              activeRoute = next;
+              setChosenId(target.id);
+              handle.setRoute?.(next);
+              setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
+              const isHazard =
+                next.destinationInHazardZone === true || (next.destinationInHazardZone === undefined && target.inZone === true);
+              updateNavCard(root, next, undefined, { scrollTop: true });
+              updateNavDestination(root, next, {
+                destinationTag: next.destinationCustom ? tabsCopy.tagCustom : undefined,
+                destinationHazardLine: isHazard ? tabsCopy.toastHazard : undefined,
+              });
+              syncNoRouteControls(root, false, isOfficialAlert(alert.kind));
+              unbindToast = showNavToast(root, {
+                kind: "changed",
+                text: fillTemplate(tabsCopy.toastChanged, { "point name": target.name }),
+                ...(isHazard ? { hazard: tabsCopy.toastHazard } : {}),
+              });
+            }
+          }, 0);
+        }
+        let rerouteBusy = false;
+        const onReroute = (event: Event) => {
+          if (rerouteBusy || !routeView || navArrived) return;
+          const detail = (event as CustomEvent<{ lat: number; lon: number; accuracyM: number }>).detail;
+          if (!detail) return;
+          // Outside the loaded pack: do not route and do not show "No route found" (Sean 2:46 PM PT).
+          if (!activeRouteHasFix || isOutsidePackBounds(detail.lat, detail.lon, packBounds)) return;
+          rerouteBusy = true;
+          try {
+            const result = rerouteWalk({ lat: detail.lat, lon: detail.lon, accuracyM: detail.accuracyM });
+            if (result === "no-route") {
+              // A new route attempt that fails: re-expand the full fallback, once per failure
+              // streak so a tap that collapses it is not undone by every GPS fix.
+              if (view?.getAttribute("data-route-state") !== "no-route") reexpandNoRoute(root);
+              routeView = noRouteView(routeView);
+            } else {
+              routeView = routeViewFromCore(routeView, result);
+              handle.setRoute?.(routeView);
+              setNavProgressProvider(new CoreNavProgress(result));
+            }
+            activeRoute = routeView;
+            const wasOff = view?.getAttribute("data-route-state") === "off-route";
+            updateNavCard(root, routeView, undefined, { announceNewRoute: wasOff && !routeView.noRoute, scrollTop: true });
+            syncNoRouteControls(root, routeView.noRoute === true, isOfficialAlert(alert.kind));
+          } finally {
+            rerouteBusy = false;
+          }
+        };
+        view?.addEventListener("evacup:reroute", onReroute);
+        view?.addEventListener("evacup:nav-fix", (event: Event) => {
+          const d = (event as CustomEvent<NavFixDetail>).detail;
+          if (!d || !view) return;
+          const outside = isOutsidePackBounds(d.lat, d.lon, packBounds);
+          updateOutsideNotice(root, outside);
+          handle.setOutsideArea?.(outside);
+          if (outside) return;
+          if (!activeRouteHasFix && !startingRoute && core.getAreaPack) {
+            startingRoute = true;
+            void (async () => {
+              try {
+                const next = await resolveRoute(route.scenario, [d.lon, d.lat]);
+                if (seq !== renderSeq || destroyed) return;
+                activeRouteHasFix = !next.outsideArea;
+                activeRoute = routeView = next;
+                setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
+                if (view.dataset.outsideArea === "0") void render();
+              } finally {
+                startingRoute = false;
+              }
+            })().catch(() => undefined);
+            return;
+          }
+          maybeCloseStartCardByDistance(root, d.lat, d.lon, d.accuracyM, () => void render(), d.alongRouteDistanceM);
+          if (routeView && !routeView.noRoute && !d.offRoute) {
+            const live = d.currentStepIndex === undefined || d.alongRouteDistanceM === undefined
+              ? navProgress.getProgress({
+                steps: routeView.steps?.length ? routeView.steps : [routeView.nextStep],
+                routeGeometry: routeView.geometry, position: [d.lon, d.lat], accuracyM: d.accuracyM,
+              })
+              : { currentStepIndex: d.currentStepIndex, distanceToManeuverM: d.distanceToManeuverM ?? 0,
+                offRoute: Boolean(d.offRoute), arrived: Boolean(d.arrived), snappedPosition: d.snappedPosition };
+            updateNavCard(root, routeView, live);
+          }
+        });
+        view?.addEventListener("evacup:arrived", () => {
+          if (!activeRouteHasFix && currentFix()?.source === "device") return;
+          navArrived = true;
+          tools?.leaveNavigation();
+          refreshAreaUi();
+        });
+        if (routeView.outsideArea) updateOutsideNotice(root, true);
+        liveNav = bindLiveNav(root, handle, routeView.start, locationSource, navArrived, locationSource.subscribe);
+        if (!stopNavigationWatch) {
+          stopNavigationWatch = locationSource.startNavigationWatch(!navWatchBound && !interruptedDemo);
+          navWatchBound = true;
+        }
+      }
+    }
+    document.title = titleFor(route.name);
+    } catch {
+      if (seq !== renderSeq) return;
+      clearDestinationDialog();
+      clearMap();
+      clearNavigationWatch();
+      document.body.classList.add("has-test-banner");
+      root.innerHTML =
+        testBannerFlowHtml(true) +
+        `<div class="phone route-view" data-route-state="maps-check-failed"><section class="instr-card msg"><div class="instr-txt"><div class="instr-main">${t("mapsCheckFailed")}</div></div></section><div class="map-wrap route-map"></div><div class="route-bar"><div class="bar-row"><a class="btn safe route-safe-action" href="#/home">${t("imSafe")}</a></div></div></div>`;
+      document.title = "Maps unavailable · EvacUp";
+    }
+  }
+
+  const onHash = () => {
+    if (parseRoute(location.hash, location.search).name !== "area") {
+      areaQuery = "";
+      queuedLocate = undefined;
+      quietHash = undefined;
+    }
+    void render();
+  };
+  const onResize = () => {
+    const d = window.innerWidth >= desktopMin;
+    if (d !== lastDesktop) {
+      lastDesktop = d;
+      void render();
+    }
+  };
+  const syncTextScale = () => {
+    const px = parseFloat(getComputedStyle(document.documentElement).fontSize || "16");
+    document.documentElement.dataset.textScale = px >= 24 ? "large" : "normal";
+    fitTabLabels(root);
+  };
+  syncTextScale();
+  window.addEventListener("resize", syncTextScale);
+  window.addEventListener("hashchange", onHash);
+  window.addEventListener("resize", onResize);
+
+  return {
+    render,
+    destroy() {
+      destroyed = true;
+      renderSeq += 1;
+      activeRoute = null;
+      stopAreaFixes();
+      tools?.destroy();
+      root.removeEventListener("click", onAreaAction);
+      if (import.meta.env.VITE_TEST_TOOLS === "1") root.removeEventListener("change", onSpeed);
+      if (requiredGuard) window.removeEventListener("popstate", guardArea);
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("resize", syncTextScale);
+      window.removeEventListener("resize", onResize);
+      tabsCleanup?.();
+      tabsCleanup = null;
+      clearDestinationDialog();
+      clearMap();
+      clearNavigationWatch();
+    },
+  };
+}

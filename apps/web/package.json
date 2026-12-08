@@ -5,6 +5,24 @@
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
-    "test": "node -e \"process.exit(0)\""
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "build:preview": "node scripts/build-preview.mjs",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@evacup/core": "*",
+    "maplibre-gl": "^6.20.0",
+    "pmtiles": "^4.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "jsdom": "^31.0.1",
+    "playwright": "^1.65.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

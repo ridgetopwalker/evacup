@@ -1,0 +1,8 @@
+{
+  "packId": "synthetic-harbor-ca",
+  "region": "Synthetic Beacon Harbor, California",
+  "bounds": [-123.18, 40.94, -123.05, 41.05],
+  "nwsAreas": ["CA"],
+  "alertZones": ["CAZ101", "CAC023"],
+  "ntwcSegments": [["^\\s*Beacon Harbor coastal segment\\s*$"]]
+}

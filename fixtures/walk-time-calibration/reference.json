@@ -1,0 +1,25 @@
+{
+  "source": "synthetic",
+  "version": "Invented O-15-02-style observations",
+  "scenarios": [
+    {
+      "id": "bridges-intact",
+      "timeLimitSeconds": 255,
+      "reachableArea": {
+        "type": "Polygon",
+        "coordinates": [[[-123.9581, 45.981], [-123.9565, 45.981], [-123.9565, 45.984], [-123.9581, 45.984], [-123.9581, 45.981]]]
+      },
+      "samples": [
+        { "startId": "west-river", "etaSeconds": 250, "distanceM": 300, "destination": [-123.955, 45.982] },
+        { "startId": "west-block", "etaSeconds": 340 }
+      ]
+    },
+    {
+      "id": "bridges-out",
+      "samples": [
+        { "startId": "west-river", "etaSeconds": 390, "distanceM": 450 },
+        { "startId": "west-block", "reachable": false }
+      ]
+    }
+  ]
+}

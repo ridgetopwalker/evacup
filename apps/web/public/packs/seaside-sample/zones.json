@@ -1,0 +1,70 @@
+{
+  "zones": [
+    {
+      "id": "synthetic-local-strip",
+      "hazard": "tsunami",
+      "tsunamiSource": "local",
+      "sourceId": "synthetic-m0",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -123.961,
+              45.979
+            ],
+            [
+              -123.9565,
+              45.979
+            ],
+            [
+              -123.9565,
+              45.986
+            ],
+            [
+              -123.961,
+              45.986
+            ],
+            [
+              -123.961,
+              45.979
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthetic-distant-strip",
+      "hazard": "tsunami",
+      "tsunamiSource": "distant",
+      "sourceId": "synthetic-m0",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -123.961,
+              45.979
+            ],
+            [
+              -123.9585,
+              45.979
+            ],
+            [
+              -123.9585,
+              45.986
+            ],
+            [
+              -123.961,
+              45.986
+            ],
+            [
+              -123.961,
+              45.979
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

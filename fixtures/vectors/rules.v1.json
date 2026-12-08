@@ -50,7 +50,7 @@
           "An official evacuation order applies here."
         ],
         "firstActions": [
-          "Follow officials to the designated shelter."
+          "Follow officials to a public shelter or a safe room."
         ],
         "matchedRuleId": "official-tornado",
         "citationIds": [
@@ -194,7 +194,8 @@
         ],
         "matchedRuleId": "data-unavailable",
         "citationIds": [
-          "ready-alerts"
+          "ready-alerts",
+          "ready-tsunami"
         ]
       }
     },
@@ -238,17 +239,18 @@
         "timeWindowMinutes": 45
       },
       "expected": {
-        "action": "GO",
+        "action": "GO_NOW",
         "mode": "foot",
         "reasons": [
           "A distant tsunami warning applies and an evacuation time window was supplied."
         ],
         "firstActions": [
-          "Follow the official evacuation instructions within the reported time window."
+          "Go to high ground or inland now. Follow official instructions. The reported time window is about 45 minutes."
         ],
         "matchedRuleId": "tsunami-distant-warning-timed",
         "citationIds": [
-          "wgs-tsunami"
+          "wgs-tsunami",
+          "ready-tsunami"
         ],
         "timeWindowMinutes": 45
       }
@@ -465,7 +467,7 @@
       }
     },
     {
-      "id": "flash-flood-warning",
+      "id": "flash-flood-warning-no-gps-unanswered",
       "input": {
         "hazard": "flood",
         "zoneStatus": "unknown",
@@ -505,10 +507,11 @@
         "action": "GO_NOW",
         "mode": "foot",
         "reasons": [
-          "A flash flood warning applies here."
+          "A flash flood warning applies here.",
+          "No low-lying-area answer was supplied. Treat your location as low-lying."
         ],
         "firstActions": [
-          "Move to higher ground or a higher floor as conditions allow. Avoid flooded roads and paths."
+          "Move to higher ground now. Do not walk or drive through floodwater."
         ],
         "matchedRuleId": "flash-flood-warning",
         "citationIds": [
@@ -538,7 +541,8 @@
         ],
         "matchedRuleId": "no-data",
         "citationIds": [
-          "ready-alerts"
+          "ready-alerts",
+          "ready-tsunami"
         ]
       }
     },
@@ -582,14 +586,17 @@
         "timeWindowMinutes": 45
       },
       "expected": {
-        "action": "NO_DATA",
+        "action": "STAY",
         "mode": null,
         "reasons": [
-          "Available information does not establish a recommendation. Follow official instructions."
+          "You are outside the tsunami hazard zone."
         ],
-        "matchedRuleId": "no-data",
+        "firstActions": [
+          "Stay where you are unless officials tell you otherwise."
+        ],
+        "matchedRuleId": "tsunami-warning-outside-zone",
         "citationIds": [
-          "ready-alerts"
+          "ready-tsunami"
         ]
       }
     },
@@ -694,7 +701,8 @@
         ],
         "matchedRuleId": "data-unavailable",
         "citationIds": [
-          "ready-alerts"
+          "ready-alerts",
+          "ready-tsunami"
         ]
       }
     },
@@ -745,7 +753,8 @@
         ],
         "matchedRuleId": "data-unavailable",
         "citationIds": [
-          "ready-alerts"
+          "ready-alerts",
+          "ready-tsunami"
         ]
       }
     },
@@ -796,7 +805,8 @@
         ],
         "matchedRuleId": "no-data",
         "citationIds": [
-          "ready-alerts"
+          "ready-alerts",
+          "ready-tsunami"
         ]
       }
     },
@@ -901,7 +911,8 @@
         ],
         "matchedRuleId": "no-data",
         "citationIds": [
-          "ready-alerts"
+          "ready-alerts",
+          "ready-tsunami"
         ]
       }
     },
@@ -1006,7 +1017,8 @@
         ],
         "matchedRuleId": "no-data",
         "citationIds": [
-          "ready-alerts"
+          "ready-alerts",
+          "ready-tsunami"
         ]
       }
     },
@@ -1145,6 +1157,1171 @@
           "ready-flood"
         ],
         "matchedRuleId": "custom-flood-evacuation"
+      }
+    },
+    {
+      "id": "flash-flood-warning-gps-in-flood-zone",
+      "input": {
+        "hazard": "flood",
+        "zoneStatus": "unknown",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Flash Flood Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "location": [
+          0,
+          0
+        ],
+        "floodPack": {
+          "bounds": [
+            -0.02,
+            -0.02,
+            0.02,
+            0.02
+          ],
+          "zones": {
+            "zones": [
+              {
+                "id": "mapped-flood",
+                "hazard": "flood",
+                "sourceId": "synthetic-flood",
+                "geometry": {
+                  "type": "Polygon",
+                  "coordinates": [
+                    [
+                      [
+                        -0.001,
+                        -0.001
+                      ],
+                      [
+                        0.001,
+                        -0.001
+                      ],
+                      [
+                        0.001,
+                        0.001
+                      ],
+                      [
+                        -0.001,
+                        0.001
+                      ],
+                      [
+                        -0.001,
+                        -0.001
+                      ]
+                    ]
+                  ]
+                }
+              }
+            ]
+          },
+          "waterways": {
+            "type": "FeatureCollection",
+            "features": [
+              {
+                "type": "Feature",
+                "geometry": {
+                  "type": "LineString",
+                  "coordinates": [
+                    [
+                      0.004,
+                      -0.002
+                    ],
+                    [
+                      0.004,
+                      0.002
+                    ]
+                  ]
+                },
+                "properties": null
+              }
+            ]
+          },
+          "graph": {
+            "nodes": [
+              {
+                "id": "near",
+                "coordinates": [
+                  0.0001,
+                  0
+                ],
+                "elevationM": 12
+              },
+              {
+                "id": "farther",
+                "coordinates": [
+                  0.002,
+                  0
+                ],
+                "elevationM": 15
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "action": "GO_NOW",
+        "mode": "foot",
+        "reasons": [
+          "A flash flood warning applies here.",
+          "Your location is inside a mapped flood zone."
+        ],
+        "firstActions": [
+          "Move to higher ground now. Do not walk or drive through floodwater."
+        ],
+        "matchedRuleId": "flash-flood-warning",
+        "citationIds": [
+          "ready-flood"
+        ],
+        "avoidWater": true
+      }
+    },
+    {
+      "id": "flash-flood-warning-gps-near-waterway",
+      "input": {
+        "hazard": "flood",
+        "zoneStatus": "unknown",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Flash Flood Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "location": [
+          0,
+          0
+        ],
+        "floodPack": {
+          "bounds": [
+            -0.02,
+            -0.02,
+            0.02,
+            0.02
+          ],
+          "zones": {
+            "zones": [
+              {
+                "id": "outside-flood",
+                "hazard": "flood",
+                "sourceId": "synthetic-flood",
+                "outsideHazard": true,
+                "geometry": {
+                  "type": "Polygon",
+                  "coordinates": [
+                    [
+                      [
+                        -0.001,
+                        -0.001
+                      ],
+                      [
+                        0.001,
+                        -0.001
+                      ],
+                      [
+                        0.001,
+                        0.001
+                      ],
+                      [
+                        -0.001,
+                        0.001
+                      ],
+                      [
+                        -0.001,
+                        -0.001
+                      ]
+                    ]
+                  ]
+                }
+              },
+              {
+                "id": "mapped-flood",
+                "hazard": "flood",
+                "sourceId": "synthetic-flood",
+                "geometry": {
+                  "type": "Polygon",
+                  "coordinates": [
+                    [
+                      [
+                        0.006,
+                        -0.001
+                      ],
+                      [
+                        0.008,
+                        -0.001
+                      ],
+                      [
+                        0.008,
+                        0.001
+                      ],
+                      [
+                        0.006,
+                        0.001
+                      ],
+                      [
+                        0.006,
+                        -0.001
+                      ]
+                    ]
+                  ]
+                }
+              }
+            ]
+          },
+          "waterways": {
+            "type": "FeatureCollection",
+            "features": [
+              {
+                "type": "Feature",
+                "geometry": {
+                  "type": "MultiLineString",
+                  "coordinates": [
+                    [
+                      [
+                        0.004,
+                        -0.002
+                      ],
+                      [
+                        0.004,
+                        0.002
+                      ]
+                    ],
+                    [
+                      [
+                        0.0005,
+                        -0.002
+                      ],
+                      [
+                        0.0005,
+                        0.002
+                      ]
+                    ]
+                  ]
+                },
+                "properties": null
+              }
+            ]
+          },
+          "graph": {
+            "nodes": [
+              {
+                "id": "near",
+                "coordinates": [
+                  0.0001,
+                  0
+                ],
+                "elevationM": 12
+              },
+              {
+                "id": "farther",
+                "coordinates": [
+                  0.002,
+                  0
+                ],
+                "elevationM": 15
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "action": "GO_NOW",
+        "mode": "foot",
+        "reasons": [
+          "A flash flood warning applies here.",
+          "Your location is near a mapped waterway."
+        ],
+        "firstActions": [
+          "Move to higher ground now. Do not walk or drive through floodwater."
+        ],
+        "matchedRuleId": "flash-flood-warning",
+        "citationIds": [
+          "ready-flood"
+        ],
+        "avoidWater": true
+      }
+    },
+    {
+      "id": "flash-flood-warning-gps-low-elevation",
+      "input": {
+        "hazard": "flood",
+        "zoneStatus": "unknown",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Flash Flood Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "location": [
+          0,
+          0
+        ],
+        "floodPack": {
+          "bounds": [
+            -0.02,
+            -0.02,
+            0.02,
+            0.02
+          ],
+          "zones": {
+            "zones": [
+              {
+                "id": "outside-flood",
+                "hazard": "flood",
+                "sourceId": "synthetic-flood",
+                "outsideHazard": true,
+                "geometry": {
+                  "type": "Polygon",
+                  "coordinates": [
+                    [
+                      [
+                        -0.001,
+                        -0.001
+                      ],
+                      [
+                        0.001,
+                        -0.001
+                      ],
+                      [
+                        0.001,
+                        0.001
+                      ],
+                      [
+                        -0.001,
+                        0.001
+                      ],
+                      [
+                        -0.001,
+                        -0.001
+                      ]
+                    ]
+                  ]
+                }
+              },
+              {
+                "id": "mapped-flood",
+                "hazard": "flood",
+                "sourceId": "synthetic-flood",
+                "geometry": {
+                  "type": "Polygon",
+                  "coordinates": [
+                    [
+                      [
+                        0.006,
+                        -0.001
+                      ],
+                      [
+                        0.008,
+                        -0.001
+                      ],
+                      [
+                        0.008,
+                        0.001
+                      ],
+                      [
+                        0.006,
+                        0.001
+                      ],
+                      [
+                        0.006,
+                        -0.001
+                      ]
+                    ]
+                  ]
+                }
+              }
+            ]
+          },
+          "waterways": {
+            "type": "FeatureCollection",
+            "features": [
+              {
+                "type": "Feature",
+                "geometry": {
+                  "type": "LineString",
+                  "coordinates": [
+                    [
+                      0.004,
+                      -0.002
+                    ],
+                    [
+                      0.004,
+                      0.002
+                    ]
+                  ]
+                },
+                "properties": null
+              }
+            ]
+          },
+          "graph": {
+            "nodes": [
+              {
+                "id": "near",
+                "coordinates": [
+                  0.0001,
+                  0
+                ],
+                "elevationM": 12
+              },
+              {
+                "id": "farther",
+                "coordinates": [
+                  0.002,
+                  0
+                ],
+                "elevationM": 19
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "action": "GO_NOW",
+        "mode": "foot",
+        "reasons": [
+          "A flash flood warning applies here.",
+          "Pack elevation indicates higher ground nearby."
+        ],
+        "firstActions": [
+          "Move to higher ground now. Do not walk or drive through floodwater."
+        ],
+        "matchedRuleId": "flash-flood-warning",
+        "citationIds": [
+          "ready-flood"
+        ],
+        "avoidWater": true
+      }
+    },
+    {
+      "id": "flash-flood-warning-gps-not-low-lying",
+      "input": {
+        "hazard": "flood",
+        "zoneStatus": "unknown",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Flash Flood Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "location": [
+          0,
+          0
+        ],
+        "floodPack": {
+          "bounds": [
+            -0.02,
+            -0.02,
+            0.02,
+            0.02
+          ],
+          "zones": {
+            "zones": [
+              {
+                "id": "outside-flood",
+                "hazard": "flood",
+                "sourceId": "synthetic-flood",
+                "outsideHazard": true,
+                "geometry": {
+                  "type": "Polygon",
+                  "coordinates": [
+                    [
+                      [
+                        -0.001,
+                        -0.001
+                      ],
+                      [
+                        0.001,
+                        -0.001
+                      ],
+                      [
+                        0.001,
+                        0.001
+                      ],
+                      [
+                        -0.001,
+                        0.001
+                      ],
+                      [
+                        -0.001,
+                        -0.001
+                      ]
+                    ]
+                  ]
+                }
+              },
+              {
+                "id": "mapped-flood",
+                "hazard": "flood",
+                "sourceId": "synthetic-flood",
+                "geometry": {
+                  "type": "Polygon",
+                  "coordinates": [
+                    [
+                      [
+                        0.006,
+                        -0.001
+                      ],
+                      [
+                        0.008,
+                        -0.001
+                      ],
+                      [
+                        0.008,
+                        0.001
+                      ],
+                      [
+                        0.006,
+                        0.001
+                      ],
+                      [
+                        0.006,
+                        -0.001
+                      ]
+                    ]
+                  ]
+                }
+              }
+            ]
+          },
+          "waterways": {
+            "type": "FeatureCollection",
+            "features": [
+              {
+                "type": "Feature",
+                "geometry": {
+                  "type": "LineString",
+                  "coordinates": [
+                    [
+                      0.004,
+                      -0.002
+                    ],
+                    [
+                      0.004,
+                      0.002
+                    ]
+                  ]
+                },
+                "properties": null
+              }
+            ]
+          },
+          "graph": {
+            "nodes": [
+              {
+                "id": "near",
+                "coordinates": [
+                  0.0001,
+                  0
+                ],
+                "elevationM": 12
+              },
+              {
+                "id": "farther",
+                "coordinates": [
+                  0.002,
+                  0
+                ],
+                "elevationM": 15
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "action": "STAY",
+        "mode": "shelter",
+        "reasons": [
+          "A flash flood warning applies here.",
+          "Pack data did not identify a low-lying area at your location."
+        ],
+        "firstActions": [
+          "Move to higher ground or a higher floor. Do not walk or drive through floodwater."
+        ],
+        "matchedRuleId": "flash-flood-warning-shelter",
+        "citationIds": [
+          "ready-flood"
+        ]
+      }
+    },
+    {
+      "id": "flash-flood-warning-gps-insufficient-pack-data",
+      "input": {
+        "hazard": "flood",
+        "zoneStatus": "unknown",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Flash Flood Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "location": [
+          0,
+          0
+        ],
+        "lowLyingAnswer": "no",
+        "floodPack": {
+          "bounds": [
+            -0.02,
+            -0.02,
+            0.02,
+            0.02
+          ],
+          "graph": {
+            "nodes": [
+              {
+                "id": "near",
+                "coordinates": [
+                  0.0001,
+                  0
+                ],
+                "elevationM": 12
+              },
+              {
+                "id": "farther",
+                "coordinates": [
+                  0.002,
+                  0
+                ],
+                "elevationM": 15
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "action": "GO_NOW",
+        "mode": "foot",
+        "reasons": [
+          "A flash flood warning applies here.",
+          "Pack data is insufficient to assess your location. Treat it as low-lying."
+        ],
+        "firstActions": [
+          "Move to higher ground now. Do not walk or drive through floodwater."
+        ],
+        "matchedRuleId": "flash-flood-warning",
+        "citationIds": [
+          "ready-flood"
+        ],
+        "avoidWater": true
+      }
+    },
+    {
+      "id": "flash-flood-warning-no-gps-answer-yes",
+      "input": {
+        "hazard": "flood",
+        "zoneStatus": "unknown",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Flash Flood Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "lowLyingAnswer": "yes"
+      },
+      "expected": {
+        "action": "GO_NOW",
+        "mode": "foot",
+        "reasons": [
+          "A flash flood warning applies here.",
+          "You reported being in a low-lying area or near a creek or river."
+        ],
+        "firstActions": [
+          "Move to higher ground now. Do not walk or drive through floodwater."
+        ],
+        "matchedRuleId": "flash-flood-warning",
+        "citationIds": [
+          "ready-flood"
+        ],
+        "avoidWater": true
+      }
+    },
+    {
+      "id": "flash-flood-warning-no-gps-answer-no",
+      "input": {
+        "hazard": "flood",
+        "zoneStatus": "unknown",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Flash Flood Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "lowLyingAnswer": "no"
+      },
+      "expected": {
+        "action": "STAY",
+        "mode": "shelter",
+        "reasons": [
+          "A flash flood warning applies here.",
+          "You reported being outside low-lying areas and away from creeks and rivers."
+        ],
+        "firstActions": [
+          "Move to higher ground or a higher floor. Do not walk or drive through floodwater."
+        ],
+        "matchedRuleId": "flash-flood-warning-shelter",
+        "citationIds": [
+          "ready-flood"
+        ]
+      }
+    },
+    {
+      "id": "tsunami-local-warning-outside",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "outside",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "tsunamiSource": "local"
+      },
+      "expected": {
+        "action": "STAY",
+        "mode": null,
+        "reasons": [
+          "You are outside the tsunami hazard zone."
+        ],
+        "firstActions": [
+          "Stay where you are unless officials tell you otherwise."
+        ],
+        "matchedRuleId": "tsunami-warning-outside-zone",
+        "citationIds": [
+          "ready-tsunami"
+        ]
+      }
+    },
+    {
+      "id": "tsunami-warning-outside-official-order",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "outside",
+        "officialOrderPresent": true,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "stale"
+        },
+        "tsunamiSource": "local"
+      },
+      "expected": {
+        "action": "GO_NOW",
+        "mode": "foot",
+        "reasons": [
+          "An official evacuation order applies here."
+        ],
+        "firstActions": [
+          "Follow the official evacuation route and instructions."
+        ],
+        "matchedRuleId": "official-tsunami",
+        "citationIds": [
+          "ready-tsunami"
+        ]
+      }
+    },
+    {
+      "id": "tsunami-warning-outside-stale-data",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "outside",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "stale",
+          "pack": "fresh"
+        },
+        "tsunamiSource": "local"
+      },
+      "expected": {
+        "action": "NO_DATA",
+        "mode": null,
+        "reasons": [
+          "Alert or pack data is missing or stale. Follow official instructions."
+        ],
+        "matchedRuleId": "data-unavailable",
+        "citationIds": [
+          "ready-alerts",
+          "ready-tsunami"
+        ]
+      }
+    },
+    {
+      "id": "tsunami-warning-unknown-zone",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "unknown",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-alert",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "tsunamiSource": "distant",
+        "timeWindowMinutes": 45
+      },
+      "expected": {
+        "action": "NO_DATA",
+        "mode": null,
+        "reasons": [
+          "Available information does not establish a recommendation. Follow official instructions."
+        ],
+        "matchedRuleId": "tsunami-warning-unknown-zone",
+        "citationIds": [
+          "ready-alerts",
+          "ready-tsunami"
+        ]
+      }
+    },
+    {
+      "id": "tsunami-warning-near-zone-with-distant-advisory",
+      "input": {
+        "hazard": "tsunami",
+        "zoneStatus": "near",
+        "officialOrderPresent": false,
+        "alerts": [
+          {
+            "id": "synthetic-rule-advisory",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Advisory",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000001"
+          },
+          {
+            "id": "synthetic-rule-warning",
+            "sender": "ntwc-fixture@example.invalid",
+            "sent": "2026-01-02T03:04:05Z",
+            "status": "Actual",
+            "msgType": "Alert",
+            "scope": "Public",
+            "references": [],
+            "info": [
+              {
+                "event": "Tsunami Warning",
+                "category": [
+                  "Geo"
+                ],
+                "urgency": "Immediate",
+                "severity": "Severe",
+                "certainty": "Likely",
+                "areas": []
+              }
+            ],
+            "isLive": true,
+            "contentHash": "0000000000000000"
+          }
+        ],
+        "feltStrongShaking": false,
+        "dataFreshness": {
+          "alerts": "fresh",
+          "pack": "fresh"
+        },
+        "tsunamiSource": "distant"
+      },
+      "expected": {
+        "action": "NO_DATA",
+        "mode": null,
+        "reasons": [
+          "Available information does not establish a recommendation. Follow official instructions."
+        ],
+        "matchedRuleId": "tsunami-warning-unknown-zone",
+        "citationIds": [
+          "ready-alerts",
+          "ready-tsunami"
+        ]
       }
     }
   ]

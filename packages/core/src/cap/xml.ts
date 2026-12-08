@@ -1,3 +1,15 @@
+/**
+ * A deliberately small XML reader for CAP alert documents.
+ *
+ * CAP (Common Alerting Protocol, OASIS CAP 1.2) is the XML format official
+ * agencies use for alerts; the National Tsunami Warning Center publishes its
+ * bulletins this way. A general XML parser would bring DTD and external-entity
+ * handling, which can be abused (billion-laughs expansion, file or network
+ * fetches). This reader supports only what CAP needs: elements, text, CDATA,
+ * comments, processing instructions, and the five predefined entities plus
+ * numeric character references. Any `<!DOCTYPE` or other declaration is an
+ * error. Attributes are syntax-checked but their values are not kept.
+ */
 import type { CapXmlParseOptions } from "../types.js";
 
 interface Element {
@@ -6,6 +18,8 @@ interface Element {
   readonly children: Element[];
 }
 
+// Element and attribute names, optionally with one namespace prefix ("cap:alert").
+// The tag patterns are sticky ("y") so each match must start exactly at the cursor.
 const xmlName = "[A-Za-z_][\\w.-]*(?::[A-Za-z_][\\w.-]*)?";
 const startTag = new RegExp("<(" + xmlName + ")((?:\\s+" + xmlName
   + "\\s*=\\s*(?:\"[^\"<]*\"|'[^'<]*'))*)\\s*(/?)>", "y");
@@ -15,6 +29,7 @@ const entities = new Map([
   ["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", '"'], ["apos", "'"],
 ]);
 
+/** The XML 1.0 "Char" production: tab, newline, carriage return, and the allowed Unicode ranges. */
 function validXmlCodePoint(codePoint: number): boolean {
   return codePoint === 9 || codePoint === 10 || codePoint === 13
     || (codePoint >= 32 && codePoint <= 0xD7FF)
@@ -22,6 +37,11 @@ function validXmlCodePoint(codePoint: number): boolean {
     || (codePoint >= 0x10000 && codePoint <= 0x10FFFF);
 }
 
+/**
+ * Decodes numeric references (&#65; &#x41;) and the five predefined entities.
+ * Anything else that starts with "&", including a bare ampersand, an unknown
+ * named entity, or a reference to a forbidden character, is an error, as XML requires.
+ */
 function decodeEntities(text: string): string {
   return text.replace(/&(?:#x[0-9a-fA-F]+;|#\d+;|[A-Za-z]+;)?/g, (entity) => {
     if (entity.startsWith("&#")) {
@@ -39,6 +59,8 @@ function decodeEntities(text: string): string {
 export function parseXml(source: string, {
   maxInputChars = 1_048_576, maxElements = 50_000, maxDepth = 64,
 }: CapXmlParseOptions = {}): Element {
+  // Size, element-count and depth limits bound memory and time on hostile or
+  // broken input. Defaults are documented in docs/ARCHITECTURE.md.
   if (![maxInputChars, maxElements, maxDepth].every((limit) => Number.isSafeInteger(limit) && limit >= 0)) {
     throw new Error("XML limits must be nonnegative safe integers");
   }
@@ -52,6 +74,9 @@ export function parseXml(source: string, {
   const stack = [document];
   let elementCount = 0;
   let cursor = 0;
+  // Single forward pass. `stack` holds the open elements; its first entry is a
+  // synthetic document node so the root element is just its only child.
+  // Each branch consumes one construct and moves the cursor past it.
   while (cursor < xml.length) {
     const parent = stack[stack.length - 1];
     if (xml[cursor] !== "<") {
@@ -66,6 +91,7 @@ export function parseXml(source: string, {
       continue;
     }
 
+    // Comments end at the first "--", which must be followed by ">" (XML forbids "--" inside comments).
     if (xml.startsWith("<!--", cursor)) {
       const end = xml.indexOf("--", cursor + 4);
       if (end === -1 || xml[end + 2] !== ">") throw new Error("Invalid XML comment");
@@ -94,6 +120,7 @@ export function parseXml(source: string, {
       continue;
     }
 
+    // Anything else starting with "<" must be a start tag; "<!DOCTYPE" and similar fail here.
     startTag.lastIndex = cursor;
     const match = startTag.exec(xml);
     if (!match) throw new Error("Invalid XML start tag or unsupported declaration");
@@ -107,6 +134,7 @@ export function parseXml(source: string, {
     }
     const element: Element = { name: match[1], text: [], children: [] };
     parent.children.push(element);
+    // A self-closing tag ("/>") adds the element without opening it.
     if (!match[3]) stack.push(element);
     cursor = startTag.lastIndex;
   }
@@ -116,21 +144,26 @@ export function parseXml(source: string, {
   return document.children[0];
 }
 
+/** Matches on the local name, ignoring any namespace prefix (the namespace URI itself is not checked). */
 export function hasName(element: Element, name: string): boolean {
   return (element.name.split(":").at(-1) === name);
 }
 
+/** Direct children with the given local name. */
 export function children(element: Element, name: string): Element[] {
   return element.children.filter((child) => hasName(child, name));
 }
 
-export function elementText(element: Element): string {
+/** Text of a leaf element; CAP fields never contain child elements, so nested content is an error. */
+export function elementText(element: Element, preserveWhitespace = false): string {
   if (element.children.length > 0) throw new Error("Unexpected nested content in " + element.name);
-  return element.text.join("").trim();
+  const text = element.text.join("");
+  return preserveWhitespace ? text : text.trim();
 }
 
-export function field(element: Element, name: string): string | undefined {
+/** Text of an optional single-valued CAP field. A repeated field is an error rather than "first one wins". */
+export function field(element: Element, name: string, preserveWhitespace = false): string | undefined {
   const fields = children(element, name);
   if (fields.length > 1) throw new Error("Duplicate CAP field " + name);
-  return fields[0] && elementText(fields[0]);
+  return fields[0] && elementText(fields[0], preserveWhitespace);
 }

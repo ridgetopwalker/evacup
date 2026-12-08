@@ -4,6 +4,9 @@ main = "src/index.ts"
 compatibility_date = "2026-12-03"
 workers_dev = false
 
+[vars]
+ALERT_REGIONS = "bundled" # Opt in to the bundled example region for local replay.
+
 [observability]
 enabled = false
 
@@ -16,5 +19,5 @@ binding = "PACKS_R2"
 bucket_name = "evacup-m0-local-packs"
 
 [triggers]
-# Future NWS/NTWC ingest must poll no more often than every 30 s.
-crons = ["* * * * *"]
+# One shared alert snapshot write per tick gives a 720-write daily worst case.
+crons = ["*/2 * * * *"]

@@ -1,0 +1,256 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "https://example.invalid/warning",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -124.02,
+              45.98
+            ],
+            [
+              -123.82,
+              45.98
+            ],
+            [
+              -123.82,
+              46.0
+            ],
+            [
+              -124.02,
+              46.0
+            ],
+            [
+              -124.02,
+              45.98
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "sender": "nws-fixture@example.invalid",
+        "status": "Actual",
+        "messageType": "Alert",
+        "category": "Met",
+        "severity": "Severe",
+        "urgency": "Immediate",
+        "certainty": "Likely",
+        "sent": "2026-01-02T02:00:00Z",
+        "expires": "2026-01-02T04:00:00Z",
+        "references": [],
+        "event": "Flood Warning",
+        "areaDesc": "Synthetic Seaside sector",
+        "id": "synthetic-nws-warning",
+        "headline": "  SYNTHETIC Flood Warning!  ",
+        "description": "First line.\n\nSecond line & symbols: <example>.",
+        "instruction": " Use the synthetic drill procedure.\n"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "https://example.invalid/advisory",
+      "geometry": null,
+      "properties": {
+        "sender": "nws-fixture@example.invalid",
+        "status": "Actual",
+        "messageType": "Alert",
+        "category": "Met",
+        "severity": "Minor",
+        "urgency": "Immediate",
+        "certainty": "Likely",
+        "sent": "2026-01-02T02:00:00Z",
+        "expires": "2026-01-02T04:00:00Z",
+        "references": [],
+        "event": "Coastal Flood Advisory",
+        "areaDesc": "Synthetic Seaside sector",
+        "id": "synthetic-nws-advisory",
+        "headline": "SYNTHETIC Advisory",
+        "affectedZones": [
+          "https://api.weather.gov/zones/forecast/ORZ101"
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "https://example.invalid/watch",
+      "geometry": null,
+      "properties": {
+        "sender": "nws-fixture@example.invalid",
+        "status": "Actual",
+        "messageType": "Alert",
+        "category": "Met",
+        "severity": "Moderate",
+        "urgency": "Immediate",
+        "certainty": "Likely",
+        "sent": "2026-01-02T02:00:00Z",
+        "expires": "2026-01-02T04:00:00Z",
+        "references": [],
+        "event": "Flood Watch",
+        "areaDesc": "Synthetic Seaside sector",
+        "id": "synthetic-nws-watch",
+        "headline": "SYNTHETIC Watch",
+        "geocode": {
+          "UGC": [
+            "ORZ101"
+          ]
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "https://example.invalid/update",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -124.02,
+              45.98
+            ],
+            [
+              -123.82,
+              45.98
+            ],
+            [
+              -123.82,
+              46.0
+            ],
+            [
+              -124.02,
+              46.0
+            ],
+            [
+              -124.02,
+              45.98
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "sender": "nws-fixture@example.invalid",
+        "status": "Actual",
+        "messageType": "Update",
+        "category": "Met",
+        "severity": "Severe",
+        "urgency": "Immediate",
+        "certainty": "Likely",
+        "sent": "2026-01-02T02:10:00Z",
+        "expires": "2026-01-02T04:00:00Z",
+        "references": [
+          {
+            "sender": "nws-fixture@example.invalid",
+            "identifier": "synthetic-nws-warning",
+            "sent": "2026-01-02T02:00:00Z"
+          }
+        ],
+        "event": "Flood Warning",
+        "areaDesc": "Synthetic Seaside sector",
+        "id": "synthetic-nws-update",
+        "headline": "SYNTHETIC Updated Warning"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "https://example.invalid/cancel",
+      "geometry": null,
+      "properties": {
+        "sender": "nws-fixture@example.invalid",
+        "status": "Actual",
+        "messageType": "Cancel",
+        "category": "Met",
+        "severity": "Severe",
+        "urgency": "Immediate",
+        "certainty": "Likely",
+        "sent": "2026-01-02T02:20:00Z",
+        "expires": "2026-01-02T04:00:00Z",
+        "references": [
+          {
+            "sender": "nws-fixture@example.invalid",
+            "identifier": "synthetic-nws-update",
+            "sent": "2026-01-02T02:10:00Z"
+          }
+        ],
+        "event": null,
+        "areaDesc": "Synthetic Seaside sector",
+        "id": "synthetic-nws-cancel"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "https://example.invalid/exercise",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -124.02,
+              45.98
+            ],
+            [
+              -123.82,
+              45.98
+            ],
+            [
+              -123.82,
+              46.0
+            ],
+            [
+              -124.02,
+              46.0
+            ],
+            [
+              -124.02,
+              45.98
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "sender": "nws-fixture@example.invalid",
+        "status": "Exercise",
+        "messageType": "Alert",
+        "category": "Met",
+        "severity": "Severe",
+        "urgency": "Immediate",
+        "certainty": "Likely",
+        "sent": "2026-01-02T02:00:00Z",
+        "expires": "2026-01-02T04:00:00Z",
+        "references": [],
+        "event": "Flood Warning",
+        "areaDesc": "Synthetic Seaside sector",
+        "id": "synthetic-nws-exercise",
+        "headline": "SYNTHETIC Exercise"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "https://example.invalid/test",
+      "geometry": null,
+      "properties": {
+        "sender": "nws-fixture@example.invalid",
+        "status": "Test",
+        "messageType": "Alert",
+        "category": "Met",
+        "severity": "Severe",
+        "urgency": "Immediate",
+        "certainty": "Likely",
+        "sent": "2026-01-02T02:00:00Z",
+        "expires": "2026-01-02T04:00:00Z",
+        "references": [],
+        "event": "Tsunami Warning",
+        "areaDesc": "Synthetic Seaside sector",
+        "id": "synthetic-nws-test",
+        "headline": "SYNTHETIC Test",
+        "geocode": {
+          "UGC": [
+            "ORZ101"
+          ]
+        }
+      }
+    }
+  ]
+}
