@@ -61,13 +61,14 @@ export function hazardConfirmHtml(pointName: string): string {
 }
 
 // Flow: outside a warning, or for a point not in the hazard zone, `commit` runs at once.
-// Otherwise the dialog is added, "Choose another point" takes focus, and a dummy history
-// entry is pushed so the system Back button cancels the dialog. Closing the dialog tidies
-// that entry up. With `reuseHistory` the entry already added by the risk dialog is
-// replaced instead of adding a second one. The returned function closes the dialog.
+// Otherwise the dialog is added, the "Pick another" button (tabsCopy.hazardChooseAnother)
+// takes focus, and a dummy history entry is pushed so the system Back button cancels the
+// dialog. Closing the dialog tidies that entry up. With `reuseHistory` the entry already
+// added by the risk dialog is replaced instead of adding a second one. The returned
+// function closes the dialog.
 /**
- * Choose a point. In a Warning, a point with inZone true needs a confirm first; 'Choose another
- * point' is the default (focused). Back, outside tap and Esc all pick it. Otherwise commit at once.
+ * Choose a point. In a Warning, a point with inZone true needs a confirm first; 'Pick another'
+ * is the default (focused). Back, outside tap and Esc all pick it. Otherwise commit at once.
  */
 export function chooseWithConfirm(
   root: HTMLElement,

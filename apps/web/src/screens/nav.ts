@@ -345,7 +345,8 @@ export function weatherSectionHtml(w?: WeatherView): string {
 // Layout, top to bottom: practice bar, optional demo-location line (test builds only), the
 // turn card, then the map area with the Map | Directions switch, no-route chip and
 // outside-area notice, and a bottom slot. The bottom slot is the start card (disclaimer and
-// "Got it") while it is open, otherwise the Details link and the "I've arrived" button.
+// "Got it") while it is open and the route is not arrived, otherwise the "I've arrived"
+// button, with the Details link before it unless the route is arrived.
 // The demo-location controls need a test build or test mode, practice mode, and no active alert.
 /** Phone route view per Designer's route-view-ui-plan (2026-12-04). */
 export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOpts = {}): string {

@@ -152,8 +152,11 @@ export function streetOf(step: RouteStep | undefined): string {
 }
 
 /**
- * The maneuver as words, using the Lawyer-cleared templates in navCopy. Without a street
- * name it falls back to the step's own instruction text with the trailing period removed.
+ * The maneuver as words, using the Lawyer-cleared templates in navCopy. Left and right turns
+ * use the "onto <street>" templates when a street name is known and the plain turn templates
+ * when it is not. "continue" uses the street template, or without a street the step's own
+ * instruction text with the trailing period removed. "u-turn" and any other maneuver always
+ * use the instruction text (trailing period removed, trimmed), even when a street is known.
  * "arrive" gives an empty phrase because the banner handles arrival separately.
  */
 export function maneuverPhrase(step: RouteStep | undefined): string {

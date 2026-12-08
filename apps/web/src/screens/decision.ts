@@ -34,9 +34,9 @@ function arrivalWindowHtml(d: DecisionView): string {
 }
 
 // Builds the screen for a decision view. A flash-flood view has its own layout. All other
-// views are chosen by `d.level`: the Home levels, GO, GO NOW, STAY, and no-data. Every
-// text is escaped with `esc`. Evacuation guidance is labelled as EvacUp's own, not an
-// official statement.
+// views are chosen by `d.level`: Home (no alert), GO, GO NOW, STAY, and no-data. Text
+// from the view is escaped with `esc`, or `escBr` where line breaks are kept. Every view
+// except Home labels the evacuation guidance as EvacUp's own, not an official statement.
 /** Home (safe), GO, GO NOW, STAY, no-data, flash-flood and distant-tsunami screens. */
 export function decisionScreen(d: DecisionView, frame: FrameOpts): string {
   const practice = d.practice ? PRACTICE_BANNER : "";

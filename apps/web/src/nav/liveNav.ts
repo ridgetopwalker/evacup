@@ -125,7 +125,8 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   let headingUp = false;
   let deviceHeading: number | null = null;
   let gpsCourse: number | null = null;
-  // Do not auto-follow until a live position exists; GO NOW fits the whole route.
+  // Auto-follow starts off, and live position updates never turn it on. It is set only when
+  // the user taps Recenter, which is shown after a pan of more than 12 px. GO NOW fits the whole route.
   let follow = false;
   let destroyed = false;
   let lastPos: [number, number] | null = null;
