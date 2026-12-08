@@ -1,6 +1,6 @@
 // Post-build smoke test: imports the bundled browser build (dist/browser.js)
 // rather than the TypeScript sources, so bundling mistakes (missing JSON,
-// Node-only APIs) are caught. One quick check per module; the full suites live in test/.
+// Node-only APIs) are caught. Quick checks across the main modules; the full suites live in test/.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {

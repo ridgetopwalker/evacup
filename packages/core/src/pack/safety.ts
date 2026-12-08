@@ -138,7 +138,7 @@ function checkGeometry(input: SafetyInvariantInput, failures: SafetyInvariantFai
  * Breadth-first search along directed edges from the designated evacuation
  * start nodes (inside the zone), once for walking and once for driving.
  * Returns every node reachable by either mode. A start node counts as reachable
- * only if some edge leads back into it.
+ * only if an edge from another reachable node leads back into it.
  */
 function reachableNodes(input: SafetyInvariantInput, failures: SafetyInvariantFailure[]): Set<string> {
   const { graph, evacuationStartNodeIds } = input;

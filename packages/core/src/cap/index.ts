@@ -8,8 +8,8 @@
  *
  * Terms: an alert has a `status` (Actual, Exercise, Test, ...), a `msgType`
  * (Alert = new, Update/Cancel = replaces earlier messages listed in
- * `references`), and one or more `info` blocks (event, urgency, severity,
- * certainty, expiry, areas). A UGC code (Universal Geographic Code, e.g.
+ * `references`), and zero or more `info` blocks (event, urgency, severity,
+ * certainty, expiry, areas; Cancel, Ack, and Error messages may have none). A UGC code (Universal Geographic Code, e.g.
  * ORZ001 or ORC007) names an NWS forecast zone or county.
  *
  * Validation is strict: an unknown enum value or malformed field rejects the
@@ -216,7 +216,7 @@ export const parseCapXml: ParseCapXml = (xml, options?: CapXmlParseOptions) => {
   }
 };
 
-/** Flattens the NWS geocode map ({ UGC: [...], SAME: [...] }) into a sorted list for stable hashing. */
+/** Flattens the NWS geocode map ({ UGC: [...], SAME: [...] }), ordered by key name, into a list for hashing. */
 function nwsGeocodes(value: unknown): CapGeocode[] {
   if (value == null) return [];
   if (!isRecord(value)) throw new InvalidField("properties.geocode", "Expected a geocode map");
@@ -245,8 +245,8 @@ function nwsZoneCodes(value: unknown, geocodes: CapGeocode[]): CapGeocode[] {
 
 /**
  * Converts one NWS GeoJSON feature to a CapAlert. The feature's geometry,
- * description and geocodes become a single area. Cancels without an event have
- * no info block. A missing scope defaults to Public because the public NWS API
+ * description and geocodes become a single area. Cancel, Ack, and Error
+ * messages without an event have no info block. A missing scope defaults to Public because the public NWS API
  * often omits it (docs/ARCHITECTURE.md).
  */
 function normalizeNwsAlert(feature: unknown, preserveOfficialText = false): CapParseResult {
@@ -345,8 +345,9 @@ function messageKey(status: CapAlert["status"], sender: string, id: string, sent
  *
  * Messages are replayed in send order. An Update or Cancel removes every message
  * it references, and remembers them so a referenced message seen out of order
- * is not revived later. Only Alerts and Updates can be active. Info blocks past
- * their own expiry are dropped, and an alert with none left is dropped.
+ * is not revived later. Only Alerts and Updates can be active. Info blocks at or
+ * past their own expiry are dropped, and an alert whose info blocks have all
+ * expired is dropped (one that arrived with no info blocks is kept).
  * Messages "sent" after `now` are ignored.
  */
 export const getActiveAlerts: GetActiveAlerts = (alerts, now) => {

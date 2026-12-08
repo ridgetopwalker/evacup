@@ -20,7 +20,7 @@ export const AREA_RADIUS_M = 24_140.16;
 export const AREA_HYSTERESIS_M = 804.672;
 export const AREA_NAMES_PATH = "area-names.json";
 
-// Towns within 1 cm of the nearest distance count as tied and are ordered by name.
+// Towns within 1 cm of the nearest distance count as tied and are ordered by name, state, then ID.
 const tieM = 0.01;
 // A nanometre absorbs floating-point roundoff at inclusive metre cutoffs.
 const distanceEpsilonM = 1e-9;

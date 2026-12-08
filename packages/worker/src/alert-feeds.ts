@@ -110,7 +110,8 @@ async function download(feed: AlertFeed, url: string, fetch: AlertFeedFetch): Pr
 /**
  * Fetches and parses one feed. Never throws. `complete` is true only when the
  * download succeeded and every message parsed; a partial result is still
- * returned so valid alerts are not lost, but the feed is then marked degraded.
+ * returned so valid alerts are not lost, and `complete: false` lets the caller
+ * mark the feed failed or stale.
  * Official text is preserved verbatim for display.
  */
 export async function fetchAlerts(feed: AlertFeed, url: string, fetch: AlertFeedFetch): Promise<{

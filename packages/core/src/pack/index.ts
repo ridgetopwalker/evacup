@@ -212,8 +212,9 @@ function licensePayload({
   return { licenseUrl, offer, databaseType, disclaimer, disclaimerKey, assemblyLimitsKey, assemblyLimitsKeys };
 }
 
-/** Encodes the signed fields for the manifest's schema version in fixed field order. */
 /**
+ * Encodes the signed fields for the manifest's schema version in fixed field order.
+ *
  * The exact bytes that are signed. Both the pack builder and this reader must
  * produce identical bytes, so the field order here is part of the format:
  * reordering, adding, or dropping a field breaks every existing signature.

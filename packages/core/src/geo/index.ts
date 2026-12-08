@@ -135,8 +135,9 @@ export const classifyZoneLocation: ClassifyZoneLocation = (point, geometry, near
   return Number.isFinite(nearDistanceM) && distance <= nearDistanceM ? "near" : "outside";
 };
 
-/** Classifies tsunami zones for a point within the pack's coverage. */
 /**
+ * Classifies tsunami zones for a point within the pack's coverage.
+ *
  * Combines all tsunami zones in a pack into one status for the user's position.
  *
  * A pack may hold two kinds of polygons: evacuation zones (areas modeled to

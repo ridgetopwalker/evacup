@@ -63,8 +63,9 @@ function measureRoute(route: Extract<RouteResult, { status: "ok" }>) {
   return { maneuvers, segments };
 }
 
-/** Offline progress for consecutive fixes on one computed route. Create a new tracker after rerouting. */
 /**
+ * Offline progress for consecutive fixes on one computed route. Create a new tracker after rerouting.
+ *
  * @param route A successful route from the router.
  * @param options Off-route and arrival thresholds in meters and fix counts.
  *   Defaults: off-route after 3 fixes more than 30 m (plus GPS accuracy) away;

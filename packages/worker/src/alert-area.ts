@@ -46,11 +46,12 @@ function intersectsBox(geometry: AreaGeometry, bounds: BBox): boolean {
 }
 
 /**
- * Keeps only the info blocks that apply to a region. Per area, in order of
- * precision: a polygon must overlap the region box; with no polygon, a geocode
- * (for example a UGC zone code) must be in the region's zone list; for NTWC
- * bulletins, which describe coastlines in words, one ";"-separated segment of
- * the area description must match every pattern in some configured group.
+ * Keeps only the info blocks that apply to a region. An area with polygons
+ * matches if any polygon overlaps the region box. Otherwise it matches if any
+ * geocode (for example a UGC zone code) is in the region's zone list, or (for
+ * NTWC bulletins, which describe coastlines in words) one ";"-separated segment
+ * of the area description matches every pattern in some configured group.
+ * CAP circles are not checked.
  */
 export function filterAlertArea(alert: CapAlert, feed: AlertFeed, region: AlertRegion): CapAlert {
   return {

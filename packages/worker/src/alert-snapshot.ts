@@ -25,7 +25,8 @@ const sourceLabels = {
   nws: "National Weather Service alert:",
   ntwc: "National Tsunami Warning Center:",
 } as const;
-// Maximum gap between writes for an unchanged region after a successful poll.
+// Minimum time since the last write before an unchanged region gets a heartbeat write
+// after a successful poll (about 16 minutes in practice on the 2-minute cron).
 const heartbeatMs = 15 * 60_000;
 // Cron interval; also the "slot" size used to skip a tick that was already processed.
 const intervalMs = 2 * 60_000;
@@ -212,13 +213,15 @@ function messageOrder(a: CapAlert, b: CapAlert): number {
  * Computes a feed's new stored state after one poll.
  *
  * - A complete poll refreshes `lastHeardAt` and the freshness deadline; a
- *   failed one keeps the old values, so the feed becomes stale.
+ *   failed one keeps the old values, so the feed becomes "failed" (if never
+ *   heard) or "stale".
  * - Only public messages with status Actual, Exercise or Test, already sent,
  *   are considered, and each is trimmed to the info blocks for this region.
  * - Messages not in this poll are carried forward unless the poll was a
  *   complete NWS listing (which is authoritative: absent means ended). After a
  *   complete poll, carried messages keep only info blocks with their own
- *   expiry; without a successful poll, everything is kept.
+ *   expiry; without a successful poll, info blocks not yet expired (by the
+ *   existing deadline) are kept.
  * - Past controls are replayed as Cancels so they suppress what they replaced
  *   without reviving the replaced text.
  */

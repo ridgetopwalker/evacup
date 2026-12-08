@@ -74,8 +74,8 @@ function json(value: unknown, status = 200): Response {
 }
 
 /**
- * Legacy snapshot route. Serves the stored snapshot only while it is current
- * (heard no later than now and not yet expired); otherwise "no-data" with
+ * Legacy snapshot route. Serves the stored snapshot only while it has alerts and
+ * is current (heard no later than now and not yet expired); otherwise "no-data" with
  * follow-officials guidance and the latest known poll time.
  */
 async function getLegacyAlerts(kv: WorkerBindings["ALERTS_KV"], now: number): Promise<Response> {
@@ -138,9 +138,9 @@ export function createWorker(fetcher?: AlertFetcher, now: () => number = () => D
           return json(snapshotView(snapshot, now()));
         }
         return await servePack(request, pathname.slice("/packs/".length), env.PACKS_R2);
-      // Storage failures return a fixed 503. Snapshot callers still get a well-formed
-      // no-data body with follow-officials guidance so the app has something to show.
       } catch {
+        // Storage failures return a fixed 503. Snapshot callers still get a well-formed
+        // no-data body with follow-officials guidance so the app has something to show.
         safeLog({ route, status: 503, error: "storage" });
         if (route === "snapshot") return json(poller ? snapshotView(null, now()) : {
           status: "no-data", lastHeardAt: null, guidance: followOfficials,

@@ -3,14 +3,14 @@
  * the app offers, with their bounds, place names, warning counts, which state's
  * notices apply, and which alert zones cover each one.
  *
- * The catalog is fetched whole from a fixed path, and the device matches the
- * user's position to an area locally, so the server never learns where the
- * user is or which area they picked.
+ * Each entry carries what is needed to match a position to an area on the
+ * device (bounds and place coordinates), so no location has to be sent to a
+ * server. (At 9e6e563 the web app does not read this index yet.)
  */
 import type { BBox, DisclaimerSet, LngLat, ZoneSemantics } from "./types.js";
 import { isBounds, isLngLat, isNonemptyString, isRecord } from "./validation.js";
 
-/** A named place in an area. `pickable` places can be chosen in the picker; label-only places just appear on the map. */
+/** A named place in an area: pickable places can be chosen in the picker; label-only places just appear on the map. */
 export interface AreaIndexPlace {
   readonly placeId: string;
   readonly name: string;
