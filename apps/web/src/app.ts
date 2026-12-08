@@ -629,7 +629,7 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: Creat
     area ??= opts?.areaCatalog && opts.areaCatalog.length > 0
       ? createMultiAreaState(opts.areaCatalog)
       : createAreaState(pack);
-    if (!area.selected()) {
+    if (!area.selected() && area.options.length > 0) {
       if (route.name !== "area" && route.name !== "areas") {
         history.replaceState(null, "", `#/area${scenarioQuery(route.scenario, false)}`);
         route = { ...route, name: "area", practice: false, from: undefined };

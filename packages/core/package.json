@@ -10,6 +10,7 @@
       "types": "./src/index.ts",
       "default": "./dist/index.js"
     },
+    "./regions/registry.json": "./regions/registry.json",
     "./regions/seaside-or.json": "./regions/seaside-or.json"
   },
   "scripts": {

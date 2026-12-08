@@ -7,6 +7,7 @@
  * device (bounds and place coordinates), so no location has to be sent to a
  * server. (At 9e6e563 the web app does not read this index yet.)
  */
+import { getSourceProfile } from "./source-profiles.js";
 import type { BBox, DisclaimerSet, LngLat, ZoneSemantics } from "./types.js";
 import { isBounds, isLngLat, isNonemptyString, isRecord } from "./validation.js";
 
@@ -34,7 +35,7 @@ export interface AreaIndexEntry {
   readonly areaId: string;
   readonly name: string;
   readonly region: string;
-  readonly state: "OR" | "WA";
+  readonly state: string;
   readonly bounds: BBox;
   readonly pickablePlaces: readonly AreaIndexPlace[];
   readonly labelOnlyPlaces: readonly AreaIndexPlace[];
@@ -80,24 +81,24 @@ function isCount(value: unknown): boolean {
 }
 
 /**
- * Validates one area. The area ID must start with its state, and the notice
- * set must match the state (Oregon: evacuation zones with DOGAMI notices;
- * Washington: modeled inundation with WA DNR notices), so the wrong legal text
- * can never be paired with an area.
+ * Validates one area. The area ID must start with its two-letter state code,
+ * and `disclaimerSet` must name a known agency profile in SOURCE_PROFILES whose
+ * state and zone semantics match the entry (fail closed for unknown states or
+ * profiles so wrong legal text can never be paired with an area).
  */
 function isArea(value: unknown): value is AreaIndexEntry {
   if (!isRecord(value)) return false;
-  const { areaId, state, bounds, counts } = value;
-  return typeof areaId === "string" && /^(?:or|wa)-[\da-f]{12}$/.test(areaId)
-    && (state === "OR" || state === "WA") && areaId.startsWith(state.toLowerCase() + "-")
-    && isNonemptyString(value.name) && isNonemptyString(value.region)
+  const { areaId, state, bounds, counts, disclaimerSet, zoneSemantics } = value;
+  if (typeof state !== "string" || !/^[A-Z]{2}$/.test(state)) return false;
+  if (typeof areaId !== "string" || !/^[a-z]{2}-[\da-f]{12}$/.test(areaId)
+    || !areaId.startsWith(state.toLowerCase() + "-")) return false;
+  const profile = getSourceProfile(disclaimerSet);
+  if (!profile || profile.state !== state || profile.zoneSemantics !== zoneSemantics) return false;
+  return isNonemptyString(value.name) && isNonemptyString(value.region)
     && isBounds(bounds) && bounds[2] - bounds[0] < 180
     && Array.isArray(value.pickablePlaces) && value.pickablePlaces.every(isPlace)
     && Array.isArray(value.labelOnlyPlaces) && value.labelOnlyPlaces.every(isPlace)
     && isRecord(counts) && [counts.far, counts.bridgeDependent, counts.tightTiming].every(isCount)
-    && (state === "OR"
-      ? value.zoneSemantics === "evacuation-zone" && value.disclaimerSet === "dogami-or"
-      : value.zoneSemantics === "modeled-inundation" && value.disclaimerSet === "wadnr-wa")
     && isAlerts(value.alerts)
     && (value.lineage === null || (typeof value.lineage === "string" && /^[a-z\d]+(?:-[a-z\d]+)*$/.test(value.lineage)))
     && typeof value.bytes === "number" && isCount(value.bytes) && value.bytes > 0;

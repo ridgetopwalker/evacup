@@ -1,10 +1,14 @@
 // @vitest-environment node
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { build } from "vite";
 import { driveCopy } from "../src/testing/driveCopy";
+
+type PreviewScript = {
+  resolvePreviewPackDir: (env?: Record<string, string | undefined>, indexPath?: string) => string;
+};
 
 const markers = [
   driveCopy.C47, driveCopy.C48, driveCopy.C49, driveCopy.C50, driveCopy.C52, driveCopy.C53,
@@ -36,3 +40,24 @@ it("compiles drive UI, CSS, feeder and fake GPS out of production and includes t
     rmSync(folder, { recursive: true, force: true });
   }
 }, 110_000);
+
+describe("preview pack directory resolution (A11)", () => {
+  it("uses VITE_PACK_DIR when set, falls back to bundledDir in index.json, and fails closed if neither exists", async () => {
+    const previewModuleUrl = new URL("../scripts/build-preview.mjs", import.meta.url).href;
+    const { resolvePreviewPackDir } = (await import(previewModuleUrl)) as PreviewScript;
+    const dir = mkdtempSync(join(tmpdir(), "evacup-preview-dir-"));
+    try {
+      const indexFile = join(dir, "index.json");
+      writeFileSync(indexFile, JSON.stringify({ bundledDir: "packs/bay-sample/" }));
+
+      expect(resolvePreviewPackDir({ VITE_PACK_DIR: "packs/custom-area/" }, indexFile)).toBe("packs/custom-area/");
+      expect(resolvePreviewPackDir({}, indexFile)).toBe("packs/bay-sample/");
+
+      writeFileSync(indexFile, JSON.stringify({}));
+      expect(() => resolvePreviewPackDir({}, indexFile)).toThrow(/VITE_PACK_DIR.*bundledDir/);
+      expect(() => resolvePreviewPackDir({}, join(dir, "missing.json"))).toThrow(/VITE_PACK_DIR.*bundledDir/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

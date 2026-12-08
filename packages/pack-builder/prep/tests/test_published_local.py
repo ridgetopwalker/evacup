@@ -28,6 +28,7 @@ from evacup_prep.published_local import (
     OSM_ATTRIBUTION,
     OSM_COPYRIGHT_URL,
     OSM_LICENSE,
+    SOURCE_PROFILES_BY_STATE,
     DistributionGateError,
     HazardDataError,
     PinMismatchError,
@@ -37,6 +38,7 @@ from evacup_prep.published_local import (
     load_source_document,
     run_published_local_cli,
     validate_source_document,
+    write_published_local_outputs,
 )
 from evacup_prep.settings import ENV_REAL_PUBLISHED_LOCAL_CONFIG
 
@@ -1047,6 +1049,37 @@ class TestPublishedLocal(unittest.TestCase):
             bounds = tuple(review["resolvedSearchBounds"]["bounds"])
             osm_ds = load_osm_elements(pbf_path, bounds)
             self._assert_surfside_on_matched_parking(surfside, surfside_audit, osm_ds)
+
+    def test_source_profiles_by_state_matches_core_json(self) -> None:
+        core_profiles_path = REPO_ROOT / "packages" / "core" / "regions" / "source-profiles.json"
+        core_doc = json.loads(core_profiles_path.read_text(encoding="utf-8"))
+        expected: dict[str, dict[str, str]] = {}
+        for profile_id, profile in core_doc["profiles"].items():
+            expected[profile["state"]] = {
+                "disclaimerSet": profile_id,
+                "zoneSemantics": profile["zoneSemantics"],
+            }
+        self.assertEqual(SOURCE_PROFILES_BY_STATE, expected)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "unknown-state"
+            write_published_local_outputs(
+                out_dir,
+                geojson_features=[],
+                review_doc={
+                    "attributionKey": "published-local.attribution.test",
+                    "distribution": "local",
+                    "docId": "test-ca",
+                    "pdfSha256": "a" * 64,
+                    "state": "CA",
+                    "summary": {"geocodedCount": 0, "notGeocodedCount": 0, "totalEntries": 0, "verdictCounts": {}},
+                },
+                markdown="# Audit\n",
+                hashed_inputs={},
+            )
+            sources = json.loads((out_dir / "sources.json").read_text(encoding="utf-8"))
+            self.assertNotIn("disclaimerSet", sources)
+            self.assertNotIn("zoneSemantics", sources)
 
 
 if __name__ == "__main__":

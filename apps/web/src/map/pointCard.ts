@@ -1,20 +1,39 @@
 import { esc } from "../ui/html";
 import { icon } from "../ui/icons";
 import { t } from "../i18n/en";
+import { pointSourceLinesFor } from "../adapter/pointSourceLines";
 import type { EvacPoint } from "../adapter/types";
 import { poiCopy } from "./poiDetail";
 import { tabsCopy } from "../tabs/tabsCopy";
 
+function stripOnce(text: string, fragment: string | undefined): string {
+  return fragment ? text.split(fragment).join("") : text;
+}
+
 /**
  * Compact point card over the full-screen Map (spec v3 section 6). Only a close button:
  * no directions button, no Go. `distanceText` is "0.4 mi northeast" and is shown only with a fix.
+ *
+ * Official point source/agency lines are keyed strictly by point source ID via
+ * core's POINT_SOURCE_PROFILES (never by state, never falling back to DOGAMI).
  */
 export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?: boolean; warning?: boolean } = {}): string {
   const x = `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`;
-  const source = p.kind === "official" ? t("dogamiSourceLine") : "";
-  const detailText = source ? p.detail.split(source).join("").replace(/\s{2,}/g, " ").trim() : p.detail;
+  const resolved = p.kind === "official"
+    ? (p.sourceLine || p.approximateLine || p.agencyLine
+        ? { sourceLine: p.sourceLine, approximateLine: p.approximateLine, agencyLine: p.agencyLine }
+        : pointSourceLinesFor({ id: p.id, sourceId: p.sourceId }))
+    : undefined;
+  const source = resolved?.sourceLine ?? "";
+  const approx = resolved?.approximateLine ?? "";
+  const agency = resolved?.agencyLine ?? "";
+  let detailText = p.detail;
+  detailText = stripOnce(detailText, approx);
+  detailText = stripOnce(detailText, source);
+  detailText = stripOnce(detailText, agency);
+  detailText = detailText.replace(/\s{2,}/g, " ").trim();
   const locationNote = p.kind === "custom" && !p.location ? t("pointNoLocation") : "";
-  const ariaParts = [p.name, detailText, locationNote, source].map((s) => s.trim()).filter(Boolean);
+  const ariaParts = [p.name, detailText, approx, locationNote, source, agency].map((s) => s.trim()).filter(Boolean);
   const ariaLabel = ariaParts.map((s, i) => (i < ariaParts.length - 1 && !/[.!?]$/.test(s) ? `${s}.` : s)).join(" ");
   return `<aside class="poi-card map-point-card" data-map-point-card data-point-id="${esc(p.id)}" data-warning="${opts.warning ? "1" : "0"}" role="dialog" aria-label="${esc(
     ariaLabel,
@@ -22,6 +41,8 @@ export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?
     p.name,
   )}</strong></div><button type="button" class="poi-card-x" data-point-card-close aria-label="${esc(poiCopy.close)}">${x}</button></div>${
     detailText ? `<p class="point-card-detail" data-point-detail>${esc(detailText)}</p>` : ""
+  }${
+    approx ? `<p class="point-card-detail" data-point-approx>${esc(approx)}</p>` : ""
   }${
     locationNote ? `<p class="point-card-detail">${esc(locationNote)}</p>` : ""
   }${
@@ -32,6 +53,8 @@ export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?
     p.inZone === true ? `<p class="poi-card-hazard point-card-hazard" data-point-hazard>${icon("warning", 18)}<span>${esc(poiCopy.hazard)}</span></p>` : ""
   }${
     source ? `<p class="poi-card-source point-card-source" data-point-source>${esc(source)}</p>` : ""
+  }${
+    agency ? `<p class="poi-card-source point-card-source" data-point-agency>${esc(agency)}</p>` : ""
   }${
     p.kind === "custom" ? `<p class="point-card-custom" data-tag-custom>${esc(tabsCopy.tagCustom)}</p>` : ""
   }${

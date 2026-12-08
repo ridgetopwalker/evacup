@@ -1,18 +1,24 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
   AREA_NAMES_PATH, createEd25519Verifier, createPackReader, haversineDistance, loadTrustedPackKeys, nameArea, pointInPolygon,
 } from "@evacup/core";
-import type { LinearRing, LngLat, PackSource } from "@evacup/core";
+import type { BBox, LinearRing, LngLat, PackSource } from "@evacup/core";
 import { buildCensusAreaNames, distanceToPackBounds } from "../src/census-area-names.js";
 import { censusState, readGazetteer, stripPlaceSuffix } from "../src/census-places.js";
 import { readCountyShapefile } from "../src/census-shapefile.js";
 import { readGnisPlaces } from "../src/gnis-places.js";
-import { buildPack, SEASIDE_BOUNDS } from "../src/index.js";
+import { buildPack } from "../src/index.js";
 import { censusInputPaths } from "../src/inputs.js";
+
+const FIXTURE_BOUNDS: BBox = (JSON.parse(
+  readFileSync(fileURLToPath(new URL("../../../fixtures/pack-builder/sources.json", import.meta.url)), "utf8"),
+) as { bounds: BBox }).bounds;
 
 const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 const fields = [
@@ -151,8 +157,8 @@ const syntheticGnis = [
 
 it("filters GNIS classes, historical names, invalid primary points, and out-of-range places, then dedupes by state and distance", () => {
   const inputs = [syntheticPlaces, ...shapefile([county])] as const;
-  const data = buildCensusAreaNames(inputs, SEASIDE_BOUNDS, syntheticGnis);
-  expect(data).toEqual(buildCensusAreaNames(inputs, SEASIDE_BOUNDS, [...syntheticGnis].reverse()));
+  const data = buildCensusAreaNames(inputs, FIXTURE_BOUNDS, syntheticGnis);
+  expect(data).toEqual(buildCensusAreaNames(inputs, FIXTURE_BOUNDS, [...syntheticGnis].reverse()));
   expect(data.places.map(({ geoid }) => geoid)).toEqual([
     "4100001", "5300001", "gnis:12", "gnis:13", "gnis:23", "gnis:24", "gnis:9",
   ]);
@@ -423,7 +429,7 @@ it("builds deterministic, signed optional labels with bbox selection and rejects
 const censusDir = process.env.EVACUP_CENSUS_DIR;
 it.skipIf(!censusDir)("matches independently calculated 2024 Census Seaside naming vectors", async () => {
   const [txt, shp, dbf, shx] = await Promise.all(censusInputPaths.map((path) => readFile(join(censusDir!, basename(path)))));
-  const data = buildCensusAreaNames([txt, shp, dbf, shx], SEASIDE_BOUNDS);
+  const data = buildCensusAreaNames([txt, shp, dbf, shx], FIXTURE_BOUNDS);
   expect(data.places.map(({ geoid }) => geoid)).toEqual([
     "4103150", "4110850", "4128450", "4137202", "4151450", "4162292", "4165950", "4171800", "4178900",
   ]);
@@ -452,7 +458,7 @@ it.skipIf(!censusDir || !gnisDir)("matches the real Seaside GNIS additions and i
     const path = "DomesticNames_" + state + ".txt";
     return { path, bytes: await readFile(join(gnisDir!, path)) };
   }));
-  const data = buildCensusAreaNames([txt, shp, dbf, shx], SEASIDE_BOUNDS, gnis);
+  const data = buildCensusAreaNames([txt, shp, dbf, shx], FIXTURE_BOUNDS, gnis);
   expect(data.places.filter(({ source }) => source === "gnis").map(({ geoid, name }) => [geoid, name])).toEqual([
     ["gnis:1117030", "Arch Cape"], ["gnis:1118617", "Carnahan"], ["gnis:1121545", "Hammond"],
     ["gnis:1124138", "Miles Crossing"], ["gnis:1124609", "Neahkahnie Beach"], ["gnis:1127782", "Svensen Junction"],

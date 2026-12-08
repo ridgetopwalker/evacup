@@ -21,7 +21,7 @@ import type {
 import { areaTouchesBounds, clipArea, clipSegment, insideBounds, lineGeometry, mergeSegments, positionKey } from "./geometry.js";
 import { assertIndependentFeature, featureId, readFeatures, requiredText } from "./inputs.js";
 import type { Feature, InputArtifact } from "./inputs.js";
-import { publishedLocalAttributionKey, waNoticePlaceholders } from "./licenses.js";
+import { isOdblDerivative, publishedLocalAttributionKey, waNoticePlaceholders } from "./licenses.js";
 
 /** A route line or wave-arrival feature (area, line, or point) drawn on the map as context. */
 export type Overlay = AreaFlags & {
@@ -74,7 +74,7 @@ function convertLayer<T>(
     try {
       if (input.origin === "dogami") assertIndependentFeature(feature, "osm");
       else {
-        if (input.origin === "osm") assertIndependentFeature(feature, "dogami");
+        if (isOdblDerivative(input)) assertIndependentFeature(feature, "dogami");
         if (hasDogamiMarker(feature)) throw new Error("DOGAMI data found without a DOGAMI source declaration");
       }
       const { intersects, value, geometry, reason } = convert(feature);
@@ -454,7 +454,7 @@ export function convertGraph(
   const nodes = new Map<string, RoutingNode>();
   const result = convertLayer<RoutingEdge[]>(input, (feature) => {
     // The graph also accepts synthetic ways and preserves their source IDs.
-    if (input.origin !== "osm") assertIndependentFeature(feature, "dogami");
+    if (!isOdblDerivative(input)) assertIndependentFeature(feature, "dogami");
     const { id, geometry, properties } = feature;
     const paths = readPaths(geometry);
     const clipped = paths.map((path) => segments(path, bounds));

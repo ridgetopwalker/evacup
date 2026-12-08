@@ -18,7 +18,7 @@ A schema-v1 pack has a `manifest.json` and the hashed data files `zones.json`, `
 
 Verify the manifest against an independently trusted public key before using a production pack. Use `loadTrustedPackKeys()` with `createEd25519Verifier()` to import the bundled public key. When a verifier is configured, `readManifest` and the three data loaders use one cached signature decision. They reject unsigned or invalid signatures with `PackSignatureError`. The sample pack has an empty signature field and is intentionally unsigned. A reader accepts it with no verifier configured or with `allowUnsigned: true`. The signature payload is the UTF-8 output of `packSignaturePayload`, with fixed schema field order, list order preserved, and the signature algorithm and key ID bound into the payload. The signature value itself is omitted.
 
-Start with a new reader for a replacement pack. A reader accepts a static `minimumBuiltAt` rollback floor. An injected `rollbackStore` also persists the latest accepted build time per pack ID after authenticating the manifest and verifying every file hash. [Pack builder](PACK-BUILDER.md)
+Start with a new reader for a replacement pack. A reader accepts a static `minimumBuiltAt` rollback floor. An injected `rollbackStore` also persists the latest accepted build time per pack ID after authenticating the manifest and verifying every file hash. Region identity, agency legal profiles (`SOURCE_PROFILES`), and source-ID keyed official point source lines live in `@evacup/core` data tables; production web pack-load failures fall back to `createNoDataAdapter()` with no mock region or alerts. [Pack builder](PACK-BUILDER.md) · [Regions and agency profiles](REGIONS.md)
 
 ## Routing
 

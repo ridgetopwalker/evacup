@@ -1,5 +1,7 @@
 """Oregon DOGAMI pack input preparation (Chunk A1).
 
+SPECIAL CASE: DOGAMI / WA DNR source adapter (Oregon DOGAMI data format).
+
 Generalized from the legacy single-region ``prep_dogami.py``:
 - ROUTES (DOGAMI O-15-02) are optional and skipped cleanly when absent from ``paths``.
 - ``assemblyMap`` accepts a list of map names (e.g. ``["Cannon Beach", "Arch Cape"]``)

@@ -25,6 +25,13 @@ export const en = {
   imSafe: "I've arrived",
   earthquakeWarningSubline: "A strong earthquake is your tsunami warning. Don't wait for an alert.",
   dogamiSourceLine: "From DOGAMI tsunami evacuation maps.",
+  // Lawyer-cleared WA official point source lines (2026-12-07, verbatim).
+  waL26SourceLine: "From Washington Geological Survey tsunami hazard data (Washington DNR).",
+  waBrochureOceanPark2014SourceLine:
+    "From Washington DNR's tsunami evacuation map for Ocean Park and Vicinity (2014).",
+  waBrochureOceanPark2014ApproximateLine:
+    "Approximate location. Published 2014. Check with local officials for changes.",
+  waDnrAgencyLine: "Washington DNR did not make EvacUp and does not endorse it.",
   routeDetails: "Route details",
   toPrefix: "To ",
   usesTrail: " · uses a trail",

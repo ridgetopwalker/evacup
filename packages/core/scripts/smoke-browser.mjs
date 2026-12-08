@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  checkSafetyInvariants, createRouteProgressTracker, createRouter, evaluateRules, loadTrustedPackKeys,
-  nameArea, parseAreaNames, parseCapXml, pointInPolygon, rulesV1,
+  bundledRegions, checkSafetyInvariants, createRouteProgressTracker, createRouter, evaluateRules,
+  loadTrustedPackKeys, nameArea, parseAreaNames, parseCapXml, parseRegionRegistry, pointInPolygon,
+  resolvePointSourceProfile, rulesV1, SOURCE_PROFILES, usStateName,
 } from "../dist/browser.js";
 
 const polygon = {
@@ -67,4 +68,10 @@ for (const { id, input, expected } of safetyVectors.cases) {
 const trustedKeys = await loadTrustedPackKeys();
 assert.equal(trustedKeys.get("evacup-pack-b77d1125a099")?.type, "public");
 
-console.log("Browser bundle smoke OK (geometry, area names, CAP, rules, routing, navigation progress, safety, pack trust)");
+assert.ok(bundledRegions.length >= 1);
+assert.deepEqual(parseRegionRegistry(bundledRegions), bundledRegions);
+assert.equal(usStateName("CA"), "California");
+assert.equal(SOURCE_PROFILES["wadnr-wa"].zoneSemantics, "modeled-inundation");
+assert.equal(resolvePointSourceProfile({ id: "unknown-1", sourceId: "unknown" }), undefined);
+
+console.log("Browser bundle smoke OK (geometry, area names, CAP, rules, routing, navigation progress, safety, pack trust, regions)");

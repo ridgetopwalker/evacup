@@ -271,7 +271,7 @@ export function referenceName(reference: WalkTimeCalibrationReport["reference"])
 function recommend(scenarios: readonly ScenarioReport[], reference: CalibrationReference, oracle?: CalibrationOracle): string {
   const retain = "Retain 1.12 m/s and the current grade factor.";
   if (reference.source === "synthetic" || !oracle || oracle.synthetic) {
-    const dataset = reference.name || reference.source !== "synthetic" ? referenceName(reference) : "an official regional dataset";
+    const dataset = reference.source !== "synthetic" ? referenceName(reference) : "an official regional dataset";
     const oracleName = oracle ? "an independent " + (oracle.name ?? oracle.engine) + " run" : "an independent regional oracle run";
     return retain + ` Evaluate the model with ${dataset} and ${oracleName}.`;
   }

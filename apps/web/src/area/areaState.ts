@@ -48,7 +48,7 @@ export function packAreas(pack: AreaPack): AreaOption[] {
         display: `${county.name}, ${county.state}` });
     }
   }
-  if (!items.length) items.push({ packId, ...nameArea([0, 0], undefined, pack.region) });
+  if (!items.length && pack.region.trim()) items.push({ packId, ...nameArea([0, 0], undefined, pack.region) });
   return items.sort((a, b) => a.display.localeCompare(b.display, "en"));
 }
 

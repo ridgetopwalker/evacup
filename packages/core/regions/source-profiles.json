@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "profiles": {
+    "dogami-or": {
+      "state": "OR",
+      "origin": "dogami",
+      "zoneSemantics": "evacuation-zone",
+      "showOutsideHazardGreenTint": true,
+      "creditHeading": "Tsunami evacuation data",
+      "prefixAgencyDisclaimer": true,
+      "sourceIdPrefixes": ["dogami-"],
+      "sourceExactIds": ["dogami"]
+    },
+    "wadnr-wa": {
+      "state": "WA",
+      "origin": "wadnr",
+      "zoneSemantics": "modeled-inundation",
+      "showOutsideHazardGreenTint": false,
+      "creditHeading": "Tsunami hazard data",
+      "prefixAgencyDisclaimer": false,
+      "sourceIdPrefixes": ["wadnr-", "wa-", "published-local-"],
+      "sourceExactIds": ["wadnr", "published-local"]
+    }
+  },
+  "pointSourceProfiles": {
+    "dogami-or": {
+      "profile": "dogami-or",
+      "idPrefixes": ["o1319-asm-", "dogami-"],
+      "exactIds": ["dogami"],
+      "sourceLine": "From DOGAMI tsunami evacuation maps."
+    },
+    "wadnr-ds22-l26": {
+      "profile": "wadnr-wa",
+      "idPrefixes": ["wadnr-l26-"],
+      "exactIds": [],
+      "sourceLine": "From Washington Geological Survey tsunami hazard data (Washington DNR).",
+      "agencyLine": "Washington DNR did not make EvacUp and does not endorse it."
+    },
+    "wadnr-brochure-oceanpark-2014": {
+      "profile": "wadnr-wa",
+      "idPrefixes": [],
+      "exactIds": [
+        "wadnr-brochure-oceanpark-2014-surfside-inn-golf",
+        "wadnr-brochure-oceanpark-2014-douglas-dr",
+        "wadnr-brochure-oceanpark-2014-oysterville-stackpole",
+        "wadnr-brochure-oceanpark-2014-u-st-bay-ave"
+      ],
+      "sourceLine": "From Washington DNR's tsunami evacuation map for Ocean Park and Vicinity (2014).",
+      "approximateLine": "Approximate location. Published 2014. Check with local officials for changes.",
+      "agencyLine": "Washington DNR did not make EvacUp and does not endorse it."
+    }
+  }
+}

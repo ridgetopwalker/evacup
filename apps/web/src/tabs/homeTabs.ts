@@ -16,7 +16,7 @@ export interface HomeTabsOpts {
   arrival: ArrivalState | null;
   scenario: ScenarioId;
   practice: boolean;
-  /** Rows for the no-alert / stale Home (Seaside row, Download maps, points). */
+  /** Rows for the no-alert / stale Home (area row, Download maps, points). */
   homeRows: DecisionRow[];
   /** GO NOW decision for the Warning takeover (rows, subline). */
   warningDecision?: DecisionView;

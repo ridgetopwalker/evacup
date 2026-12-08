@@ -1,6 +1,15 @@
 import type { AreaPack } from "../area/areaState";
 import type { RoutingGraph } from "@evacup/core";
-import type { Decision, DecisionAction, FloodPackData, LngLat, RouteResult, SafePoint, ZoneStatus } from "@evacup/core";
+import type {
+  Decision,
+  DecisionAction,
+  DisclaimerSet,
+  FloodPackData,
+  LngLat,
+  RouteResult,
+  SafePoint,
+  ZoneStatus,
+} from "@evacup/core";
 
 /**
  * EvacUp UI adapter contract.
@@ -202,6 +211,14 @@ export interface EvacPoint {
   inZone?: boolean;
   detail: string;
   location?: LngLat;
+  /** Pack source identifier used to look up Lawyer-cleared source/agency lines (never by state). */
+  sourceId?: string;
+  /** Source line for official points matching a known profile; omitted for unknown sources. */
+  sourceLine?: string;
+  /** Approximate-location / vintage notice paired with brochure point source lines. */
+  approximateLine?: string;
+  /** Agency non-endorsement line when required by the point's source profile. */
+  agencyLine?: string;
 }
 
 export interface PackCreditSection {
@@ -228,6 +245,7 @@ export interface MapPackStatus {
   nonAffiliation?: string;
   contact?: string;
   syntheticNote?: string;
+  disclaimerSet?: DisclaimerSet;
 }
 
 /** One licence or notice file shipped in the pack (THIRD-PARTY-NOTICES, LICENSE, font OFL). */

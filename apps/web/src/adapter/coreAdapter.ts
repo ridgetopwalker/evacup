@@ -20,14 +20,21 @@ import {
 } from "@evacup/core";
 import { officialSourceLabel } from "./sourceLabel";
 import { arrivalWindowInfo, DISTANT_WINDOW_MINUTES, presentDistantTsunami, presentFlashFlood } from "./floodDistant";
-import { loadPackAttribution, packSizeLabel, resolvePackCredits, type ResolvedPackCredits } from "./packCredits";
+import {
+  detectDisclaimerSet,
+  loadPackAttribution,
+  packSizeLabel,
+  resolvePackCredits,
+  type ResolvedPackCredits,
+} from "./packCredits";
 import { centerOfBounds, packViewBounds, type PackBounds } from "./packGeo";
 import { packSizePaths } from "./packAssets";
 import { ALERT_POLLER_STUB, PACK_BUILDER_STUB, WEATHER_STUB } from "./stubs";
 import { formatPtAsOf } from "../ui/time";
-import { MOCK_DECISIONS, MOCK_PACK } from "./mockData";
+import { parseCustomPoints } from "./customPoints";
+import { decisionTemplate } from "./decisionTemplates";
+import { pointSourceLinesFor, type PointSourceLines } from "./pointSourceLines";
 import { browserStore, readBoolean, readJson, type KeyValueStore } from "./storage";
-import { parseCustomPoints } from "./mockAdapter";
 import type {
   AlertDetailView,
   DecisionLevel,
@@ -86,14 +93,20 @@ export interface CoreAdapterOptions {
 }
 
 
-/** Directory URL/path that contains the pack's basemap file. */
-function officialPointDetail(_kind: string, credits: Pick<ResolvedPackCredits, "syntheticNote">): string {
+/** Formats the detail string for an official assembly area row using its source-ID profile. */
+function officialPointDetail(
+  sourceLines: PointSourceLines | undefined,
+  credits: Pick<ResolvedPackCredits, "syntheticNote">,
+): string {
   // Do not show the raw pack kind slug (e.g. "assembly-area"). The label is already
-  // "Official assembly area". Keep the DOGAMI source line in detail for Points rows;
-  // pointCard.ts deduplicates it so the map card shows it once in .point-card-source.
-  const base = t("officialSafePoint");
-  if (credits.syntheticNote) return `${base}. ${t("fromSamplePack")}.`;
-  return `${base}. ${t("dogamiSourceLine")}`;
+  // "Official assembly area". Source/agency lines are keyed strictly by source ID,
+  // with no DOGAMI fallback for unknown or synthetic sources.
+  const base = `${t("officialSafePoint")}.`;
+  if (credits.syntheticNote && !sourceLines) return `${base} ${t("fromSamplePack")}.`;
+  if (!sourceLines) return base;
+  return [base, sourceLines.approximateLine, sourceLines.sourceLine, sourceLines.agencyLine]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** Licence and notice files listed in the pack manifest (full texts shown in About). */
@@ -566,7 +579,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         };
       }
       const templateKey = level;
-      const template = MOCK_DECISIONS[templateKey as Exclude<ScenarioId, "flash-flood" | "distant" | "safe">] ?? MOCK_DECISIONS["go-now"];
+      const template = decisionTemplate(templateKey as Exclude<ScenarioId, "flash-flood" | "distant" | "safe">);
       // Decision copy uses the nearest walk for context without changing the navigation session.
       const decisionRoute = callOpts?.location && outside(await loadPack(), callOpts.location)
         ? undefined : await defaultWalkRoute(callOpts?.location);
@@ -779,17 +792,26 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
 
     async listPoints(): Promise<EvacPoint[]> {
       const pack = await loadPack();
+      const sourcesById = new Map(pack.manifest.sources.map((s) => [s.id, s]));
       const official: EvacPoint[] = [];
       for (const p of pack.safePoints) {
         if (p.kind === "ves") continue; // plan: no planned or unbuilt vertical-evacuation structures
         const status = await zoneStatusAt(p.coordinates);
+        const manifestSource = sourcesById.get(p.sourceId);
+        const lines = pointSourceLinesFor(p, manifestSource);
         official.push({
           id: p.id,
           name: p.name ?? p.id,
           kind: "official",
           inZone: status === "inside",
-          detail: officialPointDetail(p.kind, pack.credits),
+          detail: officialPointDetail(lines, pack.credits),
           location: p.coordinates,
+          sourceId: p.sourceId,
+          ...(lines ? {
+            sourceLine: lines.sourceLine,
+            ...(lines.approximateLine ? { approximateLine: lines.approximateLine } : {}),
+            ...(lines.agencyLine ? { agencyLine: lines.agencyLine } : {}),
+          } : {}),
         });
       }
       const storedCustom = parseCustomPoints(readJson(store, POINTS_KEY));
@@ -827,7 +849,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
 
     async getMapPack(): Promise<MapPackStatus> {
       const pack = await loadPack();
-      const auto = readBoolean(store, AUTO_DL_KEY, MOCK_PACK.autoDownloadOnAlert);
+      const auto = readBoolean(store, AUTO_DL_KEY, true);
       return {
         name: pack.packId,
         regionName: pack.credits.regionName,
@@ -841,6 +863,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         nonAffiliation: pack.credits.nonAffiliation,
         contact: pack.credits.contact,
         syntheticNote: pack.credits.syntheticNote,
+        disclaimerSet: detectDisclaimerSet(pack.manifest),
       };
     },
 
