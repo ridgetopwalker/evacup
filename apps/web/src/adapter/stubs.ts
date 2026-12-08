@@ -3,6 +3,10 @@
  * The UI must not pretend these are live services.
  */
 
+// Each constant below names one piece of planned core work that is not connected yet.
+// coreAdapter.ts puts these strings into the text it returns (the unsigned-pack detail
+// line and the source paragraphs of the no-data and no-alert detail views), so they can
+// appear on screen as plain "STUB: ..." text.
 /** STUB: T5 alert poller and regional snapshot (NWS + NTWC) are not available. Bundled CAP fixtures are used. */
 export const ALERT_POLLER_STUB = "STUB: alert poller / snapshot (T5) not connected; using bundled CAP fixtures.";
 

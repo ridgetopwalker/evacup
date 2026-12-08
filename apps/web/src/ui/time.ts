@@ -1,3 +1,5 @@
+// Both formatters always use Pacific time, whatever the device time zone is. An
+// unparseable timestamp is returned as given instead of throwing.
 /** Format an ISO timestamp as local Pacific time, e.g. "7:04 PM PT, Jan 1, 2026". */
 export function formatPtAsOf(iso: string): string {
   const d = new Date(iso);

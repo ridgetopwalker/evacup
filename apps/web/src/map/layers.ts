@@ -31,6 +31,7 @@ export const MAP_LAYERS: readonly MapLayerDef[] = [
 
 export type LayerVisibility = Record<MapLayerId, boolean>;
 
+// Every layer starts on. (The hazard zone overlay has its own saved choice; see dangerZone.ts.)
 export const DEFAULT_LAYER_VISIBILITY: LayerVisibility = {
   base: true,
   topo: true,
@@ -39,6 +40,7 @@ export const DEFAULT_LAYER_VISIBILITY: LayerVisibility = {
   route: true,
 };
 
+/** Look up a layer definition; throws for an ID that is not in MAP_LAYERS. */
 export function layerDef(id: MapLayerId): MapLayerDef {
   const found = MAP_LAYERS.find((layer) => layer.id === id);
   if (!found) throw new Error("unknown layer " + id);
@@ -65,6 +67,7 @@ export function enforceMustKeep(current: Partial<LayerVisibility> | null | undef
   return next;
 }
 
+/** Turn stored JSON into layer choices: non-boolean values are ignored, then must-keep layers are forced on. */
 export function parseLayerVisibility(raw: unknown): LayerVisibility {
   if (!raw || typeof raw !== "object") return { ...DEFAULT_LAYER_VISIBILITY };
   const rec = raw as Record<string, unknown>;

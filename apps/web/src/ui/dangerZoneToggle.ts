@@ -2,10 +2,14 @@ import { t } from "../i18n/en";
 import { loadDangerZoneShown, saveDangerZoneShown } from "../map/dangerZone";
 import type { MapHandle } from "./map";
 
+// The only part of a map that this module needs: a way to show or hide its hazard zone layers.
 type ZoneHandle = Pick<MapHandle, "setDangerZoneShown">;
 
+// Maps that are mounted right now. A toggle tap updates all of them, since the route map,
+// the Home card and the point mini-map can be on screen together.
 const handles = new Set<ZoneHandle>();
 
+// Shared opening <svg> tag for the two eye icons below (20px, drawn with the current text colour).
 const SVG_OPEN =
   '<svg class="dz-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">';
 /** Eye: zone is hidden, tap to show. */
@@ -23,6 +27,8 @@ export function dangerZoneToggleInner(shown: boolean): string {
   return `<span class="dz-face">${shown ? EYE_SLASH_ICON : EYE_ICON}</span>`;
 }
 
+// Redraw one toggle button for the current state: icon, accessible name and tooltip say what
+// a tap will do next ("Hide danger zone" while shown), and aria-pressed says whether it is shown.
 function label(btn: HTMLElement, shown: boolean): void {
   const text = shown ? t("hideDangerZone") : t("showDangerZone");
   btn.innerHTML = dangerZoneToggleInner(shown);
@@ -46,6 +52,7 @@ export function registerDangerZoneMap(handle: ZoneHandle): void {
   handle.setDangerZoneShown?.(loadDangerZoneShown());
 }
 
+/** Stop tracking a map that has been removed, so later taps do not touch it. */
 export function unregisterDangerZoneMap(handle: ZoneHandle): void {
   handles.delete(handle);
 }

@@ -18,12 +18,15 @@ import { demoLineHtml, isDemoLocation, isNoRouteCollapsed, noRouteChipHtml, noRo
 import { HOME_INDICATOR, STATUS_BAR } from "../ui/frame";
 import type { FrameOpts } from "./shell";
 
+// The check-mark icon used on the "I've arrived" button.
 const CHECK = (size: number) => icon("check", size);
 
+// Format a distance given in miles with the user's units setting (see formatMilesLabelLocal).
 function formatMilesLabel(n: number): string {
   return formatMilesLabelLocal(n);
 }
 
+// Text for the desktop route-details panel: `a` is walk distance plus drive time and distance, `b` is the route's second note.
 function detailsText(r: RouteView): { a: string; b: string } {
   const trail = r.usesTrail ? t("usesTrail") : "";
   return {
@@ -34,6 +37,7 @@ function detailsText(r: RouteView): { a: string; b: string } {
 
 export type NavViewMode = "map" | "directions";
 
+// A short message shown over the map during a trip, such as after a mid-trip destination change.
 export interface NavToast {
   kind: "changed" | "failed" | "finding";
   text: string;
@@ -41,6 +45,8 @@ export interface NavToast {
   hazard?: string;
 }
 
+// Options for the navigation screens. Most of them are display flags that the app derives from
+// state it keeps on the device (alert state, session flags, saved preferences).
 export interface NavScreenOpts {
   /** Map | Directions view (this trip). Directions needs steps. */
   view?: NavViewMode;
@@ -76,6 +82,9 @@ export interface NavScreenOpts {
   mapAttribution?: string;
 }
 
+// The old-style credit markup that the desktop template below still contains. withMapOverlays
+// finds it by exact text and swaps it for the layer toggles, weather strip and credit link.
+// If either copy of the text changes, the swap silently does nothing.
 const OLD_CREDIT =
   '<div class="map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a></div>';
 
@@ -87,6 +96,7 @@ function withMapOverlays(html: string, opts: NavScreenOpts): string {
   return html.replace(OLD_CREDIT, () => overlays + `<div class="map-legal">${mapCreditHtml("nav", flags, opts.mapAttribution)}</div>`);
 }
 
+// The arrow shapes the route UI can draw.
 type ManeuverKind = "turn-left" | "turn-right" | "u-turn" | "continue" | "arrive" | "detour" | "pin" | "start";
 
 /** Maneuver arrows drawn from the Designer mocks (viewBox 72). */
@@ -110,6 +120,7 @@ function maneuverIcon(kind: ManeuverKind, color = "#ffffff"): string {
   }
 }
 
+// Compass icon for the heading-up button.
 const COMPASS_ICON = `<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 L16 13 L12 11 L8 13 Z" fill="#c1121f"/><path d="M12 22 L8 11 L12 13 L16 11 Z" fill="#0b2c4b"/></svg>`;
 
 const METERS_PER_MILE = 1609.344;
@@ -119,8 +130,11 @@ function formatMilesLabelLocal(milesValue: number): string {
   return formatDistance(milesValue * METERS_PER_MILE) || (resolveUnits(readUnitsPreference()) === "metric" ? "0 m" : "0 ft");
 }
 
+// Where the turn card stands: following the route, off route (finding a new way), arrived, or no route found.
 export type RouteCardState = "navigating" | "off-route" | "arrived" | "no-route";
 
+// Everything the pinned turn card shows. `lead` and `street` split the sentence so only the
+// street name is shortened when the text is very large.
 export interface InstructionCard {
   state: RouteCardState;
   icon: ManeuverKind;
@@ -135,6 +149,11 @@ export interface InstructionCard {
   hazardNote: string;
 }
 
+// How the card is chosen: no route gives the "no route" message. Otherwise progress comes
+// from the live fix when given (a live fix has already been matched to the route by core), else
+// from the progress provider. Order of checks: off route, then arrived, then the
+// next maneuver. Without a live fix, a route whose next step is already "arrive" is shown as arrived.
+// When the upcoming step is the arrival, the card shows "continue" toward the destination on the previous street.
 /** Instruction card content from the route and the nav-progress seam. */
 export function instructionCardFor(
   r: RouteView,
@@ -192,10 +211,12 @@ export function instructionCardFor(
   };
 }
 
+/** Accessible name of the turn card: the spoken sentence followed by the word for Details. */
 export function instructionCardLabel(card: InstructionCard): string {
   return `${card.spoken || card.text}. ${tabsCopy.details}`;
 }
 
+/** The inside of the turn card: arrow, distance, and the maneuver text (with the street on its own line when known). */
 export function instructionCardContentHtml(card: InstructionCard): string {
   return `<div class="instr-arrow" aria-hidden="true">${maneuverIcon(card.icon)}</div><div class="instr-txt">${
     card.distance ? `<div class="instr-dist" data-instr-distance>${esc(card.distance)}</div>` : ""
@@ -206,6 +227,7 @@ export function instructionCardContentHtml(card: InstructionCard): string {
   }</div>${card.hazardNote ? `<div class="instr-sub">${icon("warning", 18)}<span>${esc(card.hazardNote)}</span></div>` : ""}</div>`;
 }
 
+/** Every step as a list item, hiding the "start" step unless it is the only one. */
 export function stepRowsHtml(r: RouteView): string {
   const steps = (r.steps ?? []).filter((s) => s.maneuver !== "start" || (r.steps ?? []).length === 1);
   if (!steps.length) return "";
@@ -250,6 +272,8 @@ export function routeHasSteps(r: RouteView): boolean {
   return !r.noRoute && (r.steps ?? []).some((s) => s.maneuver && s.maneuver !== "start");
 }
 
+// The Directions view: destination block (with walk time, tags and the Change link), then the
+// remaining steps. `detailsHref` is accepted but not used.
 function directionsViewHtml(r: RouteView, opts: NavScreenOpts, detailsHref: string): string {
   const walk = r.walkMinutes > 0 ? `${esc(t("walk"))} ${esc(String(r.walkMinutes))} min · ${esc(formatMilesLabelLocal(r.walkMiles))}` : "";
   const change = opts.canChange
@@ -270,6 +294,7 @@ function directionsViewHtml(r: RouteView, opts: NavScreenOpts, detailsHref: stri
   }</div>${change}</div><h2 class="dir-next">${esc(tabsCopy.nextSteps)}</h2><ol class="dir-steps" data-dir-steps>${directionRowsHtml(r)}</ol></section>`;
 }
 
+// The Map | Directions tab control, plus a hidden live region that announces the change.
 function viewSwitchHtml(view: NavViewMode): string {
   const map = `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>`;
   const list = `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
@@ -282,6 +307,7 @@ function viewSwitchHtml(view: NavViewMode): string {
   )}</div><div class="sr-only" role="status" aria-live="polite" data-view-live></div>`;
 }
 
+/** The toast markup. A "finding" toast has no close button and stays until it is replaced. */
 export function toastHtml(toast: NavToast | undefined): string {
   if (!toast) return "";
   return `<div class="nav-toast" data-nav-toast data-toast-kind="${toast.kind}" role="status" aria-live="polite"><div class="nav-toast-text"><span data-toast-main>${esc(
@@ -304,16 +330,23 @@ export function layerRowsHtml(visibility?: LayerVisibility): string {
   }).join("");
 }
 
+/** The Layers disclosure for Details. */
 export function layersSectionHtml(visibility?: LayerVisibility): string {
   const rows = layerRowsHtml(visibility);
   return `<details class="more-disclosure" data-more-layers><summary class="row"><span>${esc(t("layers"))}</span><span class="r">${icon("chevron")}</span></summary><ul class="layer-list">${rows}</ul><p class="fine">${esc(t("layerSafetyNote"))}</p></details>`;
 }
 
+/** The Weather disclosure for Details. Hidden when there is no weather or it is only sample (stub) data. */
 export function weatherSectionHtml(w?: WeatherView): string {
   if (!w || w.stub) return "";
   return `<details class="more-disclosure" data-more-weather><summary class="row"><span>${esc(t("weatherTitle"))}</span><span class="r">${icon("chevron")}</span></summary>${weatherStripHtml(w)}</details>`;
 }
 
+// Layout, top to bottom: practice bar, optional demo-location line (test builds only), the
+// turn card, then the map area with the Map | Directions switch, no-route chip and
+// outside-area notice, and a bottom slot. The bottom slot is the start card (disclaimer and
+// "Got it") while it is open, otherwise the Details link and the "I've arrived" button.
+// The demo-location controls need a test build or test mode, practice mode, and no active alert.
 /** Phone route view per Designer's route-view-ui-plan (2026-12-04). */
 export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOpts = {}): string {
   const status = frame.frame ? STATUS_BAR : "";
@@ -357,6 +390,8 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
   }</div><div class="map-wrap route-map">${hasSteps ? viewSwitchHtml(view) : ""}${noRoute ? noRouteChipHtml(collapsed, alertActive) : ""}${outsideAreaNoticeHtml(r.placeName, demoAllowed)}<div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml()}<div class="route-map-buttons"><button type="button" class="mapbtn" data-recenter hidden aria-label="${esc(navCopy.recenter)}">${icon("pin")}</button><button type="button" class="mapbtn" data-compass-toggle aria-pressed="false" aria-label="${esc(navCopy.compass)}">${COMPASS_ICON}</button></div><div class="map-legal route-credit">${mapCreditHtml("nav", flags, t("osmCredit"))}</div>${hasSteps ? directionsViewHtml(r, opts, detailsHref) : ""}${toastHtml(opts.toast)}</div>${guideLine}${bottomSlot}${indicator}</div>`;
 }
 
+// Desktop layout is the same data in a wide frame: next turn, walk minutes, "I've arrived",
+// the map, and a route details panel with walk and drive totals.
 /** Desktop navigation (1280x800 mockup): next turn + 12 min in the top bar; Route details row on the map. */
 export function navDesktopScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOpts = {}): string {
   const d = detailsText(r);
