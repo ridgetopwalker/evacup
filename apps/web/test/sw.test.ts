@@ -104,6 +104,7 @@ describe("injectCsp", () => {
 });
 
 interface SwEventHarness {
+  install: () => Promise<void>;
   activate: () => Promise<void>;
   dispatchFetch: (request: Request) => Promise<Response | undefined>;
   claimed: () => boolean;
@@ -118,7 +119,7 @@ function loadServiceWorker(
   const listeners = new Map<string, ((event: unknown) => void)[]>();
   let claimed = false;
   const fakeSelf = {
-    location: { origin },
+    location: { origin, href: `${origin}/sw.js` },
     skipWaiting: async () => {},
     clients: {
       claim: async () => {
@@ -136,6 +137,13 @@ function loadServiceWorker(
 
   return {
     claimed: () => claimed,
+    async install() {
+      const waits: Promise<unknown>[] = [];
+      for (const fn of listeners.get("install") ?? []) {
+        fn({ waitUntil: (p: Promise<unknown>) => waits.push(p) });
+      }
+      await Promise.all(waits);
+    },
     async activate() {
       const waits: Promise<unknown>[] = [];
       for (const fn of listeners.get("activate") ?? []) {
@@ -432,6 +440,65 @@ describe("service worker A3 offline-area preservation and 206 handling", () => {
     ).rejects.toThrow("Offline");
     await expect(
       harness.dispatchFetch(new Request("https://evacup.test/packs/or-seaside/manifest.json")),
+    ).rejects.toThrow("Offline");
+  });
+
+  it("preserves precached SHELL /packs/ bundled files across install and activate while purging non-SHELL /packs/ entries (N1)", async () => {
+    const shell = [
+      "./",
+      "./index.html",
+      "./packs/index.json",
+      "./packs/seaside-sample/manifest.json",
+      "./packs/seaside-sample/zones.json",
+      "./packs/alerts/warning.xml",
+      "./packs/hillshade-synthetic.png",
+    ];
+    const builtSw = injectPrecache(sw, "evacup-shell-bundled01", shell);
+    const fakeCaches = new FakeCacheStorage();
+    const shellCache = await fakeCaches.open("evacup-shell-bundled01");
+    await shellCache.put(
+      "https://evacup.test/packs/or-non-bundled/graph.json",
+      new Response('{"stale":true}', { status: 200 }),
+    );
+
+    let online = true;
+    const fakeFetch: typeof fetch = async (input) => {
+      if (!online) throw new TypeError("Offline");
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      return new Response(`body:${url}`, { status: 200 });
+    };
+
+    const harness = loadServiceWorker(builtSw, fakeCaches, fakeFetch, "https://evacup.test");
+    await harness.install();
+    await harness.activate();
+
+    expect(shellCache.storedUrls()).toContain("https://evacup.test/packs/index.json");
+    expect(shellCache.storedUrls()).toContain("https://evacup.test/packs/seaside-sample/manifest.json");
+    expect(shellCache.storedUrls()).toContain("https://evacup.test/packs/alerts/warning.xml");
+    expect(shellCache.storedUrls()).toContain("https://evacup.test/packs/hillshade-synthetic.png");
+    expect(shellCache.storedUrls()).not.toContain("https://evacup.test/packs/or-non-bundled/graph.json");
+
+    const nonShellRes = await harness.dispatchFetch(
+      new Request("https://evacup.test/packs/or-non-bundled/zones.json"),
+    );
+    expect(await nonShellRes?.text()).toBe("body:https://evacup.test/packs/or-non-bundled/zones.json");
+    expect(shellCache.storedUrls()).not.toContain("https://evacup.test/packs/or-non-bundled/zones.json");
+
+    online = false;
+    for (const rel of [
+      "packs/index.json",
+      "packs/seaside-sample/manifest.json",
+      "packs/seaside-sample/zones.json",
+      "packs/alerts/warning.xml",
+      "packs/hillshade-synthetic.png",
+    ]) {
+      const url = `https://evacup.test/${rel}`;
+      const res = await harness.dispatchFetch(new Request(url));
+      expect(res?.status).toBe(200);
+      expect(await res?.text()).toBe(`body:${url}`);
+    }
+    await expect(
+      harness.dispatchFetch(new Request("https://evacup.test/packs/or-non-bundled/graph.json")),
     ).rejects.toThrow("Offline");
   });
 });

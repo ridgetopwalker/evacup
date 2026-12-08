@@ -26,6 +26,7 @@ export function isValidAreaId(value: unknown): value is string {
   return (
     typeof value === "string" &&
     AREA_ID_PATTERN.test(value) &&
+    value !== "staging" &&
     !value.startsWith("staging-")
   );
 }
@@ -119,27 +120,38 @@ export function sortStoredDownloadedAreas(
     );
 }
 
-export function readStoredDownloadRegistry(store: KeyValueStore): StoredDownloadedArea[] {
+export interface StoredDownloadRegistryReadResult {
+  readonly ok: boolean;
+  readonly entries: StoredDownloadedArea[];
+}
+
+export function readStoredDownloadRegistryWithStatus(
+  store: KeyValueStore,
+): StoredDownloadRegistryReadResult {
   let raw: string | null;
   try {
     raw = store.get(DOWNLOADS_STORAGE_KEY);
   } catch {
-    return [];
+    return { ok: false, entries: [] };
   }
-  if (raw == null) return [];
+  if (raw == null) return { ok: true, entries: [] };
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return [];
+    return { ok: false, entries: [] };
   }
-  if (!Array.isArray(parsed)) return [];
+  if (!Array.isArray(parsed)) return { ok: false, entries: [] };
   const byId = new Map<string, StoredDownloadedArea>();
   for (const item of parsed) {
     const entry = parseStoredDownloadedArea(item);
     if (entry) byId.set(entry.areaId, entry);
   }
-  return sortStoredDownloadedAreas([...byId.values()]);
+  return { ok: true, entries: sortStoredDownloadedAreas([...byId.values()]) };
+}
+
+export function readStoredDownloadRegistry(store: KeyValueStore): StoredDownloadedArea[] {
+  return readStoredDownloadRegistryWithStatus(store).entries;
 }
 
 export function writeStoredDownloadRegistry(

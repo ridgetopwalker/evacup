@@ -37,6 +37,25 @@ export function isValidLiveCacheNameForArea(cacheName: string, areaId: string): 
   return VERSION_TOKEN_PATTERN.test(token);
 }
 
+const LIVE_AREA_ID_SEGMENT = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+export function isKnownLiveAreaCacheName(cacheName: string): boolean {
+  if (!cacheName.startsWith(AREA_CACHE_PREFIX) || isStagingCacheName(cacheName)) return false;
+  const rest = cacheName.slice(AREA_CACHE_PREFIX.length);
+  const sep = rest.indexOf("__");
+  if (sep < 0) {
+    return LIVE_AREA_ID_SEGMENT.test(rest) && rest !== "staging" && !rest.startsWith("staging-");
+  }
+  const areaId = rest.slice(0, sep);
+  const token = rest.slice(sep + 2);
+  return (
+    LIVE_AREA_ID_SEGMENT.test(areaId) &&
+    areaId !== "staging" &&
+    !areaId.startsWith("staging-") &&
+    VERSION_TOKEN_PATTERN.test(token)
+  );
+}
+
 export function cacheBelongsToArea(cacheName: string, areaId: string): boolean {
   if (isValidLiveCacheNameForArea(cacheName, areaId)) return true;
   if (cacheName === `${LEGACY_AREA_STAGING_CACHE_PREFIX}${areaId}`) return true;
