@@ -43,6 +43,10 @@ _FOOT_ONLY_HIGHWAYS = frozenset(
 )
 
 
+class DemReadError(RuntimeError):
+    """Raised when opening or sampling a local DEM GeoTIFF via rasterio fails."""
+
+
 class DemAccessor(Protocol):
     """Protocol for bilinear NAVD88 metre DEM sampling (out-of-raster / nodata -> None)."""
 
@@ -85,12 +89,12 @@ class GridDemAccessor:
         fr = (self.origin_lat_top - lat) / self.step_lat - 0.5
         if fc < 0.0 or fr < 0.0 or fc > ncols - 1 or fr > nrows - 1:
             return None
-        c0 = min(int(math.floor(fc)), ncols - 2) if ncols > 1 else 0
-        r0 = min(int(math.floor(fr)), nrows - 2) if nrows > 1 else 0
-        c1 = min(c0 + 1, ncols - 1)
-        r1 = min(r0 + 1, nrows - 1)
+        c0 = min(int(math.floor(fc)), ncols - 1)
+        r0 = min(int(math.floor(fr)), nrows - 1)
         dc = fc - c0
         dr = fr - r0
+        c1 = c0 if abs(dc) <= 1e-12 else min(c0 + 1, ncols - 1)
+        r1 = r0 if abs(dr) <= 1e-12 else min(r0 + 1, nrows - 1)
 
         v00 = self.rows[r0][c0]
         v10 = self.rows[r0][c1]
@@ -119,17 +123,44 @@ class RasterioDemAccessor:
     def _ensure_open(self) -> Any:
         if self._src is not None:
             return self._src
-        import rasterio  # type: ignore[import-not-found]
+        if not self._path.is_file():
+            raise DemReadError(f"DEM GeoTIFF file not found: {self._path}")
+        try:
+            import rasterio  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise DemReadError(
+                "rasterio is required to read local GeoTIFF DEM files"
+            ) from exc
 
-        src = rasterio.open(str(self._path))
+        try:
+            src = rasterio.open(str(self._path))
+        except Exception as exc:
+            raise DemReadError(f"Failed to open DEM GeoTIFF {self._path}: {exc}") from exc
+
+        try:
+            self._nodata = float(src.nodata) if src.nodata is not None else None
+            if src.crs is not None:
+                crs_epsg = src.crs.to_epsg()
+                if crs_epsg != 4326:
+                    try:
+                        from pyproj import Transformer  # type: ignore[import-not-found]
+                    except ImportError as exc:
+                        raise DemReadError(
+                            "pyproj is required to transform non-EPSG:4326 DEM coordinates"
+                        ) from exc
+                    self._transformer = Transformer.from_crs(
+                        "EPSG:4326", src.crs, always_xy=True
+                    )
+        except DemReadError:
+            src.close()
+            raise
+        except Exception as exc:
+            src.close()
+            raise DemReadError(
+                f"Failed to initialize CRS/metadata for DEM GeoTIFF {self._path}: {exc}"
+            ) from exc
+
         self._src = src
-        self._nodata = float(src.nodata) if src.nodata is not None else None
-        if src.crs is not None:
-            crs_epsg = src.crs.to_epsg()
-            if crs_epsg != 4326:
-                from pyproj import Transformer  # type: ignore[import-not-found]
-
-                self._transformer = Transformer.from_crs("EPSG:4326", src.crs, always_xy=True)
         return src
 
     def close(self) -> None:
@@ -164,19 +195,27 @@ class RasterioDemAccessor:
 
         c0 = int(math.floor(fc))
         r0 = int(math.floor(fr))
-        c1 = min(c0 + 1, src.width - 1)
-        r1 = min(r0 + 1, src.height - 1)
         dc = fc - c0
         dr = fr - r0
+        c1 = c0 if abs(dc) <= 1e-12 else min(c0 + 1, src.width - 1)
+        r1 = r0 if abs(dr) <= 1e-12 else min(r0 + 1, src.height - 1)
 
-        from rasterio.windows import Window  # type: ignore[import-not-found]
+        try:
+            from rasterio.windows import Window  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise DemReadError(
+                "rasterio.windows is required to read local GeoTIFF DEM files"
+            ) from exc
 
-        win = Window(c0, r0, c1 - c0 + 1, r1 - r0 + 1)
-        arr = src.read(1, window=win)
-        v00 = float(arr[0, 0])
-        v10 = float(arr[0, c1 - c0])
-        v01 = float(arr[r1 - r0, 0])
-        v11 = float(arr[r1 - r0, c1 - c0])
+        try:
+            win = Window(c0, r0, c1 - c0 + 1, r1 - r0 + 1)
+            arr = src.read(1, window=win)
+            v00 = float(arr[0, 0])
+            v10 = float(arr[0, c1 - c0])
+            v01 = float(arr[r1 - r0, 0])
+            v11 = float(arr[r1 - r0, c1 - c0])
+        except Exception as exc:
+            raise DemReadError(f"Failed to sample DEM GeoTIFF {self._path}: {exc}") from exc
         if any(self._is_nodata(v) for v in (v00, v10, v01, v11)):
             return None
         top = v00 * (1.0 - dc) + v10 * dc
@@ -268,13 +307,26 @@ def extract_polygons_from_geojson(collection: Mapping[str, Any] | None) -> list[
         return extract_polygons_from_geojson(geom) if isinstance(geom, Mapping) else []
     if gtype == "Polygon":
         coords = collection.get("coordinates") or ()
-        return [[[(float(pt[0]), float(pt[1])) for pt in ring] for ring in coords]]
+        rings = [
+            [(float(pt[0]), float(pt[1])) for pt in ring]
+            for ring in coords
+            if isinstance(ring, Sequence) and len(ring) >= 3
+        ]
+        return [rings] if rings else []
     if gtype == "MultiPolygon":
         coords = collection.get("coordinates") or ()
-        return [
-            [[(float(pt[0]), float(pt[1])) for pt in ring] for ring in poly]
-            for poly in coords
-        ]
+        out: list[PolygonRings] = []
+        for poly in coords:
+            if not isinstance(poly, Sequence):
+                continue
+            rings = [
+                [(float(pt[0]), float(pt[1])) for pt in ring]
+                for ring in poly
+                if isinstance(ring, Sequence) and len(ring) >= 3
+            ]
+            if rings:
+                out.append(rings)
+        return out
     return []
 
 
@@ -289,13 +341,15 @@ def signed_distance_to_hz_edge(
     lon: float,
     lat: float,
     polygons: Sequence[PolygonRings],
-) -> tuple[bool, float | None, tuple[float, float] | None]:
+) -> tuple[bool | None, float | None, tuple[float, float] | None]:
     """Return ``(inside, signed_distance_m, nearest_edge_lonlat)`` in local equirectangular metres.
 
     Positive distance means outside the hazard polygons; negative means inside.
+    Fails closed: returns ``(None, None, None)`` when no usable hazard polygons are loaded,
+    never ``False``.
     """
     if not polygons:
-        return (False, None, None)
+        return (None, None, None)
 
     inside = _point_in_any_polygon(lon, lat, polygons)
     best_dist = math.inf
@@ -319,7 +373,7 @@ def signed_distance_to_hz_edge(
                     best_xy = (cx, cy)
 
     if best_xy is None or not math.isfinite(best_dist):
-        return (inside, None, None)
+        return (None, None, None)
     nearest_lonlat = from_local_xy_m(best_xy[0], best_xy[1], lon, lat)
     signed = 0.0 if best_dist <= 1e-9 else (-best_dist if inside else best_dist)
     return (inside, signed, nearest_lonlat)
@@ -529,6 +583,22 @@ def _way_allows_vehicle(way: OsmWay) -> bool:
     return True
 
 
+def _feature_explicitly_forbids_all_access(tags: Mapping[str, str]) -> bool:
+    """Return True iff feature tags explicitly prohibit both foot and vehicle access."""
+    access = (tags.get("access") or "").strip().lower()
+    foot = (tags.get("foot") or "").strip().lower()
+    mv = (tags.get("motor_vehicle") or tags.get("vehicle") or "").strip().lower()
+    if foot == "no" and mv == "no":
+        return True
+    if (
+        access == "no"
+        and foot not in {"yes", "designated", "permissive"}
+        and mv not in {"yes", "permissive", "destination", "private"}
+    ):
+        return True
+    return False
+
+
 def _compute_max_slope_pct_within_radius(
     lon: float,
     lat: float,
@@ -590,6 +660,16 @@ def _compute_highest_out_of_extent_proposal(
     dem: DemAccessor,
 ) -> dict[str, Any]:
     """Rubric §5.3 proposal-only report: highest out-of-extent node on a way-extent stretch."""
+    if not combined_hz:
+        return {
+            "citation": "evac-point-rubric.md §5.3",
+            "elevationM": None,
+            "needsV3Amendment": True,
+            "nodeId": None,
+            "note": "hazard data unknown; cannot determine out-of-extent stretch node",
+            "point": None,
+            "proposalOnly": True,
+        }
     best: tuple[float, int, tuple[float, float]] | None = None
     for nid in geocode.stretch_node_ids:
         node = osm_dataset.nodes.get(nid)
@@ -649,20 +729,24 @@ def evaluate_candidate_review(
     osm_dataset: OsmDataset,
     hz_l28_polygons: Sequence[PolygonRings] | None = None,
     params: CandidateCheckParams | None = None,
-) -> tuple[dict[str, Any], bool, dict[str, Any] | None]:
+) -> tuple[dict[str, Any], bool | None, dict[str, Any] | None]:
     """Run all v3 §9 candidate review checks with Amendments A1 and A2.
 
     Returns ``(candidate_review_dict, inside_modeled_hazard, proposal_node_or_none)``.
-    The returned ``candidate_review_dict`` matches ``@evacup/core``'s ``CandidateReview`` schema.
+    ``inside_modeled_hazard`` is ``None`` (fail-closed unknown) when no usable hazard
+    polygons are loaded. The returned ``candidate_review_dict`` matches ``@evacup/core``'s
+    ``CandidateReview`` schema.
     """
     cfg = params or load_candidate_check_params()
     lon, lat = float(geocode.point[0]), float(geocode.point[1])
+    target_geom = _geocode_to_simple_geom(geocode)
+    point_geom: tuple[str, Any] = ("point", (lon, lat))
 
     flags: set[str] = set()
     unknowns: set[str] = set()
     reject_reasons: set[str] = set()
 
-    # 1. outsideHazard (never excludes a point per A1/A2)
+    # 1. outsideHazard (never excludes a point per A1/A2; fails closed when no polygons load)
     combined_hz: list[PolygonRings] = list(hz_l29_polygons)
     if hz_l28_polygons is not None:
         combined_hz.extend(hz_l28_polygons)
@@ -673,6 +757,15 @@ def evaluate_candidate_review(
     l28_record: Any
     if hz_l28_polygons is None:
         l28_record = "not-provided"
+    elif not hz_l28_polygons:
+        l28_record = {
+            "inside": None,
+            "signedDistanceToEdgeM": None,
+            "status": "unknown",
+        }
+        unknowns.add(
+            "l28-hazard-data-unknown: L28 input contained no modeled flooding area polygons"
+        )
     else:
         inside_l28, signed_l28, _ = signed_distance_to_hz_edge(lon, lat, hz_l28_polygons)
         l28_record = {
@@ -696,18 +789,23 @@ def evaluate_candidate_review(
                 [geocode.extent["coordinates"]], combined_hz, cfg.extent_sample_m
             )
 
-    edge_ambiguous = (
-        signed_dist is not None and abs(signed_dist) < geocode.uncertainty_m
-    )
-
-    if not combined_hz:
+    edge_ambiguous: bool | None
+    if not combined_hz or inside_hz is None:
+        edge_ambiguous = None
         outside_status = "unknown"
-        unknowns.add("hazard-data-unknown: no modeled flooding area polygons provided")
+        unknowns.add(
+            "hazard-data-unknown: no modeled flooding area polygons loaded (treated as unknown, not outside hazard)"
+        )
     else:
+        edge_ambiguous = (
+            signed_dist is not None and abs(signed_dist) < geocode.uncertainty_m
+        )
         outside_status = "pass"
         if inside_hz:
             outside_status = "flag"
-            flags.add("inside-modeled-hazard: point lies inside modeled flooding area (per-person A1/A2 eligibility applies)")
+            flags.add(
+                "inside-modeled-hazard: point lies inside modeled flooding area (per-person A1/A2 eligibility applies)"
+            )
         if edge_ambiguous:
             outside_status = "flag"
             flags.add(
@@ -778,25 +876,74 @@ def evaluate_candidate_review(
         "status": elev_status,
     }
 
-    # 3. walkAccess (reachability/t pending B2 graph; check snapped way foot/vehicle tags now)
+    # 3. walkAccess (reachability/t pending B2 graph; evaluate snapped ways, or for
+    # feature-centroid points without a snapped road node, highway ways touching/near the lot)
     snapped_ways = [
         osm_dataset.ways[wid]
         for wid in geocode.snapped_way_ids
         if wid in osm_dataset.ways
     ]
-    snapped_allows_foot = any(_way_allows_foot(w) for w in snapped_ways)
-    snapped_allows_vehicle = any(_way_allows_vehicle(w) for w in snapped_ways)
+    extent_nearby_highways: list[OsmWay] = []
+    if geocode.geocode_method == "osm-feature-centroid":
+        for way in osm_dataset.sorted_ways():
+            if not is_highway_way(way):
+                continue
+            wgeom = _extract_osm_geom_for_way(way, osm_dataset)
+            if wgeom is None:
+                continue
+            if _geometries_distance_m(target_geom, wgeom) <= cfg.parking_access_search_m + 1e-6:
+                extent_nearby_highways.append(way)
 
-    if not snapped_allows_foot and not snapped_allows_vehicle:
+    access_ways: list[OsmWay]
+    access_source: str
+    snapped_allows_foot: bool | None
+    snapped_allows_vehicle: bool | None
+
+    if snapped_ways:
+        access_ways = snapped_ways
+        access_source = "snapped-way"
+        snapped_allows_foot = any(_way_allows_foot(w) for w in access_ways)
+        snapped_allows_vehicle = any(_way_allows_vehicle(w) for w in access_ways)
+    elif extent_nearby_highways:
+        access_ways = extent_nearby_highways
+        access_source = "extent-nearby-way"
+        snapped_allows_foot = any(_way_allows_foot(w) for w in access_ways)
+        snapped_allows_vehicle = any(_way_allows_vehicle(w) for w in access_ways)
+    else:
+        access_ways = []
+        matched_feature_tags: list[Mapping[str, str]] = []
+        for fid in geocode.matched_feature_ids:
+            if fid.startswith("w") and int(fid[1:]) in osm_dataset.ways:
+                matched_feature_tags.append(osm_dataset.ways[int(fid[1:])].tags)
+            elif fid.startswith("r") and int(fid[1:]) in osm_dataset.relations:
+                matched_feature_tags.append(osm_dataset.relations[int(fid[1:])].tags)
+        if matched_feature_tags and all(
+            _feature_explicitly_forbids_all_access(t) for t in matched_feature_tags
+        ):
+            access_source = "feature-tags"
+            snapped_allows_foot = False
+            snapped_allows_vehicle = False
+        else:
+            access_source = "unknown"
+            snapped_allows_foot = None
+            snapped_allows_vehicle = None
+            unknowns.add(
+                f"walk-access-unknown: no highway way snapped or within {cfg.parking_access_search_m:.0f} m "
+                "of feature; foot/vehicle access cannot be confirmed from OSM"
+            )
+
+    if snapped_allows_foot is False and snapped_allows_vehicle is False:
         reject_reasons.add(
-            "no-walk-or-vehicle-access: snapped way permits neither foot nor vehicle access (Amendment A1)"
+            "no-walk-or-vehicle-access: access permits neither foot nor vehicle travel (Amendment A1)"
         )
-    elif not snapped_allows_foot:
+    elif snapped_allows_foot is False:
         flags.add(
-            "foot-access-restricted: snapped way restricts foot travel (vehicle access present)"
+            "foot-access-restricted: access way(s) restrict foot travel (vehicle access present)"
         )
 
     walk_access_check: dict[str, Any] = {
+        "accessSource": access_source,
+        "accessWayIds": [f"w{w.id}" for w in access_ways],
         "snappedWayAllowsFoot": snapped_allows_foot,
         "snappedWayAllowsVehicle": snapped_allows_vehicle,
         "snappedWayIds": [f"w{w.id}" for w in snapped_ways],
@@ -817,9 +964,6 @@ def evaluate_candidate_review(
             flags.add(
                 f"steep-slope: max slope {max_slope_pct:.2f}% within {cfg.slope_radius_m:.0f} m > {cfg.max_slope_pct:.0f}%"
             )
-
-    target_geom = _geocode_to_simple_geom(geocode)
-    point_geom: tuple[str, Any] = ("point", (lon, lat))
 
     water_ids: list[str] = []
     nearest_water_m: float | None = None
@@ -940,6 +1084,12 @@ def evaluate_candidate_review(
     for wid in geocode.snapped_way_ids:
         if wid in osm_dataset.ways:
             _inspect_access(f"w{wid}", osm_dataset.ways[wid].tags)
+    if access_source == "extent-nearby-way" and access_ways and all(
+        (w.tags.get("access") or "").strip().lower() in {"private", "no", "customers"}
+        for w in access_ways
+    ):
+        for way in access_ways:
+            _inspect_access(f"w{way.id}", way.tags)
     for wid in geocode.stretch_way_ids:
         if wid in osm_dataset.ways:
             _inspect_access(f"w{wid}", osm_dataset.ways[wid].tags)
@@ -1007,17 +1157,7 @@ def evaluate_candidate_review(
             "status": "flag" if is_dead_end else "pass",
         }
     elif geocode.geocode_method == "osm-feature-centroid":
-        nearby_highways: list[str] = []
-        for way in osm_dataset.sorted_ways():
-            if not is_highway_way(way):
-                continue
-            wgeom = _extract_osm_geom_for_way(way, osm_dataset)
-            if wgeom is None:
-                continue
-            d = _geometries_distance_m(target_geom, wgeom)
-            if d <= cfg.parking_access_search_m + 1e-6:
-                nearby_highways.append(f"w{way.id}")
-        nearby_highways.sort()
+        nearby_highways = sorted(f"w{way.id}" for way in extent_nearby_highways)
         hw_count = len(nearby_highways)
         low_access_flag = hw_count < cfg.min_parking_access_ways
         if low_access_flag:

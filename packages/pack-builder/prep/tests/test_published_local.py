@@ -17,14 +17,23 @@ from evacup_prep.candidate_review import CallableDemAccessor, DEFAULT_CANDIDATE_
 from evacup_prep.common import sha256_file
 from evacup_prep.osm_geocode import (
     OsmDataset,
+    extract_relation_polygons,
+    load_osm_elements,
     load_osm_fixture_json,
     point_in_polygon_lonlat,
+    polygon_area_and_centroid_lonlat,
+    resolve_search_bounds,
 )
 from evacup_prep.published_local import (
+    OSM_ATTRIBUTION,
+    OSM_COPYRIGHT_URL,
+    OSM_LICENSE,
     DistributionGateError,
+    HazardDataError,
     PinMismatchError,
     SourceDocumentError,
     assert_clean_wording,
+    execute_published_local_pipeline,
     load_source_document,
     run_published_local_cli,
     validate_source_document,
@@ -40,7 +49,125 @@ SYNTHETIC_OSM_PATH = FIXTURE_DIR / "synthetic_osm_ocean_park.json"
 SYNTHETIC_HZ_PATH = FIXTURE_DIR / "synthetic_hz_l29.geojson"
 
 
+def _write_pins_file(
+    pins_path: Path,
+    *,
+    pbf: Path,
+    hz: Path,
+    dem: Path,
+    doc: Path,
+    hz_l28: Path | None = None,
+    pbf_extra: dict[str, object] | None = None,
+) -> dict[str, object]:
+    pbf_sha, pbf_bytes = sha256_file(pbf)
+    hz_sha, hz_bytes = sha256_file(hz)
+    dem_sha, dem_bytes = sha256_file(dem)
+    doc_sha, doc_bytes = sha256_file(doc)
+    pbf_pin: dict[str, object] = {"sha256": pbf_sha, "bytes": pbf_bytes}
+    if pbf_extra:
+        pbf_pin.update(pbf_extra)
+    payload: dict[str, object] = {
+        "pbf": pbf_pin,
+        "hz": {"sha256": hz_sha, "bytes": hz_bytes},
+        "dem": {"sha256": dem_sha, "bytes": dem_bytes},
+        "doc": {"sha256": doc_sha, "bytes": doc_bytes},
+    }
+    if hz_l28 is not None:
+        l28_sha, l28_bytes = sha256_file(hz_l28)
+        payload["hzL28"] = {"sha256": l28_sha, "bytes": l28_bytes}
+    pins_path.write_text(json.dumps(payload), encoding="utf-8")
+    return payload
+
+
 class TestPublishedLocal(unittest.TestCase):
+    def _assert_surfside_on_matched_parking(
+        self,
+        surfside_feature: dict[str, object],
+        surfside_audit: dict[str, object],
+        osm_dataset: OsmDataset,
+    ) -> None:
+        """Assert Surfside geocoded onto a matched amenity=parking feature, never the golf course centroid."""
+        props = surfside_feature["properties"]
+        assert isinstance(props, dict)
+        self.assertEqual(props["geocodeMethod"], "osm-feature-centroid")
+        extent = props["extent"]
+        self.assertEqual(extent["type"], "MultiPolygon")
+        self.assertGreaterEqual(len(extent["coordinates"]), 1)
+
+        geocode_meta = surfside_audit["geocode"]
+        assert isinstance(geocode_meta, dict)
+        selected_id = geocode_meta.get("selectedParkingId")
+        self.assertIsInstance(selected_id, str)
+        assert isinstance(selected_id, str)
+        self.assertTrue(selected_id, "selectedParkingId must be recorded")
+
+        anchor_ids = {a["id"] for a in props.get("matchedAnchors", ())}
+        self.assertNotIn(
+            selected_id,
+            anchor_ids,
+            f"selectedParkingId {selected_id!r} must not be a golf-course/inn anchor feature",
+        )
+
+        # Verify in OSM dataset that selectedParkingId is genuinely tagged amenity=parking
+        if selected_id.startswith("w"):
+            wid = int(selected_id[1:])
+            self.assertIn(wid, osm_dataset.ways, f"Selected parking way {selected_id} missing from OSM")
+            self.assertEqual(
+                osm_dataset.ways[wid].tags.get("amenity"),
+                "parking",
+                f"Selected feature {selected_id} must be tagged amenity=parking",
+            )
+        elif selected_id.startswith("r"):
+            rid = int(selected_id[1:])
+            self.assertIn(rid, osm_dataset.relations, f"Selected parking relation {selected_id} missing from OSM")
+            self.assertEqual(
+                osm_dataset.relations[rid].tags.get("amenity"),
+                "parking",
+                f"Selected feature {selected_id} must be tagged amenity=parking",
+            )
+        else:
+            self.fail(f"Unexpected selectedParkingId format: {selected_id!r}")
+
+        # Routing point MUST lie on (inside or on boundary of) a matched amenity=parking polygon
+        # — no `or bool(snapped_ids)` loophole!
+        pt = surfside_feature["geometry"]["coordinates"]
+        in_lot = any(
+            point_in_polygon_lonlat(
+                pt[0],
+                pt[1],
+                [[(c[0], c[1]) for c in ring] for ring in poly],
+            )
+            for poly in extent["coordinates"]
+        )
+        self.assertTrue(
+            in_lot,
+            f"Surfside point {pt} must lie on a matched amenity=parking feature polygon",
+        )
+
+        # Verify the point does not sit at any golf-course anchor's centroid
+        for anchor in props.get("matchedAnchors", ()):
+            aid = anchor["id"]
+            anchor_polys = []
+            if aid.startswith("w") and int(aid[1:]) in osm_dataset.ways:
+                way = osm_dataset.ways[int(aid[1:])]
+                if way.tags.get("leisure") == "golf_course" and len(way.node_ids) >= 4:
+                    coords = [
+                        (osm_dataset.nodes[nid].lon, osm_dataset.nodes[nid].lat)
+                        for nid in way.node_ids
+                        if nid in osm_dataset.nodes
+                    ]
+                    if len(coords) >= 4:
+                        anchor_polys = [[coords]]
+            elif aid.startswith("r") and int(aid[1:]) in osm_dataset.relations:
+                rel = osm_dataset.relations[int(aid[1:])]
+                if rel.tags.get("leisure") == "golf_course":
+                    anchor_polys = extract_relation_polygons(rel, osm_dataset)
+            for poly in anchor_polys:
+                _, (gx, gy) = polygon_area_and_centroid_lonlat(poly)
+                self.assertFalse(
+                    abs(pt[0] - gx) < 1e-6 and abs(pt[1] - gy) < 1e-6,
+                    f"Surfside point {pt} must not equal golf course centroid {[gx, gy]}",
+                )
     def test_ocean_park_source_document_validates_and_has_no_coordinates(self) -> None:
         doc = load_source_document(OCEAN_PARK_DOC_PATH)
         self.assertEqual(doc["docId"], "wadnr-brochure-oceanpark-2014")
@@ -201,7 +328,15 @@ class TestPublishedLocal(unittest.TestCase):
             self.assertIn("lawyerCleared=false", err_buf.getvalue())
             self.assertFalse(out_public_cli.exists())
 
-            # local and preview succeed and write all 4 artifacts
+            # local and preview succeed (with required pins) and write all 4 artifacts
+            pins_path = root / "pins.json"
+            _write_pins_file(
+                pins_path,
+                pbf=fake_pbf,
+                hz=SYNTHETIC_HZ_PATH,
+                dem=fake_dem,
+                doc=OCEAN_PARK_DOC_PATH,
+            )
             for dist in ("local", "preview"):
                 out_dir = root / f"out-{dist}"
                 summary = run_published_local_cli(
@@ -211,6 +346,7 @@ class TestPublishedLocal(unittest.TestCase):
                     dem_path=fake_dem,
                     out_dir=out_dir,
                     distribution=dist,
+                    pins_path=pins_path,
                     osm_dataset_override=ds,
                     dem_override=dem,
                 )
@@ -246,14 +382,22 @@ class TestPublishedLocal(unittest.TestCase):
             fake_dem = root / "synthetic.tif"
             fake_dem.write_bytes(b"dem-content-v1")
 
-            pbf_sha, _ = sha256_file(fake_pbf)
-            hz_sha, _ = sha256_file(SYNTHETIC_HZ_PATH)
-            dem_sha, _ = sha256_file(fake_dem)
+            pbf_sha, pbf_bytes = sha256_file(fake_pbf)
+            hz_sha, hz_bytes = sha256_file(SYNTHETIC_HZ_PATH)
+            dem_sha, dem_bytes = sha256_file(fake_dem)
+            doc_sha, doc_bytes = sha256_file(OCEAN_PARK_DOC_PATH)
 
             # Good pins pass
             good_pins = root / "good-pins.json"
             good_pins.write_text(
-                json.dumps({"pbf": pbf_sha, "hz": hz_sha, "dem": dem_sha}),
+                json.dumps(
+                    {
+                        "pbf": {"sha256": pbf_sha, "bytes": pbf_bytes},
+                        "hz": {"sha256": hz_sha, "bytes": hz_bytes},
+                        "dem": {"sha256": dem_sha, "bytes": dem_bytes},
+                        "doc": {"sha256": doc_sha, "bytes": doc_bytes},
+                    }
+                ),
                 encoding="utf-8",
             )
             out_ok = root / "out-ok"
@@ -273,11 +417,12 @@ class TestPublishedLocal(unittest.TestCase):
             self.assertEqual(sources["inputs"]["pbf"]["sha256"], pbf_sha)
             self.assertEqual(sources["inputs"]["hz"]["sha256"], hz_sha)
             self.assertEqual(sources["inputs"]["dem"]["sha256"], dem_sha)
+            self.assertEqual(sources["inputs"]["doc"]["sha256"], doc_sha)
 
             # Bad pbf pin fails before writing anything
             bad_pins = root / "bad-pins.json"
             bad_pins.write_text(
-                json.dumps({"pbf": "0" * 64, "hz": hz_sha, "dem": dem_sha}),
+                json.dumps({"pbf": "0" * 64, "hz": hz_sha, "dem": dem_sha, "doc": doc_sha}),
                 encoding="utf-8",
             )
             out_bad = root / "out-bad"
@@ -294,6 +439,387 @@ class TestPublishedLocal(unittest.TestCase):
                     dem_override=dem,
                 )
             self.assertFalse(out_bad.exists())
+
+    def test_pins_required_for_production_run_and_all_inputs(self) -> None:
+        ds = load_osm_fixture_json(SYNTHETIC_OSM_PATH)
+        dem = CallableDemAccessor(lambda _x, _y: 18.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_pbf = root / "synthetic.osm.pbf"
+            fake_pbf.write_bytes(b"pbf-content-v1")
+            fake_dem = root / "synthetic.tif"
+            fake_dem.write_bytes(b"dem-content-v1")
+            fake_l28 = root / "synthetic-l28.geojson"
+            fake_l28.write_text(SYNTHETIC_HZ_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+
+            # 1. Running CLI without --pins -> non-zero exit, nothing written
+            out_no_pins_cli = root / "out-no-pins-cli"
+            err_buf = io.StringIO()
+            out_buf = io.StringIO()
+            with redirect_stderr(err_buf), redirect_stdout(out_buf):
+                rc = cli_main(
+                    [
+                        "published-local",
+                        "--doc",
+                        str(OCEAN_PARK_DOC_PATH),
+                        "--pbf",
+                        str(fake_pbf),
+                        "--hz",
+                        str(SYNTHETIC_HZ_PATH),
+                        "--dem",
+                        str(fake_dem),
+                        "--out",
+                        str(out_no_pins_cli),
+                        "--distribution",
+                        "local",
+                    ]
+                )
+            self.assertNotEqual(rc, 0)
+            self.assertIn("--pins", err_buf.getvalue())
+            self.assertFalse(out_no_pins_cli.exists())
+
+            # 2. Direct runner call without pins_path -> PinMismatchError, nothing written
+            out_no_pins = root / "out-no-pins"
+            with self.assertRaises(PinMismatchError):
+                run_published_local_cli(
+                    doc_path=OCEAN_PARK_DOC_PATH,
+                    pbf_path=fake_pbf,
+                    hz_path=SYNTHETIC_HZ_PATH,
+                    dem_path=fake_dem,
+                    out_dir=out_no_pins,
+                    distribution="local",
+                    pins_path=None,
+                    osm_dataset_override=ds,
+                    dem_override=dem,
+                )
+            self.assertFalse(out_no_pins.exists())
+
+            pbf_sha, pbf_bytes = sha256_file(fake_pbf)
+            hz_sha, hz_bytes = sha256_file(SYNTHETIC_HZ_PATH)
+            dem_sha, dem_bytes = sha256_file(fake_dem)
+            doc_sha, doc_bytes = sha256_file(OCEAN_PARK_DOC_PATH)
+            l28_sha, l28_bytes = sha256_file(fake_l28)
+
+            # 3. Missing doc pin -> PinMismatchError before output
+            missing_doc_pins = root / "missing-doc-pins.json"
+            missing_doc_pins.write_text(
+                json.dumps({"pbf": pbf_sha, "hz": hz_sha, "dem": dem_sha}),
+                encoding="utf-8",
+            )
+            out_missing_doc = root / "out-missing-doc"
+            with self.assertRaises(PinMismatchError):
+                run_published_local_cli(
+                    doc_path=OCEAN_PARK_DOC_PATH,
+                    pbf_path=fake_pbf,
+                    hz_path=SYNTHETIC_HZ_PATH,
+                    dem_path=fake_dem,
+                    out_dir=out_missing_doc,
+                    distribution="local",
+                    pins_path=missing_doc_pins,
+                    osm_dataset_override=ds,
+                    dem_override=dem,
+                )
+            self.assertFalse(out_missing_doc.exists())
+
+            # 4. --hz-l28 provided without hzL28 pin -> PinMismatchError before output
+            missing_l28_pins = root / "missing-l28-pins.json"
+            missing_l28_pins.write_text(
+                json.dumps({"pbf": pbf_sha, "hz": hz_sha, "dem": dem_sha, "doc": doc_sha}),
+                encoding="utf-8",
+            )
+            out_missing_l28 = root / "out-missing-l28"
+            with self.assertRaises(PinMismatchError):
+                run_published_local_cli(
+                    doc_path=OCEAN_PARK_DOC_PATH,
+                    pbf_path=fake_pbf,
+                    hz_path=SYNTHETIC_HZ_PATH,
+                    hz_l28_path=fake_l28,
+                    dem_path=fake_dem,
+                    out_dir=out_missing_l28,
+                    distribution="local",
+                    pins_path=missing_l28_pins,
+                    osm_dataset_override=ds,
+                    dem_override=dem,
+                )
+            self.assertFalse(out_missing_l28.exists())
+
+            # 5. Wrong byte length -> PinMismatchError before output
+            bad_bytes_pins = root / "bad-bytes-pins.json"
+            bad_bytes_pins.write_text(
+                json.dumps(
+                    {
+                        "pbf": {"sha256": pbf_sha, "bytes": pbf_bytes + 1},
+                        "hz": {"sha256": hz_sha, "bytes": hz_bytes},
+                        "dem": {"sha256": dem_sha, "bytes": dem_bytes},
+                        "doc": {"sha256": doc_sha, "bytes": doc_bytes},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            out_bad_bytes = root / "out-bad-bytes"
+            with self.assertRaises(PinMismatchError):
+                run_published_local_cli(
+                    doc_path=OCEAN_PARK_DOC_PATH,
+                    pbf_path=fake_pbf,
+                    hz_path=SYNTHETIC_HZ_PATH,
+                    dem_path=fake_dem,
+                    out_dir=out_bad_bytes,
+                    distribution="local",
+                    pins_path=bad_bytes_pins,
+                    osm_dataset_override=ds,
+                    dem_override=dem,
+                )
+            self.assertFalse(out_bad_bytes.exists())
+
+            # 6. Complete pins including hzL28 -> succeeds and marks every input pinVerified=True
+            full_pins = root / "full-pins.json"
+            full_pins.write_text(
+                json.dumps(
+                    {
+                        "pbf": {"sha256": pbf_sha, "bytes": pbf_bytes},
+                        "hz": {"sha256": hz_sha, "bytes": hz_bytes},
+                        "hzL28": {"sha256": l28_sha, "bytes": l28_bytes},
+                        "dem": {"sha256": dem_sha, "bytes": dem_bytes},
+                        "doc": {"sha256": doc_sha, "bytes": doc_bytes},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            out_full = root / "out-full"
+            run_published_local_cli(
+                doc_path=OCEAN_PARK_DOC_PATH,
+                pbf_path=fake_pbf,
+                hz_path=SYNTHETIC_HZ_PATH,
+                hz_l28_path=fake_l28,
+                dem_path=fake_dem,
+                out_dir=out_full,
+                distribution="local",
+                pins_path=full_pins,
+                osm_dataset_override=ds,
+                dem_override=dem,
+            )
+            sources = json.loads((out_full / "sources.json").read_text(encoding="utf-8"))
+            self.assertTrue(sources["pinsVerified"])
+            for k in ("pbf", "hz", "hzL28", "dem", "doc"):
+                self.assertTrue(sources["inputs"][k]["pinVerified"], f"Expected pinVerified for {k}")
+
+    def test_empty_or_unreadable_hazard_input_fails_closed(self) -> None:
+        doc = load_source_document(OCEAN_PARK_DOC_PATH)
+        ds = load_osm_fixture_json(SYNTHETIC_OSM_PATH)
+        dem = CallableDemAccessor(lambda _x, _y: 20.0)
+        resolved = resolve_search_bounds(ds, doc["searchBounds"])
+
+        # 1. In-memory pipeline with empty Hz polygons must fail closed:
+        #    - GeoJSON feature properties MUST omit insideModeledHazard (never False!)
+        #    - candidate-review.json has insideModeledHazard=None, status="unknown", verdict="doubtful"
+        #    - candidate-review.md prints "UNKNOWN", never "OUTSIDE"
+        features, review_doc, markdown = execute_published_local_pipeline(
+            doc,
+            osm_dataset=ds,
+            resolved_bounds=resolved,
+            hz_l29_polygons=[],
+            dem=dem,
+            distribution="local",
+        )
+        self.assertEqual(len(features), 4)
+        for feat in features:
+            props = feat["properties"]
+            self.assertNotIn("insideModeledHazard", props)
+            oh = props["candidateReview"]["checks"]["outsideHazard"]
+            self.assertIsNone(oh["insideModeledHazard"])
+            self.assertEqual(oh["status"], "unknown")
+            self.assertEqual(props["candidateReview"]["verdict"], "doubtful")
+            self.assertNotEqual(props["candidateReview"]["verdict"], "accept")
+        for entry in review_doc["entries"]:
+            self.assertIsNone(entry["insideModeledHazard"])
+        self.assertIn("UNKNOWN", markdown)
+        self.assertNotIn("OUTSIDE", markdown)
+
+        # 2. Production runner/CLI with empty or unreadable --hz fails before writing any output
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_pbf = root / "synthetic.osm.pbf"
+            fake_pbf.write_bytes(b"pbf")
+            fake_dem = root / "synthetic.tif"
+            fake_dem.write_bytes(b"dem")
+
+            empty_hz = root / "empty-hz.geojson"
+            empty_hz.write_text(json.dumps({"type": "FeatureCollection", "features": []}), encoding="utf-8")
+            empty_pins = root / "empty-pins.json"
+            _write_pins_file(
+                empty_pins, pbf=fake_pbf, hz=empty_hz, dem=fake_dem, doc=OCEAN_PARK_DOC_PATH
+            )
+
+            out_empty = root / "out-empty"
+            with self.assertRaises(HazardDataError):
+                run_published_local_cli(
+                    doc_path=OCEAN_PARK_DOC_PATH,
+                    pbf_path=fake_pbf,
+                    hz_path=empty_hz,
+                    dem_path=fake_dem,
+                    out_dir=out_empty,
+                    distribution="local",
+                    pins_path=empty_pins,
+                    osm_dataset_override=ds,
+                    dem_override=dem,
+                )
+            self.assertFalse(out_empty.exists())
+
+            # Unreadable / corrupt JSON as --hz via CLI -> non-zero exit, writes nothing
+            bad_hz = root / "bad-hz.geojson"
+            bad_hz.write_text("{not-valid-json", encoding="utf-8")
+            bad_pins = root / "bad-pins.json"
+            _write_pins_file(
+                bad_pins, pbf=fake_pbf, hz=bad_hz, dem=fake_dem, doc=OCEAN_PARK_DOC_PATH
+            )
+            out_bad_cli = root / "out-bad-hz-cli"
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                rc = cli_main(
+                    [
+                        "published-local",
+                        "--doc",
+                        str(OCEAN_PARK_DOC_PATH),
+                        "--pbf",
+                        str(fake_pbf),
+                        "--hz",
+                        str(bad_hz),
+                        "--dem",
+                        str(fake_dem),
+                        "--out",
+                        str(out_bad_cli),
+                        "--distribution",
+                        "local",
+                        "--pins",
+                        str(bad_pins),
+                    ]
+                )
+            self.assertNotEqual(rc, 0)
+            self.assertIn("hazard", err_buf.getvalue().lower())
+            self.assertFalse(out_bad_cli.exists())
+
+    def test_osm_licence_and_provenance_recorded_in_sources_and_markdown(self) -> None:
+        ds = load_osm_fixture_json(SYNTHETIC_OSM_PATH)
+        dem = CallableDemAccessor(lambda _x, _y: 18.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_pbf = root / "washington-latest.osm.pbf"
+            fake_pbf.write_bytes(b"pinned-geofabrik-pbf-fixture")
+            fake_dem = root / "synthetic.tif"
+            fake_dem.write_bytes(b"dem-bytes")
+
+            pbf_sha, pbf_bytes = sha256_file(fake_pbf)
+            pins_path = root / "pins.json"
+            _write_pins_file(
+                pins_path,
+                pbf=fake_pbf,
+                hz=SYNTHETIC_HZ_PATH,
+                dem=fake_dem,
+                doc=OCEAN_PARK_DOC_PATH,
+                pbf_extra={
+                    "source": "https://download.geofabrik.de/north-america/us/washington-latest.osm.pbf",
+                    "extractTimestamp": "2026-12-05T21:21:42Z",
+                },
+            )
+            out_dir = root / "out-prov"
+            run_published_local_cli(
+                doc_path=OCEAN_PARK_DOC_PATH,
+                pbf_path=fake_pbf,
+                hz_path=SYNTHETIC_HZ_PATH,
+                dem_path=fake_dem,
+                out_dir=out_dir,
+                distribution="local",
+                pins_path=pins_path,
+                osm_dataset_override=ds,
+                dem_override=dem,
+            )
+
+            sources = json.loads((out_dir / "sources.json").read_text(encoding="utf-8"))
+            self.assertEqual(sources["attributionKey"], "published-local.attribution.wadnr-oceanpark-2014")
+            self.assertEqual(
+                sources["osm"],
+                {
+                    "attribution": OSM_ATTRIBUTION,
+                    "bytes": pbf_bytes,
+                    "extractSource": "https://download.geofabrik.de/north-america/us/washington-latest.osm.pbf",
+                    "extractTimestamp": "2026-12-05T21:21:42Z",
+                    "fileName": "washington-latest.osm.pbf",
+                    "license": OSM_LICENSE,
+                    "licenseUrl": OSM_COPYRIGHT_URL,
+                    "sha256": pbf_sha,
+                },
+            )
+            self.assertEqual(sources["osm"]["attribution"], "© OpenStreetMap contributors")
+            self.assertEqual(sources["osm"]["license"], "ODbL 1.0")
+            self.assertEqual(sources["osm"]["licenseUrl"], "https://www.openstreetmap.org/copyright")
+
+            review = json.loads((out_dir / "candidate-review.json").read_text(encoding="utf-8"))
+            self.assertEqual(review["osmProvenance"], sources["osm"])
+
+            md = (out_dir / "candidate-review.md").read_text(encoding="utf-8")
+            self.assertIn("© OpenStreetMap contributors", md)
+            self.assertIn("ODbL 1.0", md)
+            self.assertIn("https://www.openstreetmap.org/copyright", md)
+            self.assertIn("https://download.geofabrik.de/north-america/us/washington-latest.osm.pbf", md)
+            self.assertIn("2026-12-05T21:21:42Z", md)
+            self.assertIn(pbf_sha, md)
+            assert_clean_wording(md, context="candidate-review.md")
+
+    def test_surfside_parking_assertion_catches_golf_course_centroid_even_when_snapped(self) -> None:
+        ds = load_osm_fixture_json(SYNTHETIC_OSM_PATH)
+        dem = CallableDemAccessor(lambda _x, _y: 18.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_pbf = root / "synthetic.osm.pbf"
+            fake_pbf.write_bytes(b"pbf")
+            fake_dem = root / "synthetic.tif"
+            fake_dem.write_bytes(b"dem")
+            pins_path = root / "pins.json"
+            _write_pins_file(
+                pins_path, pbf=fake_pbf, hz=SYNTHETIC_HZ_PATH, dem=fake_dem, doc=OCEAN_PARK_DOC_PATH
+            )
+            out_dir = root / "out"
+            run_published_local_cli(
+                doc_path=OCEAN_PARK_DOC_PATH,
+                pbf_path=fake_pbf,
+                hz_path=SYNTHETIC_HZ_PATH,
+                dem_path=fake_dem,
+                out_dir=out_dir,
+                distribution="local",
+                pins_path=pins_path,
+                osm_dataset_override=ds,
+                dem_override=dem,
+            )
+            fc = json.loads((out_dir / "published-local-points.geojson").read_text(encoding="utf-8"))
+            review = json.loads((out_dir / "candidate-review.json").read_text(encoding="utf-8"))
+            surfside_feat = next(
+                f for f in fc["features"] if f["id"] == "wadnr-brochure-oceanpark-2014-surfside-inn-golf"
+            )
+            surfside_audit = next(
+                e for e in review["entries"] if e["sourceId"] == "wadnr-brochure-oceanpark-2014-surfside-inn-golf"
+            )
+
+            # 1. Valid geocoded Surfside point passes the strict assertion
+            self._assert_surfside_on_matched_parking(surfside_feat, surfside_audit, ds)
+
+            # 2. Point landing on the golf-course centre (-10.003, 0.01) MUST FAIL even though
+            #    snappedWayIds is non-empty! (This is the exact failure mode Finding 4 targets.)
+            bad_golf_feat = copy.deepcopy(surfside_feat)
+            bad_golf_feat["geometry"]["coordinates"] = [-10.003, 0.01]
+            self.assertTrue(
+                bool(bad_golf_feat["properties"]["candidateReview"]["checks"]["walkAccess"]["snappedWayIds"])
+            )
+            with self.assertRaises(AssertionError):
+                self._assert_surfside_on_matched_parking(bad_golf_feat, surfside_audit, ds)
+
+            # 3. Point claiming the golf course way w4001 as selectedParkingId MUST FAIL
+            bad_anchor_audit = copy.deepcopy(surfside_audit)
+            bad_anchor_audit["geocode"]["selectedParkingId"] = "w4001"
+            with self.assertRaises(AssertionError):
+                self._assert_surfside_on_matched_parking(surfside_feat, bad_anchor_audit, ds)
 
     def test_determinism_two_runs_and_shuffled_elements_produce_identical_bytes(self) -> None:
         raw_osm = json.loads(SYNTHETIC_OSM_PATH.read_text(encoding="utf-8"))
@@ -317,6 +843,10 @@ class TestPublishedLocal(unittest.TestCase):
             fake_pbf.write_bytes(b"pbf-bytes")
             fake_dem = root / "synthetic.tif"
             fake_dem.write_bytes(b"dem-bytes")
+            pins_path = root / "pins.json"
+            _write_pins_file(
+                pins_path, pbf=fake_pbf, hz=SYNTHETIC_HZ_PATH, dem=fake_dem, doc=OCEAN_PARK_DOC_PATH
+            )
 
             out_a = root / "run-a"
             out_b = root / "run-b"
@@ -330,6 +860,7 @@ class TestPublishedLocal(unittest.TestCase):
                     dem_path=fake_dem,
                     out_dir=out_dir,
                     distribution="local",
+                    pins_path=pins_path,
                     osm_dataset_override=dataset,
                     dem_override=dem,
                 )
@@ -356,6 +887,10 @@ class TestPublishedLocal(unittest.TestCase):
             fake_pbf.write_bytes(b"pbf")
             fake_dem = root / "synthetic.tif"
             fake_dem.write_bytes(b"dem")
+            pins_path = root / "pins.json"
+            _write_pins_file(
+                pins_path, pbf=fake_pbf, hz=SYNTHETIC_HZ_PATH, dem=fake_dem, doc=OCEAN_PARK_DOC_PATH
+            )
             out_dir = root / "out"
             run_published_local_cli(
                 doc_path=OCEAN_PARK_DOC_PATH,
@@ -364,6 +899,7 @@ class TestPublishedLocal(unittest.TestCase):
                 dem_path=fake_dem,
                 out_dir=out_dir,
                 distribution="local",
+                pins_path=pins_path,
                 osm_dataset_override=ds,
                 dem_override=dem,
             )
@@ -410,6 +946,10 @@ class TestPublishedLocal(unittest.TestCase):
             fake_pbf.write_bytes(b"pbf")
             fake_dem = root / "synthetic.tif"
             fake_dem.write_bytes(b"dem")
+            pins_path = root / "pins.json"
+            _write_pins_file(
+                pins_path, pbf=fake_pbf, hz=SYNTHETIC_HZ_PATH, dem=fake_dem, doc=OCEAN_PARK_DOC_PATH
+            )
             out_dir = root / "out-partial"
 
             summary = run_published_local_cli(
@@ -419,6 +959,7 @@ class TestPublishedLocal(unittest.TestCase):
                 dem_path=fake_dem,
                 out_dir=out_dir,
                 distribution="local",
+                pins_path=pins_path,
                 osm_dataset_override=ds_partial,
                 dem_override=dem,
             )
@@ -500,26 +1041,12 @@ class TestPublishedLocal(unittest.TestCase):
             features_by_id = {f["id"]: f for f in fc["features"]}
             surfside = features_by_id.get("wadnr-brochure-oceanpark-2014-surfside-inn-golf")
             self.assertIsNotNone(surfside, "Surfside parking entry must geocode from amenity=parking")
-            props = surfside["properties"]
-            self.assertEqual(props["geocodeMethod"], "osm-feature-centroid")
-            self.assertEqual(props["extent"]["type"], "MultiPolygon")
-            self.assertGreaterEqual(len(props["extent"]["coordinates"]), 1)
-            # Verify routing point is snapped to an access way or lies inside a matched parking lot polygon
-            # (never the golf course centroid!)
-            pt = surfside["geometry"]["coordinates"]
-            in_lot = any(
-                point_in_polygon_lonlat(
-                    pt[0],
-                    pt[1],
-                    [[(c[0], c[1]) for c in ring] for ring in poly],
-                )
-                for poly in props["extent"]["coordinates"]
+            surfside_audit = next(
+                e for e in review["entries"] if e["sourceId"] == "wadnr-brochure-oceanpark-2014-surfside-inn-golf"
             )
-            snapped_ids = props["candidateReview"]["checks"]["walkAccess"]["snappedWayIds"]
-            self.assertTrue(
-                in_lot or bool(snapped_ids),
-                "Surfside point must lie on a matched amenity=parking feature or its snapped access road",
-            )
+            bounds = tuple(review["resolvedSearchBounds"]["bounds"])
+            osm_ds = load_osm_elements(pbf_path, bounds)
+            self._assert_surfside_on_matched_parking(surfside, surfside_audit, osm_ds)
 
 
 if __name__ == "__main__":

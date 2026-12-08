@@ -499,6 +499,199 @@ class TestCandidateReview(unittest.TestCase):
         self.assertEqual(params.geocode.parking_near_m, 60.0)
         self.assertEqual(params.geocode.snap_max_m, 30.0)
 
+    def test_parking_lot_more_than_30m_from_road_not_rejected(self) -> None:
+        lon_out = 0.006
+        lat_out = 0.001
+        dem = CallableDemAccessor(lambda _x, _y: 20.0)
+
+        # Case 1: Parking lot centroid & perimeter > 30 m from nearest road (60 m away)
+        # -> NOT rejected for no access; access is unknown -> verdict == "doubtful"
+        lot_half = 10.0 * DEG_PER_M_EQ
+        road_lon = lon_out + 70.0 * DEG_PER_M_EQ  # 60 m east of east lot edge, 70 m from centroid
+        ds_far = OsmDataset(
+            nodes={
+                10: OsmNode(10, lon_out - lot_half, lat_out - lot_half),
+                11: OsmNode(11, lon_out + lot_half, lat_out - lot_half),
+                12: OsmNode(12, lon_out + lot_half, lat_out + lot_half),
+                13: OsmNode(13, lon_out - lot_half, lat_out + lot_half),
+                20: OsmNode(20, road_lon, lat_out - 0.001),
+                21: OsmNode(21, road_lon, lat_out + 0.001),
+            },
+            ways={
+                100: OsmWay(100, (10, 11, 12, 13, 10), {"amenity": "parking"}),
+                200: OsmWay(200, (20, 21), {"highway": "residential", "name": "Distant Rd"}),
+            },
+        )
+        geo_far = GeocodeResult(
+            geocode_method="osm-feature-centroid",
+            point=[round(lon_out, 7), round(lat_out, 7)],
+            extent={
+                "type": "MultiPolygon",
+                "coordinates": [
+                    [
+                        [
+                            [lon_out - lot_half, lat_out - lot_half],
+                            [lon_out + lot_half, lat_out - lot_half],
+                            [lon_out + lot_half, lat_out + lot_half],
+                            [lon_out - lot_half, lat_out + lot_half],
+                            [lon_out - lot_half, lat_out - lot_half],
+                        ]
+                    ]
+                ],
+            },
+            osm_ids=("w100",),
+            uncertainty_m=14.14,
+            matched_names=("Surfside Golf Course",),
+            snapped_way_ids=(),
+            snapped_node_id=None,
+            matched_feature_ids=("w100",),
+            parking_area_m2=400.0,
+            selected_parking_id="w100",
+        )
+        rev_far, inside_far, _ = evaluate_candidate_review(
+            geo_far, hz_l29_polygons=SYNTHETIC_SQUARE_HZ, dem=dem, osm_dataset=ds_far
+        )
+        self.assertFalse(inside_far)
+        self.assertEqual(rev_far["verdict"], "doubtful")
+        self.assertNotEqual(rev_far["verdict"], "reject")
+        self.assertEqual(rev_far["checks"]["walkAccess"]["accessSource"], "unknown")
+        self.assertIsNone(rev_far["checks"]["walkAccess"]["snappedWayAllowsFoot"])
+        self.assertIsNone(rev_far["checks"]["walkAccess"]["snappedWayAllowsVehicle"])
+        self.assertFalse(any("no-walk-or-vehicle-access" in r for r in rev_far["reasons"]))
+        self.assertTrue(any("walk-access-unknown" in r for r in rev_far["reasons"]))
+
+        # Case 2: Large parking lot (100 m x 100 m): centroid is 50 m from perimeter (> 30 m snap),
+        # so snapped_way_ids is empty, but a service driveway and a residential road touch its edges
+        # -> evaluates extent-nearby ways, allows foot+vehicle, verdict == "accept" (NOT rejected!)
+        big_half = 50.0 * DEG_PER_M_EQ
+        ds_big = OsmDataset(
+            nodes={
+                10: OsmNode(10, lon_out - big_half, lat_out - big_half),
+                11: OsmNode(11, lon_out + big_half, lat_out - big_half),
+                12: OsmNode(12, lon_out + big_half, lat_out + big_half),
+                13: OsmNode(13, lon_out - big_half, lat_out + big_half),
+                20: OsmNode(20, lon_out + big_half, lat_out - 0.001),
+                21: OsmNode(21, lon_out + big_half, lat_out + 0.001),
+                22: OsmNode(22, lon_out - big_half, lat_out),
+                23: OsmNode(23, lon_out - big_half - 0.0005, lat_out),
+            },
+            ways={
+                100: OsmWay(100, (10, 11, 12, 13, 10), {"amenity": "parking"}),
+                200: OsmWay(200, (20, 21), {"highway": "residential", "name": "Edge Rd"}),
+                201: OsmWay(201, (22, 23), {"highway": "service", "service": "driveway"}),
+            },
+        )
+        geo_big = GeocodeResult(
+            geocode_method="osm-feature-centroid",
+            point=[round(lon_out, 7), round(lat_out, 7)],
+            extent={
+                "type": "MultiPolygon",
+                "coordinates": [
+                    [
+                        [
+                            [lon_out - big_half, lat_out - big_half],
+                            [lon_out + big_half, lat_out - big_half],
+                            [lon_out + big_half, lat_out + big_half],
+                            [lon_out - big_half, lat_out + big_half],
+                            [lon_out - big_half, lat_out - big_half],
+                        ]
+                    ]
+                ],
+            },
+            osm_ids=("w100",),
+            uncertainty_m=70.71,
+            matched_names=("Surfside Golf Course",),
+            snapped_way_ids=(),
+            snapped_node_id=None,
+            matched_feature_ids=("w100",),
+            parking_area_m2=10000.0,
+            selected_parking_id="w100",
+        )
+        rev_big, _, _ = evaluate_candidate_review(
+            geo_big, hz_l29_polygons=SYNTHETIC_SQUARE_HZ, dem=dem, osm_dataset=ds_big
+        )
+        self.assertEqual(rev_big["verdict"], "accept")
+        self.assertEqual(rev_big["checks"]["walkAccess"]["accessSource"], "extent-nearby-way")
+        self.assertEqual(rev_big["checks"]["walkAccess"]["accessWayIds"], ["w200", "w201"])
+        self.assertTrue(rev_big["checks"]["walkAccess"]["snappedWayAllowsFoot"])
+        self.assertTrue(rev_big["checks"]["walkAccess"]["snappedWayAllowsVehicle"])
+
+        # Case 3: Isolated parking lot explicitly tagged access=no (no foot or vehicle allowed)
+        # -> explicitly unreachable under Amendment A1 -> verdict == "reject"
+        ds_closed_lot = OsmDataset(
+            nodes=ds_far.nodes,
+            ways={
+                100: OsmWay(100, (10, 11, 12, 13, 10), {"amenity": "parking", "access": "no"}),
+                200: ds_far.ways[200],
+            },
+        )
+        rev_closed, _, _ = evaluate_candidate_review(
+            geo_far, hz_l29_polygons=SYNTHETIC_SQUARE_HZ, dem=dem, osm_dataset=ds_closed_lot
+        )
+        self.assertEqual(rev_closed["checks"]["walkAccess"]["accessSource"], "feature-tags")
+        self.assertFalse(rev_closed["checks"]["walkAccess"]["snappedWayAllowsFoot"])
+        self.assertFalse(rev_closed["checks"]["walkAccess"]["snappedWayAllowsVehicle"])
+        self.assertEqual(rev_closed["verdict"], "reject")
+
+    def test_no_hazard_polygons_fail_closed_as_unknown_never_false(self) -> None:
+        lon_out = 0.005
+        lat_out = 0.001
+        # signed_distance_to_hz_edge must return None (NOT False) when no polygons load
+        inside, signed_d, edge_pt = signed_distance_to_hz_edge(lon_out, lat_out, [])
+        self.assertIsNone(inside)
+        self.assertIsNone(signed_d)
+        self.assertIsNone(edge_pt)
+
+        # Degenerate/empty polygon GeoJSON extracts 0 usable polygons
+        self.assertEqual(
+            extract_polygons_from_geojson(
+                {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[]]}, "properties": {}}
+            ),
+            [],
+        )
+
+        # evaluate_candidate_review with empty Hz polygons must fail closed:
+        # insideModeledHazard is None (not False), status == "unknown", verdict == "doubtful" (not "accept")
+        ds, geo = _clean_intersection_setup(lon_out, lat_out)
+        dem = CallableDemAccessor(lambda _x, _y: 20.0)
+        review, inside_hz, _ = evaluate_candidate_review(
+            geo, hz_l29_polygons=[], dem=dem, osm_dataset=ds
+        )
+        self.assertIsNone(inside_hz)
+        oh = review["checks"]["outsideHazard"]
+        self.assertIsNone(oh["insideModeledHazard"])
+        self.assertIsNone(oh["insideL29"])
+        self.assertIsNone(oh["edgeAmbiguous"])
+        self.assertIsNone(oh["signedDistanceToEdgeM"])
+        self.assertEqual(oh["status"], "unknown")
+        self.assertEqual(review["verdict"], "doubtful")
+        self.assertNotEqual(review["verdict"], "accept")
+
+        # Way-extent proposal node must also fail closed when no Hz polygons load
+        ds_ext = OsmDataset(
+            nodes={1: OsmNode(1, 0.005, 0.001), 2: OsmNode(2, 0.006, 0.001)},
+            ways={10: OsmWay(10, (1, 2), {"highway": "residential", "name": "Test Dr"})},
+        )
+        geo_ext = GeocodeResult(
+            geocode_method="osm-way-extent",
+            point=[0.0055, 0.001],
+            extent={"type": "LineString", "coordinates": [[0.005, 0.001], [0.006, 0.001]]},
+            osm_ids=("w10",),
+            uncertainty_m=10.0,
+            matched_names=("Test Dr",),
+            snapped_way_ids=(10,),
+            stretch_node_ids=(1, 2),
+            stretch_way_ids=(10,),
+            stretch_length_m=111.2,
+        )
+        _, inside_ext, proposal_ext = evaluate_candidate_review(
+            geo_ext, hz_l29_polygons=[], dem=dem, osm_dataset=ds_ext
+        )
+        self.assertIsNone(inside_ext)
+        self.assertIsNotNone(proposal_ext)
+        self.assertIsNone(proposal_ext["nodeId"])
+        self.assertIn("unknown", proposal_ext["note"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()

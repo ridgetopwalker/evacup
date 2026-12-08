@@ -42,9 +42,11 @@ from .osm_geocode import (
     VALID_GEOCODE_METHODS,
     GeocodeError,
     OsmDataset,
+    OsmReadError,
     ResolvedSearchBounds,
     geocode_entry,
     load_osm_elements,
+    read_pbf_header_metadata,
     resolve_search_bounds,
     resolve_search_bounds_from_pbf,
 )
@@ -53,6 +55,10 @@ from .settings import ConfigError
 PUBLISHED_LOCAL_KIND = "published-local-assembly-area"
 PUBLISHED_LOCAL_TIER = 2
 VALID_DISTRIBUTIONS = frozenset({"local", "preview", "public"})
+
+OSM_ATTRIBUTION = "© OpenStreetMap contributors"
+OSM_LICENSE = "ODbL 1.0"
+OSM_COPYRIGHT_URL = "https://www.openstreetmap.org/copyright"
 
 _FORBIDDEN_SOURCE_KEYS = frozenset(
     {"coordinates", "lat", "lon", "lng", "latitude", "longitude", "bbox", "bounds"}
@@ -71,6 +77,10 @@ class DistributionGateError(RuntimeError):
 
 class PinMismatchError(RuntimeError):
     """Raised when an input file's SHA-256 digest or byte length fails ``--pins`` verification."""
+
+
+class HazardDataError(RuntimeError):
+    """Raised when a hazard GeoJSON input is unreadable, invalid, or contains no usable polygons."""
 
 
 # ---------------------------------------------------------------------------
@@ -375,33 +385,56 @@ def enforce_distribution_gate(doc: Mapping[str, Any], distribution: str) -> None
         )
 
 
-def _extract_expected_pin(raw_pin: Any, *, key: str) -> tuple[str, int | None]:
+def _extract_expected_pin(raw_pin: Any, *, key: str) -> tuple[str, int | None, dict[str, str]]:
     if isinstance(raw_pin, str):
         if not is_valid_sha256_hex(raw_pin):
             raise PinMismatchError(f"Pin {key!r} is not a valid 64-character hex SHA-256")
-        return raw_pin.lower(), None
+        return raw_pin.lower(), None, {}
     if isinstance(raw_pin, Mapping):
         sha = raw_pin.get("sha256")
         if not is_valid_sha256_hex(sha):
             raise PinMismatchError(f"Pin {key!r}.sha256 is not a valid 64-character hex SHA-256")
         raw_bytes = raw_pin.get("bytes")
+        exp_bytes: int | None = None
         if raw_bytes is not None:
             if isinstance(raw_bytes, bool) or not isinstance(raw_bytes, int) or raw_bytes < 0:
                 raise PinMismatchError(f"Pin {key!r}.bytes must be a non-negative integer")
-            return str(sha).lower(), int(raw_bytes)
-        return str(sha).lower(), None
+            exp_bytes = int(raw_bytes)
+        meta: dict[str, str] = {}
+        for src_key in ("source", "sourceUrl", "url"):
+            val = raw_pin.get(src_key)
+            if isinstance(val, str) and val.strip():
+                meta["extractSource"] = val.strip()
+                break
+        for ts_key in ("extractTimestamp", "extractDate", "replicationTimestamp", "timestamp"):
+            val = raw_pin.get(ts_key)
+            if isinstance(val, str) and val.strip():
+                meta["extractTimestamp"] = val.strip()
+                break
+        ver = raw_pin.get("version")
+        if isinstance(ver, str) and ver.strip():
+            meta["version"] = ver.strip()
+        return str(sha).lower(), exp_bytes, meta
     raise PinMismatchError(f"Pin {key!r} must be a 64-hex string or {{sha256, bytes}} object")
 
 
 def verify_input_pins(
     pins_path: Path | None,
     input_files: Mapping[str, Path],
-) -> tuple[dict[str, dict[str, Any]], str | None]:
-    """Hash every input file and verify against ``pins_path`` (if provided) before writing outputs.
+) -> tuple[dict[str, dict[str, Any]], str]:
+    """Hash every input file and verify against required ``pins_path`` before writing outputs.
 
-    Returns ``(hashed_inputs_meta, pins_sha256_or_none)``.
-    Raises ``PinMismatchError`` on any missing file or digest/size mismatch.
+    Requires pins for every production input (``pbf``, ``hz``, ``dem``, ``doc``, and
+    ``hzL28`` whenever supplied). Optional ``params`` pins are also verified when present.
+    Returns ``(hashed_inputs_meta, pins_sha256)``.
+    Raises ``PinMismatchError`` on missing pins, missing files, or digest/size mismatch.
     """
+    if pins_path is None:
+        raise PinMismatchError(
+            "Pinned inputs are required: pass --pins <pins.json> with expected SHA-256 digests "
+            "for all production inputs (pbf, hz, dem, doc, and hzL28 when provided)."
+        )
+
     hashed: dict[str, dict[str, Any]] = {}
     for key in sorted(input_files):
         fpath = input_files[key]
@@ -413,9 +446,6 @@ def verify_input_pins(
             "path": fpath.name,
             "sha256": digest,
         }
-
-    if pins_path is None:
-        return hashed, None
 
     if not pins_path.is_file():
         raise PinMismatchError(f"Pins file not found: {pins_path}")
@@ -435,17 +465,22 @@ def verify_input_pins(
         "doc": ("doc", "sourceDoc", "source_doc"),
         "params": ("params", "candidateChecksParams"),
     }
+    required_pin_keys = {"pbf", "hz", "dem", "doc"}
+    if "hzL28" in hashed:
+        required_pin_keys.add("hzL28")
 
     for key, info in hashed.items():
         aliases = pin_aliases.get(key, (key,))
         matched_pin_key = next((a for a in aliases if a in raw_pins), None)
         if matched_pin_key is None:
-            if key in ("pbf", "hz", "dem"):
+            if key in required_pin_keys:
                 raise PinMismatchError(
                     f"Pins file {pins_path.name} is missing required sha256 pin for {key!r}"
                 )
             continue
-        exp_sha, exp_bytes = _extract_expected_pin(raw_pins[matched_pin_key], key=matched_pin_key)
+        exp_sha, exp_bytes, pin_meta = _extract_expected_pin(
+            raw_pins[matched_pin_key], key=matched_pin_key
+        )
         if info["sha256"] != exp_sha:
             raise PinMismatchError(
                 f"Pin SHA-256 mismatch for {key!r} ({info['path']}): "
@@ -457,8 +492,62 @@ def verify_input_pins(
                 f"expected {exp_bytes}, actual {info['bytes']}"
             )
         info["pinVerified"] = True
+        for meta_key, meta_val in sorted(pin_meta.items()):
+            info[meta_key] = meta_val
 
     return hashed, pins_sha
+
+
+def build_osm_provenance(
+    pbf_path: Path,
+    pbf_input_meta: Mapping[str, Any],
+    *,
+    header_meta: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build deterministic OSM ODbL licence and extract provenance metadata."""
+    hdr = header_meta or {}
+    extract_source = (
+        pbf_input_meta.get("extractSource")
+        or hdr.get("replicationBaseUrl")
+        or pbf_path.name
+    )
+    extract_timestamp = (
+        hdr.get("extractTimestamp")
+        or pbf_input_meta.get("extractTimestamp")
+        or None
+    )
+    out: dict[str, Any] = {
+        "attribution": OSM_ATTRIBUTION,
+        "bytes": int(pbf_input_meta["bytes"]),
+        "extractSource": str(extract_source),
+        "extractTimestamp": str(extract_timestamp) if extract_timestamp is not None else None,
+        "fileName": pbf_path.name,
+        "license": OSM_LICENSE,
+        "licenseUrl": OSM_COPYRIGHT_URL,
+        "sha256": str(pbf_input_meta["sha256"]),
+    }
+    if isinstance(hdr.get("generator"), str) and hdr["generator"].strip():
+        out["generator"] = hdr["generator"].strip()
+    if isinstance(hdr.get("replicationSequenceNumber"), str) and hdr["replicationSequenceNumber"].strip():
+        out["replicationSequenceNumber"] = hdr["replicationSequenceNumber"].strip()
+    return out
+
+
+def _load_hazard_polygons(path: Path, *, label: str) -> list[PolygonRings]:
+    """Load and validate hazard GeoJSON polygons, failing closed if unreadable or empty."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HazardDataError(f"Failed to read {label} hazard GeoJSON {path}: {exc}") from exc
+    if not isinstance(raw, Mapping):
+        raise HazardDataError(f"{label} hazard GeoJSON {path} must be a JSON object")
+    polygons = extract_polygons_from_geojson(raw)
+    if not polygons:
+        raise HazardDataError(
+            f"No usable modeled flooding area polygons loaded from {label} input {path.name}; "
+            "failing closed instead of treating points as outside the tsunami hazard area"
+        )
+    return polygons
 
 
 def assert_clean_wording(text: str, *, context: str) -> None:
@@ -499,6 +588,22 @@ def render_candidate_review_markdown(review_doc: Mapping[str, Any]) -> str:
         f"- **Params:** `{review_doc['paramsId']}` (`{review_doc['paramsSha256']}`)",
         "",
     ]
+
+    osm_prov = review_doc.get("osmProvenance")
+    if isinstance(osm_prov, Mapping):
+        ts_val = osm_prov.get("extractTimestamp") or "unknown"
+        lines.extend(
+            [
+                "## OSM Data Provenance & Licence",
+                "",
+                f"- **Attribution:** {osm_prov['attribution']}",
+                f"- **Licence:** {osm_prov['license']} ({osm_prov['licenseUrl']})",
+                f"- **Extract source:** `{osm_prov['extractSource']}` (`{osm_prov['fileName']}`)",
+                f"- **Extract timestamp:** `{ts_val}`",
+                f"- **PBF SHA-256:** `{osm_prov['sha256']}` (`{osm_prov['bytes']}` bytes)",
+                "",
+            ]
+        )
 
     sb = review_doc["resolvedSearchBounds"]
     lines.extend(
@@ -541,7 +646,12 @@ def render_candidate_review_markdown(review_doc: Mapping[str, Any]) -> str:
         ea = checks["emergencyAccess"]
         wa = checks["walkAccess"]
 
-        in_out = "INSIDE" if oh["insideModeledHazard"] else "OUTSIDE"
+        if oh["insideModeledHazard"] is True:
+            in_out = "INSIDE"
+        elif oh["insideModeledHazard"] is False:
+            in_out = "OUTSIDE"
+        else:
+            in_out = "UNKNOWN"
         dist_str = (
             f"{oh['signedDistanceToEdgeM']:+.2f} m"
             if oh["signedDistanceToEdgeM"] is not None
@@ -559,16 +669,20 @@ def render_candidate_review_markdown(review_doc: Mapping[str, Any]) -> str:
         elev_cell = f"pt {pt_elev}; edge {edge_elev}; diff {diff_elev}{ext_range}"
 
         flag_tags: list[str] = []
-        if oh["insideModeledHazard"]:
+        if oh["insideModeledHazard"] is True:
             flag_tags.append("insideModeledHazard")
+        elif oh["insideModeledHazard"] is None:
+            flag_tags.append("hazardUnknown")
         if oh["edgeAmbiguous"]:
             flag_tags.append("edgeAmbiguous")
         if em["below15mASL"] is True:
             flag_tags.append("below15mASL")
         elif em["pointElevM"] is None:
             flag_tags.append("elevUnknown")
-        if not wa["snappedWayAllowsFoot"]:
+        if wa["snappedWayAllowsFoot"] is False:
             flag_tags.append("noFootAccess")
+        elif wa["snappedWayAllowsFoot"] is None:
+            flag_tags.append("walkAccessUnknown")
         if gh["slopeFlag"] is True:
             flag_tags.append(f"slope>{gh['maxSlopeThresholdPct']:.0f}%")
         elif gh["slopeFlag"] is None:
@@ -663,6 +777,7 @@ def execute_published_local_pipeline(
     distribution: str,
     hz_l28_polygons: Sequence[PolygonRings] | None = None,
     params: CandidateCheckParams | None = None,
+    osm_provenance: Mapping[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     """Run geocoding and §9 candidate review on a validated source document in memory.
 
@@ -731,7 +846,6 @@ def execute_published_local_pipeline(
             "docId": validated_doc["docId"],
             "extent": geo.extent,
             "geocodeMethod": geo.geocode_method,
-            "insideModeledHazard": inside_hz,
             "kind": PUBLISHED_LOCAL_KIND,
             "lawyerCleared": entry["lawyerCleared"],
             "matchedNames": list(geo.matched_names),
@@ -743,6 +857,9 @@ def execute_published_local_pipeline(
             "uncertaintyM": geo.uncertainty_m,
             "verificationStatus": entry["verificationStatus"],
         }
+        # Fail closed: omit insideModeledHazard when hazard data is unknown (matches @evacup/core boolean | undefined)
+        if inside_hz is not None:
+            props["insideModeledHazard"] = inside_hz
         if geo.matched_anchors:
             props["matchedAnchors"] = [dict(a) for a in geo.matched_anchors]
         if proposal_node is not None:
@@ -787,6 +904,8 @@ def execute_published_local_pipeline(
         },
         "title": validated_doc["title"],
     }
+    if osm_provenance is not None:
+        review_doc["osmProvenance"] = dict(osm_provenance)
     markdown = render_candidate_review_markdown(review_doc)
     return geojson_features, review_doc, markdown
 
@@ -799,6 +918,7 @@ def write_published_local_outputs(
     markdown: str,
     hashed_inputs: Mapping[str, Mapping[str, Any]],
     pins_sha256: str | None = None,
+    osm_provenance: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Write deterministic GeoJSON, JSON audit, Markdown audit, and ``sources.json``."""
     geojson_collection = {
@@ -846,6 +966,8 @@ def write_published_local_outputs(
     }
     if pins_sha256 is not None:
         sources_doc["pinsSha256"] = pins_sha256
+    if osm_provenance is not None:
+        sources_doc["osm"] = dict(osm_provenance)
     if state == "WA":
         sources_doc["disclaimerSet"] = "wadnr-wa"
         sources_doc["zoneSemantics"] = "modeled-inundation"
@@ -910,15 +1032,14 @@ def run_published_local_cli(
 
     hashed_inputs, pins_sha256 = verify_input_pins(pins_path, input_files)
 
-    # Load Hz GeoJSON(s)
-    hz_l29_raw = json.loads(hz_path.read_text(encoding="utf-8"))
-    hz_l29_polygons = extract_polygons_from_geojson(hz_l29_raw)
+    # Load Hz GeoJSON(s) — fail closed before writing any output if unreadable or empty
+    hz_l29_polygons = _load_hazard_polygons(hz_path, label="L29")
     hz_l28_polygons: list[PolygonRings] | None = None
     if hz_l28_path is not None:
-        hz_l28_raw = json.loads(hz_l28_path.read_text(encoding="utf-8"))
-        hz_l28_polygons = extract_polygons_from_geojson(hz_l28_raw)
+        hz_l28_polygons = _load_hazard_polygons(hz_l28_path, label="L28")
 
-    # Load OSM dataset (production requires PBF; tests may inject osm_dataset_override)
+    # Load OSM dataset + header provenance (production requires PBF; tests may inject osm_dataset_override)
+    pbf_header_meta: dict[str, Any] = {}
     if osm_dataset_override is not None:
         resolved_bounds = resolve_search_bounds(
             osm_dataset_override, doc["searchBounds"], params=params.geocode
@@ -929,10 +1050,17 @@ def run_published_local_cli(
             raise ConfigError(
                 f"Production published-local run requires a pinned .osm.pbf file, got {pbf_path.name!r}"
             )
+        pbf_header_meta = read_pbf_header_metadata(pbf_path)
         resolved_bounds = resolve_search_bounds_from_pbf(
             pbf_path, doc["searchBounds"], params=params.geocode
         )
         osm_dataset = load_osm_elements(pbf_path, resolved_bounds.bounds)
+
+    osm_provenance = build_osm_provenance(
+        pbf_path,
+        hashed_inputs["pbf"],
+        header_meta=pbf_header_meta,
+    )
 
     # DEM accessor (production uses lazy rasterio; tests may inject dem_override)
     if dem_override is not None:
@@ -945,6 +1073,7 @@ def run_published_local_cli(
             dem=dem_override,
             distribution=distribution,
             params=params,
+            osm_provenance=osm_provenance,
         )
     else:
         with RasterioDemAccessor(dem_path) as dem_accessor:
@@ -957,6 +1086,7 @@ def run_published_local_cli(
                 dem=dem_accessor,
                 distribution=distribution,
                 params=params,
+                osm_provenance=osm_provenance,
             )
 
     return write_published_local_outputs(
@@ -966,4 +1096,5 @@ def run_published_local_cli(
         markdown=markdown,
         hashed_inputs=hashed_inputs,
         pins_sha256=pins_sha256,
+        osm_provenance=osm_provenance,
     )

@@ -8,9 +8,12 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+from .candidate_review import DemReadError
 from .oregon import run_oregon_prep
+from .osm_geocode import OsmReadError
 from .published_local import (
     DistributionGateError,
+    HazardDataError,
     PinMismatchError,
     SourceDocumentError,
     run_published_local_cli,
@@ -61,7 +64,12 @@ def _build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Distribution mode; 'public' fails if any entry has lawyerCleared=false.",
     )
-    p_pub.add_argument("--pins", type=Path, default=None, help="Optional JSON of expected SHA-256 pins.")
+    p_pub.add_argument(
+        "--pins",
+        type=Path,
+        default=None,
+        help="Required JSON of expected SHA-256 pins for production inputs (pbf, hz, dem, doc, and hzL28 if provided).",
+    )
     p_pub.add_argument("--params", type=Path, default=None, help="Optional candidate-checks params JSON.")
 
     return parser
@@ -84,7 +92,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 pins_path=args.pins,
                 params_path=args.params,
             )
-        except (DistributionGateError, PinMismatchError, SourceDocumentError, ConfigError) as exc:
+        except (
+            DistributionGateError,
+            PinMismatchError,
+            SourceDocumentError,
+            HazardDataError,
+            OsmReadError,
+            DemReadError,
+            ConfigError,
+        ) as exc:
             sys.stderr.write(f"ERROR: {exc}\n")
             return 2
         sys.stdout.write(json.dumps(summary, sort_keys=True, indent=2) + "\n")

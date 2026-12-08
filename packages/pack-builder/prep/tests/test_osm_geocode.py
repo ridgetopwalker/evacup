@@ -399,6 +399,39 @@ class TestOsmGeocode(unittest.TestCase):
         self.assertEqual(res.point, [-9.9999, 0.0002])
         self.assertIn("r77", res.osm_ids)
 
+    def test_feature_centroid_keeps_point_on_parking_lot_when_only_off_lot_road_within_30m(self) -> None:
+        # Lot centered at (-10.0, 0.0) of size ~22 m x 22 m; road node is ~16.7 m from centroid
+        # (<= 30 m) but OUTSIDE the lot polygon -> routing point stays at the lot centroid on the lot.
+        nodes = {
+            1: OsmNode(1, -10.0003, 0.0, {"leisure": "golf_course", "name": "Surfside Golf Course"}),
+            10: OsmNode(10, -10.0001, -0.0001),
+            11: OsmNode(11, -9.9999, -0.0001),
+            12: OsmNode(12, -9.9999, 0.0001),
+            13: OsmNode(13, -10.0001, 0.0001),
+            # Road running 5.5 m east of the lot boundary (16.7 m east of centroid)
+            20: OsmNode(20, -9.99985, 0.0),
+            21: OsmNode(21, -9.99985, 0.0003),
+        }
+        ds = OsmDataset(
+            nodes=nodes,
+            ways={
+                100: OsmWay(100, (10, 11, 12, 13, 10), {"amenity": "parking"}),
+                200: OsmWay(200, (20, 21), {"highway": "residential", "name": "Clubhouse Rd"}),
+            },
+        )
+        res = geocode_osm_feature_centroid(
+            ds,
+            DEFAULT_BOUNDS,
+            {
+                "targetTag": {"amenity": "parking"},
+                "anchors": [{"name": "Surfside Golf Course", "tags": {"leisure": "golf_course"}}],
+            },
+        )
+        self.assertEqual(res.selected_parking_id, "w100")
+        self.assertIsNone(res.snapped_node_id)
+        self.assertEqual(res.snapped_way_ids, ())
+        self.assertEqual(res.point, [-10.0, 0.0])
+
 
 if __name__ == "__main__":
     unittest.main()

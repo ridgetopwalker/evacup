@@ -45,6 +45,10 @@ class GeocodeError(ValueError):
     """Raised when an entry cannot be uniquely and unambiguously geocoded from OSM."""
 
 
+class OsmReadError(RuntimeError):
+    """Raised when reading or parsing an OSM PBF file via pyosmium fails."""
+
+
 @dataclass(frozen=True)
 class OsmNode:
     id: int
@@ -1468,6 +1472,8 @@ def geocode_osm_feature_centroid(
     cx, cy = chosen_lot["centroid"]
 
     # Snap centroid to nearest highway=* way node within snapMaxM that is not access=private|no
+    # and lies inside or on the boundary of a matched parking lot so the routing point always
+    # sits on a matched amenity=parking feature (otherwise retain the chosen lot centroid).
     snap_candidates: list[tuple[float, int, int]] = []
     node_to_eligible_ways: dict[int, set[int]] = defaultdict(set)
     for way in dataset.sorted_ways():
@@ -1481,9 +1487,17 @@ def geocode_osm_feature_centroid(
             if node is None:
                 continue
             d = haversine_m(cx, cy, node.lon, node.lat)
-            if d <= cfg.snap_max_m + 1e-9:
-                node_to_eligible_ways[nid].add(way.id)
-                snap_candidates.append((d, nid, way.id))
+            if d > cfg.snap_max_m + 1e-9:
+                continue
+            on_matched_lot = any(
+                point_in_polygon_lonlat(node.lon, node.lat, poly)
+                for lot in matched_lots
+                for poly in lot["polys"]
+            )
+            if not on_matched_lot:
+                continue
+            node_to_eligible_ways[nid].add(way.id)
+            snap_candidates.append((d, nid, way.id))
 
     snapped_node_id: int | None = None
     snapped_way_ids: tuple[int, ...] = ()
@@ -1640,6 +1654,57 @@ def default_published_local_tag_filter(elem_type: str, tags: Mapping[str, str]) 
     return False
 
 
+def _import_osmium() -> Any:
+    try:
+        import osmium  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise OsmReadError(
+            "pyosmium ('osmium') is required to read local .osm.pbf files"
+        ) from exc
+    return osmium
+
+
+def _require_pbf_file(pbf_path: Path) -> Path:
+    path = Path(pbf_path)
+    if not path.is_file():
+        raise OsmReadError(f"OSM PBF file not found: {path}")
+    return path
+
+
+def read_pbf_header_metadata(pbf_path: Path) -> dict[str, Any]:
+    """Read OSM PBF header provenance fields (extract timestamp, replication source, generator).
+
+    Lazily imports ``osmium`` and closes the reader deterministically.
+    """
+    path = _require_pbf_file(pbf_path)
+    osmium = _import_osmium()
+    reader = None
+    try:
+        reader = osmium.io.Reader(str(path))
+        header = reader.header()
+        meta: dict[str, Any] = {}
+        rep_ts = header.get("osmosis_replication_timestamp") or header.get("timestamp")
+        if isinstance(rep_ts, str) and rep_ts.strip():
+            meta["extractTimestamp"] = rep_ts.strip()
+        rep_url = header.get("osmosis_replication_base_url")
+        if isinstance(rep_url, str) and rep_url.strip():
+            meta["replicationBaseUrl"] = rep_url.strip()
+        rep_seq = header.get("osmosis_replication_sequence_number")
+        if isinstance(rep_seq, str) and rep_seq.strip():
+            meta["replicationSequenceNumber"] = rep_seq.strip()
+        generator = header.get("generator")
+        if isinstance(generator, str) and generator.strip():
+            meta["generator"] = generator.strip()
+        return meta
+    except OsmReadError:
+        raise
+    except Exception as exc:
+        raise OsmReadError(f"Failed to read OSM PBF header from {path}: {exc}") from exc
+    finally:
+        if reader is not None:
+            reader.close()
+
+
 def resolve_search_bounds_from_pbf(
     pbf_path: Path,
     search_bounds_spec: Mapping[str, Any],
@@ -1648,6 +1713,7 @@ def resolve_search_bounds_from_pbf(
 ) -> ResolvedSearchBounds:
     """Resolve ``searchBounds`` from a local ``.osm.pbf`` using lazily imported ``osmium``."""
     cfg = params or GeocodeParams()
+    path = _require_pbf_file(pbf_path)
     place_specs = search_bounds_spec.get("places") or ()
     target_norms: set[str] = set()
     for spec in place_specs:
@@ -1655,7 +1721,7 @@ def resolve_search_bounds_from_pbf(
         for alias in spec.get("aliases", ()):
             target_norms.add(normalize_feature_name(str(alias)))
 
-    import osmium  # type: ignore[import-not-found]
+    osmium = _import_osmium()
 
     matched_nodes: dict[int, OsmNode] = {}
     matched_ways: dict[int, OsmWay] = {}
@@ -1687,22 +1753,27 @@ def resolve_search_bounds_from_pbf(
                     needed_way_node_ids.update(nids)
                     break
 
-    _PlacePass().apply_file(str(pbf_path), locations=False)
+    try:
+        _PlacePass().apply_file(str(path), locations=False)
 
-    missing = needed_way_node_ids - set(matched_nodes)
-    if missing:
-        class _WayNodePass(osmium.SimpleHandler):  # type: ignore[misc]
-            def node(self, n: Any) -> None:
-                nid = int(n.id)
-                if nid in missing and n.location.valid():
-                    matched_nodes[nid] = OsmNode(
-                        id=nid,
-                        lon=float(n.location.lon),
-                        lat=float(n.location.lat),
-                        tags={t.k: t.v for t in n.tags},
-                    )
+        missing = needed_way_node_ids - set(matched_nodes)
+        if missing:
+            class _WayNodePass(osmium.SimpleHandler):  # type: ignore[misc]
+                def node(self, n: Any) -> None:
+                    nid = int(n.id)
+                    if nid in missing and n.location.valid():
+                        matched_nodes[nid] = OsmNode(
+                            id=nid,
+                            lon=float(n.location.lon),
+                            lat=float(n.location.lat),
+                            tags={t.k: t.v for t in n.tags},
+                        )
 
-        _WayNodePass().apply_file(str(pbf_path), locations=False)
+            _WayNodePass().apply_file(str(path), locations=False)
+    except OsmReadError:
+        raise
+    except Exception as exc:
+        raise OsmReadError(f"Failed to resolve search bounds from OSM PBF {path}: {exc}") from exc
 
     place_ds = OsmDataset(nodes=matched_nodes, ways=matched_ways, relations={})
     return resolve_search_bounds(place_ds, search_bounds_spec, params=cfg)
@@ -1719,7 +1790,8 @@ def load_osm_elements(
     ``locations=False`` so large state PBF extracts stay low-memory without building
     a full-state node location table.
     """
-    import osmium  # type: ignore[import-not-found]
+    path = _require_pbf_file(pbf_path)
+    osmium = _import_osmium()
 
     west, south, east, north = bounds
     effective_filter = tag_filter or default_published_local_tag_filter
@@ -1766,75 +1838,82 @@ def load_osm_elements(
                 if m.type == "w":
                     relation_member_way_ids.add(m.ref)
 
-    _Pass1().apply_file(str(pbf_path), locations=False)
+    try:
+        _Pass1().apply_file(str(path), locations=False)
 
-    # Pass 2: collect matching ways touching bounds and relation member ways
-    kept_ways: dict[int, OsmWay] = {}
-    referenced_node_ids: set[int] = set()
+        # Pass 2: collect matching ways touching bounds and relation member ways
+        kept_ways: dict[int, OsmWay] = {}
+        referenced_node_ids: set[int] = set()
 
-    class _Pass2(osmium.SimpleHandler):  # type: ignore[misc]
-        def way(self, w: Any) -> None:
-            wid = int(w.id)
-            nids = tuple(int(nd.ref) for nd in w.nodes)
-            if not nids:
-                return
-            touches = any(nid in in_bounds_nodes for nid in nids)
-            is_rel_member = wid in relation_member_way_ids
-            if not touches and not is_rel_member:
-                return
-            tags = {t.k: t.v for t in w.tags} if len(w.tags) > 0 else {}
-            if touches and effective_filter("w", tags):
-                kept_ways[wid] = OsmWay(id=wid, node_ids=nids, tags=tags)
-                referenced_node_ids.update(nids)
-            elif is_rel_member and touches:
-                kept_ways[wid] = OsmWay(id=wid, node_ids=nids, tags=tags)
-                referenced_node_ids.update(nids)
-
-    _Pass2().apply_file(str(pbf_path), locations=False)
-
-    # Prune relations to those that actually touch bounds via at least one kept member
-    kept_relations: dict[int, OsmRelation] = {}
-    extra_rel_way_ids: set[int] = set()
-    for rid, rel in candidate_relations.items():
-        has_kept = any(
-            (m.type == "w" and m.ref in kept_ways)
-            or (m.type == "n" and m.ref in in_bounds_nodes)
-            for m in rel.members
-        )
-        if has_kept:
-            kept_relations[rid] = rel
-            for m in rel.members:
-                if m.type == "w" and m.ref not in kept_ways:
-                    extra_rel_way_ids.add(m.ref)
-
-    # Fetch any out-of-bounds sibling member ways for kept relations
-    if extra_rel_way_ids:
-        class _ExtraRelWaysPass(osmium.SimpleHandler):  # type: ignore[misc]
+        class _Pass2(osmium.SimpleHandler):  # type: ignore[misc]
             def way(self, w: Any) -> None:
                 wid = int(w.id)
-                if wid in extra_rel_way_ids:
-                    nids = tuple(int(nd.ref) for nd in w.nodes)
-                    tags = {t.k: t.v for t in w.tags} if len(w.tags) > 0 else {}
+                nids = tuple(int(nd.ref) for nd in w.nodes)
+                if not nids:
+                    return
+                touches = any(nid in in_bounds_nodes for nid in nids)
+                is_rel_member = wid in relation_member_way_ids
+                if not touches and not is_rel_member:
+                    return
+                tags = {t.k: t.v for t in w.tags} if len(w.tags) > 0 else {}
+                if touches and effective_filter("w", tags):
+                    kept_ways[wid] = OsmWay(id=wid, node_ids=nids, tags=tags)
+                    referenced_node_ids.update(nids)
+                elif is_rel_member and touches:
                     kept_ways[wid] = OsmWay(id=wid, node_ids=nids, tags=tags)
                     referenced_node_ids.update(nids)
 
-        _ExtraRelWaysPass().apply_file(str(pbf_path), locations=False)
+        _Pass2().apply_file(str(path), locations=False)
 
-    # Resolve any out-of-bounds endpoint nodes referenced by kept ways
-    missing_nodes = referenced_node_ids - set(in_bounds_nodes)
-    if missing_nodes:
-        class _MissingNodesPass(osmium.SimpleHandler):  # type: ignore[misc]
-            def node(self, n: Any) -> None:
-                nid = int(n.id)
-                if nid in missing_nodes and n.location.valid():
-                    in_bounds_nodes[nid] = OsmNode(
-                        id=nid,
-                        lon=float(n.location.lon),
-                        lat=float(n.location.lat),
-                        tags={},
-                    )
+        # Prune relations to those that actually touch bounds via at least one kept member
+        kept_relations: dict[int, OsmRelation] = {}
+        extra_rel_way_ids: set[int] = set()
+        for rid, rel in candidate_relations.items():
+            has_kept = any(
+                (m.type == "w" and m.ref in kept_ways)
+                or (m.type == "n" and m.ref in in_bounds_nodes)
+                for m in rel.members
+            )
+            if has_kept:
+                kept_relations[rid] = rel
+                for m in rel.members:
+                    if m.type == "w" and m.ref not in kept_ways:
+                        extra_rel_way_ids.add(m.ref)
+                    elif m.type == "n":
+                        referenced_node_ids.add(m.ref)
 
-        _MissingNodesPass().apply_file(str(pbf_path), locations=False)
+        # Fetch any out-of-bounds sibling member ways for kept relations
+        if extra_rel_way_ids:
+            class _ExtraRelWaysPass(osmium.SimpleHandler):  # type: ignore[misc]
+                def way(self, w: Any) -> None:
+                    wid = int(w.id)
+                    if wid in extra_rel_way_ids:
+                        nids = tuple(int(nd.ref) for nd in w.nodes)
+                        tags = {t.k: t.v for t in w.tags} if len(w.tags) > 0 else {}
+                        kept_ways[wid] = OsmWay(id=wid, node_ids=nids, tags=tags)
+                        referenced_node_ids.update(nids)
+
+            _ExtraRelWaysPass().apply_file(str(path), locations=False)
+
+        # Resolve any out-of-bounds endpoint nodes referenced by kept ways/relations
+        missing_nodes = referenced_node_ids - set(in_bounds_nodes)
+        if missing_nodes:
+            class _MissingNodesPass(osmium.SimpleHandler):  # type: ignore[misc]
+                def node(self, n: Any) -> None:
+                    nid = int(n.id)
+                    if nid in missing_nodes and n.location.valid():
+                        in_bounds_nodes[nid] = OsmNode(
+                            id=nid,
+                            lon=float(n.location.lon),
+                            lat=float(n.location.lat),
+                            tags={},
+                        )
+
+            _MissingNodesPass().apply_file(str(path), locations=False)
+    except OsmReadError:
+        raise
+    except Exception as exc:
+        raise OsmReadError(f"Failed to read OSM elements from PBF {path}: {exc}") from exc
 
     # Keep all tagged in-bounds nodes plus all nodes referenced by kept ways/relations
     final_nodes: dict[int, OsmNode] = {
