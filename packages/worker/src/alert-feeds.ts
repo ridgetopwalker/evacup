@@ -1,9 +1,19 @@
 import { parseCapXml, parseNwsAlertCollection } from "@evacup/core";
 import type { CapAlert } from "@evacup/core";
 
+/**
+ * Downloads and parses the official alert feeds:
+ * - NWS: active alerts per state area from api.weather.gov (GeoJSON).
+ * - NTWC: the National Tsunami Warning Center's latest CAP XML bulletin from tsunami.gov.
+ * Requests are defensive: fixed timeout, byte limit enforced while streaming
+ * (before parsing), no redirects, and a User-Agent with a contact address as
+ * the NWS API asks of clients.
+ */
 export type AlertFeed = "nws" | "ntwc";
 export type AlertFeedFetch = (url: string, init: RequestInit) => Promise<Response>;
 
+// Byte limits per feed (2 MiB NWS, 1 MiB NTWC, from docs/ARCHITECTURE.md),
+// sized well above normal feed sizes but small enough to bound Worker memory.
 const feeds = {
   nws: {
     accept: "application/geo+json",
@@ -22,10 +32,17 @@ export function nwsFeedUrl(area: string): string {
 
 const timeoutMs = 10_000;
 
+/** Abandons a response stream so the connection is released; cancel errors are irrelevant here. */
 function cancelBody(body: Pick<ReadableStream<Uint8Array>, "cancel"> | null): void {
   void body?.cancel().catch(() => {});
 }
 
+/**
+ * Reads at most `maxBytes` into a preallocated buffer and decodes strict UTF-8.
+ * The Content-Length header is checked first as a cheap reject, but the real
+ * limit is enforced on the bytes actually received, since the header can be
+ * missing or wrong.
+ */
 async function readBody(response: Response, maxBytes: number, signal?: AbortSignal): Promise<string> {
   if (!response.ok || !response.body || Number(response.headers.get("Content-Length")) > maxBytes) {
     cancelBody(response.body);
@@ -53,6 +70,11 @@ async function readBody(response: Response, maxBytes: number, signal?: AbortSign
   }
 }
 
+/**
+ * Fetches one feed with a 10-second deadline covering both connection and body.
+ * `redirect: "error"` keeps the Worker from being sent to a different host.
+ * If the deadline fires after headers arrive, the late body is discarded.
+ */
 async function download(feed: AlertFeed, url: string, fetch: AlertFeedFetch): Promise<string> {
   const { accept, maxBytes } = feeds[feed];
   const controller = typeof AbortController === "undefined" ? undefined : new AbortController();
@@ -85,6 +107,12 @@ async function download(feed: AlertFeed, url: string, fetch: AlertFeedFetch): Pr
   }
 }
 
+/**
+ * Fetches and parses one feed. Never throws. `complete` is true only when the
+ * download succeeded and every message parsed; a partial result is still
+ * returned so valid alerts are not lost, but the feed is then marked degraded.
+ * Official text is preserved verbatim for display.
+ */
 export async function fetchAlerts(feed: AlertFeed, url: string, fetch: AlertFeedFetch): Promise<{
   readonly complete: boolean;
   readonly alerts: readonly CapAlert[];

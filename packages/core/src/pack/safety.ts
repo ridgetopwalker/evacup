@@ -1,3 +1,19 @@
+/**
+ * Build-time invariant checks ("T2" in the pack builder) that a generated pack
+ * kept every piece of evacuation-critical source data it should have.
+ *
+ * Terms:
+ * - Class S file: evacuation-critical data (zones, evacuation points, graph,
+ *   inventories). It must never be dropped or altered to fit the size budget.
+ * - Class H file: helpful extras (hillshade, labels) that may be trimmed.
+ * - Conservation: every source feature that intersects the pack area must either
+ *   appear in the output or be listed as an exclusion with a reason.
+ * - VES: vertical evacuation structure, a building or berm people climb when
+ *   high ground is too far. Only VES confirmed as built may appear.
+ *
+ * Failures are collected, not thrown, so one build report lists every problem.
+ * See docs/PACK-BUILDER.md.
+ */
 import { distanceToLineString, pointInPolygon } from "../geo/index.js";
 import type {
   LngLat, SafetyGeometry, SafetyInvariantFailure, SafetyInvariantInput, SafetyInvariantResult,
@@ -5,11 +21,21 @@ import type {
 } from "../types.js";
 import { isAreaGeometry, isLngLat } from "../validation.js";
 
+// Maximum download size in bytes, manifest and signature included. The value is
+// the "preview budget" stated in docs/PACK-BUILDER.md; its derivation is not
+// recorded in the repo.
 export const PACK_BUDGET_BYTES = 27_640_539;
 /** @deprecated Use PACK_BUDGET_BYTES. */
 export const SEASIDE_PACK_BUDGET_BYTES = PACK_BUDGET_BYTES;
+// How far (meters) a retained line or polygon vertex may move from the clipped
+// source during processing (for example coordinate rounding) and still count as faithful.
 export const SAFETY_GEOMETRY_TOLERANCE_M = 2;
 
+/**
+ * Accounts for every feature of one source layer: inputs = outputs + exclusions,
+ * with no duplicates, no output that did not come from an input, and a reason
+ * for every exclusion. A silent loss here could mean a missing zone or point.
+ */
 function checkConservation(layer: SafetyInventoryLayer, failures: SafetyInvariantFailure[]): void {
   const { sourceId, dataset, version, inputFeatureIds, outputFeatureIds, exclusions } = layer;
   const input = new Set(inputFeatureIds);
@@ -38,6 +64,11 @@ function checkConservation(layer: SafetyInventoryLayer, failures: SafetyInvarian
 
 type GeometryPart = readonly (readonly LngLat[])[];
 
+/**
+ * Normalizes polygons and lines into a list of parts, each a list of paths
+ * (polygon rings or line strings). Returns null for unsupported or malformed
+ * geometry so the caller records a failure.
+ */
 function geometryPaths(geometry: SafetyGeometry): readonly GeometryPart[] | null {
   if (isAreaGeometry(geometry)) {
     return geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
@@ -47,6 +78,11 @@ function geometryPaths(geometry: SafetyGeometry): readonly GeometryPart[] | null
   return paths.length && paths.every((path) => path.length >= 2 && path.every(isLngLat)) ? [paths] : null;
 }
 
+/**
+ * Two paths match if identical, or if every vertex of each lies within the
+ * tolerance of the other path (a symmetric check, so neither side may add or
+ * lose a stretch of shape).
+ */
 function pathsWithinTolerance(source: readonly LngLat[], output: readonly LngLat[]): boolean {
   if (source.length === output.length
     && source.every(([lng, lat], index) => lng === output[index][0] && lat === output[index][1])) return true;
@@ -54,6 +90,14 @@ function pathsWithinTolerance(source: readonly LngLat[], output: readonly LngLat
     && output.every((point) => distanceToLineString(point, source) <= SAFETY_GEOMETRY_TOLERANCE_M);
 }
 
+/**
+ * Compares each retained feature's geometry with its clipped source: same type
+ * family, same number of parts and paths, shapes within tolerance. For zone
+ * polygons it also requires that a fixed set of test points get the same
+ * inside/outside answer from source and output, which catches flipped rings or
+ * lost holes that a shape-distance check could miss. Every feature the
+ * inventory says needs a geometry comparison must have had one.
+ */
 function checkGeometry(input: SafetyInvariantInput, failures: SafetyInvariantFailure[]): void {
   const outputIds = new Map(input.inventory.layers.map((layer) => [layer.sourceId, new Set(layer.outputFeatureIds)]));
   const checkedIds = new Map(input.inventory.layers.map((layer) => [layer.sourceId, new Set<string>()]));
@@ -90,6 +134,12 @@ function checkGeometry(input: SafetyInvariantInput, failures: SafetyInvariantFai
   }
 }
 
+/**
+ * Breadth-first search along directed edges from the designated evacuation
+ * start nodes (inside the zone), once for walking and once for driving.
+ * Returns every node reachable by either mode. A start node counts as reachable
+ * only if some edge leads back into it.
+ */
 function reachableNodes(input: SafetyInvariantInput, failures: SafetyInvariantFailure[]): Set<string> {
   const { graph, evacuationStartNodeIds } = input;
   const nodes = new Set(graph.nodes.filter((node) => isLngLat(node.coordinates)
@@ -111,6 +161,7 @@ function reachableNodes(input: SafetyInvariantInput, failures: SafetyInvariantFa
     }
     const visited = new Set(starts);
     const queue = [...visited];
+    // The array grows while iterating, which makes this loop a simple FIFO queue.
     for (const node of queue) {
       for (const to of outgoing.get(node) ?? []) {
         if (to !== node) reachable.add(to);
@@ -123,6 +174,14 @@ function reachableNodes(input: SafetyInvariantInput, failures: SafetyInvariantFa
   return reachable;
 }
 
+/**
+ * Checks official evacuation points against their source inventory:
+ * - each official record matches a source feature, and is present in the pack
+ *   exactly when its feature is in the output;
+ * - each one is reachable by road or path from an evacuation start, or carries
+ *   a written reason why not;
+ * - any VES point is backed by an official record saying it is built.
+ */
 function checkSafePoints(input: SafetyInvariantInput, failures: SafetyInvariantFailure[]): void {
   const reachable = reachableNodes(input, failures);
   const points = new Map(input.safePoints.map((point) => [point.id, point]));
@@ -164,6 +223,7 @@ function checkSafePoints(input: SafetyInvariantInput, failures: SafetyInvariantF
   }
 }
 
+/** Sums the manifest and file sizes, flagging malformed or duplicate file entries. */
 function measurePack({ files, manifestBytes }: SafetyPackSize, failures: SafetyInvariantFailure[]): number {
   const paths = new Set<string>();
   let bytes = manifestBytes;
@@ -182,6 +242,12 @@ function measurePack({ files, manifestBytes }: SafetyPackSize, failures: SafetyI
   return bytes;
 }
 
+/**
+ * Enforces the download budget. If the builder trimmed the pack to fit, the
+ * trimmed version is the one measured, and trimming may only remove or shrink
+ * class H files: every class S file must be byte-identical, and nothing may be
+ * added or reclassified.
+ */
 function checkBudget({ pack, trimmedPack }: SafetyInvariantInput, failures: SafetyInvariantFailure[]): void {
   let bytes = measurePack(pack, failures);
   if (trimmedPack) {

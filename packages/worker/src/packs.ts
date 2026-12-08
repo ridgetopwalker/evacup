@@ -1,6 +1,12 @@
+/**
+ * Serves pack files from R2 object storage, with HTTP byte-range support so
+ * the app can resume or read parts of large files (for example map tiles).
+ * See docs/ARCHITECTURE.md (last paragraph) for the exact range rules.
+ */
 type PackMetadata = Pick<R2Object, "size" | "etag" | "httpEtag" | "writeHttpMetadata">;
 type PackBody = PackMetadata & Pick<R2ObjectBody, "body">;
 
+/** The subset of the R2 bucket API used here (an interface so tests can fake it). */
 export interface PackBucket {
   head(key: string): Promise<PackMetadata | null>;
   get(key: string, options?: {
@@ -14,6 +20,11 @@ interface ByteRange {
   readonly length: number;
 }
 
+/**
+ * Turns the URL path into a storage key, or null if the path is rejected. Each segment is
+ * URL-decoded and must then use only letters, digits, "_", "." and "-", and
+ * cannot start with "."; so "..", hidden files and an encoded "/" are rejected.
+ */
 function packKey(path: string): string | null {
   try {
     const segments = path.split("/").map(decodeURIComponent);
@@ -23,6 +34,11 @@ function packKey(path: string): string | null {
   }
 }
 
+/**
+ * Common response headers. Paths with a version segment such as "v1" or
+ * "v2.3" are treated as immutable and cached for a year; anything else must be
+ * revalidated, because an unversioned file may be replaced.
+ */
 function responseHeaders(object: PackMetadata, key: string, length: number): Headers {
   const headers = new Headers();
   object.writeHttpMetadata(headers);
@@ -36,6 +52,11 @@ function responseHeaders(object: PackMetadata, key: string, length: number): Hea
   return headers;
 }
 
+/**
+ * Converts "bytes=first-last" into an offset and length, or null when the range
+ * cannot be satisfied (416). Handles "first-" (to the end) and "-N" (last N
+ * bytes). BigInt avoids precision loss on very large digit strings.
+ */
 function resolveRange(first: string, last: string, size: number): ByteRange | null {
   const total = BigInt(size);
   if (total === 0n) return null;
@@ -53,12 +74,19 @@ function resolveRange(first: string, last: string, size: number): ByteRange | nu
 
 const missing = () => new Response(null, { status: 404 });
 
+/** 200 response with the whole object. */
 async function fullPack(bucket: PackBucket, key: string): Promise<Response> {
   const object = await bucket.get(key);
   if (!object || !("body" in object)) return missing();
   return new Response(object.body, { headers: responseHeaders(object, key, object.size) });
 }
 
+/**
+ * Serves one pack file, honoring a single byte range. The range read is
+ * conditional on the ETag seen in the metadata lookup, so the bytes and the
+ * reported total size always come from the same object version; if the object
+ * was replaced in between, the lookup is retried once, then 503.
+ */
 export async function servePack(request: Request, encodedPath: string, bucket: PackBucket): Promise<Response> {
   const key = packKey(encodedPath);
   if (!key) return missing();

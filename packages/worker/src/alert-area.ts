@@ -4,6 +4,11 @@ import type { AlertFeed } from "./alert-feeds.js";
 
 import type { AlertRegion } from "./alert-regions.js";
 
+/**
+ * Segment-versus-box test using parametric clipping (Liang-Barsky style): the
+ * segment is the set from + t * (to - from) for t in [0, 1]; each axis narrows
+ * the t range that lies inside the box, and an empty range means no overlap.
+ */
 function segmentIntersectsBox(from: LngLat, to: LngLat, [west, south, east, north]: BBox): boolean {
   // Clip against both bounding intervals. Use the nearest longitude frame for a dateline crossing.
   const difference = to[0] - from[0];
@@ -26,6 +31,11 @@ function segmentIntersectsBox(from: LngLat, to: LngLat, [west, south, east, nort
   return true;
 }
 
+/**
+ * True when an alert polygon overlaps the region box: some polygon edge crosses
+ * the box, or the box sits entirely inside the polygon (checked via its corners).
+ * Boundaries count as overlapping.
+ */
 function intersectsBox(geometry: AreaGeometry, bounds: BBox): boolean {
   const [west, south, east, north] = bounds;
   const corners: readonly LngLat[] = [[west, south], [east, south], [east, north], [west, north]];
@@ -35,6 +45,13 @@ function intersectsBox(geometry: AreaGeometry, bounds: BBox): boolean {
   )) || corners.some((corner) => pointInPolygon(corner, geometry));
 }
 
+/**
+ * Keeps only the info blocks that apply to a region. Per area, in order of
+ * precision: a polygon must overlap the region box; with no polygon, a geocode
+ * (for example a UGC zone code) must be in the region's zone list; for NTWC
+ * bulletins, which describe coastlines in words, one ";"-separated segment of
+ * the area description must match every pattern in some configured group.
+ */
 export function filterAlertArea(alert: CapAlert, feed: AlertFeed, region: AlertRegion): CapAlert {
   return {
     ...alert,

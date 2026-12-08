@@ -1,3 +1,12 @@
+/**
+ * Shared data shapes for the core library: geometry, official alerts, the
+ * stay-or-go rules, offline packs, and routing. The web app, pack builder and
+ * Worker all import these, so a change here is an API change for all three.
+ *
+ * Conventions: coordinates are [longitude, latitude] (GeoJSON order);
+ * distances are meters; times are ISO 8601 strings with an offset; every
+ * field is readonly because parsed data is treated as immutable.
+ */
 import type { AreaNames } from "./area-names.js";
 
 // Geometry
@@ -5,6 +14,7 @@ import type { AreaNames } from "./area-names.js";
 /** WGS 84 coordinates in GeoJSON order, in decimal degrees. */
 export type LngLat = readonly [lng: number, lat: number];
 
+/** Bounding box in degrees: [west, south, east, north]. */
 export type BBox = readonly [west: number, south: number, east: number, north: number];
 
 /** A closed ring. Its first and last positions are equal. */
@@ -22,6 +32,7 @@ export interface MultiPolygon {
 }
 
 export type AreaGeometry = Polygon | MultiPolygon;
+/** Where a point is relative to a hazard zone; "unknown" means the data cannot tell. */
 export type ZoneStatus = "inside" | "outside" | "near" | "unknown";
 
 export type PointInPolygon = (point: LngLat, geometry: AreaGeometry) => boolean;
@@ -54,6 +65,7 @@ export type CapCategory =
   | "Geo" | "Met" | "Safety" | "Security" | "Rescue" | "Fire" | "Health"
   | "Env" | "Transport" | "Infra" | "CBRNE" | "Other";
 
+/** An earlier message that an Update or Cancel replaces. */
 export interface CapReference {
   readonly sender: string;
   readonly identifier: string;
@@ -71,6 +83,7 @@ export interface CapGeocode {
   readonly value: string;
 }
 
+/** One CAP area: free-text description plus optional shapes and codes (for example UGC zone codes). */
 export interface CapArea {
   readonly areaDesc: string;
   readonly polygons: readonly AreaGeometry[];
@@ -78,6 +91,11 @@ export interface CapArea {
   readonly geocodes: readonly CapGeocode[];
 }
 
+/**
+ * One CAP info block: what is happening (event), how urgent, severe and
+ * certain it is, when it applies, the agency's own text, and where. A message
+ * can carry several, for example one per language.
+ */
 export interface CapInfo {
   readonly language?: string;
   readonly event: string;
@@ -96,6 +114,7 @@ export interface CapInfo {
   readonly areas: readonly CapArea[];
 }
 
+/** A normalized alert message from either CAP XML or the NWS API, after validation. */
 export interface CapAlert {
   /** The CAP identifier, or equivalent identifier from NWS. */
   readonly id: string;
@@ -161,16 +180,22 @@ export type GetActiveAlerts = (alerts: readonly CapAlert[], now: string) => read
 
 // Stay-or-go rules
 
+/**
+ * Inputs to the rules. A local tsunami source is a nearby earthquake (waves can
+ * arrive in minutes); a distant source is far across the ocean (hours).
+ */
 export type HazardType = "tsunami" | "earthquake" | "tornado" | "flood" | "hurricane" | "volcano";
 export type TsunamiSource = "local" | "distant" | "unknown";
 export type FreshnessStatus = "fresh" | "stale" | "missing";
 export type EvaluationMode = "live" | "simulation";
 
+/** Whether the alert feed and the offline pack are current; anything but "fresh" pushes decisions toward NO_DATA. */
 export interface DataFreshness {
   readonly alerts: FreshnessStatus;
   readonly pack: FreshnessStatus;
 }
 
+/** Pack layers used by the flash-flood low-lying assessment. */
 export interface FloodPackData {
   readonly bounds?: BBox;
   /** Supply flood-zone coverage for these bounds, which may contain zero mapped hazard polygons. */
@@ -179,6 +204,7 @@ export interface FloodPackData {
   readonly waterways?: WaterwayCollection;
 }
 
+/** Everything the rules engine knows when making one decision. Built by the app on-device. */
 export interface Situation {
   readonly hazard: HazardType;
   readonly location?: LngLat;
@@ -203,6 +229,7 @@ export interface Situation {
 export type DecisionAction = "GO" | "GO_NOW" | "STAY" | "NO_DATA";
 export type DecisionMode = "foot" | "drive" | "shelter";
 
+/** Output of the rules engine: what to do, how to travel, why, and which guidance rows support it. */
 export interface Decision {
   readonly action: DecisionAction;
   /** Null when there is no travel or shelter recommendation. */
@@ -218,6 +245,7 @@ export interface Decision {
   readonly matchedRuleId: string | null;
 }
 
+/** Alert fields a rule can require; omitted fields match anything. */
 export interface RuleAlertConditions {
   readonly event?: string;
   readonly urgency?: CapUrgency;
@@ -246,6 +274,7 @@ export interface RuleConditions {
 
 export type RuleDecision = Omit<Decision, "citationIds" | "matchedRuleId">;
 
+/** One row of the rules table: conditions, the decision it produces, and its citation(s). */
 export interface RuleRow {
   readonly id: string;
   readonly conditions: RuleConditions;
@@ -265,6 +294,7 @@ export type EvaluateRules = (table: RulesTable, situation: Situation) => Decisio
 
 // Offline packs
 
+/** License and notice fields that can be attached to a source, file or credit entry. */
 export interface PackLicenseMetadata {
   readonly license: string;
   readonly attribution: string;
@@ -280,6 +310,7 @@ export interface PackLicenseMetadata {
 export type DisclaimerSet = "dogami-or" | "wadnr-wa";
 export type ZoneSemantics = "evacuation-zone" | "modeled-inundation";
 
+/** Where a prepared input came from: path, pinned download URL and hashes. */
 export interface PackInputProvenance {
   readonly inputPath: string;
   readonly pinnedUrl: string;
@@ -291,6 +322,7 @@ export interface PackInputProvenance {
   readonly archiveBytes?: number;
 }
 
+/** One upstream dataset credited by the pack (for example a state agency's zone layer). */
 export interface PackDatasetSource extends PackLicenseMetadata {
   readonly id: string;
   readonly dataset: string;
@@ -306,6 +338,7 @@ export interface PackDatasetSource extends PackLicenseMetadata {
 
 export type PackFileClass = "S" | "H";
 
+/** One file listed in the manifest with its size and hash. */
 export interface PackFile extends Partial<PackLicenseMetadata> {
   readonly path: string;
   /** SHA-256 digest encoded as hexadecimal. */
@@ -318,6 +351,7 @@ export interface PackFile extends Partial<PackLicenseMetadata> {
   readonly landcoverDetected?: boolean | null;
 }
 
+/** A credit entry that names which pack files derive from one source. */
 export interface PackAttributionSource extends PackLicenseMetadata {
   readonly id: string;
   readonly files: readonly string[];
@@ -325,6 +359,7 @@ export interface PackAttributionSource extends PackLicenseMetadata {
   readonly landcoverDetected?: boolean | null;
 }
 
+/** Ed25519 signature over `packSignaturePayload(manifest)`, with the ID of the key that made it. */
 export interface PackSignature {
   readonly algorithm: "Ed25519";
   readonly keyId: string;
@@ -332,6 +367,7 @@ export interface PackSignature {
   readonly value: string;
 }
 
+/** The signed table of contents of a pack (see pack/index.ts for how it is checked). */
 export interface PackManifest {
   readonly schemaVersion: number;
   readonly packId: string;
@@ -352,11 +388,13 @@ export interface PackManifest {
   readonly signature: PackSignature;
 }
 
+/** A source feature deliberately left out of the pack, with the reason. */
 export interface SafetyInventoryExclusion {
   readonly featureId: string;
   readonly reason: string;
 }
 
+/** Links an official evacuation point to its source feature, with a reason if it cannot be reached. */
 export interface SafetyInventorySafePoint {
   readonly featureId: string;
   readonly safePointId: string;
@@ -365,6 +403,7 @@ export interface SafetyInventorySafePoint {
   readonly unreachableReason?: string;
 }
 
+/** Conservation record for one evacuation-critical source layer (see pack/safety.ts). */
 export interface SafetyInventoryLayer {
   /** ID of the class-S layer in the pack's source metadata. */
   readonly sourceId: string;
@@ -389,6 +428,7 @@ export type LineGeometry = { readonly type: "LineString"; readonly coordinates: 
 
 export type SafetyGeometry = AreaGeometry | LineGeometry;
 
+/** A before/after geometry pair for one retained feature, checked for fidelity. */
 export interface SafetyGeometryCheck {
   readonly sourceId: string;
   readonly featureId: string;
@@ -398,11 +438,13 @@ export interface SafetyGeometryCheck {
   readonly output: SafetyGeometry | null;
 }
 
+/** File list and manifest size used for the download budget check. */
 export interface SafetyPackSize {
   readonly files: readonly (PackFile & { readonly class: PackFileClass })[];
   readonly manifestBytes: number;
 }
 
+/** Everything the build-time invariant checks need. */
 export interface SafetyInvariantInput {
   readonly inventory: SafetyInventory;
   /** One comparison for each retained class-S polygon or line. */
@@ -421,6 +463,7 @@ export type SafetyInvariantFailureCode =
   | "safe-point-reachability" | "unbuilt-ves"
   | "budget-input" | "budget-exceeded" | "safety-file-changed";
 
+/** One failed build-time check, with enough context to find the feature or file. */
 export interface SafetyInvariantFailure {
   readonly code: SafetyInvariantFailureCode;
   readonly message: string;
@@ -433,6 +476,7 @@ export type SafetyInvariantResult =
   | { readonly ok: true; readonly failures: readonly [] }
   | { readonly ok: false; readonly failures: readonly SafetyInvariantFailure[] };
 
+/** One hazard polygon from an official source, with its hazard type and meaning. */
 export interface Zone {
   readonly id: string;
   readonly hazard: HazardType;
@@ -449,6 +493,7 @@ export interface ZoneSet {
   readonly _license?: PackLicenseMetadata;
 }
 
+/** GeoJSON lines for mapped streams and rivers (flash-flood layer). */
 export interface WaterwayCollection {
   readonly type: "FeatureCollection";
   readonly features: readonly {
@@ -466,6 +511,7 @@ export type SafePointKind =
 export type JsonValue =
   | null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue };
 
+/** A rubric score the generator attached to a point; carried for review, not used in routing. */
 export interface PointScore {
   readonly rubricId: string;
   readonly rubricVersion: string | number;
@@ -473,12 +519,19 @@ export interface PointScore {
   readonly components: Readonly<Record<string, JsonValue>>;
 }
 
+/** The generator's review verdict for a point; carried for review, not used in routing. */
 export interface CandidateReview {
   readonly verdict: "accept" | "doubtful" | "reject";
   readonly checks: Readonly<Record<string, JsonValue>>;
   readonly reasons?: readonly string[];
 }
 
+/**
+ * An evacuation point. `nodeId` pins it to a graph node; without it the router
+ * snaps to the nearest node. Tier 1 is official agency data, tier 2 a
+ * published local assembly area. `insideModeledHazard` marks points that are
+ * themselves inside the modeled flooding area.
+ */
 export interface SafePoint {
   readonly id: string;
   readonly coordinates: LngLat;
@@ -505,6 +558,7 @@ export interface AreaFlags {
 export type RouteMode = "walk" | "drive";
 export type EdgeFlag = "bridge" | "closed" | "unpaved" | "water";
 
+/** A graph vertex with its ground elevation in meters (from the pack's DEM), used for slope. */
 export interface RoutingNode {
   readonly id: string;
   readonly coordinates: LngLat;
@@ -528,18 +582,21 @@ export interface RoutingEdge {
   readonly coordinates?: readonly LngLat[];
 }
 
+/** The pack's directed road and path network. */
 export interface RoutingGraph {
   readonly nodes: readonly RoutingNode[];
   readonly edges: readonly RoutingEdge[];
   readonly _license?: PackLicenseMetadata;
 }
 
+/** Byte access to pack files, implemented over disk, browser cache, HTTP, or R2 object storage. */
 export interface PackSource {
   getBytes(path: string): Promise<Uint8Array>;
   /** Reads the byte interval [start, endExclusive). */
   getRange(path: string, start: number, endExclusive: number): Promise<Uint8Array>;
 }
 
+/** Why one file failed whole-file verification. */
 export interface PackFileError {
   readonly path: string;
   readonly reason: "unreadable" | "size-mismatch" | "hash-mismatch";
@@ -552,6 +609,7 @@ export type PackVerificationResult =
 /** Verifies the signed manifest payload with the trusted key identified by the signature. */
 export type PackSignatureVerifier = (payload: Uint8Array, signature: PackSignature) => Promise<boolean>;
 
+/** A public key entry in the bundled trust list (keys/trusted-pack-keys.json). */
 export interface TrustedPackKey {
   readonly keyId: string;
   readonly algorithm: "Ed25519";
@@ -560,12 +618,14 @@ export interface TrustedPackKey {
   readonly purpose: string;
 }
 
+/** Persistent per-pack minimum build time, so an older signed pack cannot replace a newer one. */
 export interface PackRollbackStore {
   getMinimumBuiltAt(packId: string): Promise<string | undefined>;
   /** Atomically compare timestamps for this pack ID, persist their maximum, and return false if builtAt is older. */
   acceptBuiltAt(packId: string, builtAt: string): Promise<boolean>;
 }
 
+/** Trust settings for a pack reader. */
 export interface PackReaderOptions {
   /** When supplied, manifest reads and data loaders require a valid signature. */
   readonly verifySignature?: PackSignatureVerifier;
@@ -577,6 +637,7 @@ export interface PackReaderOptions {
   readonly rollbackStore?: PackRollbackStore;
 }
 
+/** Verified access to one pack's manifest and data files. */
 export interface PackReader {
   readManifest(): Promise<PackManifest>;
   /** Resolves to false if a trusted signature verifier is unavailable. */
@@ -596,6 +657,7 @@ export type CreatePackReader = (source: PackSource, options?: PackReaderOptions)
 
 // Evacuation router
 
+/** One routing request: start position, travel mode, and per-request preferences. */
 export interface RouteRequest {
   readonly start: LngLat;
   readonly mode: RouteMode;
@@ -607,6 +669,7 @@ export interface RouteRequest {
 
 export type RouteManeuver = "start" | "continue" | "turn-left" | "turn-right" | "u-turn" | "arrive";
 
+/** One instruction in a route. `distanceM` is the length of the leg that follows it. */
 export interface RouteStep {
   readonly maneuver: RouteManeuver;
   readonly coordinates: LngLat;
@@ -641,10 +704,12 @@ export type RouteResult = AreaFlags & (
     readonly snapDistanceM?: number;
   });
 
+/** Routes to the best evacuation point in the pack. */
 export interface Router {
   route(request: RouteRequest): RouteResult;
 }
 
+/** One GPS reading from the device. Used only on-device. */
 export interface NavigationFix {
   readonly lat: number;
   readonly lon: number;
@@ -670,6 +735,7 @@ export interface RouteProgressOptions {
   readonly arrivalRadiusM?: number;
 }
 
+/** Result of one progress update, for the live navigation banner. */
 export interface RouteProgressSnapshot {
   /** Index of the next maneuver ahead, or the final arrival step. */
   readonly stepIndex: number;
@@ -713,6 +779,7 @@ export interface NavigationRouter extends Router {
 /** Returns a multiplier for walking speed given signed rise over run in the travel direction. */
 export type WalkSpeedFactor = (grade: number) => number;
 
+/** Router configuration: the hazard polygon to avoid going deeper into, and an optional slope model. */
 export interface RouterOptions {
   readonly hazardZone?: AreaGeometry;
   readonly walkSpeedFactor?: WalkSpeedFactor;

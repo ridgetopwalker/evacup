@@ -1,3 +1,9 @@
+/**
+ * Privacy-preserving logging. Every log line is built only from these fixed
+ * route labels, an integer HTTP status, and fixed error categories, so no URL,
+ * query, IP address, user agent, or location can ever reach the logs, even by
+ * accident. Values outside the allowed sets are dropped.
+ */
 const routes = ["health", "snapshot", "pack", "other", "scheduled"] as const;
 const errors = ["storage", "poll"] as const;
 

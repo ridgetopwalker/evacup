@@ -1,6 +1,16 @@
+/**
+ * Area catalog (areas-index.json, version 3): the list of downloadable areas
+ * the app offers, with their bounds, place names, warning counts, which state's
+ * notices apply, and which alert zones cover each one.
+ *
+ * The catalog is fetched whole from a fixed path, and the device matches the
+ * user's position to an area locally, so the server never learns where the
+ * user is or which area they picked.
+ */
 import type { BBox, DisclaimerSet, LngLat, ZoneSemantics } from "./types.js";
 import { isBounds, isLngLat, isNonemptyString, isRecord } from "./validation.js";
 
+/** A named place in an area. `pickable` places can be chosen in the picker; label-only places just appear on the map. */
 export interface AreaIndexPlace {
   readonly placeId: string;
   readonly name: string;
@@ -15,6 +25,11 @@ export interface AreaIndexAlerts {
   readonly ntwcSegments: readonly (readonly string[])[];
 }
 
+/**
+ * One downloadable area. `counts` are how many places carry each warning flag;
+ * `lineage` links to an older area that this one replaces (used to migrate a
+ * saved choice); `bytes` is the download size.
+ */
 export interface AreaIndexEntry {
   readonly areaId: string;
   readonly name: string;
@@ -46,6 +61,12 @@ function isPlace(value: unknown): value is AreaIndexPlace {
     && (value.coordinates === undefined || isLngLat(value.coordinates));
 }
 
+/**
+ * Alert coverage: two-letter NWS state areas, UGC zone/county codes (two-letter
+ * state, C or Z, three digits), and groups of NTWC text patterns. NTWC
+ * (National Tsunami Warning Center) bulletins name coastlines in words, not
+ * codes, so text patterns are the only way to match them to an area.
+ */
 function isAlerts(value: unknown): value is AreaIndexAlerts {
   return isRecord(value)
     && Array.isArray(value.nwsAreas) && value.nwsAreas.every((area) => typeof area === "string" && /^[A-Z]{2}$/.test(area))
@@ -58,6 +79,12 @@ function isCount(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+/**
+ * Validates one area. The area ID must start with its state, and the notice
+ * set must match the state (Oregon: evacuation zones with DOGAMI notices;
+ * Washington: modeled inundation with WA DNR notices), so the wrong legal text
+ * can never be paired with an area.
+ */
 function isArea(value: unknown): value is AreaIndexEntry {
   if (!isRecord(value)) return false;
   const { areaId, state, bounds, counts } = value;
@@ -76,6 +103,11 @@ function isArea(value: unknown): value is AreaIndexEntry {
     && typeof value.bytes === "number" && isCount(value.bytes) && value.bytes > 0;
 }
 
+/**
+ * Validates the whole catalog, or returns null. Cross-area rules: area IDs are
+ * unique; a pickable place belongs to exactly one area (so a picked place maps
+ * to one download); within an area, a place is either pickable or label-only, not both.
+ */
 export function parseAreasIndex(value: unknown): AreasIndex | null {
   if (!isRecord(value) || value.version !== 3 || !Array.isArray(value.areas) || !value.areas.every(isArea)) return null;
   const areaIds = new Set<string>();

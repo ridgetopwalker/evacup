@@ -1,3 +1,18 @@
+/**
+ * Pack reader: loads an offline area pack and refuses anything that has been
+ * altered, corrupted, or replaced with an older build.
+ *
+ * A pack is a folder of JSON files for one area: hazard zones, evacuation
+ * points, the routing graph, and optional extras. Its `manifest.json` lists
+ * every file with a SHA-256 hash and byte size, and is signed with Ed25519
+ * (a public-key signature: the operator signs with a private key kept outside
+ * the repo; the app checks with the public key bundled in `keys/`). So the
+ * trust chain is: bundled public key -> manifest signature -> file hashes ->
+ * file contents. See docs/ARCHITECTURE.md "Packs" and docs/PACK-BUILDER.md.
+ *
+ * Wrong evacuation data is worse than none, so every check fails closed: a bad
+ * file throws instead of being partly used.
+ */
 import { AREA_NAMES_PATH, parseAreaNames } from "../area-names.js";
 import type {
   PackDatasetSource, PackFile, PackFileError, PackLicenseMetadata, PackManifest, PackReader, PackReaderOptions,
@@ -9,34 +24,51 @@ import {
 } from "../validation.js";
 
 const digestPattern = /^[a-f0-9]{64}$/i;
+// Allowed values for zone hazards, edge travel modes, and edge flags. Anything
+// else makes the whole file invalid rather than being silently ignored.
 const hazards = new Set(["tsunami", "earthquake", "tornado", "flood", "hurricane", "volcano"]);
 const edgeModes = new Set(["walk", "drive"]);
 const edgeFlags = new Set(["bridge", "closed", "unpaved", "water"]);
 
+/** True when no two items share a key (duplicate IDs would make lookups ambiguous). */
 function unique<T>(items: readonly T[], key: (item: T) => string): boolean {
   return new Set(items.map(key)).size === items.length;
 }
 
+/**
+ * Path guard for file names inside a pack. Each "/"-separated part must start
+ * with a letter, digit or underscore and use only a small character set, so
+ * "..", empty parts, leading slashes and backslashes are all rejected. This
+ * stops a manifest from pointing the reader outside the pack folder.
+ */
 function safePath(path: unknown): path is string {
   return typeof path === "string" && path.split("/").every((part) =>
     /^[a-zA-Z\d_](?:[a-zA-Z\d._@ -]*[a-zA-Z\d._@-])?$/.test(part));
 }
 
+/** A manifest file entry: guarded path (never the manifest itself), 64-hex SHA-256, whole-number byte size. */
 function isPackFile(value: unknown): value is PackFile {
   return isRecord(value) && safePath(value.path) && value.path !== "manifest.json"
     && typeof value.sha256 === "string" && digestPattern.test(value.sha256)
     && isFiniteNumber(value.bytes) && Number.isSafeInteger(value.bytes) && value.bytes >= 0;
 }
 
+/** A data-source credit entry: every identifying and licensing field must be a non-empty string. */
 function isDataset(value: unknown): value is PackDatasetSource {
   return isRecord(value) && [value.id, value.dataset, value.version, value.license, value.attribution].every(nonempty);
 }
 
+/** Shape check only; the value may be empty (an unsigned sample pack). Cryptographic checking is elsewhere. */
 function isSignature(value: unknown): value is PackSignature {
   return isRecord(value) && value.algorithm === "Ed25519" && nonempty(value.keyId)
     && typeof value.value === "string";
 }
 
+/**
+ * Optional license and notice fields: each one, when present, must be a
+ * non-empty string. `assemblyLimitsKeys` (copy keys for notices about the
+ * limits of assembly-area data) must be a non-empty list without duplicates.
+ */
 function validLicenseFields(value: Partial<PackLicenseMetadata>): boolean {
   const { assemblyLimitsKeys } = value;
   return [value.license, value.attribution, value.licenseUrl, value.offer, value.disclaimer,
@@ -47,6 +79,11 @@ function validLicenseFields(value: Partial<PackLicenseMetadata>): boolean {
     && (value.databaseType === undefined || value.databaseType === "Derivative Database");
 }
 
+/**
+ * Optional record of the upstream download a source came from (pinned URL,
+ * archive path, and hashes), so a build can be traced back to exact inputs.
+ * The archive hash and size must be given together or not at all.
+ */
 function validInput(value: unknown): boolean {
   return value === undefined || (isRecord(value) && safePath(value.inputPath)
     && nonempty(value.pinnedUrl) && nonempty(value.archivePath)
@@ -57,10 +94,19 @@ function validInput(value: unknown): boolean {
         && isFiniteNumber(value.archiveBytes) && Number.isSafeInteger(value.archiveBytes) && value.archiveBytes >= 0)));
 }
 
+/** Optional tri-state flag: true, false, or null (not checked). */
 function validLandcover(value: unknown): boolean {
   return value === undefined || value === null || typeof value === "boolean";
 }
 
+/**
+ * Full structural check of a parsed manifest for schema 1 or 2. Schema 2 adds
+ * licensing, notice, and provenance fields; those are validated only for v2,
+ * and a v1 manifest must not carry the v2 `assemblyLimitsKeys` lists because the v1
+ * signature would not cover them. Cross-references are checked too: the
+ * declared evacuation-point inventory must be a listed class "S" file, and the
+ * area-names file must be the fixed path listed as class "H".
+ */
 function isManifest(value: unknown): value is PackManifest {
   if (!isRecord(value) || (value.schemaVersion !== 1 && value.schemaVersion !== 2)
     || !nonempty(value.packId) || !nonempty(value.region) || !isTimestamp(value.builtAt) || !isSignature(value.signature)
@@ -98,6 +144,7 @@ function isManifest(value: unknown): value is PackManifest {
       && value.files.some((file) => file.path === AREA_NAMES_PATH && file.class === "H")));
 }
 
+/** Validates zones.json: known hazard types, unique zone IDs, valid polygon geometry. */
 function isZones(value: unknown): value is ZoneSet {
   return isRecord(value) && Array.isArray(value.zones) && value.zones.every((zone) =>
     isRecord(zone) && nonempty(zone.id) && nonempty(zone.sourceId)
@@ -108,6 +155,7 @@ function isZones(value: unknown): value is ZoneSet {
     && isAreaGeometry(zone.geometry)) && unique(value.zones, (zone) => zone.id);
 }
 
+/** Validates the optional waterways GeoJSON (line features), used for flood display and routing context. */
 function isWaterways(value: unknown): value is WaterwayCollection {
   return isRecord(value) && value.type === "FeatureCollection" && Array.isArray(value.features)
     && value.features.every((feature) => isRecord(feature) && feature.type === "Feature"
@@ -115,6 +163,10 @@ function isWaterways(value: unknown): value is WaterwayCollection {
       && isLineGeometry(feature.geometry) && (feature.properties === null || isRecord(feature.properties)));
 }
 
+/**
+ * Returns the evacuation-point list, or null if invalid. Schema 1 stores a bare
+ * array; schema 2 wraps it in an object so other metadata can sit beside it.
+ */
 function parseSafePoints(value: unknown, schemaVersion: number): readonly SafePoint[] | null {
   const points = schemaVersion === 2 && isRecord(value) ? value.safePoints : value;
   return Array.isArray(points) && points.every((point) =>
@@ -125,6 +177,11 @@ function parseSafePoints(value: unknown, schemaVersion: number): readonly SafePo
     ? points : null;
 }
 
+/**
+ * Validates the routing graph. Every node needs coordinates and an elevation
+ * (the router's slope model uses it), and every edge must connect known nodes,
+ * have a positive length, and use only known modes and flags.
+ */
 function isGraph(value: unknown): value is RoutingGraph {
   if (!isRecord(value) || !Array.isArray(value.nodes) || !Array.isArray(value.edges)) return false;
   if (!value.nodes.every((node) => isRecord(node) && nonempty(node.id)
@@ -143,10 +200,12 @@ function isGraph(value: unknown): value is RoutingGraph {
     && unique(value.edges, (edge) => edge.id);
 }
 
+/** Strict UTF-8 decode (invalid bytes throw instead of becoming replacement characters), then JSON.parse. */
 function parseJson(bytes: Uint8Array): unknown {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
 }
 
+/** Picks the license fields that the v2 signature covers, in a fixed order. */
 function licensePayload({
   licenseUrl, offer, databaseType, disclaimer, disclaimerKey, assemblyLimitsKey, assemblyLimitsKeys,
 }: Partial<PackLicenseMetadata>) {
@@ -154,6 +213,18 @@ function licensePayload({
 }
 
 /** Encodes the signed fields for the manifest's schema version in fixed field order. */
+/**
+ * The exact bytes that are signed. Both the pack builder and this reader must
+ * produce identical bytes, so the field order here is part of the format:
+ * reordering, adding, or dropping a field breaks every existing signature.
+ *
+ * - Fields are listed explicitly (never "the whole object") so unknown extra
+ *   fields cannot change the payload, and every signed field is visible here.
+ * - Undefined values disappear in JSON.stringify, which is how v1 omits the
+ *   v2-only fields.
+ * - The algorithm and key ID are signed too, so a signature cannot be replayed
+ *   under a different key entry. The signature value itself is left out.
+ */
 export function packSignaturePayload(manifest: PackManifest): Uint8Array {
   const { schemaVersion, packId, region, builtAt, sources, files, safetyInventory, areaNames,
     packVersion, bounds, distribution, license, attribution: credits, signature } = manifest;
@@ -195,6 +266,9 @@ export function packSignaturePayload(manifest: PackManifest): Uint8Array {
 /** Creates a verifier whose trusted public keys are supplied independently of the pack. */
 export function createEd25519Verifier(trustedKeys: ReadonlyMap<string, CryptoKey>): PackSignatureVerifier {
   const keys = new Map(trustedKeys);
+  // Unknown key IDs, other algorithms, and values that are not exactly 64 bytes of
+  // base64 (86 characters plus "==") are rejected before any crypto call. Any
+  // error from decoding or the platform's crypto is treated as "not valid".
   return async (payload, signature) => {
     const key = keys.get(signature.keyId);
     if (!key || signature.algorithm !== "Ed25519" || !/^[A-Za-z\d+/]{86}==$/.test(signature.value)) return false;
@@ -207,6 +281,10 @@ export function createEd25519Verifier(trustedKeys: ReadonlyMap<string, CryptoKey
   };
 }
 
+/**
+ * Checks one file's bytes against its manifest entry: size first (cheap), then
+ * SHA-256. Returns the failure reason, or null when the bytes match.
+ */
 async function verifyBytes(file: PackFile, bytes: Uint8Array): Promise<PackFileError["reason"] | null> {
   if (bytes.byteLength !== file.bytes) return "size-mismatch";
   const digest = await crypto.subtle.digest("SHA-256", Uint8Array.from(bytes));
@@ -214,6 +292,7 @@ async function verifyBytes(file: PackFile, bytes: Uint8Array): Promise<PackFileE
   return hex === file.sha256.toLowerCase() ? null : "hash-mismatch";
 }
 
+/** Thrown when a verifier is configured and the manifest is unsigned (and not allowed) or its signature fails. */
 export class PackSignatureError extends Error {
   constructor(readonly reason: "unsigned" | "invalid") {
     super(reason === "unsigned" ? "Pack manifest is unsigned" : "Pack manifest signature is invalid");
@@ -221,11 +300,22 @@ export class PackSignatureError extends Error {
   }
 }
 
+/**
+ * Creates a reader over one pack source (files on disk, the browser cache, or
+ * HTTP). The manifest is read and checked once and shared by every loader.
+ *
+ * Checks, in order: manifest structure; rollback floor (`minimumBuiltAt` and any
+ * stored floor) so an older, possibly superseded build cannot be swapped back
+ * in; the signature when a verifier is configured; and each file's size and
+ * hash when that file is loaded. With no verifier, signatures are not checked
+ * at all (used for the unsigned sample pack and tests).
+ */
 export function createPackReader(
   source: PackSource, options: PackReaderOptions = {},
 ): PackReader & Required<Pick<PackReader, "loadFloodPack" | "loadAreaNames">> {
   const { minimumBuiltAt: minimum, verifySignature: verifier, allowUnsigned, rollbackStore } = options;
   if (minimum !== undefined && !isTimestamp(minimum)) throw new Error("Invalid minimum pack build timestamp");
+  /** True when the build time is older than the static floor or the floor stored for this pack ID. */
   async function tooOld(manifest: PackManifest): Promise<boolean> {
     if (minimum !== undefined && Date.parse(manifest.builtAt) < Date.parse(minimum)) return true;
     const persisted = await rollbackStore?.getMinimumBuiltAt(manifest.packId);
@@ -235,6 +325,7 @@ export function createPackReader(
   }
   let manifestRead: Promise<PackManifest> | undefined;
 
+  /** True only for a present signature that the verifier explicitly accepts; any thrown error counts as invalid. */
   async function checkSignature(manifest: PackManifest): Promise<boolean> {
     if (!verifier || !manifest.signature.value) return false;
     try {
@@ -244,6 +335,14 @@ export function createPackReader(
     }
   }
 
+  /**
+   * Loads and checks the manifest once, caching the promise. When a rollback store
+   * is configured, the new build time is persisted only after the signature AND
+   * every file hash pass, so a broken download cannot raise the floor and lock
+   * out the last good pack. Signature failures stay cached (the same bytes will
+   * not become valid); other errors clear the cache so a retry can succeed, for
+   * example after a network failure.
+   */
   function readManifest(): Promise<PackManifest> {
     manifestRead ??= source.getBytes("manifest.json").then(async (bytes) => {
       const manifest = parseJson(bytes);
@@ -274,6 +373,11 @@ export function createPackReader(
     return manifestRead;
   }
 
+  /**
+   * Loads one listed file, verifies size and hash, then parses and validates it.
+   * Also returns the manifest's source IDs so callers can reject records that
+   * credit a source the manifest does not declare.
+   */
   async function loadFile<T>(
     path: string,
     parse: (value: unknown, schemaVersion: number) => T | null,
@@ -290,6 +394,7 @@ export function createPackReader(
     return { value, sourceIds: new Set(manifest.sources.map(({ id }) => id)) };
   }
 
+  /** Checks every listed file and collects all failures instead of stopping at the first. */
   async function verifyFiles(manifest: PackManifest) {
     const errors: PackFileError[] = [];
     for (const file of manifest.files) {
@@ -305,6 +410,7 @@ export function createPackReader(
     return errors.length ? { ok: false as const, errors } : { ok: true as const };
   }
 
+  /** Loads a zones file; `floodOnly` requires every zone to be a flood zone (for flood-zones.json). */
   async function loadZones(path: string, floodOnly = false): Promise<ZoneSet> {
     const { value, sourceIds } = await loadFile(path, (data) => isZones(data)
       && (!floodOnly || data.zones.every(({ hazard }) => hazard === "flood")) ? data : null);
@@ -317,9 +423,11 @@ export function createPackReader(
   }
 
   return {
+    /** Returns a copy so callers cannot mutate the cached, verified manifest. */
     async readManifest() {
       return structuredClone(await readManifest());
     },
+    /** Checks an arbitrary manifest object against this reader's verifier and rollback floor. */
     async verifySignature(manifest) {
       return isManifest(manifest) && !await tooOld(manifest) && checkSignature(manifest);
     },
@@ -331,6 +439,7 @@ export function createPackReader(
       return value;
     },
     loadGraph,
+    /** Optional place-name labels (schema 2 only). A file that is declared but missing returns undefined. */
     async loadAreaNames() {
       const { schemaVersion, areaNames } = await readManifest();
       if (schemaVersion !== 2 || areaNames === undefined) return undefined;
@@ -343,6 +452,11 @@ export function createPackReader(
         throw error;
       }
     },
+    /**
+     * Loads the flood-related layers: flood zones from zones.json plus the optional
+     * flood-zones.json, the graph, and optional waterways. `zones` is undefined
+     * when the pack has no flood zones at all.
+     */
     async loadFloodPack() {
       const { bounds, files } = await readManifest();
       const listed = (path: string) => files.some((file) => file.path === path);

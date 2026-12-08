@@ -168,6 +168,7 @@ export type TargetSelectionResult =
     readonly excluded: readonly ExcludedTargetRecord[];
   };
 
+/** Code-unit string order (not locale-aware), so ties break the same way on every device. */
 function compareIds(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -176,10 +177,15 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+/** Travel times are whole seconds per Area Rules v3 §2.1 (docs/AREA-RULES.md), so fractional values are rejected. */
 function isNonNegativeIntegerSec(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+/**
+ * Applies the default elevation margin and rejects any override below the hard
+ * floor, so a caller cannot weaken the "meaningfully higher" test to zero.
+ */
 function resolveElevationMarginM(raw: number | undefined): number {
   const marginM = raw ?? ELEVATION_MARGIN_M;
   if (!isFiniteNumber(marginM) || marginM < MIN_ELEVATION_MARGIN_M) {
@@ -209,6 +215,9 @@ export function evaluateTargetCandidate(
   candidate: TargetCandidate,
   options: EvaluateTargetOptions = {},
 ): CandidateEligibility {
+  // Order of checks matters: invalid input throws first, then physical
+  // reachability, then missing timing, then the position-improvement tests, so
+  // each exclusion carries the most specific reason.
   const marginM = resolveElevationMarginM(options.elevationMarginM);
 
   // Enforce the integer-seconds contract (v3 §2.1) whenever a numeric travel time is supplied.
@@ -299,6 +308,7 @@ export function selectEvacuationTarget(
   candidates: readonly TargetCandidate[],
   options: SelectTargetOptions = {},
 ): TargetSelectionResult {
+  // Validate the margin up front so a bad option throws even when there are no candidates.
   resolveElevationMarginM(options.elevationMarginM);
   const mode: SelectionMode = options.mode ?? "auto";
   const preferenceSec = options.outOfExtentPreferenceSec ?? OUT_OF_EXTENT_PREFERENCE_SEC;
@@ -309,6 +319,9 @@ export function selectEvacuationTarget(
   // Sort deterministically by sourceId before evaluation so output is input-order independent.
   const sortedCandidates = [...candidates].sort((a, b) => compareIds(a.sourceId, b.sourceId));
 
+  // A manual pick bypasses ranking but not eligibility: the picked point must
+  // still pass the same per-candidate checks. Because it was the user's choice,
+  // an in-extent pick always asks for confirmation.
   if (mode === "manual" && options.manualSourceId !== undefined) {
     const picked = sortedCandidates.find((c) => c.sourceId === options.manualSourceId);
     if (!picked) {
@@ -339,6 +352,9 @@ export function selectEvacuationTarget(
   const inExtent: EligibleEntry[] = [];
   const excluded: ExcludedTargetRecord[] = [];
 
+  // Split eligible candidates into two groups. Points outside the modeled
+  // flooding extent are preferred; in-extent points only win when they are
+  // clearly closer (condition 3 below).
   for (const candidate of sortedCandidates) {
     const evaluation = evaluateTargetCandidate(start, candidate, options);
     if (!evaluation.eligible) {

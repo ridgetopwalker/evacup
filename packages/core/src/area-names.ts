@@ -1,12 +1,26 @@
+/**
+ * Place labels for the map header ("Seaside, OR"): picks a nearby town name,
+ * else the county, else the pack's region name, from an optional
+ * area-names.json file in the pack.
+ *
+ * Labels are display only. They never feed zone status, routing, or alert
+ * decisions, and the lookup runs on-device with no position sent anywhere.
+ * Sources: U.S. Census place points and county shapes, and USGS GNIS (the
+ * Geographic Names Information System) populated places.
+ */
 import { haversineDistance, pointInPolygon } from "./geo/index.js";
 import { unwrapPath } from "./geo/path.js";
 import type { AreaGeometry, LinearRing, LngLat, Polygon } from "./types.js";
 import { isFiniteNumber, isLngLat, isRecord } from "./validation.js";
 
+// 15 miles in meters (15 x 1609.344): the maximum distance for a town label.
 export const AREA_RADIUS_M = 24_140.16;
+// 0.5 mile in meters. Hysteresis band so the label does not flip back and forth
+// when the user moves along a line roughly equidistant from two towns.
 export const AREA_HYSTERESIS_M = 804.672;
 export const AREA_NAMES_PATH = "area-names.json";
 
+// Towns within 1 cm of the nearest distance count as tied and are ordered by name.
 const tieM = 0.01;
 // A nanometre absorbs floating-point roundoff at inclusive metre cutoffs.
 const distanceEpsilonM = 1e-9;
@@ -56,6 +70,7 @@ export interface NameAreaOptions {
   readonly previous?: Pick<AreaNameResult, "kind" | "id">;
 }
 
+/** True when the object has exactly these keys: no missing and no extra fields (strict schema). */
 function hasFields(value: Record<string, unknown>, fields: readonly string[]): boolean {
   return Object.keys(value).length === fields.length && fields.every((key) => Object.hasOwn(value, key));
 }
@@ -74,10 +89,16 @@ function isNamedFeature(value: Record<string, unknown>, geoidPattern: RegExp): b
     && nonempty(value.name) && nonempty(value.state);
 }
 
+/** True when the number has at most six decimal places, the precision of Census coordinates. */
 function isRounded(value: number): boolean {
   return Number(value.toFixed(6)) === value;
 }
 
+/**
+ * A town point. GNIS entries use "gnis:<id>" IDs, must be populated places, and
+ * may not sit at exactly 0 (a common placeholder for a missing coordinate).
+ * Census entries use 7-digit place GEOIDs and six-decimal coordinates.
+ */
 function isPlace(value: unknown): value is AreaNamePlace {
   if (!isRecord(value)) return false;
   const fields = ["geoid", "name", "state", "kind", "lat", "lon"];
@@ -92,10 +113,17 @@ function isPlace(value: unknown): value is AreaNamePlace {
     && nonempty(value.kind) && point.every(isRounded);
 }
 
+/** Cross product sign: positive if a->b->c turns left, negative if right, 0 if collinear. */
 function turn(a: LngLat, b: LngLat, c: LngLat): number {
   return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 }
 
+/**
+ * True when segments a-b and c-d touch or cross (shared endpoints and
+ * collinear overlap count). A bounding-box overlap test runs first, then the
+ * orientation test: each segment's endpoints must not lie strictly on the same
+ * side of the other segment.
+ */
 function segmentsMeet(a: LngLat, b: LngLat, c: LngLat, d: LngLat): boolean {
   for (const axis of [0, 1] as const) {
     if (Math.max(a[axis], b[axis]) < Math.min(c[axis], d[axis])
@@ -104,6 +132,12 @@ function segmentsMeet(a: LngLat, b: LngLat, c: LngLat, d: LngLat): boolean {
   return turn(a, b, c) * turn(a, b, d) <= 0 && turn(c, d, a) * turn(c, d, b) <= 0;
 }
 
+/**
+ * True when a closed ring does not touch itself: no repeated consecutive
+ * vertices, no spike that doubles straight back, no two non-adjacent edges
+ * meeting, and non-zero area (shoelace sum). This is O(n^2), acceptable for
+ * the simplified county outlines in a pack.
+ */
 function simpleRing(ring: readonly LngLat[]): boolean {
   const end = ring.length - 1;
   let area = 0;
@@ -116,6 +150,8 @@ function simpleRing(ring: readonly LngLat[]): boolean {
       return false;
     }
     area += turn(ring[0], a, b);
+    // Compare edge i with every later non-adjacent edge. The first and last edges
+    // share the closing vertex, so that pair is skipped.
     for (let j = i + 2; j < end; j++) {
       if (i === 0 && j === end - 1) continue;
       if (segmentsMeet(a, b, ring[j], ring[j + 1])) return false;
@@ -124,6 +160,11 @@ function simpleRing(ring: readonly LngLat[]): boolean {
   return area !== 0;
 }
 
+/**
+ * Polygon rules: every ring is simple; each hole starts inside the outer ring;
+ * holes do not nest inside each other; and no hole edge touches the outer ring
+ * or another hole.
+ */
 function validPolygon([outer, ...holes]: Polygon["coordinates"]): boolean {
   const unwrapped = [outer, ...holes].map((ring) => {
     const path = unwrapPath(ring);
@@ -143,6 +184,7 @@ function validPolygon([outer, ...holes]: Polygon["coordinates"]): boolean {
   });
 }
 
+/** A closed ring of at least four six-decimal positions. */
 function isRing(value: unknown): value is LinearRing {
   if (!Array.isArray(value) || value.length < 4
     || !Array.from(value).every((point) => isLngLat(point) && point.every(isRounded))) return false;
@@ -163,11 +205,13 @@ export function isAreaNameGeometry(value: unknown): value is AreaGeometry {
     && Array.from(value.coordinates).every(isPolygon);
 }
 
+/** A county: 5-digit Census GEOID (state + county code), name, state, and valid geometry. */
 function isCounty(value: unknown): value is AreaNameCounty {
   return isRecord(value) && hasFields(value, ["geoid", "name", "state", "geometry"])
     && isNamedFeature(value, /^\d{5}$/) && isAreaNameGeometry(value.geometry);
 }
 
+/** Strictly increasing IDs; this also rules out duplicates and makes "first match" mean "lowest GEOID". */
 function inGeoidOrder(features: readonly NamedFeature[]): boolean {
   return features.every(({ geoid }, index) => index === 0 || features[index - 1].geoid < geoid);
 }
@@ -183,6 +227,7 @@ export function parseAreaNames(value: unknown): AreaNames | null {
   };
 }
 
+/** Code-unit order, not locale order, so results are identical on every device. */
 function compareText(a: string, b: string): number {
   if (a < b) return -1;
   return a === b ? 0 : 1;
@@ -222,6 +267,8 @@ export function nameArea(
   let nearestM = Infinity;
   let previousTown: { place: AreaNamePlace; distanceM: number } | undefined;
   const candidates = [];
+  // One pass over all towns: the nearest distance within 15 miles, the previous
+  // town (if any) wherever it is, and the towns inside the active cutoff.
   for (const place of data.places) {
     const distanceM = haversineDistance(point, [place.lon, place.lat]);
     const candidate = { place, distanceM };
@@ -229,17 +276,22 @@ export function nameArea(
     if (distanceM <= AREA_RADIUS_M + distanceEpsilonM) nearestM = Math.min(nearestM, distanceM);
     if (distanceM <= cutoffM + distanceEpsilonM) candidates.push(candidate);
   }
+  // Keep the previous town while it is within 15.5 miles and no more than 0.5 mile
+  // farther than the nearest town.
   if (previousTown && previousTown.distanceM <= AREA_RADIUS_M + AREA_HYSTERESIS_M + distanceEpsilonM
     && previousTown.distanceM <= nearestM + AREA_HYSTERESIS_M + distanceEpsilonM) {
     return { ...featureResult("town", previousTown.place), distanceM: previousTown.distanceM };
   }
   let best: typeof previousTown;
+  // Among towns tied for nearest, choose by name, then state, then ID.
   for (const candidate of candidates) {
     if (candidate.distanceM - nearestM <= tieM + distanceEpsilonM
       && (!best || comparePlaces(candidate.place, best.place) < 0)) best = candidate;
   }
   if (best) return { ...featureResult("town", best.place), distanceM: best.distanceM };
 
+  // A town exists between 14.5 and 15 miles but the previous label was a county or
+  // region: keep that label instead of switching (the other half of the hysteresis band).
   if (nearestM !== Infinity) {
     if (previous?.kind === "region") return region;
     if (previous?.kind === "county") {

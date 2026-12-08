@@ -63,6 +63,8 @@ export function formatInExtentPointName(template: string, pointName: string): st
   if (!cleaned) {
     throw new RangeError("pointName must be a non-empty string");
   }
+  // A replacer function inserts the name literally; a plain replacement string
+  // would treat "$&" or "$1" in a point name as special patterns.
   return template.replaceAll(POINT_NAME_PLACEHOLDER, () => cleaned);
 }
 

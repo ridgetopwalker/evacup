@@ -1,3 +1,21 @@
+/**
+ * Parsing and lifecycle handling for official alerts.
+ *
+ * Two inputs are normalized to one `CapAlert` shape:
+ * - CAP 1.2 XML (Common Alerting Protocol), used by the National Tsunami
+ *   Warning Center (NTWC) feed;
+ * - NWS (National Weather Service) API GeoJSON alerts.
+ *
+ * Terms: an alert has a `status` (Actual, Exercise, Test, ...), a `msgType`
+ * (Alert = new, Update/Cancel = replaces earlier messages listed in
+ * `references`), and one or more `info` blocks (event, urgency, severity,
+ * certainty, expiry, areas). A UGC code (Universal Geographic Code, e.g.
+ * ORZ001 or ORC007) names an NWS forecast zone or county.
+ *
+ * Validation is strict: an unknown enum value or malformed field rejects the
+ * whole message, because guessing at an official alert's meaning is worse than
+ * reporting it as unreadable. See docs/ARCHITECTURE.md "Core and alerts".
+ */
 import type {
   CapAlert, CapArea, CapGeocode, CapInfo, CapParseResult, CapReference, CapXmlParseOptions,
   DeduplicateAlerts, GetActiveAlerts, LngLat, NwsAlertCollectionParseOptions, ParseCapXml,
@@ -6,6 +24,7 @@ import type {
 import { isAreaGeometry, isLinearRing, isLngLat, isRecord, isTimestamp } from "../validation.js";
 import { children, elementText, field, hasName, parseXml } from "./xml.js";
 
+// Allowed values from the CAP 1.2 specification.
 const statuses = ["Actual", "Exercise", "System", "Test", "Draft"] as const;
 const messageTypes = ["Alert", "Update", "Cancel", "Ack", "Error"] as const;
 const scopes = ["Public", "Restricted", "Private"] as const;
@@ -18,6 +37,7 @@ const categories = [
 ] as const;
 const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 
+/** Validation error carrying the field path, so parse results say which field was wrong. */
 class InvalidField extends Error {
   constructor(readonly path: string, message: string) {
     super(message);
@@ -29,6 +49,7 @@ function requiredText(value: unknown, path: string): string {
   return value.trim();
 }
 
+/** Missing or empty means absent; anything else must be non-blank text. */
 function optionalText(value: unknown, path: string): string | undefined {
   return value == null || value === "" ? undefined : requiredText(value, path);
 }
@@ -44,8 +65,11 @@ function choice<T extends string>(value: unknown, values: readonly T[], path: st
   return match;
 }
 
+// The agency's own words. With `preserveOfficialText` they are kept exactly as
+// sent (no trimming) so the app can show them verbatim.
 const officialTextFields = ["headline", "description", "instruction"] as const;
 
+/** Validates one info block and returns it with only the fields EvacUp uses. */
 function normalizeInfo(
   fields: Record<string, unknown>, areas: readonly CapArea[], preserveOfficialText = false,
 ): CapInfo {
@@ -75,6 +99,7 @@ function normalizeInfo(
   return { ...info, ...optional };
 }
 
+/** One earlier message that an Update or Cancel replaces, identified by sender, ID and send time. */
 function reference(sender: unknown, identifier: unknown, sent: unknown): CapReference {
   return {
     sender: requiredText(sender, "references.sender"),
@@ -83,6 +108,11 @@ function reference(sender: unknown, identifier: unknown, sent: unknown): CapRefe
   };
 }
 
+/**
+ * Validates the alert envelope and adds a content hash over the normalized
+ * fields. The hash (64-bit FNV-1a, a fast non-cryptographic hash) only spots
+ * repeated copies of the same message; it proves nothing about who sent it.
+ */
 function normalizeAlert(
   fields: Record<string, unknown>,
   references: readonly CapReference[],
@@ -108,6 +138,7 @@ function normalizeAlert(
   return { ...alert, contentHash: hash.toString(16).padStart(16, "0") };
 }
 
+/** CAP writes points as "latitude,longitude"; this returns EvacUp's [longitude, latitude] order. */
 function capPosition(value: string): LngLat {
   const pair = value.split(",");
   const point = [Number(pair[1]), Number(pair[0])];
@@ -119,6 +150,7 @@ function capPosition(value: string): LngLat {
 
 type XmlElement = ReturnType<typeof parseXml>;
 
+/** Reads one CAP area: description, polygons (closed rings), circles (center and radius in km), and geocodes. */
 function parseArea(element: XmlElement): CapArea {
   return {
     areaDesc: requiredText(field(element, "areaDesc"), "area.areaDesc"),
@@ -142,6 +174,7 @@ function parseArea(element: XmlElement): CapArea {
   };
 }
 
+/** Reads several single-valued fields into a plain object for validation. */
 function pickXml(element: XmlElement, names: readonly string[]): Record<string, unknown> {
   return Object.fromEntries(names.map((name) => [name, field(element, name)]));
 }
@@ -153,12 +186,17 @@ function parseFailure(error: unknown): CapParseResult {
   return { ok: false, errors: [{ message: error instanceof Error ? error.message : "Invalid alert" }] };
 }
 
+/**
+ * Parses a CAP XML alert. Never throws: all failures come back as
+ * `{ ok: false, errors }` so one bad bulletin cannot crash a feed poll.
+ */
 export const parseCapXml: ParseCapXml = (xml, options?: CapXmlParseOptions) => {
   try {
     const root = parseXml(xml, options);
     if (!hasName(root, "alert")) throw new InvalidField("alert", "Expected a CAP alert root");
     const fields = pickXml(root, ["identifier", "sender", "sent", "status", "msgType", "scope"]);
     const referenceText = field(root, "references");
+    // CAP `references` is a space-separated list of "sender,identifier,sent" triples.
     const references = referenceText ? referenceText.split(/\s+/).map((item) => {
       const triple = item.split(",");
       if (triple.length !== 3) throw new InvalidField("references", "Expected sender,identifier,sent triples");
@@ -178,6 +216,7 @@ export const parseCapXml: ParseCapXml = (xml, options?: CapXmlParseOptions) => {
   }
 };
 
+/** Flattens the NWS geocode map ({ UGC: [...], SAME: [...] }) into a sorted list for stable hashing. */
 function nwsGeocodes(value: unknown): CapGeocode[] {
   if (value == null) return [];
   if (!isRecord(value)) throw new InvalidField("properties.geocode", "Expected a geocode map");
@@ -188,6 +227,10 @@ function nwsGeocodes(value: unknown): CapGeocode[] {
   });
 }
 
+/**
+ * Adds UGC codes taken from `affectedZones` URLs (or bare codes) that the
+ * geocode map did not already list, so zone matching works with either field.
+ */
 function nwsZoneCodes(value: unknown, geocodes: CapGeocode[]): CapGeocode[] {
   if (!Array.isArray(value)) return geocodes;
   const ugc = new Set(geocodes.filter((code) => code.valueName === "UGC").map((code) => code.value));
@@ -200,6 +243,12 @@ function nwsZoneCodes(value: unknown, geocodes: CapGeocode[]): CapGeocode[] {
   return [...geocodes, ...[...zones].sort().map((code) => ({ valueName: "UGC", value: code }))];
 }
 
+/**
+ * Converts one NWS GeoJSON feature to a CapAlert. The feature's geometry,
+ * description and geocodes become a single area. Cancels without an event have
+ * no info block. A missing scope defaults to Public because the public NWS API
+ * often omits it (docs/ARCHITECTURE.md).
+ */
 function normalizeNwsAlert(feature: unknown, preserveOfficialText = false): CapParseResult {
   try {
     if (!isRecord(feature) || feature.type !== "Feature" || !isRecord(feature.properties)) {
@@ -243,6 +292,11 @@ function normalizeNwsAlert(feature: unknown, preserveOfficialText = false): CapP
 
 export const parseNwsAlert: ParseNwsAlert = (feature) => normalizeNwsAlert(feature);
 
+/**
+ * Parses an NWS FeatureCollection, returning one result per feature so a single
+ * bad feature does not hide the others. An oversized collection returns one
+ * collection-level error before any feature is parsed.
+ */
 export const parseNwsAlertCollection: ParseNwsAlertCollection = (collection, options?: NwsAlertCollectionParseOptions) => {
   try {
     const features = isRecord(collection) && collection.type === "FeatureCollection" ? collection.features : undefined;
@@ -261,6 +315,7 @@ export const parseNwsAlertCollection: ParseNwsAlertCollection = (collection, opt
   }
 };
 
+/** Drops exact repeats (same ID and same content hash), keeping the first copy. */
 export const deduplicateAlerts: DeduplicateAlerts = (alerts) => {
   const seen = new Set<string>();
   return alerts.filter(({ id, contentHash }) => {
@@ -271,12 +326,29 @@ export const deduplicateAlerts: DeduplicateAlerts = (alerts) => {
   });
 };
 
+// Processing order for messages sent at the same instant: an Update or Cancel
+// must come after the Alert it may replace.
 const messageOrder = { Alert: 0, Update: 1, Cancel: 2, Ack: 3, Error: 4 };
 
+/**
+ * Identity of a message: status, sender, ID and send instant. Including status
+ * keeps Actual, Exercise and Test streams separate, so a test Cancel can never
+ * remove a real alert. The send time is compared as an instant, so equivalent
+ * timestamps written with different offsets match.
+ */
 function messageKey(status: CapAlert["status"], sender: string, id: string, sent: string): string {
   return JSON.stringify([status, sender, id, Date.parse(sent)]);
 }
 
+/**
+ * Folds a batch of messages into the set of alerts active at `now`.
+ *
+ * Messages are replayed in send order. An Update or Cancel removes every message
+ * it references, and remembers them so a referenced message seen out of order
+ * is not revived later. Only Alerts and Updates can be active. Info blocks past
+ * their own expiry are dropped, and an alert with none left is dropped.
+ * Messages "sent" after `now` are ignored.
+ */
 export const getActiveAlerts: GetActiveAlerts = (alerts, now) => {
   if (!isTimestamp(now)) return [];
   const time = Date.parse(now);

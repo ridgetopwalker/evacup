@@ -1,3 +1,14 @@
+/**
+ * Public API of @evacup/core, the shared library used by the web app, the pack
+ * builder and the Worker. Main parts:
+ * - geo/: point-in-zone and distance math;
+ * - cap/: official alert parsing (CAP XML and NWS GeoJSON) and alert lifecycle;
+ * - rules/: the stay-or-go decision table;
+ * - pack/: verified loading of signed offline area packs;
+ * - router/: on-device evacuation routing and live progress;
+ * - area-names / areas-index: place labels and the downloadable area catalog.
+ * Everything here runs offline and never sends location anywhere.
+ */
 export type * from "./types.js";
 export type { AreaIndexAlerts, AreaIndexEntry, AreaIndexPlace, AreasIndex } from "./areas-index.js";
 export { parseAreasIndex } from "./areas-index.js";
