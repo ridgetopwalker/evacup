@@ -6,14 +6,15 @@ import {
   type ZoneSemantics,
 } from "@evacup/core";
 import {
+  AreaNotDownloadedError,
   createAreaPackAdapter,
   createBrowserCoreAdapter,
   fetchPackCatalog,
   loadAlertFixtures,
   type AlertFixtureTexts,
 } from "./adapter/browserPack";
-import { createMockAdapter } from "./adapter/mockAdapter";
-import type { PackCatalog } from "./adapter/packAssets";
+import { createNoAreaAdapter } from "./adapter/noAreaAdapter";
+import { bundledDirFromEnv, type PackCatalog } from "./adapter/packAssets";
 import { loadDownloadedAreasCredits } from "./adapter/packCredits";
 import { browserStore, type KeyValueStore } from "./adapter/storage";
 import type { EvacCoreAdapter } from "./adapter/types";
@@ -62,6 +63,7 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
 
   let areaDownloads: AreaDownloads | undefined;
   let resolveActiveAreaId: () => string | undefined = () => undefined;
+  let notifyActiveAreaRemoved: (() => void) | undefined;
 
   try {
     const verifySignature =
@@ -78,6 +80,7 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
         activeAreaId: () => resolveActiveAreaId(),
         onActiveRemoved: () => {
           clearStoredAreaChoiceV2(storage);
+          notifyActiveAreaRemoved?.();
         },
       });
     }
@@ -93,6 +96,14 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
 
     const alerts = deps?.alerts ?? (await loadAlertFixtures(fetchImpl, baseUrl));
     const areaCatalog = catalog?.version === 3 ? catalog.areas : undefined;
+    const normalizeDir = (d: string) => (d.endsWith("/") ? d : `${d}/`);
+    const envDir = bundledDirFromEnv(deps?.env ?? (import.meta.env as Record<string, string | undefined>));
+    const bundledDir = envDir ?? catalog?.bundledDir;
+    const bundledAreaId =
+      bundledDir && areaCatalog
+        ? areaCatalog.find((a) => normalizeDir(a.dir) === normalizeDir(bundledDir))?.areaId
+        : undefined;
+    let bundledCore: EvacCoreAdapter | undefined;
 
     const boundsByAreaId = new Map<string, Bounds>();
     const metaByAreaId = new Map<string, { disclaimerSet?: DisclaimerSet; zoneSemantics?: ZoneSemantics }>();
@@ -123,33 +134,37 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
     }
 
     let core: EvacCoreAdapter;
+    let routeToAreasOnBoot = false;
     if (initialAreaId) {
-      try {
-        core = await createBrowserCoreAdapter({
-          downloads: areaDownloads,
-          areaId: initialAreaId,
-          catalog,
-          alerts,
-          verifySignature,
-          fetch: fetchImpl,
-          baseUrl,
-          store,
-          env: deps?.env,
-        });
-      } catch {
+      const isDownloaded = Boolean(areaDownloads?.packSource(initialAreaId));
+      const isBundled = Boolean(bundledAreaId && bundledAreaId === initialAreaId);
+      if (isDownloaded || isBundled) {
+        try {
+          core = await createBrowserCoreAdapter({
+            downloads: areaDownloads,
+            areaId: initialAreaId,
+            catalog,
+            alerts,
+            verifySignature,
+            fetch: fetchImpl,
+            baseUrl,
+            store,
+            env: deps?.env,
+          });
+          if (!isDownloaded && isBundled) {
+            bundledCore = core;
+          }
+        } catch {
+          clearStoredAreaChoiceV2(storage);
+          core = createNoAreaAdapter(store);
+          routeToAreasOnBoot = !isBundled;
+        }
+      } else {
         clearStoredAreaChoiceV2(storage);
-        core = await createBrowserCoreAdapter({
-          downloads: areaDownloads,
-          catalog,
-          alerts,
-          verifySignature,
-          fetch: fetchImpl,
-          baseUrl,
-          store,
-          env: deps?.env,
-        });
+        core = createNoAreaAdapter(store);
+        routeToAreasOnBoot = true;
       }
-    } else {
+    } else if (bundledDir) {
       try {
         core = await createBrowserCoreAdapter({
           downloads: areaDownloads,
@@ -161,6 +176,9 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
           store,
           env: deps?.env,
         });
+        if (!bundledAreaId || !areaDownloads?.packSource(bundledAreaId)) {
+          bundledCore = core;
+        }
       } catch (err) {
         const downloaded = areaDownloads ? await areaDownloads.list().catch(() => []) : [];
         if (areaDownloads && downloaded.length > 0) {
@@ -179,6 +197,25 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
           throw err;
         }
       }
+    } else if (areaCatalog && areaCatalog.length > 0) {
+      core = createNoAreaAdapter(store);
+    } else {
+      const downloaded = areaDownloads ? await areaDownloads.list().catch(() => []) : [];
+      if (areaDownloads && downloaded.length > 0) {
+        const first = downloaded[0]!;
+        core = await createAreaPackAdapter({
+          areaId: first.areaId,
+          dir: `packs/${first.areaId}/`,
+          downloads: areaDownloads,
+          verifySignature,
+          alerts,
+          baseUrl,
+          store,
+          fetch: fetchImpl,
+        });
+      } else {
+        throw new Error("No catalog, bundled pack, or downloaded areas available");
+      }
     }
 
     const loadAreaAdapter =
@@ -186,45 +223,55 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
         ? async (areaId: string): Promise<EvacCoreAdapter> => {
             const entry = areaCatalog.find((a) => a.areaId === areaId);
             if (!entry) throw new Error(`Unknown areaId: ${areaId}`);
-            return createAreaPackAdapter({
-              areaId: entry.areaId,
-              dir: entry.dir,
-              downloads: areaDownloads,
-              verifySignature,
-              alerts,
-              baseUrl,
-              store,
-              fetch: fetchImpl,
-            });
+            if (areaDownloads?.packSource(entry.areaId)) {
+              return createAreaPackAdapter({
+                areaId: entry.areaId,
+                dir: entry.dir,
+                downloads: areaDownloads,
+                verifySignature,
+                alerts,
+                baseUrl,
+                store,
+                fetch: fetchImpl,
+              });
+            }
+            if (bundledAreaId && entry.areaId === bundledAreaId) {
+              if (bundledCore) return bundledCore;
+              const loaded = await createBrowserCoreAdapter({
+                downloads: areaDownloads,
+                areaId: entry.areaId,
+                catalog,
+                alerts,
+                verifySignature,
+                fetch: fetchImpl,
+                baseUrl,
+                store,
+                env: deps?.env,
+              });
+              bundledCore = loaded;
+              return loaded;
+            }
+            throw new AreaNotDownloadedError(entry.areaId);
           }
         : undefined;
 
-    const loadFallbackAdapter = async (): Promise<EvacCoreAdapter> => {
-      try {
-        return await createBrowserCoreAdapter({
-          catalog,
-          alerts,
-          verifySignature,
-          fetch: fetchImpl,
-          baseUrl,
-          store,
-          env: deps?.env,
-        });
-      } catch {
-        return createMockAdapter(store);
-      }
-    };
+    if (routeToAreasOnBoot) {
+      history.replaceState(null, "", "#/areas");
+    }
 
     const app = createApp(root, core, {
       ...(deps?.desktopMinWidth !== undefined ? { desktopMinWidth: deps.desktopMinWidth } : {}),
       ...(deps?.isOnline ? { isOnline: deps.isOnline } : {}),
       ...(areaDownloads ? { areaDownloads } : {}),
       ...(areaCatalog ? { areaCatalog } : {}),
+      ...(routeToAreasOnBoot ? { initialDownloadsCatalogOpen: true } : {}),
       registerActiveAreaGetter: (getter) => {
         resolveActiveAreaId = getter;
       },
+      registerActiveRemovedHandler: (handler) => {
+        notifyActiveAreaRemoved = handler;
+      },
       ...(loadAreaAdapter ? { loadAreaAdapter } : {}),
-      loadFallbackAdapter,
       onSelectArea: () => {},
       ...(areaDownloads
         ? {
@@ -238,8 +285,8 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
     await app.render();
     return app;
   } catch {
-    location.hash = "#/no-data";
-    const app = createApp(root, createMockAdapter(store), {
+    history.replaceState(null, "", "#/no-data");
+    const app = createApp(root, createNoAreaAdapter(store), {
       ...(deps?.desktopMinWidth !== undefined ? { desktopMinWidth: deps.desktopMinWidth } : {}),
       ...(areaDownloads ? { areaDownloads } : {}),
     });

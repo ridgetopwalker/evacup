@@ -336,13 +336,14 @@ describe("B1 production bootstrap, M4 pack switching/delete, m5 unknown areaId, 
     await app.render();
     expect(openSpy.mock.calls.some(([name]) => name === waCacheName)).toBe(false);
 
-    // M4 fail-closed: picking an area whose pack fails to load stays on #/area and never selects it.
+    // NM1 + M4 fail-closed: picking an area that is not downloaded routes to #/areas without selecting it.
     const cannonPick = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-area-pick]")).find(
       (btn) => btn.textContent?.includes("Cannon Beach, Oregon"),
     )!;
     cannonPick.click();
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    expect(location.hash).toBe("#/area");
+    await vi.waitFor(() => {
+      expect(location.hash).toBe("#/areas");
+    });
     expect(localStorage.getItem(AREA_V2_STORAGE_KEY)).toBeNull();
 
     // M4 far-from banner "Switch to {areaName}" swaps core adapter and changes points/routes.

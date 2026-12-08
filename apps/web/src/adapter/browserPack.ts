@@ -18,7 +18,7 @@ import {
   parsePackCatalog,
   type PackCatalog,
 } from "./packAssets";
-import { httpPackSource, resolveAreaPackSource } from "./packSource";
+import { httpPackSource } from "./packSource";
 import type { KeyValueStore } from "./storage";
 import type { EvacCoreAdapter, GeoJsonFeatureCollection } from "./types";
 
@@ -35,14 +35,32 @@ export interface AlertFixtureTexts {
   flashFloodXml: string;
 }
 
+const PACK_FETCH_INIT: RequestInit = {
+  credentials: "omit",
+  referrerPolicy: "no-referrer",
+};
+
+export class AreaNotDownloadedError extends Error {
+  readonly areaId: string;
+  constructor(areaId: string) {
+    super(`Area pack is not downloaded: ${areaId}`);
+    this.name = "AreaNotDownloadedError";
+    this.areaId = areaId;
+  }
+}
+
+function normalizePackDir(dir: string): string {
+  return dir.endsWith("/") ? dir : `${dir}/`;
+}
+
 async function text(url: string, fetchImpl: typeof fetch = fetch): Promise<string> {
-  const res = await fetchImpl(url);
+  const res = await fetchImpl(url, PACK_FETCH_INIT);
   if (!res.ok) throw new Error("Failed to load " + url + ": " + res.status);
   return res.text();
 }
 
 async function maybeBytes(url: string, fetchImpl: typeof fetch = fetch): Promise<number | undefined> {
-  const res = await fetchImpl(url);
+  const res = await fetchImpl(url, PACK_FETCH_INIT);
   if (!res.ok) return undefined;
   return (await res.arrayBuffer()).byteLength;
 }
@@ -135,18 +153,15 @@ export interface AreaPackAdapterOpts {
 /**
  * Load a single area pack using A3 `downloads.packSource(areaId)` when cached offline,
  * verifying the Ed25519 manifest signature and per-file SHA-256 hashes via `createPackReader`
- * on every load. Works with the network completely off once cached.
+ * on every load. Works with the network completely off once cached, and never falls back to HTTP.
  */
 export async function createAreaPackAdapter(opts: AreaPackAdapterOpts): Promise<EvacCoreAdapter> {
+  const pack = opts.downloads?.packSource(opts.areaId);
+  if (!pack) {
+    throw new AreaNotDownloadedError(opts.areaId);
+  }
   const verifySignature = opts.verifySignature ?? createEd25519Verifier(await loadTrustedPackKeys());
-  const normalizedDir = opts.dir.endsWith("/") ? opts.dir : `${opts.dir}/`;
-  const fallbackBase =
-    opts.baseUrl !== undefined
-      ? new URL(normalizedDir, opts.baseUrl).href
-      : typeof document !== "undefined"
-        ? new URL(asset(normalizedDir), document.baseURI).href
-        : undefined;
-  const pack = resolveAreaPackSource(opts.areaId, opts.downloads, fallbackBase, opts.fetch);
+  const normalizedDir = normalizePackDir(opts.dir);
 
   // Verify manifest signature and per-file hashes on every load before exposing the adapter.
   const reader = createPackReader(pack, {
@@ -204,8 +219,10 @@ export async function createBrowserCoreAdapter(opts?: {
     opts?.catalog ??
     parsePackCatalog(envDir ? { bundledDir: envDir } : await json<unknown>(assetUrl(PACKS_INDEX_PATH, baseUrl), fetchImpl));
 
+  const bundledDir = envDir ?? catalog.bundledDir;
   let packDir: string;
   let selectedAreaId = opts?.areaId;
+  let allowBundledHttp = false;
   if (catalog.version === 3 && catalog.areas.length > 0) {
     if (selectedAreaId) {
       const matched = catalog.areas.find((a) => a.areaId === selectedAreaId);
@@ -213,18 +230,24 @@ export async function createBrowserCoreAdapter(opts?: {
         throw new Error(`Unknown areaId: ${selectedAreaId}`);
       }
       packDir = matched.dir;
-    } else if (catalog.bundledDir) {
-      packDir = catalog.bundledDir;
+      allowBundledHttp = Boolean(bundledDir && normalizePackDir(matched.dir) === normalizePackDir(bundledDir));
+    } else if (bundledDir) {
+      packDir = bundledDir;
+      const matchedBundled = catalog.areas.find((a) => normalizePackDir(a.dir) === normalizePackDir(bundledDir));
+      selectedAreaId = matchedBundled?.areaId;
+      allowBundledHttp = true;
     } else {
-      const chosen = catalog.areas[0]!;
-      selectedAreaId = chosen.areaId;
-      packDir = chosen.dir;
+      throw new AreaNotDownloadedError("");
     }
   } else {
-    packDir = catalog.bundledDir ?? parseBundledPackIndex({ bundledDir: envDir }).bundledDir;
+    packDir = bundledDir ?? parseBundledPackIndex({ bundledDir: envDir }).bundledDir;
+    allowBundledHttp = true;
   }
 
   const cachedSource = selectedAreaId ? opts?.downloads?.packSource(selectedAreaId) : undefined;
+  if (!cachedSource && !allowBundledHttp) {
+    throw new AreaNotDownloadedError(selectedAreaId ?? "");
+  }
   const resolvedBase = baseUrl ?? (typeof document !== "undefined" ? document.baseURI : "http://localhost/");
   const packBase = new URL(asset(packDir), resolvedBase).href;
   const packSource = cachedSource ?? httpPackSource(packBase, fetchImpl);

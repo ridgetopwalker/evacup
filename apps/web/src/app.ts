@@ -1,4 +1,6 @@
 import { en, t } from "./i18n/en";
+import { AreaNotDownloadedError } from "./adapter/browserPack";
+import { createNoAreaAdapter } from "./adapter/noAreaAdapter";
 import type { EvacCoreAdapter, EvacPoint, LngLat, MapLayerData, RouteView, ScenarioId, WeatherView } from "./adapter/types";
 import { GPS_FLOOD_FIXTURE_LOCATION, GPS_FLOOD_ZONE_PACK, GPS_NOT_LOW_LYING_PACK } from "./adapter/floodFixtures";
 import { toLowLyingAnswer } from "./adapter/floodDistant";
@@ -237,6 +239,8 @@ export interface CreateAppOpts {
   loadAreaAdapter?: (areaId: string) => Promise<EvacCoreAdapter>;
   loadFallbackAdapter?: () => Promise<EvacCoreAdapter>;
   registerActiveAreaGetter?: (getter: () => string | undefined) => void;
+  registerActiveRemovedHandler?: (handler: () => void) => void;
+  initialDownloadsCatalogOpen?: boolean;
   onAfterAreaRemoved?: (areaId: string, wasActive: boolean) => void | Promise<void>;
   getDownloadedAssemblyPoints?: () => Promise<readonly DownloadedAreaLocationInfo[]> | readonly DownloadedAreaLocationInfo[];
   getDownloadedAreaCredits?: () => Promise<readonly AreaCreditsEntry[]>;
@@ -252,6 +256,15 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
     void opts.areaDownloads.cleanup().catch(() => undefined);
   }
   let core = initialCore;
+  let coreIsNoArea = false;
+  let pendingCoreSwap:
+    | {
+        adapter: EvacCoreAdapter;
+        areaId: string;
+        choice?: AreaOption;
+        origin?: SelectedArea["source"];
+      }
+    | undefined;
   let unmountMap: (() => void) | null = null;
   let downloadManager: DownloadManagerHandle | null = null;
   let deletedAreaNotice: string | undefined;
@@ -276,6 +289,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
   let packPromise: Promise<AreaPack> = loadAreaPack(core);
   let area: AreaState | undefined;
   opts?.registerActiveAreaGetter?.(() => area?.selected()?.packId);
+  opts?.registerActiveRemovedHandler?.(() => handleActiveAreaRemoved());
   const downloadCatalogItems: readonly CatalogDownloadItem[] =
     opts?.downloadCatalog ??
     (opts?.areaCatalog ?? []).map((a) => ({ areaId: a.areaId, name: a.name, dir: a.dir, bytes: a.bytes }));
@@ -283,21 +297,41 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
     ? createDownloadSession({
         downloads: opts.areaDownloads,
         catalog: downloadCatalogItems,
+        initialCatalogOpen: opts.initialDownloadsCatalogOpen,
         onAfterDownload: async (saved) => {
           if (saved.areaId === area?.selected()?.packId && opts.loadAreaAdapter) {
             try {
               const reloaded = await opts.loadAreaAdapter(saved.areaId);
-              if (!destroyed) swapCoreAdapter(reloaded);
+              if (destroyed || saved.areaId !== area?.selected()?.packId) return;
+              if (isNavigationBusyFor()) {
+                if (!pendingCoreSwap || pendingCoreSwap.areaId === saved.areaId) {
+                  pendingCoreSwap = { adapter: reloaded, areaId: saved.areaId };
+                }
+                return;
+              }
+              pendingCoreSwap = undefined;
+              swapCoreAdapter(reloaded);
+              await render();
             } catch {
               /* keep existing adapter until re-selected */
             }
           }
         },
+        onAfterRemove: (removedAreaId, wasActive) => opts.onAfterAreaRemoved?.(removedAreaId, wasActive),
+        onActiveDeleted: (noticeText) => {
+          handleActiveAreaRemoved(noticeText);
+        },
       })
     : null;
 
-  function swapCoreAdapter(nextCore: EvacCoreAdapter) {
+  function isNavigationBusyFor(route?: ParsedRoute): boolean {
+    const name = route?.name ?? currentRoute?.name;
+    return isNavActive() || name === "nav" || name === "start" || name === "choose" || name === "details";
+  }
+
+  function swapCoreAdapter(nextCore: EvacCoreAdapter, isNoArea = false) {
     core = nextCore;
+    coreIsNoArea = isNoArea;
     packPromise = loadAreaPack(nextCore);
     packBounds = undefined;
     activeRoute = null;
@@ -310,6 +344,60 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
       tools.destroy();
       tools = undefined;
       startTools = undefined;
+    }
+  }
+
+  function flushPendingCoreSwap(): boolean {
+    if (!pendingCoreSwap || destroyed) return false;
+    const next = pendingCoreSwap;
+    pendingCoreSwap = undefined;
+    if (next.choice && next.origin) {
+      swapCoreAdapter(next.adapter);
+      area?.select(next.choice, next.origin);
+      void opts?.onSelectArea?.(next.areaId);
+      return true;
+    }
+    if (next.areaId !== area?.selected()?.packId) return false;
+    swapCoreAdapter(next.adapter);
+    return true;
+  }
+
+  function openDownloadsForArea() {
+    if (downloadSession) downloadSession.catalogOpen = true;
+    if (location.hash === "#/areas") {
+      void render();
+    } else {
+      navigateHash("#/areas");
+    }
+  }
+
+  function handleActiveAreaRemoved(noticeText?: string) {
+    if (destroyed) return;
+    if (noticeText !== undefined) {
+      deletedAreaNotice = noticeText;
+    }
+    const needsSwap = Boolean(area?.selected()) || !coreIsNoArea;
+    if (needsSwap) {
+      pendingCoreSwap = undefined;
+      area?.clearSelected();
+      swapCoreAdapter(createNoAreaAdapter(), true);
+      if (opts?.loadFallbackAdapter) {
+        const mySwitch = ++switchSeq;
+        void opts
+          .loadFallbackAdapter()
+          .then((fallback) => {
+            if (!destroyed && mySwitch === switchSeq && !area?.selected()) {
+              swapCoreAdapter(fallback, false);
+              void render();
+            }
+          })
+          .catch(() => undefined);
+      }
+    }
+    if (location.hash === "#/area") {
+      void render();
+    } else {
+      navigateHash("#/area", true);
     }
   }
 
@@ -340,7 +428,9 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
       if (navOpts?.fromPicker) {
         closePicker();
       } else if (navOpts?.clearMapFocus) {
-        navigateHash(withoutMapFocus(location.hash), true);
+        const nextHash = withoutMapFocus(location.hash);
+        if (nextHash !== location.hash) navigateHash(nextHash, true);
+        else await render();
       } else {
         refreshAreaUi();
         if (isThenable(hook)) {
@@ -349,23 +439,42 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
       }
       return;
     }
+    if (!choice) {
+      if (currentRoute?.name === "area") {
+        await render();
+      } else {
+        openPicker();
+      }
+      return;
+    }
     const mySwitch = ++switchSeq;
     try {
       const nextCore = await opts.loadAreaAdapter(areaId);
       if (destroyed || mySwitch !== switchSeq) return;
+      if (isNavigationBusyFor()) {
+        pendingCoreSwap = { adapter: nextCore, areaId, choice, origin };
+        return;
+      }
+      pendingCoreSwap = undefined;
       swapCoreAdapter(nextCore);
-      if (choice && area) area.select(choice, origin);
+      if (area) area.select(choice, origin);
       await opts.onSelectArea?.(areaId);
       if (destroyed || mySwitch !== switchSeq) return;
       if (navOpts?.fromPicker) {
         closePicker();
       } else if (navOpts?.clearMapFocus) {
-        navigateHash(withoutMapFocus(location.hash), true);
+        const nextHash = withoutMapFocus(location.hash);
+        if (nextHash !== location.hash) navigateHash(nextHash, true);
+        else await render();
       } else {
         await render();
       }
-    } catch {
+    } catch (err) {
       if (destroyed || mySwitch !== switchSeq) return;
+      if (err instanceof AreaNotDownloadedError) {
+        openDownloadsForArea();
+        return;
+      }
       if (currentRoute?.name === "area") {
         await render();
       } else {
@@ -441,7 +550,9 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
     areaBack = undefined;
     areaQuery = "";
     areaReason = undefined;
-    navigateHash(withoutMapFocus(back), true);
+    const target = withoutMapFocus(back);
+    if (target === location.hash) void render();
+    else navigateHash(target, true);
   }
 
   function openPicker(reason?: LocationStatus, from?: ParsedRoute) {
@@ -743,6 +854,9 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
     clearDestinationDialog();
     const seq = ++renderSeq;
     let route = parseRoute(location.hash, location.search);
+    if (pendingCoreSwap && !isNavigationBusyFor(route)) {
+      flushPendingCoreSwap();
+    }
     const frame: FrameOpts = { frame: route.frame, mockPill: route.frame };
     document.body.classList.toggle("framed", route.frame);
     try {
@@ -1316,30 +1430,6 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
         isDirectionsRunning: () => isNavActive(),
         session: downloadSession,
         showSaveNearbyStub: opts.showSaveNearbyStub,
-        onAfterRemove: (removedAreaId, wasActive) => opts.onAfterAreaRemoved?.(removedAreaId, wasActive),
-        onActiveDeleted: (noticeText) => {
-          deletedAreaNotice = noticeText;
-          area?.clearSelected();
-          activeRoute = null;
-          activeRouteHasFix = false;
-          locationZone = undefined;
-          clearChosen();
-          clearMap();
-          clearNavigationWatch();
-          if (opts.loadFallbackAdapter) {
-            void opts
-              .loadFallbackAdapter()
-              .then((fallback) => {
-                if (!destroyed) swapCoreAdapter(fallback);
-              })
-              .catch(() => undefined)
-              .finally(() => {
-                if (!destroyed) navigateHash("#/area", true);
-              });
-          } else {
-            navigateHash("#/area", true);
-          }
-        },
       });
     }
     const phone = root.querySelector<HTMLElement>("#stage");
@@ -1453,6 +1543,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
         activeRoute = null;
         activeRouteHasFix = false;
         tools?.leaveNavigation();
+        flushPendingCoreSwap();
       },
       releaseWakeLock: () => liveNav?.releaseWakeLock(),
     });
