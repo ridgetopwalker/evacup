@@ -16,6 +16,11 @@ const ICONS: Record<IconName, string> = {
   warning: `<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3.2 L22 20.2 H2 Z"/><rect x="11" y="9" width="2" height="6.2" fill="#fbf3e0"/><rect x="11" y="16.4" width="2" height="2" fill="#fbf3e0"/></svg>`,
 };
 
+/**
+ * Return the inline SVG for an icon. With `size`, the fixed width and height in the SVG
+ * are replaced so the icon renders as a `size` x `size` square. Icons without a
+ * width/height pair (such as the chevron, which is sized by CSS) are returned unchanged.
+ */
 export function icon(name: IconName, size?: number): string {
   let s = ICONS[name];
   if (size) s = s.replace(/width="\d+" height="\d+"/, `width="${size}" height="${size}"`);

@@ -342,8 +342,8 @@ function validateSpriteIndex(data: unknown, path: InputPath, pixelRatio: number)
 
 /**
  * Loads sources.json and every input it declares. Rules enforced here:
- * - Declared and present files must match: an undeclared file is an error, and so
- *   is a declared file that is missing.
+ * - Declared and present known inputs must match: a missing declared file is an
+ *   error, and so is an undeclared file at a supported input path or under `gnis/*.txt`.
  * - Only one basemap. Glyph and sprite sets are all-or-nothing.
  * - Census needs all four files, each pinned by SHA-256. GNIS needs Census.
  * - Source IDs are unique and may not reuse the builder's reserved IDs.

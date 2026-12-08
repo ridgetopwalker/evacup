@@ -131,8 +131,9 @@ function simplifyCounty(geometry: AreaGeometry, geoid: string): AreaGeometry {
 
 /**
  * Keeps places within AREA_RADIUS_M (15 miles) of the pack bbox and counties
- * that overlap it. GNIS places that duplicate a Census place are dropped. Output
- * is sorted by GEOID so the same inputs always give the same bytes.
+ * that overlap it. GNIS places that duplicate a Census place or an earlier GNIS
+ * place are dropped. Output is sorted by GEOID so the same inputs always give the
+ * same bytes.
  */
 export function buildCensusAreaNames(
   [gazetteer, shp, dbf, shx]: readonly [Buffer, Buffer, Buffer, Buffer], bounds: BBox,

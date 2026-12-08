@@ -44,6 +44,7 @@ export const navCopy = {
 // navigation start, so the default-view guide line is removed.
 export const SHOW_DEFAULT_VIEW_GUIDE_LINE = false;
 
+/** Replace each `{name}` in a template with `vars[name]`. A name with no value is left as `{name}` in the output. */
 export function fillCopy(template: string, vars: Record<string, string>): string {
   return template.replace(/\{([^}]+)\}/g, (_, key: string) => vars[key] ?? `{${key}}`);
 }

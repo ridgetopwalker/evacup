@@ -8,6 +8,8 @@ import { t } from "../i18n/en";
 import { esc } from "../ui/html";
 import { icon } from "../ui/icons";
 
+// Metres in one mile. The same number is also declared separately in coreAdapter.ts,
+// navProgress.ts, detailsScreen.ts and screens/nav.ts.
 const METERS_PER_MILE = 1609.344;
 
 /**

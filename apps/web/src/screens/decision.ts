@@ -6,6 +6,7 @@ import { icon } from "../ui/icons";
 import { PRACTICE_BANNER, rowsHtml } from "../ui/rows";
 import { brandHeader, phoneShell, type FrameOpts } from "./shell";
 
+// The up-arrow icon used on the GO buttons.
 const UP = (size: number) => icon("up-arrow", size);
 
 /** EvacUp's own stay/go advice is labeled so it is not read as an official NWS/NTWC statement. */
@@ -13,6 +14,8 @@ function guidanceLabel(): string {
   return `<p class="guidance-label" data-guidance-label>${esc(t("evacupGuidance"))}</p>`;
 }
 
+// The Yes / No question card about flash-flood risk (`floodAsk`), with a dismiss link.
+// Returns an empty string when the view has no question.
 function floodAskHtml(d: DecisionView): string {
   if (!d.floodAsk) return "";
   return `<div class="flood-ask" data-flood-ask><p class="flood-ask-q">${esc(
@@ -24,11 +27,16 @@ function floodAskHtml(d: DecisionView): string {
   )}</a></div><a class="flood-ask-dismiss" href="${esc(d.floodAsk.dismissHref)}">${esc(t("floodAskDismiss"))}</a></div>`;
 }
 
+// The expected tsunami arrival window line; empty when the view has none.
 function arrivalWindowHtml(d: DecisionView): string {
   if (!d.arrivalWindowText) return "";
   return `<p class="arrival-window" data-arrival-window>${esc(d.arrivalWindowText)}</p>`;
 }
 
+// Builds the screen for a decision view. A flash-flood view has its own layout. All other
+// views are chosen by `d.level`: Home (no alert), GO, GO NOW, STAY, and no-data. Text
+// from the view is escaped with `esc`, or `escBr` where line breaks are kept. Every view
+// except Home labels the evacuation guidance as EvacUp's own, not an official statement.
 /** Home (safe), GO, GO NOW, STAY, no-data, flash-flood and distant-tsunami screens. */
 export function decisionScreen(d: DecisionView, frame: FrameOpts): string {
   const practice = d.practice ? PRACTICE_BANNER : "";

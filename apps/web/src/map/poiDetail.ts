@@ -12,6 +12,8 @@ export const poiCopy = {
   close: "Close",
 } as const;
 
+// Display names for the OpenStreetMap place kinds the map shows as POIs. A kind that is not
+// listed here gets no label on the card.
 const KIND_LABEL: Record<string, string> = {
   hospital: "Hospital",
   fire_station: "Fire station",
@@ -19,6 +21,8 @@ const KIND_LABEL: Record<string, string> = {
   school: "School",
 };
 
+// Minimal GeoJSON shapes for the zone test: a position is [longitude, latitude], a ring is a
+// closed list of positions, and a zone feature may carry `hazard` / `outsideHazard` properties.
 type Pos = readonly [number, number];
 type Ring = readonly Pos[];
 interface Geometry {
@@ -30,6 +34,8 @@ interface ZoneFeature {
   geometry: Geometry;
 }
 
+// Standard ray casting (even-odd rule): count how many ring edges a ray from the point
+// crosses. A point exactly on an edge may come out either way.
 function inRing(p: Pos, ring: Ring): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -40,6 +46,7 @@ function inRing(p: Pos, ring: Ring): boolean {
   return inside;
 }
 
+// Inside the first (outer) ring and not inside any later ring (holes).
 function inPolygon(p: Pos, rings: readonly Ring[]): boolean {
   if (!rings.length || !inRing(p, rings[0])) return false;
   for (let i = 1; i < rings.length; i += 1) if (inRing(p, rings[i])) return false;
@@ -62,10 +69,12 @@ export function poiInHazardZone(point: Pos, zones: { features: readonly ZoneFeat
   return false;
 }
 
+/** Display label for a POI kind, or an empty string when the kind is missing or unknown. */
 export function poiKindLabel(kind: string | undefined): string {
   return (kind && KIND_LABEL[kind]) || "";
 }
 
+// What the card needs: the place name, its OSM kind, and whether it lies in the hazard zone.
 export interface PoiInfo {
   name: string;
   kind?: string;
@@ -94,6 +103,10 @@ export function showPoiCard(host: HTMLElement, poi: PoiInfo): HTMLElement {
   return card;
 }
 
+/**
+ * Remove any POI card from `host`. The host's "card open" flag is reset to "0" only when no
+ * map point card is open there, because a point card uses the same flag.
+ */
 export function closePoiCard(host: ParentNode): void {
   host.querySelectorAll("[data-poi-card]").forEach((el) => el.remove());
   if (host instanceof HTMLElement && !host.querySelector("[data-map-point-card]")) {

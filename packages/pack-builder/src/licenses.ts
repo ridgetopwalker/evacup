@@ -140,10 +140,12 @@ function sourceNotices(input: InputArtifact, pointKinds?: ReadonlySet<SafePointK
  * License metadata for one source's output file.
  * - Census and GNIS must match their fixed public-domain credit exactly.
  * - DOGAMI keeps its own license plus layer credit and disclaimers.
- * - ODbL sources get the OpenStreetMap credit and an ODbL "offer": a statement of
- *   where the derived database can be downloaded. The routing graph credit also
- *   names the elevation source used for its node elevations.
- * - Other sources need a license URL (given, or a known SPDX default).
+ * - ODbL sources get the OpenStreetMap credit (when `origin === "osm"`, otherwise
+ *   their own attribution) and, when `outputPath` is given, an ODbL "offer": a
+ *   statement of where the derived database can be downloaded. The routing graph
+ *   credit also names the elevation source used for its node elevations.
+ * - Other sources need a license URL (given, or a known SPDX default), except the
+ *   bundled light sprite license ("MIT AND Apache-2.0").
  */
 export function sourceLicense(
   input: InputArtifact, elevation: InputArtifact, offer: { packVersion: string; releaseUrl?: string }, outputPath?: string,

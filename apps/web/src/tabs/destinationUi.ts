@@ -5,6 +5,8 @@ import { phoneShell, type FrameOpts } from "../screens/shell";
 import { fillTemplate, tabsCopy } from "./tabsCopy";
 import { isCustom, isPassed, markPassed } from "./destination";
 
+// One row of the destination chooser: the point, its straight-line distance text (empty
+// without a fix), and whether it is the current destination or the nearest point.
 export interface ChooserRow {
   point: EvacPoint;
   /** "0.4 mi northeast" (only with a fix). */
@@ -23,6 +25,7 @@ export function pointTagsHtml(p: EvacPoint, o: { current?: boolean; nearest?: bo
   return tags.length ? `<span class="dest-tags">${tags.join("")}</span>` : "";
 }
 
+// One chooser button. A point inside the hazard zone gets a warning icon; the tags come from pointTagsHtml.
 function rowHtml(r: ChooserRow): string {
   const p = r.point;
   return `<li><button type="button" class="chooser-row${r.current ? " is-current" : ""}" data-choose-id="${esc(p.id)}" data-in-zone="${
@@ -57,9 +60,15 @@ export function hazardConfirmHtml(pointName: string): string {
   )}</button><button type="button" class="stop-stop" data-hazard-anyway>${esc(tabsCopy.hazardGoAnyway)}</button></div></div>`;
 }
 
+// Flow: outside a warning, or for a point not in the hazard zone, `commit` runs at once.
+// Otherwise the dialog is added, the "Pick another" button (tabsCopy.hazardChooseAnother)
+// takes focus, and a dummy history entry is pushed so the system Back button cancels the
+// dialog. Closing the dialog tidies that entry up. With `reuseHistory` the entry already
+// added by the risk dialog is replaced instead of adding a second one. The returned
+// function closes the dialog.
 /**
- * Choose a point. In a Warning, a point with inZone true needs a confirm first; 'Choose another
- * point' is the default (focused). Back, outside tap and Esc all pick it. Otherwise commit at once.
+ * Choose a point. In a Warning, a point with inZone true needs a confirm first; 'Pick another'
+ * is the default (focused). Back, outside tap and Esc all pick it. Otherwise commit at once.
  */
 export function chooseWithConfirm(
   root: HTMLElement,
@@ -133,6 +142,8 @@ export function chooseWithConfirm(
 
 export type RiskCase = "hazard" | "custom" | "farther";
 
+// Note: in this code base only the tests dispatch this event; no app code does yet, so the
+// "alert starts while a check is open" branch in confirmPick is reached only from tests.
 /** A document event an alert source can dispatch when an official alert starts. */
 export const ALERT_START_EVENT = "evacup:alert-start";
 
@@ -147,6 +158,8 @@ export function classifyPick(p: EvacPoint, o: { nearestId?: string; currentId?: 
   return "farther";
 }
 
+// One screen of the multi-step risk check: title, body, the label of the forward button, and
+// an optional checkbox that must be ticked before the forward button works.
 interface RiskStep {
   title: string;
   body: string;
@@ -154,6 +167,8 @@ interface RiskStep {
   checkbox?: string;
 }
 
+// The steps for each case: a hazard-zone point gets three (hazard, a second check, then a
+// final one with a tick box), the user's own point gets two, a farther official point one.
 function stepsFor(c: RiskCase, name: string): RiskStep[] {
   const f = (x: string) => fillTemplate(x, { point: name });
   const c2: RiskStep = { title: f(tabsCopy.c2Title), body: f(tabsCopy.c2Body), next: tabsCopy.c2Next };
@@ -168,6 +183,9 @@ function stepsFor(c: RiskCase, name: string): RiskStep[] {
   return [{ title: f(tabsCopy.c1FartherTitle), body: f(tabsCopy.c1FartherBody), next: tabsCopy.goThere }];
 }
 
+// One step's markup. When the step has a checkbox the forward button is marked
+// `aria-disabled` (not `disabled`) until it is ticked, so a tap still reaches the click
+// handler, which announces the "tick first" message.
 function riskDialogHtml(step: RiskStep, n: number, total: number): string {
   const label = total > 1 ? `<p class="risk-step" data-risk-step>${esc(fillTemplate(tabsCopy.checkLabel, { n: String(n), total: String(total) }))}</p>` : "";
   const box = step.checkbox
@@ -180,6 +198,10 @@ function riskDialogHtml(step: RiskStep, n: number, total: number): string {
   }>${esc(step.next)}</button><div class="sr-only" role="status" aria-live="polite" data-risk-live></div>`;
 }
 
+// Implementation notes: `done` records the point as passed for this trip and then commits.
+// The risk dialog keeps its own history entry (`evacupRiskCheck`), and `close` restores the
+// previous history state on cancel or confirm; a Back press ("popped") has already moved
+// the history, so nothing is restored then. The returned function closes whatever dialog is open.
 /**
  * Choose a point with the v4.2 confirms.
  * - Official alert active (Warning, Watch or Advisory): a hazard-zone pick gets ONE confirm; nothing else is asked.

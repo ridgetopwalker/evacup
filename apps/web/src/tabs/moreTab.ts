@@ -16,6 +16,11 @@ import { tabsCopy } from "./tabsCopy";
 import { licenceCopy } from "../screens/licences";
 import type { AlertState } from "./alertState";
 
+/**
+ * Radio buttons for the distance units setting. The "Automatic" label also names the units
+ * that would be used, worked out from the device locale. `name` keeps radio groups apart
+ * when the control appears on both the More and Details screens.
+ */
 export function unitsOptionsHtml(name = "distance-units"): string {
   const pref: UnitsPreference = readUnitsPreference();
   const detected = detectUnitsFromLocale(deviceLocales()).units;
@@ -34,6 +39,8 @@ export function unitsOptionsHtml(name = "distance-units"): string {
     .join("");
 }
 
+// `showSwitch` is true only in builds that allow hiding the test-build notice; every other
+// build shows just the notice text, with no switch.
 /** More tab: test-build notice switch (private-test flag), Distance units, Offline maps, Layers, About. */
 export function moreTabScreen(
   frame: FrameOpts,

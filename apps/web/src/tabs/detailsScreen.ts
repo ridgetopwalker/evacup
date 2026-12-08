@@ -14,6 +14,8 @@ import { isOfficialAlert, type AlertState } from "./alertState";
 
 const METERS_PER_MILE = 1609.344;
 
+// Inputs for the Details screen: the scenario and practice flag (kept in links), the layer
+// and weather views, the alert state, and whether the Stop confirmation is open.
 export interface DetailsOpts {
   scenario: ScenarioId;
   practice: boolean;
@@ -29,10 +31,15 @@ export interface DetailsOpts {
   destinationHazardLine?: string;
 }
 
+// A distance given in miles, formatted by the user's units setting (feet or metres for short distances).
 function milesLabel(miles: number): string {
   return formatDistance(miles * METERS_PER_MILE);
 }
 
+// Sections, top to bottom: destination (with walk time and distance), an optional "if you
+// drive" block, the spoken-directions switch (hidden until a local voice is found), layers,
+// distance units, weather, the directions disclaimer, and the Stop button. With
+// `confirmStop` the Stop confirmation dialog is added after the screen.
 /** Details (full screen, from nav). Back returns to Navigating. Stop directions is last. */
 export function detailsScreen(r: RouteView, frame: FrameOpts, o: DetailsOpts): string {
   const dest = esc(r.destinationName);
@@ -87,6 +94,8 @@ export function detailsScreen(r: RouteView, frame: FrameOpts, o: DetailsOpts): s
   );
 }
 
+// The wording depends on whether an official alert is active. "Keep directions" is the
+// default action; the dialog is `alertdialog` and modal for screen readers.
 /** Stop directions confirm (Lawyer 2:17 b). Keep directions is primary, default and focused. */
 export function stopConfirmHtml(alert: AlertState): string {
   const body = isOfficialAlert(alert.kind) ? tabsCopy.stopBodyAlert : tabsCopy.stopBody;

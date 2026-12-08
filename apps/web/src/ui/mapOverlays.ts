@@ -55,6 +55,8 @@ export function weatherStripHtml(w: WeatherView): string {
   )} ${esc(w.asOfText)}${w.stale ? ` · ${esc(t("weatherCached"))}` : ""}</span>${stub}</div><ul class="wx-hours">${hours}</ul></section>`;
 }
 
+// Returns an empty string when the pack provides no attribution text, so nothing is drawn.
+// The `from` and `extras` arguments only build the About link (which keeps the way back).
 /** Small on-map OSM attribution (OSMF guideline + Sean 2026-12-04 09:30).
  * Visible, unobtrusive mark; tapping it opens About (full ODbL text, offline).
  * The control meets a 44px tap target. USGS, DOGAMI and other credits live on About only.

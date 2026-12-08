@@ -261,8 +261,8 @@ def _int_segments_relation(
     b2: IntPoint2D,
 ) -> tuple[str, IntPoint2D | None]:
     """Classify relationship between closed segments ``a1-a2`` and ``b1-b2`` exactly."""
+    # Quick reject: the segments' bounding boxes do not overlap.
     if (
-        # Quick reject: the segments' bounding boxes do not overlap.
         max(a1[0], a2[0]) < min(b1[0], b2[0])
         or max(b1[0], b2[0]) < min(a1[0], a2[0])
         or max(a1[1], a2[1]) < min(b1[1], b2[1])
@@ -423,8 +423,8 @@ def _check_ring_pair_topology(
     contacts: set[IntPoint2D] = set()
     j_start = 0
     for min_x_a, max_x_a, min_y_a, max_y_a, _idx_a, a1, a2 in segs_a:
-        # Skip b segments that end left of this a segment; later a segments start
-        # even further right, so these can never match again.
+        # Advance past leading b segments that end left of this a segment; later a segments
+        # start at the same x or further right, so skipped b segments can never match.
         while j_start < len(segs_b) and segs_b[j_start][1] < min_x_a:
             j_start += 1
         for min_x_b, _max_x_b, min_y_b, max_y_b, _idx_b, b1, b2 in segs_b[j_start:]:
@@ -1017,14 +1017,16 @@ def _poly_bbox_intersects_bounds(
 
 # Clips one validated polygon (exact Fractions) to the bounds; may return several pieces.
 #
-# Same method as the pack builder's clipPolygon (geometry.ts), but exact:
+# Similar in approach to the pack builder's clipPolygon (geometry.ts), but exact and
+# not checked line by line against it (rim edges may be handled differently):
 # 1. Orient the exterior counterclockwise and holes clockwise (inside on the left).
 # 2. Clip every edge; edges lying along a bounds side are dropped here, because the side
 #    is rebuilt in step 3.
 # 3. Split each side at every point where the polygon meets it. For each interval, step
-#    a short way inward from its midpoint (half the distance to the nearest ring edge
-#    along the inward normal) and keep the interval if that probe point is strictly
-#    inside the polygon.
+#    a short way inward from its midpoint (half of the smaller of the distance to the
+#    nearest ring edge along the inward normal and the box span, or half the box span
+#    if no edge is hit) and keep the interval if that probe point is strictly inside
+#    the polygon.
 # 4. Trace rings. Counterclockwise rings are outer rings; each clockwise ring is a hole
 #    of the smallest outer ring that contains its first edge's midpoint.
 def _clip_validated_polygon(

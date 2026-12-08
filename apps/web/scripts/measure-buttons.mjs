@@ -1,15 +1,24 @@
+// Manual check of button and tap-target sizes in a real browser (Playwright, Chrome).
+// Usage: node scripts/measure-buttons.mjs [base-url]   (default http://127.0.0.1:4179/, a running preview server)
+// It opens the main screens in a 430x900 phone-sized window with the screenshot frame on,
+// reads each element's rendered height, and compares it with the design value: an exact
+// height ("want") or a minimum tap size of 44 px ("wantMin"). It also expands the STAY
+// rows and checks that the last panel can be scrolled to and is not cut off. It exits 1
+// on any mismatch. The expected heights are hard-coded here, so they need updating when the design changes.
 import { chromium } from "playwright";
 
 const base = process.argv[2] ?? "http://127.0.0.1:4179/";
 const browser = await chromium.launch({ channel: "chrome", args: ["--font-render-hinting=none", "--disable-lcd-text"] });
 const page = await browser.newPage({ viewport: { width: 430, height: 900 }, deviceScaleFactor: 2 });
 
+// Open one screen by its hash route and wait for the fonts and the phone container.
 async function goto(hash) {
   await page.goto(`${base}?frame=1${hash}`, { waitUntil: "load", timeout: 30000 });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForSelector("#stage", { timeout: 15000 });
 }
 
+// Rendered height in whole pixels of the first element matching `sel`, or null if none exists.
 async function height(sel) {
   return page.evaluate((s) => {
     const el = document.querySelector(s);
@@ -48,6 +57,8 @@ results.push({ name: "distant GO NOW", sel: "a.btn.go", want: 150, got: await he
 
 await goto("#/nav");
 await page.waitForSelector("[data-map]", { timeout: 15000 }).catch(() => {});
+// Note: this selector asks for an <a> element, but the nav screen draws the "I've arrived"
+// button as a <button> (see screens/nav.ts), so this check finds nothing and reports a mismatch.
 results.push({ name: "I'm safe", sel: "a.btn.safe", want: 56, got: await height("a.btn.safe") });
 const osm = await page.evaluate(() => {
   const el = document.querySelector("[data-map-credit]");
@@ -57,6 +68,7 @@ const osm = await page.evaluate(() => {
 });
 results.push({ name: "map OSM About mark", sel: "[data-map-credit]", wantMin: 44, got: osm?.h ?? null, width: osm?.w ?? null });
 
+// The page-side function returns `ok` when the body can scroll and the last panel is not cut off.
 // Overflow: expand stay rows and check the last panel isn't clipped by .body
 await goto("#/stay");
 await page.evaluate(() => {

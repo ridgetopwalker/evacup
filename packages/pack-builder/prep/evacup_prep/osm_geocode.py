@@ -102,7 +102,7 @@ class OsmDataset:
 
 
 # The candidate review always passes every value from candidate-checks.v1.json; these
-# defaults apply only when a caller passes no params (for example tests). Distances in metres.
+# defaults apply only when a caller passes no params (for example tests). Numeric distances are in metres.
 @dataclass(frozen=True)
 class GeocodeParams:
     """Geocoding thresholds loaded from ``candidate-checks.v1.json``."""
@@ -155,7 +155,7 @@ class GeocodeResult:
     clustered_node_ids: tuple[str, ...] = ()
     cluster_spread_m: float | None = None
 
-    # Camel-case dictionary for the prepared output; optional fields appear only when set.
+    # Camel-case dictionary for the candidate-review audit JSON; optional fields appear only when set.
     def to_metadata(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "geocodeMethod": self.geocode_method,
@@ -1395,8 +1395,9 @@ def _extract_anchor_features(
                         found.append(({"id": tid, "name": raw, "queryName": target_name}, geom))
                     break
 
-        # Multipolygon parking lots first; their outer ways are then skipped below so a
-        # lot is not counted twice.
+        # Multipolygon relations matching the anchor name and tags (checked last). Unlike the
+        # parking-lot search below, outer ways already matched in the way loop above are not
+        # skipped, so a way and its relation can both be listed.
         for rel in dataset.sorted_relations():
             if not tags_match(rel.tags, req_tags):
                 continue
@@ -1478,7 +1479,7 @@ def geocode_osm_feature_centroid(
                 relation_outer_way_ids.add(m.ref)
         candidate_lots.append((f"r{rel.id}", rel.id, 1, polys, rel.tags))
 
-    # Closed ways (first node == last node, at least 4 nodes) tagged as parking.
+    # Closed ways (first node == last node, at least 4 nodes) matching target_tag (default amenity=parking).
     for way in dataset.sorted_ways():
         if way.id in relation_outer_way_ids:
             continue

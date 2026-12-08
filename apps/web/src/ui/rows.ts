@@ -4,10 +4,12 @@ import { ROW_TONES } from "../adapter/types";
 import { esc, safeHref } from "./html";
 import { icon } from "./icons";
 
+/** Type guard: true when `value` is one of the known row colour tones (ROW_TONES). */
 export function isRowTone(value: string): value is RowTone {
   return (ROW_TONES as readonly string[]).includes(value);
 }
 
+/** The expandable body of an accordion row: optional paragraphs, then an optional checklist. */
 function panel(row: DecisionRow): string {
   const ps = (row.paragraphs ?? []).map((p) => `<p>${esc(p)}</p>`).join("");
   const list = row.checklist?.length
@@ -37,8 +39,10 @@ export function rowHtml(row: DecisionRow): string {
   )}</button>${panel(row)}</div>`;
 }
 
+/** A stack of rows, in order, inside the accordion container. */
 export function rowsHtml(rows: DecisionRow[]): string {
   return `<div class="acc-stack">${rows.map(rowHtml).join("")}</div>`;
 }
 
+/** The bar shown at the top of practice screens, saying that it is not a real emergency. */
 export const PRACTICE_BANNER = `<div class="practice-bar" role="status"><strong>${t("practiceBannerStrong")}</strong>${t("practiceBannerRest")}</div>`;

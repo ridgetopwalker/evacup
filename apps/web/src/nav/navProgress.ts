@@ -23,6 +23,8 @@ export interface NavProgress {
   distanceRemainingM?: number;
 }
 
+// What a provider needs to work out progress: the route's steps and line, plus the device
+// position when location is allowed. Everything stays on the device.
 export interface NavProgressInput {
   steps: readonly RouteStep[];
   routeGeometry: readonly LngLat[];
@@ -32,10 +34,12 @@ export interface NavProgressInput {
   accuracyM?: number;
 }
 
+// Anything that can turn an input into a NavProgress; the app swaps providers with setNavProgressProvider.
 export interface NavProgressProvider {
   getProgress(input: NavProgressInput): NavProgress;
 }
 
+// Index of the first step that is a real maneuver (not the "start" step); 0 when there is none.
 function firstManeuverIndex(steps: readonly RouteStep[]): number {
   const idx = steps.findIndex((s) => s.maneuver && s.maneuver !== "start");
   if (idx >= 0) return idx;
@@ -98,8 +102,11 @@ export class CoreNavProgress implements NavProgressProvider {
   }
 }
 
+// The provider the UI reads. It starts as the placeholder; the app replaces it with a
+// CoreNavProgress when a route starts or changes (see app.ts).
 export let navProgress: NavProgressProvider = new PlaceholderNavProgress();
 
+/** Replace the active provider (used when a new route starts and by tests). */
 export function setNavProgressProvider(provider: NavProgressProvider): void {
   navProgress = provider;
 }
@@ -110,6 +117,7 @@ export type { DistanceUnits };
 const FEET_PER_METER = 3.280839895;
 const METERS_PER_MILE = 1609.344;
 
+// Round to one decimal and drop a trailing ".0".
 function trimNumber(n: number): string {
   return String(Math.round(n * 10) / 10);
 }
@@ -138,10 +146,19 @@ export function formatDistance(meters: number, units: DistanceUnits = resolveUni
   return `${mi >= 10 ? Math.round(mi) : trimNumber(mi)} mi`;
 }
 
+/** The street name for a step: name, else edge name, else road reference; empty string when none. */
 export function streetOf(step: RouteStep | undefined): string {
   return (step?.name ?? step?.edgeName ?? step?.ref ?? "").trim();
 }
 
+/**
+ * The maneuver as words, using the Lawyer-cleared templates in navCopy. Left and right turns
+ * use the "onto <street>" templates when a street name is known and the plain turn templates
+ * when it is not. "continue" uses the street template, or without a street the step's own
+ * instruction text with the trailing period removed. "u-turn" and any other maneuver always
+ * use the instruction text (trailing period removed, trimmed), even when a street is known.
+ * "arrive" gives an empty phrase because the banner handles arrival separately.
+ */
 export function maneuverPhrase(step: RouteStep | undefined): string {
   const street = streetOf(step);
   switch (step?.maneuver) {

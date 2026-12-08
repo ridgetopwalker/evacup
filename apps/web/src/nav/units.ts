@@ -13,6 +13,10 @@ export const UNITS_KEY = "evacup.settings.distanceUnits.v1";
 /** UK (GB) is PROPOSED for road distances. Keep this the one table to change. */
 export const IMPERIAL_REGIONS: readonly string[] = ["US", "LR", "MM", "GB"];
 
+/**
+ * The two-letter country code of a locale tag such as "en-US", uppercased. A tag without a
+ * region ("en") is expanded to its most likely region first. Returns undefined when none can be found.
+ */
 export function regionFromLocale(locale: string | undefined): string | undefined {
   if (!locale) return undefined;
   try {
@@ -25,6 +29,10 @@ export function regionFromLocale(locale: string | undefined): string | undefined
   }
 }
 
+/**
+ * Pick units from the first locale that yields a region: imperial for regions in
+ * IMPERIAL_REGIONS, metric otherwise. With no usable locale the result is metric.
+ */
 export function detectUnitsFromLocale(locales: readonly string[]): { units: DistanceUnits; region?: string } {
   for (const locale of locales) {
     const region = regionFromLocale(locale);
@@ -33,6 +41,7 @@ export function detectUnitsFromLocale(locales: readonly string[]): { units: Dist
   return { units: "metric" };
 }
 
+/** The device's language tags, preferred list first, then the single `navigator.language`; empty outside a browser. */
 export function deviceLocales(): string[] {
   if (typeof navigator === "undefined") return [];
   const list = Array.isArray(navigator.languages) ? [...navigator.languages] : [];
@@ -40,6 +49,7 @@ export function deviceLocales(): string[] {
   return list;
 }
 
+/** The saved choice, or "automatic" when nothing is saved or storage is blocked. */
 export function readUnitsPreference(storage?: Pick<Storage, "getItem">): UnitsPreference {
   try {
     const raw = (storage ?? globalThis.localStorage).getItem(UNITS_KEY);
@@ -50,6 +60,7 @@ export function readUnitsPreference(storage?: Pick<Storage, "getItem">): UnitsPr
   return "automatic";
 }
 
+/** Save the choice. A storage error is ignored, so the choice then lasts only until reload. */
 export function writeUnitsPreference(pref: UnitsPreference, storage?: Pick<Storage, "setItem">): void {
   try {
     (storage ?? globalThis.localStorage).setItem(UNITS_KEY, pref);
@@ -58,11 +69,13 @@ export function writeUnitsPreference(pref: UnitsPreference, storage?: Pick<Stora
   }
 }
 
+/** The units to display: an explicit choice wins; "automatic" is worked out from the device locales. */
 export function resolveUnits(pref: UnitsPreference, locales: readonly string[] = deviceLocales()): DistanceUnits {
   if (pref === "imperial" || pref === "metric") return pref;
   return detectUnitsFromLocale(locales).units;
 }
 
+/** Settings label for a unit system (English text kept in this file, not in the i18n table). */
 export function unitsLabel(units: DistanceUnits): string {
   return units === "imperial" ? "Feet and miles" : "Metres and km";
 }

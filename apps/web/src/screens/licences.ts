@@ -14,10 +14,12 @@ export const licenceCopy = {
   empty: "This map pack does not list any licence files.",
 } as const;
 
+/** The one-line map style credit shown above the licence texts. */
 export function mapStyleLineHtml(): string {
   return `<p class="fineprint map-style-line" data-map-style-line>${esc(licenceCopy.mapStyle)}</p>`;
 }
 
+/** The licences screen: each document's full text in a scrollable block, or a short note when the pack lists none. */
 export function licencesScreen(frame: FrameOpts, backHref: string, docs: readonly LicenceDoc[]): string {
   const sections = docs.length
     ? docs

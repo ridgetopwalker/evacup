@@ -7,6 +7,7 @@ export interface KeyValueStore {
   set(key: string, value: string): void;
 }
 
+// In-memory fallback store. Its contents are lost on reload.
 class MemoryStore implements KeyValueStore {
   private m = new Map<string, string>();
   get(key: string) {
@@ -17,6 +18,12 @@ class MemoryStore implements KeyValueStore {
   }
 }
 
+/**
+ * The device's localStorage, or an in-memory store if localStorage is missing or throws
+ * (private browsing, tests). A write-and-remove probe finds storage that exists but
+ * refuses writes. Note that `set` on the localStorage path can still throw later (for
+ * example when the storage is full); only the probe is guarded.
+ */
 export function browserStore(): KeyValueStore {
   try {
     const ls = globalThis.localStorage;
@@ -33,10 +40,12 @@ export function browserStore(): KeyValueStore {
   }
 }
 
+/** A fresh in-memory store, used by tests and as a stand-in when nothing should persist. */
 export function memoryStore(): KeyValueStore {
   return new MemoryStore();
 }
 
+/** Read and parse a JSON value; a missing key or invalid JSON gives `null`. */
 export function readJson(store: KeyValueStore, key: string): unknown {
   const raw = store.get(key);
   if (raw == null) return null;
@@ -47,6 +56,7 @@ export function readJson(store: KeyValueStore, key: string): unknown {
   }
 }
 
+/** Read a stored boolean; anything that is not a JSON boolean gives `fallback`. */
 export function readBoolean(store: KeyValueStore, key: string, fallback: boolean): boolean {
   const v = readJson(store, key);
   return typeof v === "boolean" ? v : fallback;
