@@ -87,7 +87,7 @@ export function homeTabScreen(frame: FrameOpts, o: HomeTabsOpts): string {
       phoneShell({
         frame,
         top: brandHeader(frame),
-        body: `<div class="body home-body">${practice}${
+        body: `<div class="body home-body home-rhythm">${practice}${
           o.alert.kind === "warning" ? officialAlertBannerHtml(o.alert, o.scenario, o.practice, { inline: true }) : ""
         }${arrivalBlock(o.arrival, o.alert)}${o.areaHtml === undefined ? "" : `<div data-home-area>${o.areaHtml}</div>`}${rowsHtml(rows)}<div class="spacer"></div></div>`,
       }),
@@ -106,11 +106,11 @@ export function homeTabScreen(frame: FrameOpts, o: HomeTabsOpts): string {
         tone: "alert",
         lightChrome: true,
         top: brandHeader(frame, { light: true }),
-        body: `<div class="body">${practice}<div class="kicker" data-warning-kicker>${esc(
+        body: `<div class="body home-rhythm">${practice}<div class="home-status-group"><div class="kicker" data-warning-kicker>${esc(
           tabsCopy.officialTsunamiWarning,
         )}</div><h1 class="h-decision">${t("go")} <span class="now">${t("nowWord")}</span></h1><p class="lede go-now-lede">${esc(
           lede ?? "",
-        )}</p>${o.areaHtml === undefined ? "" : `<div data-home-area>${o.areaHtml}</div>`}<div class="go-now-rows"><p class="guidance-label" data-guidance-label>${esc(t("evacupGuidance"))}</p>${rowsHtml(
+        )}</p></div>${o.areaHtml === undefined ? "" : `<div data-home-area>${o.areaHtml}</div>`}<div class="go-now-rows"><p class="guidance-label" data-guidance-label>${esc(t("evacupGuidance"))}</p>${rowsHtml(
           d.rows.filter((r) => r.tone !== "source"),
         )}</div><div class="spacer"></div></div>`,
         bottom: `<a class="btn go" data-reset-dest data-start-nav="1" href="${esc(navHref)}"><span class="go-main">${UP(
@@ -132,7 +132,7 @@ export function homeTabScreen(frame: FrameOpts, o: HomeTabsOpts): string {
     phoneShell({
       frame,
       top: brandHeader(frame),
-      body: `<div class="body home-body">${practice}${statusBlock(o.alert)}${o.areaHtml === undefined ? "" : `<div data-home-area>${o.areaHtml}</div>`}${rowsHtml(rows)}<div class="spacer"></div></div>`,
+      body: `<div class="body home-body home-rhythm">${practice}${statusBlock(o.alert)}${o.areaHtml === undefined ? "" : `<div data-home-area>${o.areaHtml}</div>`}${rowsHtml(rows)}<div class="spacer"></div></div>`,
     }),
     bars(),
   );

@@ -1773,3 +1773,34 @@ html[data-text-scale="large"] .dir-ico { flex-basis: 44px; width: 44px; height: 
 .point-card-custom { margin: 2px 10px 0 0; font-size: min(0.9375rem, 18px); font-weight: 800; color: #0b2c4b; }
 @media (max-height: 780px) { .point-go { min-height: 52px; } }
 .map-point-card { bottom: 40px; }
+
+/* ======================================================================
+   WWD-42: Home spacing. One even gap (--home-gap) between every block on Home:
+   status, area row, Use my location / Change area row, each card, alert and
+   suggestion cards. Blocks carry no vertical margins of their own, so nothing
+   touches the card under it. Bottom padding keeps the last card clear of the tab bar.
+   ====================================================================== */
+.phone .body.home-rhythm {
+  gap: var(--home-gap);
+  padding-bottom: var(--home-gap);
+}
+.phone .home-rhythm > *,
+.phone .home-rhythm [data-home-area] > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.phone .home-rhythm > .status-line { padding-bottom: 0; }
+.phone .home-rhythm > .spacer,
+.phone .home-rhythm > [data-home-area]:empty { display: none; }
+.phone .home-rhythm [data-home-area] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--home-gap);
+}
+.phone .home-rhythm .acc-stack { gap: var(--home-gap); }
+.phone .home-rhythm .go-now-rows .guidance-label { margin-top: 0; }
+/* Cards keep their padding; a little shorter so more fits above the tab bar. */
+.phone .home-rhythm .row-link { min-height: 112px; }
+@media (max-height: 780px) {
+  .phone .home-rhythm .row-link { min-height: 96px; }
+}
