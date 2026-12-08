@@ -1,4 +1,12 @@
-import type { PackManifest, PackSource } from "@evacup/core";
+import {
+  createPackReader,
+  type DisclaimerSet,
+  type PackManifest,
+  type PackSignatureVerifier,
+  type PackSource,
+  type ZoneSemantics,
+} from "@evacup/core";
+import type { AreaDownloads } from "../offline/areaDownloads";
 import { formatPackSize } from "./packSize";
 import type { PackCreditSection } from "./types";
 
@@ -54,6 +62,9 @@ function headingFor(id: string | undefined): string | undefined {
   if (id === "elevation" || id === "usgs" || id === "noaa" || id.startsWith("dem-") || id.startsWith("topo-")) return "Elevation";
   if (id === "esa-worldcover" || id === "landcover") return "Land cover";
   if (id === "dogami" || id.startsWith("dogami-")) return "Tsunami evacuation data";
+  if (id === "wadnr" || id.startsWith("wadnr-") || id.startsWith("wa-") || id === "published-local" || id.startsWith("published-local-")) {
+    return "Tsunami hazard data";
+  }
   if (id === "alerts" || id === "nws" || id === "ntwc") return "Alerts and weather";
   if (id === "pack-metadata") return "EvacUp";
   return undefined;
@@ -162,4 +173,74 @@ export function packSizeLabel(manifest: PackManifest, packSizeBytes?: number): s
   if (packSizeBytes != null) return formatPackSize(packSizeBytes);
   const total = (manifest.files ?? []).reduce((sum, f) => sum + (f.bytes || 0), 0);
   return total > 0 ? formatPackSize(total) : "";
+}
+
+/**
+ * Isolated attribution and disclaimer record for one downloaded area.
+ * Attributions and disclaimers are NEVER merged across areas; a deleted area's
+ * credits disappear only after `downloads.remove()` resolves.
+ */
+export interface AreaCreditsEntry {
+  readonly areaId: string;
+  readonly areaName: string;
+  readonly regionName: string;
+  readonly disclaimerSet?: DisclaimerSet;
+  readonly zoneSemantics?: ZoneSemantics;
+  readonly credits: readonly PackCreditSection[];
+  readonly nonAffiliation?: string;
+  readonly contact?: string;
+  readonly syntheticNote?: string;
+}
+
+function detectDisclaimerSet(manifest: PackManifest): DisclaimerSet | undefined {
+  for (const s of manifest.sources ?? []) {
+    if (s.disclaimerSet) return s.disclaimerSet;
+  }
+  return undefined;
+}
+
+function detectZoneSemantics(manifest: PackManifest): ZoneSemantics | undefined {
+  for (const s of manifest.sources ?? []) {
+    if (s.zoneSemantics) return s.zoneSemantics;
+  }
+  return undefined;
+}
+
+/**
+ * Load each currently downloaded area's own verified attribution and disclaimers
+ * directly from A3 `downloads.packSource(areaId)`. Never merges across areas.
+ */
+export async function loadDownloadedAreasCredits(
+  downloads: Pick<AreaDownloads, "list" | "packSource">,
+  verifySignature: PackSignatureVerifier,
+  metaByAreaId?: ReadonlyMap<string, { disclaimerSet?: DisclaimerSet; zoneSemantics?: ZoneSemantics }>,
+): Promise<AreaCreditsEntry[]> {
+  const entries = await downloads.list();
+  const result: AreaCreditsEntry[] = [];
+
+  for (const entry of entries) {
+    const source = downloads.packSource(entry.areaId);
+    if (!source) continue;
+    try {
+      const reader = createPackReader(source, { verifySignature, allowUnsigned: false });
+      const manifest = await reader.readManifest();
+      const attribution = await loadPackAttribution(source);
+      const resolved = resolvePackCredits(manifest, attribution);
+      const meta = metaByAreaId?.get(entry.areaId);
+      result.push({
+        areaId: entry.areaId,
+        areaName: entry.name,
+        regionName: resolved.regionName,
+        disclaimerSet: meta?.disclaimerSet ?? detectDisclaimerSet(manifest),
+        zoneSemantics: meta?.zoneSemantics ?? detectZoneSemantics(manifest),
+        credits: resolved.sections,
+        nonAffiliation: resolved.nonAffiliation,
+        contact: resolved.contact,
+        syntheticNote: resolved.syntheticNote,
+      });
+    } catch {
+      // Unverified or removed cache entries are never shown as active credits.
+    }
+  }
+  return result;
 }

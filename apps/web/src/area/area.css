@@ -180,3 +180,235 @@ html[data-text-scale="large"] .area-map-toast { font-size: 18px; }
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* C1: Multi-area download manager, delete confirm, and far-from banner (360px & 200% text safe) */
+.area-manager-entry {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+}
+.area-manager-entry .area-button {
+  width: 100%;
+  text-decoration: none;
+}
+.area-downloads-body {
+  overflow-y: auto;
+  padding-bottom: 20px;
+}
+.downloads-total {
+  margin: 4px 0 10px;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #24405c;
+  overflow-wrap: anywhere;
+}
+.downloads-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.download-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #fff;
+  border: 2px solid #c9d4dc;
+  border-radius: 13px;
+  color: var(--navy);
+  overflow-wrap: anywhere;
+}
+.download-row-active {
+  border-color: var(--navy);
+}
+.download-row-info {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.download-row-title {
+  font-weight: 800;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.download-row-sub {
+  margin-top: 2px;
+  font-size: .875rem;
+  font-weight: 650;
+  color: #3a5570;
+  overflow-wrap: anywhere;
+}
+.area-in-use-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #e5eef5;
+  color: var(--navy);
+  font-size: .8125rem;
+  font-weight: 800;
+}
+.download-row-actions {
+  flex: 0 0 auto;
+}
+.download-delete-blocked {
+  margin: 6px 0 0;
+  font-size: .875rem;
+  font-weight: 700;
+  color: #7a2e00;
+  overflow-wrap: anywhere;
+}
+.area-button.area-destructive {
+  background: #b91c1c;
+  border-color: #991b1b;
+  color: #fff;
+}
+.area-button:disabled,
+.area-button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.download-progress-card,
+.download-status {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 2px solid var(--navy);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--navy);
+  overflow-wrap: anywhere;
+}
+.download-progress-main {
+  font-weight: 800;
+  line-height: 1.25;
+}
+.download-progress-sub {
+  margin: 4px 0 8px;
+  font-size: .875rem;
+  color: #3a5570;
+}
+.download-error {
+  border-color: #b91c1c;
+}
+.download-error p {
+  margin: 0 0 8px;
+  font-weight: 700;
+}
+.downloads-catalog-section {
+  margin-top: 14px;
+}
+.downloads-catalog-section > .area-button {
+  width: 100%;
+}
+.downloads-catalog-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.download-stub-row {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px dashed #c9d4dc;
+  border-radius: 10px;
+  color: #526779;
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.area-delete-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(11 44 75 / 62%);
+}
+.area-delete-dialog {
+  width: min(100%, 420px);
+  max-height: 90dvh;
+  overflow-y: auto;
+  padding: 16px;
+  border: 2px solid var(--navy);
+  border-radius: 16px;
+  background: #fff;
+  color: var(--navy);
+  overflow-wrap: anywhere;
+}
+.area-delete-title {
+  margin: 0 0 8px;
+  font-size: 1.25rem;
+  line-height: 1.2;
+}
+.area-delete-body p {
+  margin: 0 0 8px;
+  line-height: 1.35;
+}
+.area-delete-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.area-delete-actions > .area-button {
+  flex: 1 1 120px;
+}
+.area-far-banner {
+  position: static;
+  margin: 10px 0;
+  padding: 12px;
+  border: 2px solid var(--navy);
+  border-left: 6px solid #d97706;
+  border-radius: 13px;
+  background: #fff;
+  color: var(--navy);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.area-far-banner p {
+  margin: 0 0 6px;
+}
+.area-far-privacy {
+  font-size: .875rem;
+  color: #3a5570;
+}
+.area-far-official {
+  font-weight: 750;
+}
+.area-far-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.area-far-actions > .area-button {
+  flex: 1 1 130px;
+  text-decoration: none;
+}
+.credits-area-block {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 2px solid #c9d4dc;
+}
+.credits-area-heading {
+  margin: 0 0 6px;
+  font-size: 1.125rem;
+  color: var(--navy);
+}
+html[data-text-scale="large"] .downloads-total,
+html[data-text-scale="large"] .download-row-title,
+html[data-text-scale="large"] .area-far-banner {
+  font-size: 20px;
+}
+html[data-text-scale="large"] .download-row-sub,
+html[data-text-scale="large"] .download-delete-blocked,
+html[data-text-scale="large"] .area-far-privacy {
+  font-size: 17px;
+}
+html[data-text-scale="large"] .area-in-use-tag {
+  font-size: 16px;
+}

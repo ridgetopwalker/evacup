@@ -1,0 +1,82 @@
+{
+  "version": 3,
+  "areas": [
+    {
+      "areaId": "or-111111111111",
+      "name": "Seaside",
+      "region": "Seaside, Oregon",
+      "state": "OR",
+      "dir": "packs/or-111111111111/",
+      "bounds": [-123.97, 45.96, -123.86, 46.06],
+      "pickablePlaces": [
+        { "placeId": "4165950", "name": "Seaside", "coordinates": [-123.9226, 45.9932] },
+        { "placeId": "4128450", "name": "Gearhart", "coordinates": [-123.9185, 46.0265] }
+      ],
+      "labelOnlyPlaces": [
+        { "placeId": "gnis-cullaby", "name": "Cullaby Lake", "coordinates": [-123.905, 46.055] }
+      ],
+      "counts": { "far": 0, "bridgeDependent": 2, "tightTiming": 1 },
+      "zoneSemantics": "evacuation-zone",
+      "disclaimerSet": "dogami-or",
+      "alerts": {
+        "nwsAreas": ["OR"],
+        "alertZones": ["ORZ001", "ORC007"],
+        "ntwcSegments": [["Oregon", "Clatsop"]]
+      },
+      "lineage": "seaside-or",
+      "bytes": 12582912
+    },
+    {
+      "areaId": "or-222222222222",
+      "name": "Cannon Beach – Arch Cape",
+      "region": "Cannon Beach – Arch Cape, Oregon",
+      "state": "OR",
+      "dir": "packs/or-222222222222/",
+      "bounds": [-124.0, 45.79, -123.92, 45.92],
+      "pickablePlaces": [
+        { "placeId": "4110850", "name": "Cannon Beach", "coordinates": [-123.9615, 45.8918] },
+        { "placeId": "gnis-tolovana", "name": "Tolovana Park", "coordinates": [-123.9612, 45.8705] },
+        { "placeId": "4102650", "name": "Arch Cape", "coordinates": [-123.964, 45.808] }
+      ],
+      "labelOnlyPlaces": [
+        { "placeId": "gnis-hug-point", "name": "Hug Point", "coordinates": [-123.962, 45.829] }
+      ],
+      "counts": { "far": 0, "bridgeDependent": 0, "tightTiming": 0 },
+      "zoneSemantics": "evacuation-zone",
+      "disclaimerSet": "dogami-or",
+      "alerts": {
+        "nwsAreas": ["OR"],
+        "alertZones": ["ORZ001", "ORC007"],
+        "ntwcSegments": [["Oregon", "Clatsop"]]
+      },
+      "lineage": null,
+      "bytes": 9437184
+    },
+    {
+      "areaId": "wa-333333333333",
+      "name": "Long Beach",
+      "region": "Long Beach, Washington",
+      "state": "WA",
+      "dir": "packs/wa-333333333333/",
+      "bounds": [-124.1, 46.28, -123.99, 46.56],
+      "pickablePlaces": [
+        { "placeId": "5333175", "name": "Ilwaco", "coordinates": [-124.043, 46.309] },
+        { "placeId": "5340070", "name": "Long Beach", "coordinates": [-124.054, 46.352] },
+        { "placeId": "5350640", "name": "Ocean Park", "coordinates": [-124.051, 46.491] }
+      ],
+      "labelOnlyPlaces": [
+        { "placeId": "gnis-nahcotta", "name": "Nahcotta", "coordinates": [-124.035, 46.498] }
+      ],
+      "counts": { "far": 14, "bridgeDependent": 0, "tightTiming": 4 },
+      "zoneSemantics": "modeled-inundation",
+      "disclaimerSet": "wadnr-wa",
+      "alerts": {
+        "nwsAreas": ["WA"],
+        "alertZones": ["WAZ517", "WAC049"],
+        "ntwcSegments": [["Washington", "Pacific"]]
+      },
+      "lineage": null,
+      "bytes": 23068672
+    }
+  ]
+}

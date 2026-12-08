@@ -2,6 +2,7 @@ import type { LowLyingState, ScenarioId } from "./adapter/types";
 
 export type RouteName =
   | "area"
+  | "areas"
   | "home"
   | "go"
   | "go-now"
@@ -50,6 +51,7 @@ export interface ParsedRoute {
 
 const NAMES: RouteName[] = [
   "area",
+  "areas",
   "home",
   "go",
   "go-now",
@@ -120,6 +122,9 @@ function asLowLying(value: string | null): LowLyingState | undefined {
 }
 
 const CREDITS_FROM: RouteName[] = [
+  "area",
+  "areas",
+  "settings",
   "start",
   "details",
   "home",

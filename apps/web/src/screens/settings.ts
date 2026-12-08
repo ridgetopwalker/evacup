@@ -1,4 +1,6 @@
+import { t } from "../i18n/en";
 import { esc } from "../ui/html";
+import { rowHtml } from "../ui/rows";
 import { backHeader, phoneShell, type FrameOpts } from "./shell";
 import {
   detectUnitsFromLocale,
@@ -24,9 +26,15 @@ export function settingsScreen(frame: FrameOpts, backHref = "#/nav"): string {
         } /><span>${esc(o.label)}</span></label>`,
     )
     .join("");
+  const areasRow = rowHtml({
+    tone: "maps",
+    icon: "download",
+    label: t("area.downloads.title"),
+    href: "#/areas?from=settings",
+  });
   return phoneShell({
     frame,
     top: backHeader(backHref, frame),
-    body: `<div class="body"><h1 class="h-status page-title-tight">Settings</h1><fieldset class="settings-units" data-settings-units><legend>Distance units</legend>${rows}</fieldset></div>`,
+    body: `<div class="body"><h1 class="h-status page-title-tight">Settings</h1><fieldset class="settings-units" data-settings-units><legend>Distance units</legend>${rows}</fieldset><div class="acc-stack settings-links" data-settings-areas>${areasRow}</div></div>`,
   });
 }

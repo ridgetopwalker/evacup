@@ -242,6 +242,57 @@ export const en = {
   distantHazardText: "Hazard: Distant tsunami warning.",
   distantGoNowAdvice:
     "Go to high ground or inland now. Follow official instructions. The reported arrival window is shown as information only.",
+  // Multi-area download manager, delete, and far-from-assembly-areas copy (Lawyer 2026-12-06, verbatim).
+  "area.downloads.title": "Downloaded areas",
+  "area.downloads.row": "{areaName} · {size}",
+  "area.downloads.dataFrom": "Data from {date}",
+  "area.downloads.inUse": "In use",
+  "area.downloads.totalOne": "1 area · {total} on this device",
+  "area.downloads.totalMany": "{n} areas · {total} on this device",
+  "area.downloads.downloadAnother": "Download another area",
+  "area.downloads.progress": "Downloading {areaName}… {percent}%",
+  "area.downloads.keepOpen": "Keep EvacUp open until this finishes.",
+  "area.downloads.done":
+    "{areaName} is downloaded. Maps, points and directions for this area now work without internet. Official alerts still need a connection.",
+  "area.downloads.failed": "Download didn't finish. Nothing was saved.",
+  "area.downloads.tryAgain": "Try again",
+  "area.downloads.signatureFailed":
+    "EvacUp couldn't verify this download, so it didn't use it. Nothing was saved. Try again, or try on a different network.",
+  "area.downloads.notEnoughSpace":
+    "Not enough space on this device. {areaName} needs about {size}. Free up space or delete an area you don't need, then try again.",
+  "area.downloads.offline": "You're offline. Connect to the internet to download {areaName}.",
+  "area.downloads.connectionLost":
+    "Connection lost. Nothing was saved. Try again when you're back online.",
+  "area.downloads.partOfAreaMap": "Part of {areaName} map",
+  "area.downloads.saveNearbyStub":
+    "PENDING LAWYER: save nearby areas automatically option (disabled stub)",
+  "area.delete.action": "Delete",
+  "area.delete.confirmTitle": "Delete {areaName}?",
+  "area.delete.confirmBody":
+    "EvacUp won't have maps, points or directions for this area until you download it again. You'll need internet to do that.",
+  "area.delete.confirmActive": "You're using this area now.",
+  "area.delete.confirmOnly": "This is your only downloaded area.",
+  "area.delete.cancel": "Cancel",
+  "area.delete.directionsActive": "Stop directions before deleting this area.",
+  "area.delete.deletedActiveNotice":
+    "{areaName} was deleted. Choose an area to keep using EvacUp.",
+  "area.delete.deletedLastNotice":
+    "{areaName} was deleted. Download an area to see maps, points and directions.",
+  "area.farFromAssemblyPoint.title": "You may be outside your downloaded areas",
+  "area.farFromAssemblyPoint.body":
+    "The closest assembly area in your downloaded areas is {d} away, straight line. If you're somewhere else now, download the area you're in.",
+  "area.farFromAssemblyPoint.bodyOffline":
+    "The closest assembly area in your downloaded areas is {d} away, straight line. You're offline, so you can't download an area right now.",
+  "area.farFromAssemblyPoint.privacy":
+    "EvacUp checks this on your device. Your location isn't sent anywhere.",
+  "area.farFromAssemblyPoint.official":
+    "If you feel strong or long shaking or get an official warning, go to high ground or inland now. Follow official instructions.",
+  "area.farFromAssemblyPoint.downloadArea": "Download an area",
+  "area.farFromAssemblyPoint.notNow": "Not now",
+  "area.farFromAssemblyPoint.nearOther": "You seem to be near {areaName}, which is downloaded.",
+  "area.farFromAssemblyPoint.switchTo": "Switch to {areaName}",
+  "area.farFromAssemblyPoint.cellFlag":
+    "PENDING LAWYER: route start is in an area far from an assembly point",
 } as const;
 
 export type StringKey = keyof typeof en;

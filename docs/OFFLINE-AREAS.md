@@ -160,3 +160,23 @@ export function createAreaDownloads(deps: {
    - `baseUrl` is now checked against `expectedOrigin` (new optional field on `AreaDownloadsDeps`) or `globalThis.location.origin` when present.
    - Unlisted `attribution.json` is stored and counted only if it parses as a non-HTML JSON object/array.
    - Payload files stream directly into the staging cache with chunk-level `onProgress` reporting, and `CachePackSource.getRange` uses `Blob.slice` when available.
+
+---
+
+## 6. C1 UI (Multi-Area Download Manager, Picker, and Far-From Banner)
+
+C1 builds the browser UI on top of the A3 data layer (`apps/web/src/offline/`):
+
+- **Download manager (`#/areas`):** Reachable from Settings (`apps/web/src/screens/settings.ts`) and the area picker (`apps/web/src/area/areaUi.ts`). Lists all verified downloaded areas with per-area formatted sizes (`formatPackSize`), `"Data from {date}"` (formatted in UTC from `DownloadedArea.builtAt`), an `"In use"` tag on the active area, total device storage (`totalBytes()`), `"Download another area"` catalog expansion, streaming progress with `AbortController` cancel, and verbatim Lawyer-cleared error copy for every `AreaDownloadErrorCode`. On app start, `downloads.cleanup()` runs once fire-and-forget (errors swallowed).
+- **Delete flow (`apps/web/src/area/downloadsUi.ts`):** Uses `role="alertdialog"` with focus trap, `Escape = Cancel`, **Cancel** as default with initial focus, and destructive styling on **Delete**. While directions are running (`isNavActive()` in `apps/web/src/tabs/navSession.ts`), Delete is disabled for the area in use with `"Stop directions before deleting this area."`. Deleting the active area clears `evacup.area.v2` and `evacup.area.v1`, invokes `onActiveRemoved` once, and routes to `#/area` with the appropriate Lawyer notice.
+- **Registry v3, picker, GPS -> area, and lineage migration (`apps/web/src/area/areaRegistry.ts`, `apps/web/src/adapter/browserPack.ts`):** `packs/index.json` is fetched with a plain GET carrying no coordinates, no query parameters, and no downloaded area IDs (legacy `{ bundledDir }` remains supported). Pickable places are listed A–Z once with `"Part of {areaName} map"` sub-line; label-only places are excluded from the picker. GPS -> area matching runs strictly on device across all catalog footprints with geodesic overlap tie-break. Stored selections migrate from `evacup.area.v1` to `evacup.area.v2` (`{ areaId, placeId, source }`) via `lineage`.
+- **Per-area credits (`apps/web/src/adapter/packCredits.ts`, `apps/web/src/screens/credits.ts`):** Each downloaded area keeps its own attribution and disclaimers (DOGAMI/ODbL for OR; DS-22 and `"Approximate location"` for WA). Credits are never merged across areas, and a deleted area's credits disappear only after `downloads.remove()` resolves.
+- **Keep active area offline / Save nearby stub:** Active areas load via `downloads.packSource(areaId)` through `createPackReader(..., { verifySignature, allowUnsigned: false })` on every load. The `"save nearby areas"` option is stubbed and disabled behind `ENABLE_SAVE_NEARBY_STUB = false`.
+
+### Far-from threshold (for Lawyer)
+
+- **Constant:** `FAR_FROM_ASSEMBLY_AREA_M`
+- **Value:** `10_000` (10,000 **metres**, approximately 6.2 miles; marked `PROPOSED (product call for Sean; Lawyer will check before public release)`).
+- **Where defined and used:** Defined and exported from one place, `apps/web/src/area/farFromBanner.ts`, and evaluated in `evaluateFarFromBanner()`. It compares the straight-line geodesic distance (`haversineDistance`) from the user's current fix to the nearest assembly point across **downloaded areas only**, computed strictly on device. Distance `{d}` is formatted with the user's existing `nav/units` preference (`formatDistance`).
+- **Behavior:** Non-blocking inline banner (never `role="alertdialog"`, never a modal, never blocks GO NOW or directions). `"Not now"` dismisses it for the current session only (`sessionStorage` key `evacup.area.farFromDismissed.v1`; never `localStorage`).
+- **How to change it:** Update the single exported constant `FAR_FROM_ASSEMBLY_AREA_M` (in metres) in `apps/web/src/area/farFromBanner.ts`. No other file duplicates this threshold.
