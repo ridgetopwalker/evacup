@@ -1,4 +1,5 @@
 import { t } from "../i18n/en";
+import type { AreaCreditsEntry } from "../adapter/packCredits";
 import type { MapPackStatus } from "../adapter/types";
 import { esc } from "../ui/html";
 import { backHeader, phoneShell, type FrameOpts } from "./shell";
@@ -24,22 +25,48 @@ function urlsHtml(urls: string[] | undefined): string {
 }
 
 
-/** Show a DOGAMI disclaimer as DOGAMI's own words. The disclaimer text itself is unchanged. */
-function dogamiFineprint(fineprint: string | undefined): string {
+/** Show a DOGAMI disclaimer as DOGAMI's own words. WA/non-DOGAMI disclaimers stay unprefixed. */
+function areaFineprint(fineprint: string | undefined, isWa = false): string {
   if (!fineprint) return "";
-  const quoted = /dogami/i.test(fineprint) ? `DOGAMI: "${fineprint}"` : fineprint;
-  return `<p class="fineprint" data-dogami-disclaimer>${esc(quoted)}</p>`;
+  if (isWa || !/dogami/i.test(fineprint)) {
+    return `<p class="fineprint" data-area-disclaimer>${esc(fineprint)}</p>`;
+  }
+  return `<p class="fineprint" data-dogami-disclaimer>${esc(`DOGAMI: "${fineprint}"`)}</p>`;
 }
 
-export function aboutScreen(frame: FrameOpts, backHref = "#/home", pack?: MapPackStatus, licencesHref?: string): string {
+function downloadedAreaCreditsHtml(entries: readonly AreaCreditsEntry[]): string {
+  return entries
+    .map((entry) => {
+      const isWa = entry.disclaimerSet === "wadnr-wa" || entry.zoneSemantics === "modeled-inundation";
+      const sections = entry.credits
+        .map((s) => section(s.heading, s.paragraphs, urlsHtml(s.urls) + areaFineprint(s.fineprint, isWa)))
+        .join("");
+      return `<section class="credits-area-block" data-area-credits="${esc(entry.areaId)}"${
+        entry.disclaimerSet ? ` data-disclaimer-set="${esc(entry.disclaimerSet)}"` : ""
+      }><h2 class="credits-area-heading">${esc(entry.areaName)}</h2>${sections}${
+        entry.syntheticNote ? `<p class="fineprint" data-synthetic-note>${esc(entry.syntheticNote)}</p>` : ""
+      }</section>`;
+    })
+    .join("");
+}
+
+export function aboutScreen(
+  frame: FrameOpts,
+  backHref = "#/home",
+  pack?: MapPackStatus,
+  licencesHref?: string,
+  downloadedAreaCredits?: readonly AreaCreditsEntry[],
+): string {
   const packSections =
-    pack?.credits?.length
-      ? pack.credits
-          .map((s) =>
-            section(s.heading, s.paragraphs, urlsHtml(s.urls) + dogamiFineprint(s.fineprint)),
-          )
-          .join("")
-      : "";
+    downloadedAreaCredits && downloadedAreaCredits.length > 0
+      ? downloadedAreaCreditsHtml(downloadedAreaCredits)
+      : pack?.credits?.length
+        ? pack.credits
+            .map((s) =>
+              section(s.heading, s.paragraphs, urlsHtml(s.urls) + areaFineprint(s.fineprint)),
+            )
+            .join("")
+        : "";
   const aboutParas = [pack?.nonAffiliation || t("creditsAbout"), pack?.contact || t("creditsContact")];
   const synthetic = pack?.syntheticNote || (pack ? undefined : t("creditsSyntheticNote"));
   const packDetails = pack

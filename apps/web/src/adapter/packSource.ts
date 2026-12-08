@@ -1,4 +1,5 @@
 import type { PackSource } from "@evacup/core";
+import type { AreaDownloads } from "../offline/areaDownloads";
 
 export function memoryPackSource(files: Record<string, Uint8Array>): PackSource {
   return {
@@ -33,4 +34,20 @@ export function httpPackSource(baseUrl: string): PackSource {
       return buf;
     },
   };
+}
+
+/**
+ * Resolve a PackSource for a downloaded area via the A3 AreaDownloads API
+ * (never directly by cache name). Falls back to HTTP only when the area is not
+ * downloaded and a fallbackBaseUrl is provided.
+ */
+export function resolveAreaPackSource(
+  areaId: string,
+  downloads: Pick<AreaDownloads, "packSource"> | undefined,
+  fallbackBaseUrl?: string,
+): PackSource {
+  const cached = downloads?.packSource(areaId);
+  if (cached) return cached;
+  if (fallbackBaseUrl) return httpPackSource(fallbackBaseUrl);
+  throw new Error("Pack source unavailable for area " + areaId);
 }

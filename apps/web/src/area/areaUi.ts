@@ -33,18 +33,22 @@ export function areaPickerScreen(frame: FrameOpts, o: {
   first: boolean;
   reason?: LocationStatus;
   busy: boolean;
+  deletedNotice?: string;
 }): string {
   const reason = o.reason && o.reason in reasons ? reasons[o.reason as keyof typeof reasons] : undefined;
   const retry = button("read", o.busy ? c.C5 : o.reason === "outside" ? c.C16 : reason ? c.C15 : c.C3,
     o.reason !== "denied" && o.reason !== "outside", o.busy ? spinner : locateIcon(), o.busy);
+  const deletedNoticeHtml = o.deletedNotice
+    ? `<div class="area-reason area-deleted-notice" role="status" data-area-deleted-notice>${icon("info")}<div>${esc(o.deletedNotice)}</div></div>`
+    : "";
   return phoneShell({
     frame,
     top: `<header class="area-heading">${o.back ? `<a class="area-back" href="${esc(o.back)}" aria-label="${esc(t("back"))}">${icon("back")}</a>` : ""}<h1>${esc(c.C1)}</h1></header>`,
-    body: `<div class="body area-picker"><div data-area-picker-suggestion></div>${reason
+    body: `<div class="body area-picker">${deletedNoticeHtml}<div data-area-picker-suggestion></div>${reason
       ? `<div class="area-reason" role="status">${icon("info")}<div><strong>${esc(reason[0])}</strong><div>${esc(reason[1])}</div></div></div>`
       : o.first ? `<p class="area-intro">${esc(c.C2)}</p>` : ""}<div class="area-actions">${o.reason === "denied" ? button("instructions", c.C14, false, icon("info")) : ""}${retry}</div>${
       o.first && !reason && !o.busy ? `<p class="area-note">${icon("info", 18)}<span>${esc(c.C4)}</span></p>` : ""
-    }<div class="area-search">${searchIcon}<input type="text" role="searchbox" data-area-search aria-label="${esc(c.C17)}" placeholder="${esc(c.C17)}" autocomplete="off"><button type="button" data-area-action="clear" aria-label="${esc(c.C25)}" hidden>×</button></div><p class="area-note">${lockIcon}<span>${esc(c.C18)}</span></p><div class="sr-only" role="status" aria-live="polite" data-area-search-status></div><div data-area-results></div></div>`,
+    }<div class="area-search">${searchIcon}<input type="text" role="searchbox" data-area-search aria-label="${esc(c.C17)}" placeholder="${esc(c.C17)}" autocomplete="off"><button type="button" data-area-action="clear" aria-label="${esc(c.C25)}" hidden>×</button></div><p class="area-note">${lockIcon}<span>${esc(c.C18)}</span></p><div class="sr-only" role="status" aria-live="polite" data-area-search-status></div><div data-area-results></div><div class="area-manager-entry"><a class="area-button" href="#/areas?from=area" data-areas-link>${esc(t("area.downloads.title"))}</a></div></div>`,
   });
 }
 

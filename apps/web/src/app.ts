@@ -1,4 +1,4 @@
-import { t } from "./i18n/en";
+import { en, t } from "./i18n/en";
 import type { EvacCoreAdapter, EvacPoint, LngLat, MapLayerData, RouteView, ScenarioId, WeatherView } from "./adapter/types";
 import { GPS_FLOOD_FIXTURE_LOCATION, GPS_FLOOD_ZONE_PACK, GPS_NOT_LOW_LYING_PACK } from "./adapter/floodFixtures";
 import { toLowLyingAnswer } from "./adapter/floodDistant";
@@ -33,8 +33,14 @@ import type { NavToast } from "./screens/nav";
 import { distanceDirectionText, sortNearestFirst } from "./tabs/pointsFix";
 import { coordinates, createLocationSource, type DeviceFix, type LocationStatus } from "./location/locationSource";
 import { areaCopy } from "./area/areaCopy";
+import { createMultiAreaState } from "./area/areaRegistry";
 import { createAreaState, sameArea, type AreaPack, type AreaState } from "./area/areaState";
 import { areaPickerScreen, areaResults, areaSuggestionHtml, closeLocationInstructions, homeAreaHtml, mapAreaHtml, mapLocateHtml, navAreaSuggestion, showLocationInstructions } from "./area/areaUi";
+import { downloadedAreasScreen, mountDownloadManager, type CatalogDownloadItem, type DownloadManagerHandle } from "./area/downloadsUi";
+import { dismissFarFromBanner, evaluateFarFromBanner, farFromBannerHtml, type DownloadedAreaLocationInfo } from "./area/farFromBanner";
+import type { CatalogArea } from "./adapter/packAssets";
+import type { AreaCreditsEntry } from "./adapter/packCredits";
+import type { AreaDownloads } from "./offline/areaDownloads";
 import type { PracticeTools } from "./testing/practiceTools";
 import { bindDangerZoneToggles, registerDangerZoneMap, syncDangerZoneToggles, unregisterDangerZoneMap } from "./ui/dangerZoneToggle";
 import { bindLiveNav, bindVoiceToggle, type LiveNavSession, type NavFixDetail } from "./nav/liveNav";
@@ -171,6 +177,7 @@ function titleFor(name: string): string {
   const t: Record<string, string> = {
     home: "EvacUp",
     area: `${areaCopy.C1} · EvacUp`,
+    areas: `${en["area.downloads.title"]} · EvacUp`,
     go: "GO · EvacUp",
     "go-now": "GO NOW · EvacUp",
     nav: "Route to high ground · EvacUp",
@@ -221,10 +228,29 @@ function clearLegacyNavChrome(): void {
   }
 }
 
+export interface CreateAppOpts {
+  desktopMinWidth?: number;
+  areaDownloads?: AreaDownloads;
+  areaCatalog?: readonly CatalogArea[];
+  downloadCatalog?: readonly CatalogDownloadItem[];
+  onSelectArea?: (areaId: string) => void | Promise<void>;
+  onAfterAreaRemoved?: (areaId: string, wasActive: boolean) => void | Promise<void>;
+  getDownloadedAssemblyPoints?: () => Promise<readonly DownloadedAreaLocationInfo[]> | readonly DownloadedAreaLocationInfo[];
+  getDownloadedAreaCredits?: () => Promise<readonly AreaCreditsEntry[]>;
+  isOnline?: () => boolean;
+  showSaveNearbyStub?: boolean;
+}
+
 /** Create the PWA app. `render` is token-cancelled so a stale route or map does not overwrite a newer one. */
-export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { desktopMinWidth?: number }): AppHandle {
+export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: CreateAppOpts): AppHandle {
   const desktopMin = opts?.desktopMinWidth ?? DESKTOP_MIN_WIDTH;
+  if (opts?.areaDownloads) {
+    // Fire-and-forget startup cleanup of orphaned staging/uncommitted caches (A3 API rule).
+    void opts.areaDownloads.cleanup().catch(() => undefined);
+  }
   let unmountMap: (() => void) | null = null;
+  let downloadManager: DownloadManagerHandle | null = null;
+  let deletedAreaNotice: string | undefined;
   let liveNav: LiveNavSession | null = null;
   let setMapVisibility: ((v: LayerVisibility) => void) | null = null;
   let renderSeq = 0;
@@ -263,7 +289,12 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
   let refreshAreaUi = () => {};
   let refreshToolsUi = () => {};
 
-  const locationSource = createLocationSource((fix) => isOutsidePackBounds(fix.lat, fix.lon, packBounds));
+  const locationSource = createLocationSource((fix) => {
+    if (opts?.areaCatalog && opts.areaCatalog.length > 0) {
+      return opts.areaCatalog.every((entry) => isOutsidePackBounds(fix.lat, fix.lon, entry.bounds));
+    }
+    return isOutsidePackBounds(fix.lat, fix.lon, packBounds);
+  });
   const stopAreaFixes = locationSource.subscribe((result) => {
     if (result.status === "granted") browseOutside = false;
     area?.accept(result);
@@ -365,16 +396,32 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
   let showInstructionsOnRender = false;
   const onAreaAction = (event: Event) => {
     const target = (event.target as HTMLElement | null)?.closest<HTMLElement>(import.meta.env.VITE_TEST_TOOLS === "1"
-      ? "[data-area-action], [data-area-pick], [data-drive-action]" : "[data-area-action], [data-area-pick]");
+      ? "[data-area-action], [data-area-pick], [data-far-action], [data-drive-action]" : "[data-area-action], [data-area-pick], [data-far-action]");
     if (!target || !currentRoute || !area) return;
+    if (target.dataset.farAction === "dismiss") {
+      dismissFarFromBanner();
+      root.querySelector("[data-far-from-banner]")?.remove();
+      return;
+    }
+    if (target.dataset.farAction === "switch") {
+      const nextAreaId = target.dataset.farAreaId;
+      if (nextAreaId) {
+        const match = area.options.find((o) => o.packId === nextAreaId);
+        if (match) area.select(match, "chosen");
+        void Promise.resolve(opts?.onSelectArea?.(nextAreaId)).then(() => render());
+      }
+      return;
+    }
     if (target.dataset.areaPick !== undefined) {
       const choice = area.options[Number(target.dataset.areaPick)];
       if (!choice) return;
       requestVersion += 1;
       skipNextQuietRead = areaBusy;
       areaBusy = false;
+      deletedAreaNotice = undefined;
       browseOutside = locationSource.current()?.status === "outside";
       area.select(choice, "chosen");
+      void opts?.onSelectArea?.(choice.packId);
       closePicker();
     }
     if (import.meta.env.VITE_TEST_TOOLS === "1" && target.dataset.driveAction) tools?.action(target.dataset.driveAction);
@@ -579,13 +626,15 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     const pack = await packPromise;
     if (seq !== renderSeq || destroyed) return;
     packBounds = pack.bounds;
-    area ??= createAreaState(pack);
+    area ??= opts?.areaCatalog && opts.areaCatalog.length > 0
+      ? createMultiAreaState(opts.areaCatalog)
+      : createAreaState(pack);
     if (!area.selected()) {
-      if (route.name !== "area") {
+      if (route.name !== "area" && route.name !== "areas") {
         history.replaceState(null, "", `#/area${scenarioQuery(route.scenario, false)}`);
         route = { ...route, name: "area", practice: false, from: undefined };
       }
-      if (!requiredGuard) {
+      if (!requiredGuard && route.name === "area") {
         history.pushState(null, "", location.href);
         requiredGuard = true;
         window.addEventListener("popstate", guardArea);
@@ -661,12 +710,47 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     let mapFocus: EvacPoint | undefined;
     let finding: EvacPoint | undefined;
     let chooser: { points: EvacPoint[]; from: "start" | "nav" | "details"; alertActive: boolean; nearestId: string | undefined; activeId: string | undefined; scenario: ScenarioId; practice: boolean } | undefined;
+    let farFromHtml = "";
+    let areasInitialList: Awaited<ReturnType<AreaDownloads["list"]>> = [];
+    let areasInitialTotal = 0;
     switch (route.name) {
       case "area": {
         alert = reconciledAlert ?? await getAlert();
         const back = area.selected()
           ? areaBack ?? `#/${route.from === "map" ? "map" : "home"}${scenarioQuery(route.scenario, practice)}` : undefined;
-        html = areaPickerScreen(frame, { back, first: !area.selected(), reason: areaReason, busy: areaBusy });
+        html = areaPickerScreen(frame, {
+          back,
+          first: !area.selected(),
+          reason: areaReason,
+          busy: areaBusy,
+          deletedNotice: deletedAreaNotice,
+        });
+        break;
+      }
+      case "areas": {
+        alert = reconciledAlert ?? await getAlert();
+        const areasBack =
+          route.from === "settings"
+            ? "#/settings"
+            : route.from === "area" || !area.selected()
+              ? "#/area"
+              : `#/home${scenarioQuery(route.scenario, practice)}`;
+        areasInitialList = opts?.areaDownloads ? await opts.areaDownloads.list() : [];
+        areasInitialTotal = opts?.areaDownloads ? await opts.areaDownloads.totalBytes() : 0;
+        const catalogItems: readonly CatalogDownloadItem[] =
+          opts?.downloadCatalog ??
+          (opts?.areaCatalog ?? []).map((a) => ({ areaId: a.areaId, name: a.name, dir: a.dir, bytes: a.bytes }));
+        html = downloadedAreasScreen(frame, {
+          backHref: areasBack,
+          downloaded: areasInitialList,
+          totalBytes: areasInitialTotal,
+          activeAreaId: area.selected()?.packId,
+          directionsActive: isNavActive(),
+          catalog: catalogItems,
+          catalogOpen: false,
+          inProgress: [],
+          showSaveNearbyStub: opts?.showSaveNearbyStub,
+        });
         break;
       }
       case "home":
@@ -685,6 +769,17 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         // Warning ended (cancelled or downgraded to no alert): clear the stored arrival.
         if (stored && !arrival && alert.kind === "none-fresh") clearArrival();
         const ac = areaChrome();
+        if (opts?.getDownloadedAssemblyPoints) {
+          const fixNow = currentFix();
+          const downloadedLocations = await opts.getDownloadedAssemblyPoints();
+          const evalResult = evaluateFarFromBanner({
+            fix: fixNow,
+            activeAreaId: area.selected()?.packId,
+            downloadedAreas: downloadedLocations,
+            online: opts.isOnline?.(),
+          });
+          farFromHtml = farFromBannerHtml(evalResult);
+        }
         html = homeTabScreen(frame, { alert, arrival, scenario, practice, homeRows: homeDecision.rows, warningDecision,
           areaName: ac?.area.display,
           areaHtml: ac ? homeAreaHtml({ ...ac, zone: locationZone ?? homeZone }, mapHref, warningTakeover) : undefined,
@@ -922,18 +1017,21 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
         );
         break;
       case "about":
-      case "credits":
+      case "credits": {
         alert = reconciledAlert ?? await getAlert();
+        const areaCredits = opts?.getDownloadedAreaCredits ? await opts.getDownloadedAreaCredits() : undefined;
         html = withTabChrome(
           aboutScreen(
             frame,
             aboutBackHref(route),
             await core.getMapPack(),
             `#/licences${scenarioQuery(route.scenario, practice, route.from === "more" ? { from: "more" } : {})}`,
+            areaCredits,
           ),
           chromeBarsHtml(route.from === "more" ? "more" : null, alert, route.scenario, practice),
         );
         break;
+      }
       case "licences":
         alert = reconciledAlert ?? await getAlert();
         html = withTabChrome(
@@ -1000,6 +1098,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
     if (seq !== renderSeq || destroyed) return;
     clearDestinationDialog();
     clearMap();
+    downloadManager?.destroy();
+    downloadManager = null;
     if (route.name !== "nav" && (!isNavActive() || !["details", "choose"].includes(route.name))) clearNavigationWatch();
     const alertState: AlertState = alert ?? { kind: "none-fresh", fresh: true, alertId: null, eventName: "", issuerLine: "" };
     area.setOfficial(isOfficialAlert(alertState.kind));
@@ -1013,6 +1113,42 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       : officialAlertBannerHtml(alertState, route.scenario, practice, { compact: route.name === "nav" || route.name === "details" });
     root.innerHTML = testBannerFlowHtml(showBanner) + (import.meta.env.VITE_TEST_TOOLS === "1" && tools ? '<div data-practice-demo></div>' : "") + officialBanner + html
       + '<div class="sr-only" role="status" aria-live="polite" data-area-suggestion-status></div>';
+    if (farFromHtml) {
+      const homeAreaSlot = root.querySelector<HTMLElement>("[data-home-area]");
+      if (homeAreaSlot) homeAreaSlot.insertAdjacentHTML("afterend", farFromHtml);
+      else root.querySelector<HTMLElement>("#stage > .body")?.insertAdjacentHTML("afterbegin", farFromHtml);
+    }
+    if (route.name === "areas" && opts?.areaDownloads) {
+      const areasBack =
+        route.from === "settings"
+          ? "#/settings"
+          : route.from === "area" || !area.selected()
+            ? "#/area"
+            : `#/home${scenarioQuery(route.scenario, practice)}`;
+      const catalogItems: readonly CatalogDownloadItem[] =
+        opts.downloadCatalog ??
+        (opts.areaCatalog ?? []).map((a) => ({ areaId: a.areaId, name: a.name, dir: a.dir, bytes: a.bytes }));
+      const host = root.querySelector<HTMLElement>("#stage") ?? root;
+      downloadManager = mountDownloadManager({
+        host,
+        frame,
+        backHref: areasBack,
+        downloads: opts.areaDownloads,
+        catalog: catalogItems,
+        activeAreaId: () => area?.selected()?.packId,
+        isDirectionsRunning: () => isNavActive(),
+        initialDownloaded: areasInitialList,
+        initialTotalBytes: areasInitialTotal,
+        showSaveNearbyStub: opts.showSaveNearbyStub,
+        onAfterRemove: (removedAreaId, wasActive) => opts.onAfterAreaRemoved?.(removedAreaId, wasActive),
+        onActiveDeleted: (noticeText) => {
+          deletedAreaNotice = noticeText;
+          area?.clearSelected();
+          navigateHash("#/area", true);
+        },
+      });
+      void downloadManager.refresh();
+    }
     const phone = root.querySelector<HTMLElement>("#stage");
     const mapChrome = root.querySelector<HTMLElement>(".tab-map");
     const navChrome = root.querySelector<HTMLElement>(".route-map, .desk-map-full");
@@ -1369,6 +1505,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       if (seq !== renderSeq) return;
       clearDestinationDialog();
       clearMap();
+      downloadManager?.destroy();
+      downloadManager = null;
       clearNavigationWatch();
       document.body.classList.add("has-test-banner");
       root.innerHTML =
@@ -1421,6 +1559,8 @@ export function createApp(root: HTMLElement, core: EvacCoreAdapter, opts?: { des
       tabsCleanup = null;
       clearDestinationDialog();
       clearMap();
+      downloadManager?.destroy();
+      downloadManager = null;
       clearNavigationWatch();
     },
   };

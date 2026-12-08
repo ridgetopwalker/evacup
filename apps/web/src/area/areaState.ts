@@ -172,6 +172,17 @@ export function createAreaState(pack: AreaPack) {
       suggestion = undefined;
       accept({ status: "unavailable" });
     },
+    clearSelected() {
+      selected = undefined;
+      suggestion = undefined;
+      streak = 0;
+      next = undefined;
+      try {
+        localStorage.removeItem(AREA_STORAGE_KEY);
+      } catch {
+        /* Storage is optional. */
+      }
+    },
   };
 }
 
