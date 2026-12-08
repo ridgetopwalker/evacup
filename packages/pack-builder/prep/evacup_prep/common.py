@@ -12,10 +12,18 @@ from typing import Any
 
 from .settings import Bounds, ConfigError
 
+# Every prepared coordinate is rounded to 7 decimal places (1e-7 degrees, about 1 cm),
+# so repeated runs give identical bytes and hashes.
 COORD_PRECISION = 7
 _EPS = 1e-10
 _SHAPEFILE_SIDECAR_SUFFIXES: tuple[str, ...] = (".shp", ".shx", ".dbf", ".prj", ".cpg")
 
+# Three number systems are used for geometry:
+# - floats for ordinary clipping of lines;
+# - integers on the 1e-7 degree grid (degrees x 10^7) to validate polygon topology exactly;
+# - Fractions (exact rationals) to clip polygons without rounding error.
+# Exact arithmetic matters because an evacuation zone that silently loses an edge or
+# a hole after rounding would show the wrong area as in or out of the zone.
 Point2D = tuple[float, float]
 IntPoint2D = tuple[int, int]
 FracPoint2D = tuple[Fraction, Fraction]
@@ -27,6 +35,7 @@ class InvalidGeometryError(ValueError):
     """Raised when polygon geometry is invalid or loses topology under quantization."""
 
 
+# Turns -0.0 into 0.0 so it serializes as "0.0", never "-0.0".
 def _clean_zero(value: float) -> float:
     return 0.0 if value == 0.0 else value
 
@@ -100,10 +109,13 @@ def point_in_bounds(lon: float, lat: float, bounds: Bounds) -> bool:
     return west <= lon <= east and south <= lat <= north
 
 
+# Text key for a float position (10 decimals), used to match segment end points.
 def _pos_key(pt: Point2D) -> str:
     return f"{pt[0]:.10f},{pt[1]:.10f}"
 
 
+# Converts via the float's shortest decimal text, so 0.1 becomes exactly 1/10
+# (not the nearest binary value).
 def _float_to_fraction(val: float) -> Fraction:
     return Fraction(str(float(val)))
 
@@ -117,6 +129,8 @@ def _bounds_to_fractions(bounds: Bounds) -> tuple[Fraction, Fraction, Fraction, 
     )
 
 
+# Snaps a ring to the 1/scale grid as exact Fractions, drops repeated consecutive
+# points, and closes the ring if needed.
 def _to_frac_ring(raw_ring: Sequence[Sequence[float]], scale: int) -> list[FracPoint2D]:
     pts = [
         (
@@ -136,10 +150,13 @@ def _to_frac_ring(raw_ring: Sequence[Sequence[float]], scale: int) -> list[FracP
     return deduped
 
 
+# Orientation test (cross product): > 0 when a, b, c turn left (counterclockwise),
+# < 0 when they turn right, 0 when collinear.
 def _frac_orient(a: FracPoint2D, b: FracPoint2D, c: FracPoint2D) -> Fraction:
     return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
 
+# Twice the signed shoelace area: positive for counterclockwise rings.
 def _frac_signed_area2(ring: Sequence[FracPoint2D]) -> Fraction:
     if len(ring) < 4:
         return Fraction(0)
@@ -152,6 +169,7 @@ def _frac_signed_area2(ring: Sequence[FracPoint2D]) -> Fraction:
     return area2
 
 
+# True when pt lies on the closed segment a-b (collinear and within its box).
 def _frac_point_on_segment(pt: FracPoint2D, a: FracPoint2D, b: FracPoint2D) -> bool:
     if _frac_orient(a, b, pt) != 0:
         return False
@@ -172,6 +190,8 @@ def _frac_point_in_ring_status(pt: FracPoint2D, ring: Sequence[FracPoint2D]) -> 
             return "boundary"
         ax, ay = a
         bx, by = b
+        # Ray casting: count edges that cross the horizontal ray going right from pt.
+        # The half-open test (> on both ends) counts a vertex on the ray once.
         if (ay > py) != (by > py):
             lhs = (px - ax) * (by - ay)
             rhs = (py - ay) * (bx - ax)
@@ -195,6 +215,7 @@ def _frac_point_in_polygon_strict(pt: FracPoint2D, rings: Sequence[Sequence[Frac
 # ---------------------------------------------------------------------------
 
 
+# Integer-grid version of _to_frac_ring: coordinates times scale, rounded.
 def _to_int_ring(ring: Sequence[Sequence[float]], scale: int) -> list[IntPoint2D]:
     pts = [(int(round(float(c[0]) * scale)), int(round(float(c[1]) * scale))) for c in ring]
     if not pts:
@@ -208,10 +229,12 @@ def _to_int_ring(ring: Sequence[Sequence[float]], scale: int) -> list[IntPoint2D
     return deduped
 
 
+# Integer orientation test; same sign meaning as _frac_orient.
 def _int_orient(a: IntPoint2D, b: IntPoint2D, c: IntPoint2D) -> int:
     return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
 
+# Twice the signed area of an integer ring (counterclockwise positive).
 def _int_signed_area2(ring: Sequence[IntPoint2D]) -> int:
     if len(ring) < 4:
         return 0
@@ -224,6 +247,7 @@ def _int_signed_area2(ring: Sequence[IntPoint2D]) -> int:
     return area2
 
 
+# True when the integer point lies on the closed segment a-b.
 def _int_point_on_segment(pt: IntPoint2D, a: IntPoint2D, b: IntPoint2D) -> bool:
     if _int_orient(a, b, pt) != 0:
         return False
@@ -238,6 +262,7 @@ def _int_segments_relation(
 ) -> tuple[str, IntPoint2D | None]:
     """Classify relationship between closed segments ``a1-a2`` and ``b1-b2`` exactly."""
     if (
+        # Quick reject: the segments' bounding boxes do not overlap.
         max(a1[0], a2[0]) < min(b1[0], b2[0])
         or max(b1[0], b2[0]) < min(a1[0], a2[0])
         or max(a1[1], a2[1]) < min(b1[1], b2[1])
@@ -250,6 +275,7 @@ def _int_segments_relation(
     o3 = _int_orient(b1, b2, a1)
     o4 = _int_orient(b1, b2, a2)
 
+    # Both of b's ends are on a's line: compare the projections on one axis.
     if o1 == 0 and o2 == 0:
         axis = 0 if a1[0] != a2[0] else 1
         lo_a, hi_a = (a1[axis], a2[axis]) if a1[axis] <= a2[axis] else (a2[axis], a1[axis])
@@ -263,6 +289,7 @@ def _int_segments_relation(
             return ("endpoint-touch", touch)
         return ("disjoint", None)
 
+    # Each segment's ends are strictly on opposite sides of the other: an X crossing.
     if ((o1 > 0 and o2 < 0) or (o1 < 0 and o2 > 0)) and ((o3 > 0 and o4 < 0) or (o3 < 0 and o4 > 0)):
         return ("proper-cross", None)
 
@@ -271,6 +298,7 @@ def _int_segments_relation(
     if a2 == b1 or a2 == b2:
         return ("endpoint-touch", a2)
 
+    # One segment's end lies inside the other ("T" contact).
     if o1 == 0 and _int_point_on_segment(b1, a1, a2):
         return ("t-touch", b1)
     if o2 == 0 and _int_point_on_segment(b2, a1, a2):
@@ -294,6 +322,7 @@ def _int_point_in_ring_status(pt: IntPoint2D, ring: Sequence[IntPoint2D]) -> str
             return "boundary"
         ax, ay = a
         bx, by = b
+        # Same half-open ray-casting rule as the Fraction version.
         if (ay > py) != (by > py):
             lhs = (px - ax) * (by - ay)
             rhs = (py - ay) * (bx - ax)
@@ -338,6 +367,8 @@ def _validate_simple_int_ring(ring: Sequence[IntPoint2D], *, label: str) -> None
         )
 
     # Check consecutive edges for 180-degree spikes (collinear backtracking)
+    # A vertex where the ring doubles straight back on itself (collinear and
+    # reversing direction) is a zero-width spike.
     for i in range(n):
         prev_pt = ring[(i - 1) % n]
         curr_pt = ring[i]
@@ -354,6 +385,9 @@ def _validate_simple_int_ring(ring: Sequence[IntPoint2D], *, label: str) -> None
 
     # Sweep-line check for non-adjacent segment intersections (catches bow-ties, figure-8s, etc.)
     segs = _ring_segments_indexed(ring)
+    # Segments are sorted by min x, so the inner loop can stop at the first one that
+    # starts right of this segment's max x. Neighbouring edges (diff 1, or first and
+    # last) always share a vertex and are skipped.
     for pos, (min_x_a, max_x_a, min_y_a, max_y_a, idx_a, a1, a2) in enumerate(segs):
         for min_x_b, _max_x_b, min_y_b, max_y_b, idx_b, b1, b2 in segs[pos + 1 :]:
             if min_x_b > max_x_a:
@@ -389,6 +423,8 @@ def _check_ring_pair_topology(
     contacts: set[IntPoint2D] = set()
     j_start = 0
     for min_x_a, max_x_a, min_y_a, max_y_a, _idx_a, a1, a2 in segs_a:
+        # Skip b segments that end left of this a segment; later a segments start
+        # even further right, so these can never match again.
         while j_start < len(segs_b) and segs_b[j_start][1] < min_x_a:
             j_start += 1
         for min_x_b, _max_x_b, min_y_b, max_y_b, _idx_b, b1, b2 in segs_b[j_start:]:
@@ -416,6 +452,8 @@ def _validate_quantized_polygon_rings(
         raise InvalidGeometryError(f"{context}: polygon has no rings")
     exterior = int_rings[0]
     _validate_simple_int_ring(exterior, label=f"{context} exterior ring")
+    # Doubling the ring's coordinates lets edge midpoints ((p + q) on the doubled
+    # grid) be tested with integers instead of halves.
     doubled_ext = [(p[0] * 2, p[1] * 2) for p in exterior]
 
     holes = int_rings[1:]
@@ -427,6 +465,8 @@ def _validate_quantized_polygon_rings(
             hole,
             context=f"{h_label} crosses or shares an edge with exterior ring",
         )
+        # One touching point between a hole and the exterior is allowed; two or more
+        # would cut the polygon into pieces.
         if len(contacts) > 1:
             raise InvalidGeometryError(
                 f"{h_label} touches exterior ring at {len(contacts)} points after quantization; "
@@ -436,6 +476,8 @@ def _validate_quantized_polygon_rings(
             status = _int_point_in_ring_status(pt, exterior)
             if status == "outside":
                 raise InvalidGeometryError(f"{h_label} lies outside exterior ring")
+        # Vertices may touch the exterior, but every edge midpoint must be strictly
+        # inside, so no hole edge runs along or outside the exterior.
         for idx in range(1, len(hole)):
             mid2 = (hole[idx - 1][0] + hole[idx][0], hole[idx - 1][1] + hole[idx][1])
             mid_status = _int_point_in_ring_status(mid2, doubled_ext)
@@ -445,6 +487,8 @@ def _validate_quantized_polygon_rings(
                     "repair geometry with GEOS/Shapely make_valid"
                 )
 
+    # Each pair of holes may touch at one point at most, and neither may sit inside
+    # the other (tested with the midpoint of its first edge).
     for i in range(len(holes)):
         h1 = holes[i]
         doubled_h1 = [(p[0] * 2, p[1] * 2) for p in h1]
@@ -489,6 +533,8 @@ def _ring_has_subsegment_in_polygon_interior(
 ) -> bool:
     """Return True iff any open sub-segment of ``ring_src`` enters the filled interior of ``poly_dst``."""
     doubled_dst = [[(p[0] * 2, p[1] * 2) for p in r] for r in poly_dst]
+    # Split each edge at contact points, then test each piece's midpoint, so a
+    # shared touching point does not count as overlap.
     for idx in range(1, len(ring_src)):
         u = ring_src[idx - 1]
         v = ring_src[idx]
@@ -507,6 +553,7 @@ def _ring_has_subsegment_in_polygon_interior(
     return False
 
 
+# Bounding box (min x, min y, max x, max y) of an integer ring.
 def _int_ring_bbox(ring: Sequence[IntPoint2D]) -> tuple[int, int, int, int]:
     xs = [p[0] for p in ring]
     ys = [p[1] for p in ring]
@@ -522,6 +569,8 @@ def _validate_quantized_multipolygon_components(
     if len(all_int_polys) < 2:
         return
     bboxes = [_int_ring_bbox(poly[0]) for poly in all_int_polys]
+    # Compare every pair of components whose boxes overlap: no crossing or shared
+    # edges, and neither outer ring may enter the other's filled interior.
     for i in range(len(all_int_polys)):
         min_x_i, min_y_i, max_x_i, max_y_i = bboxes[i]
         poly_i = all_int_polys[i]
@@ -683,6 +732,8 @@ def clip_segment_to_bounds(a: Point2D, b: Point2D, bounds: Bounds) -> Segment | 
     return (_pt(start), _pt(end))
 
 
+# Joins consecutive clipped segments into paths; None (outside) ends the current
+# path, and zero-length segments are skipped.
 def _merge_segments(segments: Sequence[Segment | None]) -> list[list[Point2D]]:
     paths: list[list[Point2D]] = []
     current: list[Point2D] | None = None
@@ -778,6 +829,8 @@ def _frac_clip_segment_to_bounds(
     return (_pt(start), _pt(end))
 
 
+# Walks the cycle with a stack; when a vertex repeats, the loop since its first
+# visit is cut off as its own ring. Zero-area loops are dropped.
 def _frac_split_pinched_ring(ring: Sequence[FracPoint2D]) -> list[list[FracPoint2D]]:
     """Decompose a traced closed cycle with repeated vertices into simple closed rings."""
     pts = list(ring[:-1])
@@ -813,6 +866,9 @@ def _frac_turn_sector_and_vec(
     by = a[1] - b[1]
     dx = to[0] - b[0]
     dy = to[1] - b[1]
+    # u: dot product with the backward direction; w: cross product. Sectors in
+    # clockwise order from "straight back": 0 = straight back, 1 = turning clockwise
+    # up to straight ahead, 2 = straight ahead, 3 = the rest of the way round.
     u = dx * bx + dy * by
     w = by * dx - bx * dy
     if w == 0:
@@ -838,6 +894,11 @@ def _frac_turn_is_smaller(
     return (u_l * w_r - w_l * u_r) > 0
 
 
+# Joins directed boundary segments into closed rings with exact arithmetic. At a
+# junction it takes the smallest clockwise turn from the reverse direction (the
+# sharpest left turn), so touching pieces separate. Segments are visited in sorted
+# order so the output never depends on input order. Rings that pinch at a repeated
+# vertex are split into simple rings.
 def _frac_trace_rings(segments: Sequence[FracSegment]) -> list[list[FracPoint2D]]:
     outgoing: dict[FracPoint2D, list[FracSegment]] = {}
     unused: set[FracSegment] = set()
@@ -891,6 +952,8 @@ def _frac_min_inward_ray_hit(
         for idx in range(1, len(ring)):
             px, py = ring[idx - 1]
             qx, qy = ring[idx]
+            # Horizontal ray: intersect with edges that span the ray's y. Edges lying
+            # on the ray count at their end points.
             if ny == 0:
                 if py == qy:
                     if py == oy:
@@ -918,6 +981,7 @@ def _frac_min_inward_ray_hit(
     return best_t
 
 
+# Cheap pre-check: does the polygon's bounding box come within `margin` degrees of the bounds?
 def _poly_bbox_intersects_bounds(
     raw_poly: Sequence[Sequence[Sequence[float]]],
     bounds: Bounds,
@@ -951,6 +1015,18 @@ def _poly_bbox_intersects_bounds(
     )
 
 
+# Clips one validated polygon (exact Fractions) to the bounds; may return several pieces.
+#
+# Same method as the pack builder's clipPolygon (geometry.ts), but exact:
+# 1. Orient the exterior counterclockwise and holes clockwise (inside on the left).
+# 2. Clip every edge; edges lying along a bounds side are dropped here, because the side
+#    is rebuilt in step 3.
+# 3. Split each side at every point where the polygon meets it. For each interval, step
+#    a short way inward from its midpoint (half the distance to the nearest ring edge
+#    along the inward normal) and keep the interval if that probe point is strictly
+#    inside the polygon.
+# 4. Trace rings. Counterclockwise rings are outer rings; each clockwise ring is a hole
+#    of the smallest outer ring that contains its first edge's midpoint.
 def _clip_validated_polygon(
     rings: Sequence[list[FracPoint2D]],
     bounds: tuple[Fraction, Fraction, Fraction, Fraction],
@@ -974,6 +1050,7 @@ def _clip_validated_polygon(
         return [oriented_rings]
 
     # (axis, at, start, end, forward, inward_normal)
+    # The four sides in counterclockwise order, each with the normal pointing into the box.
     sides = (
         (1, south, west, east, True, (0, 1)),
         (0, east, south, north, True, (-1, 0)),
@@ -1050,6 +1127,9 @@ def _clip_validated_polygon(
     return polygons
 
 
+# Rounds a clipped ring back onto the 1e-7 degree grid, fails if it collapses, orients
+# it (exterior counterclockwise, hole clockwise), and starts it at its smallest
+# [lon, lat] point so equal rings always serialize identically.
 def _canonicalize_quantized_ring(
     raw_ring: Sequence[FracPoint2D],
     *,
@@ -1086,6 +1166,7 @@ def _canonicalize_quantized_ring(
     ]
 
 
+# Canonical form of a whole area geometry: canonical rings, with holes and polygons sorted.
 def _canonicalize_area_geometry(
     geometry: Mapping[str, Any],
     *,
@@ -1132,6 +1213,8 @@ def clip_area_to_bounds(
     else:
         raise ValueError(f"Expected Polygon or MultiPolygon, got {geom_type!r}")
 
+    # Note: None is also returned further down when the geometry only touches the bounds
+    # and nothing with area remains after clipping.
     if not any(_poly_bbox_intersects_bounds(raw_poly, bounds) for raw_poly in source_polys):
         return None
 
@@ -1209,6 +1292,7 @@ def sha256_file(path: Path) -> tuple[str, int]:
     digest = hashlib.sha256()
     size = 0
     with path.open("rb") as stream:
+        # Read in 64 KiB chunks so large archives never have to fit in memory.
         while chunk := stream.read(65536):
             digest.update(chunk)
             size += len(chunk)
@@ -1296,6 +1380,8 @@ def resolve_archive_pin(
 
     raw_sha = enriched.get("archiveSha256")
     raw_bytes = enriched.get("archiveBytes")
+    # A configured pin must have both the hash and the size. When the archive is on disk
+    # it is hashed and must match; when it is not, the configured pin is required.
     if (raw_sha is not None) != (raw_bytes is not None):
         raise ConfigError(
             f"sources.{label} requires both 'archiveSha256' and 'archiveBytes' when either is set"
@@ -1366,6 +1452,8 @@ def build_extracted_input_pin(
         found_suffixes: set[str] = set()
         if src_path.parent.is_dir():
             stem_lower = src_path.stem.lower()
+            # Hash every sidecar file with the same name stem (.shp, .shx, .dbf, .prj,
+            # .cpg), case-insensitively, in a fixed order.
             for candidate in sorted(src_path.parent.iterdir(), key=lambda p: p.name.lower()):
                 if not candidate.is_file():
                     continue

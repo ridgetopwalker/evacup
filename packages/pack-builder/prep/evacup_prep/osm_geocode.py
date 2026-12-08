@@ -19,10 +19,13 @@ from typing import Any, Literal
 from .common import point_in_bounds, quantize_coord
 from .settings import Bounds
 
+# Mean Earth radius in metres; the same value as core's earthRadiusM (geo/path.ts),
+# so distances agree between the prep scripts and the app.
 EARTH_RADIUS_M = 6_371_008.8
 _RAD = math.pi / 180.0
 _EPS = 1e-12
 
+# Street-type abbreviations treated as equal when matching names ("Rd" == "Road").
 STREET_SUFFIX_MAP: dict[str, str] = {
     "rd": "road",
     "road": "road",
@@ -49,6 +52,8 @@ class OsmReadError(RuntimeError):
     """Raised when reading or parsing an OSM PBF file via pyosmium fails."""
 
 
+# Minimal OSM element model: just IDs, coordinates, member lists, and tags. Both the
+# PBF reader and the test fixture loader produce these.
 @dataclass(frozen=True)
 class OsmNode:
     id: int
@@ -96,6 +101,8 @@ class OsmDataset:
         return [self.relations[k] for k in sorted(self.relations)]
 
 
+# The candidate review always passes every value from candidate-checks.v1.json; these
+# defaults apply only when a caller passes no params (for example tests). Distances in metres.
 @dataclass(frozen=True)
 class GeocodeParams:
     """Geocoding thresholds loaded from ``candidate-checks.v1.json``."""
@@ -110,6 +117,7 @@ class GeocodeParams:
     way_extent_lateral_uncertainty_m: float = 10.0
 
 
+# The search bbox worked out from named places, with the places used (kept for the audit).
 @dataclass(frozen=True)
 class ResolvedSearchBounds:
     bounds: Bounds
@@ -147,6 +155,7 @@ class GeocodeResult:
     clustered_node_ids: tuple[str, ...] = ()
     cluster_spread_m: float | None = None
 
+    # Camel-case dictionary for the prepared output; optional fields appear only when set.
     def to_metadata(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "geocodeMethod": self.geocode_method,
@@ -228,6 +237,7 @@ def _point_to_segment_dist_xy(
     return (math.hypot(px - cx, py - cy), cx, cy)
 
 
+# True when two planar segments touch or cross, allowing a tiny tolerance (_EPS).
 def _segments_intersect_xy(
     a1: tuple[float, float],
     a2: tuple[float, float],
@@ -280,6 +290,7 @@ def point_in_ring_xy(px: float, py: float, ring: Sequence[tuple[float, float]]) 
     for i in range(n):
         x1, y1 = ring[i]
         x2, y2 = ring[(i + 1) % n]
+        # Within 1e-9 m of an edge counts as on the boundary; otherwise standard ray casting.
         dist, _, _ = _point_to_segment_dist_xy(px, py, x1, y1, x2, y2)
         if dist <= 1e-9:
             return "boundary"
@@ -298,6 +309,7 @@ def point_in_polygon_lonlat(
     """Return True iff ``(lon, lat)`` lies inside or on boundary of ``polygon_rings``."""
     if not polygon_rings:
         return False
+    # Project around the query point itself, so the point is (0, 0) in local metres.
     outer = [to_local_xy_m(x, y, lon, lat) for x, y in polygon_rings[0]]
     status = point_in_ring_xy(0.0, 0.0, outer)
     if status == "outside":
@@ -326,11 +338,13 @@ def ring_area_and_centroid_xy(
     for i in range(len(pts) - 1):
         x0, y0 = pts[i]
         x1, y1 = pts[i + 1]
+        # Shoelace terms; the centroid uses the standard polygon-centroid formula.
         cross = x0 * y1 - x1 * y0
         area2 += cross
         cx_acc += (x0 + x1) * cross
         cy_acc += (y0 + y1) * cross
     area = 0.5 * area2
+    # Degenerate (zero-area) ring: fall back to the mean of its vertices.
     if abs(area) <= _EPS:
         mean_x = sum(p[0] for p in pts[:-1]) / max(1, len(pts) - 1)
         mean_y = sum(p[1] for p in pts[:-1]) / max(1, len(pts) - 1)
@@ -345,6 +359,8 @@ def polygon_area_and_centroid_lonlat(
     if not polygon_rings or len(polygon_rings[0]) < 3:
         return (0.0, (0.0, 0.0))
     outer_raw = polygon_rings[0]
+    # Project around the outer ring's mean vertex. Holes subtract their area and
+    # area-weighted centroid.
     ref_lon = sum(p[0] for p in outer_raw) / len(outer_raw)
     ref_lat = sum(p[1] for p in outer_raw) / len(outer_raw)
 
@@ -396,6 +412,7 @@ def _geometries_distance_m(
     if not pts_a or not pts_b:
         return math.inf
 
+    # Work in local metres around the mean of all vertices of both geometries.
     ref_lon = (sum(p[0] for p in pts_a) + sum(p[0] for p in pts_b)) / (len(pts_a) + len(pts_b))
     ref_lat = (sum(p[1] for p in pts_a) + sum(p[1] for p in pts_b)) / (len(pts_a) + len(pts_b))
 
@@ -468,6 +485,8 @@ def _geometries_distance_m(
             if _segments_intersect_xy(sa1, sa2, sb1, sb2):
                 return 0.0
 
+    # No overlap: the answer is the smallest vertex-to-segment or vertex-to-vertex
+    # distance in either direction. This is a brute-force O(n * m) search.
     best = math.inf
     for pt in verts_a:
         for sb1, sb2 in segs_b:
@@ -568,6 +587,7 @@ def tags_match(tags: Mapping[str, str], required: Mapping[str, str]) -> bool:
     return True
 
 
+# True for any OSM way with a non-empty `highway` tag (roads, paths, and so on).
 def is_highway_way(way: OsmWay) -> bool:
     val = way.tags.get("highway")
     return isinstance(val, str) and bool(val.strip())
@@ -591,6 +611,7 @@ def way_matches_street_name(
     return None
 
 
+# A way's (lon, lat) list, or None if any of its nodes is missing from the dataset.
 def _way_coords(way: OsmWay, dataset: OsmDataset) -> list[tuple[float, float]] | None:
     coords: list[tuple[float, float]] = []
     for nid in way.node_ids:
@@ -601,6 +622,8 @@ def _way_coords(way: OsmWay, dataset: OsmDataset) -> list[tuple[float, float]] |
     return coords
 
 
+# True when at least one of the way's nodes lies in the bounds. A way that crosses the
+# bounds without a node inside does not count.
 def _way_touches_bounds(way: OsmWay, dataset: OsmDataset, bounds: Bounds) -> bool:
     for nid in way.node_ids:
         node = dataset.nodes.get(nid)
@@ -617,6 +640,7 @@ def _assemble_way_rings(
     closed_rings: list[list[tuple[float, float]]] = []
     open_chains: list[list[int]] = []
 
+    # Ways with any missing node are skipped, so a ring that needs them is not built.
     for wid in way_ids:
         way = dataset.ways.get(wid)
         if way is None or len(way.node_ids) < 2:
@@ -629,6 +653,9 @@ def _assemble_way_rings(
             open_chains.append(list(way.node_ids))
 
     # Stitch open chains end-to-end
+    # Greedy stitching: keep extending the current chain at either end with any remaining
+    # chain that shares an end node (reversing it if needed) until it closes or nothing
+    # fits. Chains that never close are dropped.
     remaining = list(open_chains)
     while remaining:
         current = remaining.pop(0)
@@ -676,6 +703,8 @@ def extract_relation_polygons(
         return []
     inner_rings = _assemble_way_rings(inner_way_ids, dataset)
     polygons: list[list[list[tuple[float, float]]]] = [[outer] for outer in outer_rings]
+    # Each hole goes to the first outer ring containing its first point. With a single
+    # outer ring, a hole is attached even if that test fails.
     for hole in inner_rings:
         test_pt = hole[0]
         assigned = False
@@ -699,6 +728,7 @@ def expand_bounds_by_meters(bounds: Bounds, buffer_m: float) -> Bounds:
     west, south, east, north = bounds
     mid_lat = 0.5 * (south + north)
     dlat = buffer_m / (_RAD * EARTH_RADIUS_M)
+    # Longitude degrees shrink with latitude; the 0.01 floor avoids dividing by zero near the poles.
     cos_lat = max(0.01, math.cos(mid_lat * _RAD))
     dlon = buffer_m / (_RAD * EARTH_RADIUS_M * cos_lat)
     return (
@@ -732,6 +762,8 @@ def resolve_search_bounds(
 
     # Collect matching OSM place candidates per spec entry
     candidates_per_spec: list[tuple[Mapping[str, Any], list[dict[str, Any]]]] = []
+    # Each place may match nodes and ways (by name or alias, and by tags, default
+    # `place=*`). A way's position is the center of its bounding box.
     for spec in place_specs:
         req_name = str(spec["name"])
         aliases = [str(a) for a in spec.get("aliases", ())]
@@ -798,6 +830,9 @@ def resolve_search_bounds(
     max_span = cfg.search_bounds_max_cluster_span_m
     valid_combos: list[tuple[float, tuple[dict[str, Any], ...]]] = []
 
+    # Depth-first search over one candidate per required place, pruning any choice
+    # farther than max_span from one already chosen. Every complete combination
+    # within max_span is recorded with its diameter (largest pairwise distance).
     def _search_combos(idx: int, chosen: list[dict[str, Any]]) -> None:
         if idx == len(required_groups):
             diameter = 0.0
@@ -829,6 +864,9 @@ def resolve_search_bounds(
             f"{max_span:.0f} m"
         )
     # Check if there are multiple spatially distinct clusters (> max_span apart)
+    # The most compact combination wins (ties broken by IDs). Any other valid
+    # combination centred more than max_span away means the names occur in two
+    # separate towns, which is an error rather than a guess.
     valid_combos.sort(key=lambda item: (round(item[0], 3), tuple(c["id"] for c in item[1])))
     best_combo = valid_combos[0][1]
     best_center_lon = sum(c["lon"] for c in best_combo) / len(best_combo)
@@ -865,6 +903,7 @@ def resolve_search_bounds(
             selected_ids.add(near[0]["id"])
 
     selected_places.sort(key=lambda c: c["id"])
+    # The search bounds are the selected places' boxes, expanded by the buffer.
     west = min(c["bbox"][0] for c in selected_places)
     south = min(c["bbox"][1] for c in selected_places)
     east = max(c["bbox"][2] for c in selected_places)
@@ -927,6 +966,9 @@ def geocode_osm_intersection(
     if not ways_b:
         raise GeocodeError(f"No highway=* way matched {name_b!r} inside search bounds")
 
+    # An intersection is a node shared by a way of each street. Several shared nodes are
+    # accepted only if they are all within intersection_cluster_m (for example a
+    # divided road); the smallest node ID is then used.
     nodes_a = {nid for w in ways_a for nid in w.node_ids}
     nodes_b = {nid for w in ways_b for nid in w.node_ids}
     shared_ids = sorted(
@@ -1006,6 +1048,7 @@ def _chain_way_segments(
     all_nodes: set[int] = set()
     edge_count = 0
 
+    # Build an undirected node graph from every segment of the matched ways.
     for way in sorted(ways, key=lambda w: w.id):
         if len(way.node_ids) < 2:
             continue
@@ -1032,6 +1075,8 @@ def _chain_way_segments(
         adj[nid].sort()
 
     # Connected component check
+    # Breadth-first search to count connected pieces; more than one means the name
+    # matched separate roads.
     visited: set[int] = set()
     components = 0
     for start in sorted(all_nodes):
@@ -1075,6 +1120,8 @@ def _chain_way_segments(
     prev_node: int | None = None
     cur_node = start_node
 
+    # Walk from the start endpoint to the other end, always taking the neighbour we
+    # did not just come from.
     while True:
         next_candidates = [(nxt, wid) for nxt, wid in adj[cur_node] if nxt != prev_node]
         if not next_candidates:
@@ -1126,6 +1173,8 @@ def geocode_osm_way_extent(
     limit_kind = str(limit.get("kind") or "full-way")
     extra_osm_ids: set[str] = set()
 
+    # "full-way": the whole matched road. "from-intersection-direction": only the part
+    # on one side of a named cross street, in a compass direction.
     if limit_kind == "full-way":
         stretch_nodes = chain_nodes
         stretch_ways = chain_ways
@@ -1184,6 +1233,9 @@ def geocode_osm_way_extent(
             if inter_nid in fw.node_ids:
                 extra_osm_ids.add(f"w{fw.id}")
 
+        # The road splits at the intersection into up to two sides, each listed
+        # starting at the intersection. The side whose far end lies furthest in the
+        # requested direction is chosen.
         sides: list[tuple[list[int], list[int]]] = []
         if split_idx > 0:
             sides.append((list(reversed(chain_nodes[: split_idx + 1])), list(reversed(chain_ways[:split_idx]))))
@@ -1245,6 +1297,9 @@ def geocode_osm_way_extent(
     if total_len <= _EPS:
         raise GeocodeError(f"Stretch for {way_name!r} has zero length")
 
+    # The routing point is halfway along the stretch by length. Segment lengths are
+    # great-circle distances; within the segment that holds the midpoint, the position
+    # is interpolated linearly in lon/lat.
     half_len = 0.5 * total_len
     acc = 0.0
     mid_lon = dataset.nodes[stretch_nodes[0]].lon
@@ -1297,6 +1352,8 @@ def _extract_anchor_features(
     found: list[tuple[dict[str, Any], tuple[str, Any]]] = []
     seen_ids: set[str] = set()
 
+    # An anchor (for example a named school or park) can be a node, a way (closed
+    # ways are treated as areas), or a multipolygon relation. Each element is added once.
     for spec in anchor_specs:
         target_name = str(spec["name"])
         target_norm = normalize_feature_name(target_name)
@@ -1338,6 +1395,8 @@ def _extract_anchor_features(
                         found.append(({"id": tid, "name": raw, "queryName": target_name}, geom))
                     break
 
+        # Multipolygon parking lots first; their outer ways are then skipped below so a
+        # lot is not counted twice.
         for rel in dataset.sorted_relations():
             if not tags_match(rel.tags, req_tags):
                 continue
@@ -1419,6 +1478,7 @@ def geocode_osm_feature_centroid(
                 relation_outer_way_ids.add(m.ref)
         candidate_lots.append((f"r{rel.id}", rel.id, 1, polys, rel.tags))
 
+    # Closed ways (first node == last node, at least 4 nodes) tagged as parking.
     for way in dataset.sorted_ways():
         if way.id in relation_outer_way_ids:
             continue
@@ -1474,6 +1534,7 @@ def geocode_osm_feature_centroid(
     # Snap centroid to nearest highway=* way node within snapMaxM that is not access=private|no
     # and lies inside or on the boundary of a matched parking lot so the routing point always
     # sits on a matched amenity=parking feature (otherwise retain the chosen lot centroid).
+    # Note: the node must lie on any matched lot, not necessarily the chosen one.
     snap_candidates: list[tuple[float, int, int]] = []
     node_to_eligible_ways: dict[int, set[int]] = defaultdict(set)
     for way in dataset.sorted_ways():
