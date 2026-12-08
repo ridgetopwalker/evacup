@@ -472,6 +472,12 @@ describe("C1 download manager UI (P0)", () => {
       );
     }
     expect(downloadErrorText("aborted", ctx)).toBeNull();
+    expect(downloadErrorText("quota", { areaName: "Seaside" })).toBe(
+      "Download didn't finish. Nothing was saved.",
+    );
+    expect(downloadErrorText("quota", { areaName: "Seaside", bytes: 0 })).toBe(
+      "Download didn't finish. Nothing was saved.",
+    );
   });
 
   it("cancel mid-download leaves nothing listed and no error; remove during download aborts cleanly", async () => {
@@ -787,6 +793,33 @@ describe("C1 download manager UI (P0)", () => {
     expect(htmlAfter).toContain('data-area-credits="or-seaside"');
     expect(htmlAfter).not.toContain('data-area-credits="wa-longbeach"');
     expect(htmlAfter).not.toContain("DS-22");
+
+    // m7: active bundled pack credits stay visible alongside downloaded area credits.
+    const activePackStatus = {
+      name: "seaside-bundled",
+      regionName: "Seaside, OR",
+      sizeLabel: "2 KB",
+      statusText: "Signed pack verified",
+      detail: "Bundled",
+      autoDownloadOnAlert: false,
+      mapAttribution: "© OpenStreetMap",
+      credits: [
+        {
+          heading: "Tsunami evacuation data",
+          paragraphs: ["Oregon Department of Geology and Mineral Industries (DOGAMI)."],
+        },
+      ],
+    };
+    const htmlCombined = aboutScreen(
+      PLAIN_FRAME,
+      "#/home",
+      activePackStatus,
+      undefined,
+      creditsBefore.filter((c) => c.areaId === "wa-longbeach"),
+    );
+    expect(htmlCombined).toContain("DOGAMI");
+    expect(htmlCombined).toContain('data-area-credits="wa-longbeach"');
+    expect(htmlCombined).toContain("DS-22");
   });
 
   it("keeps 'save nearby areas' stub hidden by default and disabled behind its flag", () => {
@@ -817,5 +850,198 @@ describe("C1 download manager UI (P0)", () => {
     const input = el.querySelector<HTMLInputElement>("[data-save-nearby-stub] input");
     expect(input?.disabled).toBe(true);
     expect(input?.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("M3: re-render, leaving #/areas, Back, and breakpoint resize keep an in-progress download alive; only explicit Cancel aborts", async () => {
+    const key = await generateTestSigningKey("k-c1-m3");
+    const seasidePack = await buildSignedTestPack({
+      packId: "or-seaside",
+      region: "Seaside, Oregon",
+      builtAt: "2026-06-01T00:00:00Z",
+      townName: "Seaside",
+      state: "OR",
+      countyName: "Clatsop County",
+      signingKey: key,
+      basemapSize: 64,
+    });
+    const cannonPack = await buildSignedTestPack({
+      packId: "or-cannon",
+      region: "Cannon Beach, Oregon",
+      builtAt: "2026-06-02T00:00:00Z",
+      townName: "Cannon Beach",
+      state: "OR",
+      countyName: "Clatsop County",
+      signingKey: key,
+      basemapSize: 64,
+    });
+
+    const routes = new Map<string, Uint8Array>();
+    mountPackRoutes(routes, BASE_URL, "packs/or-seaside/", seasidePack);
+    mountPackRoutes(routes, BASE_URL, "packs/or-cannon/", cannonPack);
+
+    let releaseSeaside!: () => void;
+    const holdSeaside = new Promise<void>((resolve) => {
+      releaseSeaside = resolve;
+    });
+    let markSeasideHeld!: () => void;
+    const seasideHeld = new Promise<void>((resolve) => {
+      markSeasideHeld = resolve;
+    });
+    let markCannonHeld!: () => void;
+    const cannonHeld = new Promise<void>((resolve) => {
+      markCannonHeld = resolve;
+    });
+    let abortedCount = 0;
+
+    const baseFetch = createFakeFetch(routes).fetch;
+    const heldFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/or-seaside/basemap.pmtiles") || url.endsWith("/or-cannon/basemap.pmtiles")) {
+        const isSeaside = url.includes("or-seaside");
+        const gate = isSeaside ? holdSeaside : new Promise<void>(() => {});
+        await new Promise<void>((resolve, reject) => {
+          const onAbort = () => {
+            abortedCount += 1;
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          };
+          if (init?.signal?.aborted) {
+            onAbort();
+            return;
+          }
+          init?.signal?.addEventListener("abort", onAbort, { once: true });
+          if (isSeaside) markSeasideHeld();
+          else markCannonHeld();
+          void gate.then(() => {
+            init?.signal?.removeEventListener("abort", onAbort);
+            resolve();
+          });
+        });
+      }
+      return baseFetch(input, init);
+    };
+
+    const downloads = createAreaDownloads({
+      fetch: heldFetch,
+      caches: new FakeCacheStorage(),
+      store: memoryStore(),
+      baseUrl: BASE_URL,
+      expectedOrigin: "https://evacup.test",
+      verifySignature: key.verifySignature,
+      activeAreaId: () => undefined,
+      onActiveRemoved: () => {},
+    });
+
+    localStorage.setItem(
+      AREA_STORAGE_KEY,
+      JSON.stringify({ packId: "mock", kind: "region", name: "Seaside, OR", source: "chosen" }),
+    );
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const app = createApp(root, createMockAdapter(memoryStore()), {
+      desktopMinWidth: 900,
+      areaDownloads: downloads,
+      downloadCatalog: [
+        { areaId: "or-seaside", name: "Seaside", dir: "packs/or-seaside/", bytes: 2090 },
+        { areaId: "or-cannon", name: "Cannon Beach", dir: "packs/or-cannon/", bytes: 2100 },
+      ],
+    });
+
+    history.replaceState(null, "", "#/areas");
+    await app.render();
+
+    root.querySelector<HTMLButtonElement>("[data-toggle-catalog]")!.click();
+    root.querySelector<HTMLButtonElement>('[data-start-download="or-seaside"]')!.click();
+    await seasideHeld;
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-download-progress="or-seaside"]')).toBeTruthy();
+    });
+
+    // 1. Explicit re-render does not cancel download
+    await app.render();
+    expect(abortedCount).toBe(0);
+    expect(root.querySelector('[data-download-progress="or-seaside"]')).toBeTruthy();
+
+    // 2. Breakpoint resize does not cancel download
+    const origInnerWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    window.dispatchEvent(new Event("resize"));
+    await Promise.resolve();
+    if (origInnerWidth) Object.defineProperty(window, "innerWidth", origInnerWidth);
+    expect(abortedCount).toBe(0);
+
+    // 3. Navigating away to #/home and coming back to #/areas does not cancel download
+    history.replaceState(null, "", "#/home");
+    await app.render();
+    expect(abortedCount).toBe(0);
+
+    history.replaceState(null, "", "#/areas");
+    await app.render();
+    expect(abortedCount).toBe(0);
+    expect(root.querySelector('[data-download-progress="or-seaside"]')).toBeTruthy();
+
+    // Release fetch -> download completes and appears in list
+    releaseSeaside();
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-downloaded-row="or-seaside"]')).toBeTruthy();
+    });
+    expect(abortedCount).toBe(0);
+
+    // 4. Explicit Cancel DOES abort an in-progress download
+    root.querySelector<HTMLButtonElement>('[data-start-download="or-cannon"]')!.click();
+    await cannonHeld;
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-download-progress="or-cannon"]')).toBeTruthy();
+    });
+    root.querySelector<HTMLButtonElement>('[data-cancel-download="or-cannon"]')!.click();
+    await vi.waitFor(() => {
+      expect(abortedCount).toBe(1);
+      expect(root.querySelector('[data-download-progress="or-cannon"]')).toBeNull();
+    });
+    expect(root.querySelector('[data-downloaded-row="or-cannon"]')).toBeNull();
+
+    app.destroy();
+  });
+
+  it("m1: handles remove() failure in delete confirm locally without unhandled rejection", async () => {
+    const failingDownloads = {
+      list: async () => [
+        { areaId: "or-seaside", name: "Seaside", packId: "or-seaside", builtAt: "2026-06-01T00:00:00Z", bytes: 2090, files: 6 },
+      ],
+      totalBytes: async () => 2090,
+      isDownloaded: async () => true,
+      download: vi.fn(),
+      remove: vi.fn(async () => {
+        throw new AreaDownloadError("storage");
+      }),
+      cleanup: async () => ({ removedEntries: 0, deletedOrphanCaches: 0, deletedStagingCaches: 0 }),
+      packSource: () => undefined,
+      storageEstimate: async () => ({}),
+    };
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const mgr = mountDownloadManager({
+      host,
+      frame: PLAIN_FRAME,
+      backHref: "#/settings",
+      downloads: failingDownloads,
+      catalog: [],
+      activeAreaId: () => undefined,
+      isDirectionsRunning: () => false,
+    });
+    await mgr.refresh();
+
+    host.querySelector<HTMLButtonElement>('[data-delete-area="or-seaside"]')!.click();
+    host.querySelector<HTMLButtonElement>("[data-delete-confirm]")!.click();
+
+    await vi.waitFor(() => {
+      expect(host.querySelector("[data-download-error] p")?.textContent).toBe(
+        "Download didn't finish. Nothing was saved.",
+      );
+    });
+    expect(host.querySelector("[data-retry-download]")).toBeNull();
+    expect(host.querySelector('[data-downloaded-row="or-seaside"]')).toBeTruthy();
+
+    mgr.destroy();
   });
 });

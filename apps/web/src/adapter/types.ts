@@ -1,6 +1,16 @@
 import type { AreaPack } from "../area/areaState";
 import type { RoutingGraph } from "@evacup/core";
-import type { Decision, DecisionAction, FloodPackData, LngLat, RouteResult, SafePoint, ZoneStatus } from "@evacup/core";
+import type {
+  Decision,
+  DecisionAction,
+  DisclaimerSet,
+  FloodPackData,
+  LngLat,
+  RouteResult,
+  SafePoint,
+  ZoneSemantics,
+  ZoneStatus,
+} from "@evacup/core";
 
 /**
  * EvacUp UI adapter contract.
@@ -202,6 +212,10 @@ export interface EvacPoint {
   inZone?: boolean;
   detail: string;
   location?: LngLat;
+  tier?: 1 | 2;
+  pointKind?: SafePoint["kind"];
+  attribution?: string;
+  insideModeledHazard?: boolean;
 }
 
 export interface PackCreditSection {
@@ -286,6 +300,8 @@ export interface MapLayerData {
   zones: GeoJsonFeatureCollection;
   safePoints: GeoJsonFeatureCollection;
   bounds: readonly [west: number, south: number, east: number, north: number];
+  zoneSemantics?: ZoneSemantics;
+  disclaimerSet?: DisclaimerSet;
 }
 
 export interface EvacCoreAdapter {

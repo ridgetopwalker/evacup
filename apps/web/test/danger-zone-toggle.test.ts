@@ -52,7 +52,7 @@ describe("danger zone overlay toggle (Sean 1:34 PM PT)", () => {
 
   it("the one map (route and Map screen) adds the zone layers through one helper", () => {
     const map = src("ui/map.ts");
-    expect(map.match(/addDangerZoneLayers\(map, layers\.zones\)/g)?.length).toBe(1);
+    expect(map.match(/addDangerZoneLayers\(map, layers\.zones(?:, [^)]+)?\)/g)?.length).toBe(1);
     expect(map.match(/applyDangerZoneVisibility\(map, loadDangerZoneShown\(\)\)/g)?.length).toBe(1);
     expect(map).toContain('id: "zones-line"');
     expect(map).toContain('group === "zones" ? loadDangerZoneShown()');

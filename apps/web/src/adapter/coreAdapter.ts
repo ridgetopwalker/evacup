@@ -9,6 +9,7 @@ import {
   rulesV1,
   type AreaGeometry,
   type CapAlert,
+  type DisclaimerSet,
   type LngLat,
   type PackManifest,
   type PackSignatureVerifier,
@@ -16,8 +17,10 @@ import {
   type PackSource,
   type SafePoint,
   type Zone,
+  type ZoneSemantics,
   type ZoneStatus,
 } from "@evacup/core";
+import { tier2PointPresentation } from "../area/areaRegistry";
 import { officialSourceLabel } from "./sourceLabel";
 import { arrivalWindowInfo, DISTANT_WINDOW_MINUTES, presentDistantTsunami, presentFlashFlood } from "./floodDistant";
 import { loadPackAttribution, packSizeLabel, resolvePackCredits, type ResolvedPackCredits } from "./packCredits";
@@ -86,12 +89,15 @@ export interface CoreAdapterOptions {
 }
 
 
-/** Directory URL/path that contains the pack's basemap file. */
-function officialPointDetail(_kind: string, credits: Pick<ResolvedPackCredits, "syntheticNote">): string {
-  // Do not show the raw pack kind slug (e.g. "assembly-area"). The label is already
-  // "Official assembly area". Keep the DOGAMI source line in detail for Points rows;
-  // pointCard.ts deduplicates it so the map card shows it once in .point-card-source.
+function officialPointDetail(
+  point: Pick<SafePoint, "tier" | "kind" | "attribution">,
+  credits: Pick<ResolvedPackCredits, "syntheticNote">,
+): string {
+  const tier2 = tier2PointPresentation(point);
   const base = t("officialSafePoint");
+  if (tier2.distinctMarker) {
+    return tier2.attribution ? `${base}. ${tier2.attribution}` : base;
+  }
   if (credits.syntheticNote) return `${base}. ${t("fromSamplePack")}.`;
   return `${base}. ${t("dogamiSourceLine")}`;
 }
@@ -253,6 +259,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     bounds: PackBounds;
     defaultLocation: LngLat;
     signatureOk: boolean;
+    zoneSemantics?: ZoneSemantics;
+    disclaimerSet?: DisclaimerSet;
   }> | null = null;
 
   function loadPack() {
@@ -283,6 +291,10 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       if (!bounds) {
         throw new Error("Pack has no manifest.bounds or geometry to derive a view from");
       }
+      const zoneSemantics =
+        zoneList.find((z) => z.zoneSemantics)?.zoneSemantics ??
+        manifest.sources?.find((s) => s.zoneSemantics)?.zoneSemantics;
+      const disclaimerSet = manifest.sources?.find((s) => s.disclaimerSet)?.disclaimerSet;
       return {
         zones: zoneList,
         safePoints,
@@ -294,6 +306,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         bounds,
         defaultLocation: centerOfBounds(bounds),
         signatureOk,
+        zoneSemantics,
+        disclaimerSet,
       };
     })();
     return loaded;
@@ -788,8 +802,12 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           name: p.name ?? p.id,
           kind: "official",
           inZone: status === "inside",
-          detail: officialPointDetail(p.kind, pack.credits),
+          detail: officialPointDetail(p, pack.credits),
           location: p.coordinates,
+          ...(p.tier !== undefined ? { tier: p.tier } : {}),
+          pointKind: p.kind,
+          ...(p.attribution !== undefined ? { attribution: p.attribution } : {}),
+          ...(p.insideModeledHazard !== undefined ? { insideModeledHazard: p.insideModeledHazard } : {}),
         });
       }
       const storedCustom = parseCustomPoints(readJson(store, POINTS_KEY));
@@ -935,11 +953,22 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const safePoints = featureCollection(
         pack.safePoints
           .filter((p) => p.kind !== "ves")
-          .map((p) => ({
-            type: "Feature" as const,
-            properties: { id: p.id, name: p.name ?? p.id, kind: p.kind, relevance: "S" },
-            geometry: { type: "Point", coordinates: [p.coordinates[0], p.coordinates[1]] },
-          })),
+          .map((p) => {
+            const tier2 = tier2PointPresentation(p);
+            return {
+              type: "Feature" as const,
+              properties: {
+                id: p.id,
+                name: p.name ?? p.id,
+                kind: p.kind,
+                tier: p.tier ?? (tier2.distinctMarker ? 2 : 1),
+                markerVariant: tier2.markerVariant,
+                attribution: p.attribution ?? "",
+                relevance: "S",
+              },
+              geometry: { type: "Point", coordinates: [p.coordinates[0], p.coordinates[1]] },
+            };
+          }),
       );
       return {
         pmtilesUrl: opts.pmtilesUrl,
@@ -950,6 +979,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         zones,
         safePoints,
         bounds: pack.bounds,
+        ...(pack.zoneSemantics ? { zoneSemantics: pack.zoneSemantics } : {}),
+        ...(pack.disclaimerSet ? { disclaimerSet: pack.disclaimerSet } : {}),
       };
     },
 

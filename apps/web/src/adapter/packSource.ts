@@ -14,16 +14,16 @@ export function memoryPackSource(files: Record<string, Uint8Array>): PackSource 
   };
 }
 
-export function httpPackSource(baseUrl: string): PackSource {
+export function httpPackSource(baseUrl: string, fetchImpl: typeof fetch = fetch): PackSource {
   const base = baseUrl.endsWith("/") ? baseUrl : baseUrl + "/";
   return {
     async getBytes(path: string) {
-      const res = await fetch(new URL(path, base));
+      const res = await fetchImpl(new URL(path, base));
       if (!res.ok) throw new Error("Pack file " + path + " failed: " + res.status);
       return new Uint8Array(await res.arrayBuffer());
     },
     async getRange(path: string, start: number, endExclusive: number) {
-      const res = await fetch(new URL(path, base), {
+      const res = await fetchImpl(new URL(path, base), {
         headers: { Range: `bytes=${start}-${endExclusive - 1}` },
       });
       if (!res.ok && res.status !== 206) throw new Error("Pack range " + path + " failed: " + res.status);
@@ -45,9 +45,10 @@ export function resolveAreaPackSource(
   areaId: string,
   downloads: Pick<AreaDownloads, "packSource"> | undefined,
   fallbackBaseUrl?: string,
+  fetchImpl?: typeof fetch,
 ): PackSource {
   const cached = downloads?.packSource(areaId);
   if (cached) return cached;
-  if (fallbackBaseUrl) return httpPackSource(fallbackBaseUrl);
+  if (fallbackBaseUrl) return httpPackSource(fallbackBaseUrl, fetchImpl);
   throw new Error("Pack source unavailable for area " + areaId);
 }

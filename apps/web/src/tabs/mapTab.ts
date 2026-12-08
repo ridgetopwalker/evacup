@@ -1,6 +1,7 @@
 import { esc } from "../ui/html";
 import { t } from "../i18n/en";
 import type { ScenarioId } from "../adapter/types";
+import type { AreaSemanticsPresentation } from "../area/areaRegistry";
 import { aboutHref } from "../router";
 import { dangerZoneLegendHtml, dangerZoneToggleInner } from "../ui/dangerZoneToggle";
 import { phoneShell, type FrameOpts } from "../screens/shell";
@@ -24,6 +25,7 @@ export interface MapTabOpts {
   cardHtml?: string;
   areaHtml?: string;
   locateHtml?: string;
+  zoneSemantics?: AreaSemanticsPresentation;
 }
 
 /**
@@ -45,7 +47,7 @@ export function mapTabScreen(frame: FrameOpts, o: MapTabOpts): string {
       tabsCopy.mapAria,
     )}"></div><div class="map-area-top">${back}<div data-map-area>${o.areaHtml ?? ""}</div></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(
       t("showDangerZone"),
-    )}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml()}<div class="route-map-buttons"><div data-map-locate>${o.locateHtml ?? ""}</div><button type="button" class="mapbtn" data-map-compass aria-pressed="false" aria-label="Compass">${COMPASS_ICON}</button></div><div class="map-legal route-credit"><a class="map-osm-attr" data-map-credit href="${esc(
+    )}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml(false, o.zoneSemantics)}<div class="route-map-buttons"><div data-map-locate>${o.locateHtml ?? ""}</div><button type="button" class="mapbtn" data-map-compass aria-pressed="false" aria-label="Compass">${COMPASS_ICON}</button></div><div class="map-legal route-credit"><a class="map-osm-attr" data-map-credit href="${esc(
       creditHref,
     )}" aria-label="${esc(creditAria)}"><span class="credit-text">${esc(t("osmCredit"))}</span></a></div>${o.cardHtml ?? ""}</div>`,
   });

@@ -12,6 +12,7 @@ import {
 import { DEFAULT_LAYER_VISIBILITY, enforceMustKeep, type LayerVisibility, type MapLayerId } from "../map/layers";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { DANGER_ZONE_FILL_OPACITY, DANGER_ZONE_OUTSIDE_OPACITY, applyDangerZoneVisibility, loadDangerZoneShown } from "../map/dangerZone";
+import { areaSemanticsPresentation, type AreaSemanticsPresentation } from "../area/areaRegistry";
 
 /**
  * Offline map: the basemap is a PMTiles archive bundled in the pack (same origin,
@@ -56,7 +57,7 @@ export const MAPLIBRE_LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
   ],
   topo: ["topo-hillshade", "topo-contours", "topo-contour-labels"],
   zones: ["zones-outside-fill", "zones-fill", "zones-line"],
-  "safe-points": ["safe-points-dot", "custom-points-dot", "focus-ring", "focus-dot", "focus-label"],
+  "safe-points": ["safe-points-dot", "safe-points-tier2-dot", "custom-points-dot", "focus-ring", "focus-dot", "focus-label"],
   route: ["route-casing", "route-line", "start-dot", "end-dot"],
 };
 
@@ -407,15 +408,22 @@ type ZoneLayerMap = {
   setLayoutProperty: (id: string, name: "visibility", value: "visible" | "none") => unknown;
 };
 
-export function addDangerZoneLayers(map: ZoneLayerMap, zones: unknown): void {
+export function addDangerZoneLayers(
+  map: ZoneLayerMap,
+  zones: unknown,
+  semantics?: Pick<AreaSemanticsPresentation, "showOutsideHazardGreenTint">,
+): void {
+  const showOutsideGreen = semantics?.showOutsideHazardGreenTint ?? true;
   map.addSource("zones", { type: "geojson", data: zones } as never);
-  map.addLayer({
-    id: "zones-outside-fill",
-    type: "fill",
-    source: "zones",
-    filter: ZONE_OUTSIDE_FILTER,
-    paint: { "fill-color": "#5fa86b", "fill-opacity": DANGER_ZONE_OUTSIDE_OPACITY },
-  } as never);
+  if (showOutsideGreen) {
+    map.addLayer({
+      id: "zones-outside-fill",
+      type: "fill",
+      source: "zones",
+      filter: ZONE_OUTSIDE_FILTER,
+      paint: { "fill-color": "#5fa86b", "fill-opacity": DANGER_ZONE_OUTSIDE_OPACITY },
+    } as never);
+  }
   map.addLayer({
     id: "zones-fill",
     type: "fill",
@@ -436,6 +444,27 @@ export function addDangerZoneLayers(map: ZoneLayerMap, zones: unknown): void {
     paint: { "line-color": "#a8641a", "line-width": 2 },
   } as never);
   applyDangerZoneVisibility(map, loadDangerZoneShown());
+}
+
+export function addSafePointLayers(
+  map: Pick<ZoneLayerMap, "addSource" | "addLayer">,
+  safePoints: unknown,
+): void {
+  map.addSource("safe-points", { type: "geojson", data: safePoints } as never);
+  map.addLayer({
+    id: "safe-points-dot",
+    type: "circle",
+    source: "safe-points",
+    filter: ["!=", ["get", "markerVariant"], "tier-2"],
+    paint: { "circle-radius": 7, "circle-color": "#2c5034", "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 },
+  } as never);
+  map.addLayer({
+    id: "safe-points-tier2-dot",
+    type: "circle",
+    source: "safe-points",
+    filter: ["==", ["get", "markerVariant"], "tier-2"],
+    paint: { "circle-radius": 7, "circle-color": "#ffffff", "circle-stroke-color": "#b45309", "circle-stroke-width": 3 },
+  } as never);
 }
 
 export function offlineBaseStyle(bounds: Bounds, pmtilesUrl?: string) {
@@ -481,7 +510,7 @@ export interface MapTapOptions {
   onPointTap?: (id: string) => void;
 }
 
-const POINT_TAP_LAYERS = ["safe-points-dot", "custom-points-dot"];
+const POINT_TAP_LAYERS = ["safe-points-dot", "safe-points-tier2-dot", "custom-points-dot"];
 const POI_TAP_LAYERS = ["poi-key", "poi-key-dot"];
 
 /**
@@ -789,16 +818,13 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         });
       }
 
-      // DOGAMI tsunami zones (S): local vs distant distinguished by color.
-      addDangerZoneLayers(map, layers.zones);
-
-      map.addSource("safe-points", { type: "geojson", data: layers.safePoints as never });
-      map.addLayer({
-        id: "safe-points-dot",
-        type: "circle",
-        source: "safe-points",
-        paint: { "circle-radius": 7, "circle-color": "#2c5034", "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 },
+      const semantics = areaSemanticsPresentation({
+        zoneSemantics: layers.zoneSemantics ?? "evacuation-zone",
+        disclaimerSet: layers.disclaimerSet ?? "dogami-or",
       });
+      addDangerZoneLayers(map, layers.zones, semantics);
+
+      addSafePointLayers(map, layers.safePoints);
     }
 
     if (opts.customPoints) {
