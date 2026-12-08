@@ -330,6 +330,159 @@ def extract_polygons_from_geojson(collection: Mapping[str, Any] | None) -> list[
     return []
 
 
+_ALLOWED_WGS84_CRS_NAMES = frozenset(
+    {
+        "CRS84",
+        "OGC:CRS84",
+        "URN:OGC:DEF:CRS:OGC:1.3:CRS84",
+        "EPSG:4326",
+        "URN:OGC:DEF:CRS:EPSG::4326",
+        "URN:OGC:DEF:CRS:EPSG:6.3:4326",
+        "HTTP://WWW.OPENGIS.NET/DEF/CRS/OGC/1.3/CRS84",
+        "HTTP://WWW.OPENGIS.NET/DEF/CRS/EPSG/0/4326",
+    }
+)
+
+
+def _check_single_crs_member(crs: Any) -> str | None:
+    if crs is None:
+        return None
+    if isinstance(crs, str):
+        norm = crs.strip().upper()
+        if norm in _ALLOWED_WGS84_CRS_NAMES:
+            return None
+        return f"unsupported GeoJSON CRS {crs!r}; expected WGS84 (CRS84 / EPSG:4326)"
+    if isinstance(crs, Mapping):
+        props = crs.get("properties")
+        if isinstance(props, Mapping):
+            name = props.get("name")
+            if isinstance(name, str) and name.strip().upper() in _ALLOWED_WGS84_CRS_NAMES:
+                return None
+            code = props.get("code")
+            if code == 4326 or str(code).strip() == "4326":
+                return None
+        return f"unsupported GeoJSON CRS {crs!r}; expected WGS84 (CRS84 / EPSG:4326)"
+    return f"unsupported GeoJSON CRS {crs!r}; expected WGS84 (CRS84 / EPSG:4326)"
+
+
+def validate_geojson_wgs84_crs(collection: Mapping[str, Any] | None) -> str | None:
+    if collection is None:
+        return None
+    if "crs" in collection:
+        err = _check_single_crs_member(collection.get("crs"))
+        if err is not None:
+            return err
+    gtype = collection.get("type")
+    if gtype == "FeatureCollection":
+        for feat in collection.get("features") or ():
+            if isinstance(feat, Mapping):
+                err = validate_geojson_wgs84_crs(feat)
+                if err is not None:
+                    return err
+    elif gtype == "Feature":
+        geom = collection.get("geometry")
+        if isinstance(geom, Mapping):
+            return validate_geojson_wgs84_crs(geom)
+    return None
+
+
+def validate_wgs84_polygons(polygons: Sequence[PolygonRings]) -> str | None:
+    for poly in polygons:
+        for ring in poly:
+            for lon, lat in ring:
+                if not (math.isfinite(lon) and math.isfinite(lat)):
+                    return f"non-finite hazard polygon coordinate ({lon!r}, {lat!r})"
+                if not (-180.0 <= lon <= 180.0 and -90.0 <= lat <= 90.0):
+                    return (
+                        f"hazard polygon coordinate ({lon}, {lat}) is outside WGS84 lon/lat range "
+                        "([-180, 180], [-90, 90])"
+                    )
+    return None
+
+
+def _segments_intersect(
+    a: tuple[float, float],
+    b: tuple[float, float],
+    c: tuple[float, float],
+    d: tuple[float, float],
+) -> bool:
+    def orient(p: tuple[float, float], q: tuple[float, float], r: tuple[float, float]) -> float:
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    def on_seg(p: tuple[float, float], q: tuple[float, float], r: tuple[float, float]) -> bool:
+        return (
+            min(p[0], r[0]) - _EPS <= q[0] <= max(p[0], r[0]) + _EPS
+            and min(p[1], r[1]) - _EPS <= q[1] <= max(p[1], r[1]) + _EPS
+        )
+
+    o1 = orient(a, b, c)
+    o2 = orient(a, b, d)
+    o3 = orient(c, d, a)
+    o4 = orient(c, d, b)
+    if (o1 > _EPS and o2 < -_EPS or o1 < -_EPS and o2 > _EPS) and (
+        o3 > _EPS and o4 < -_EPS or o3 < -_EPS and o4 > _EPS
+    ):
+        return True
+    if abs(o1) <= _EPS and on_seg(a, c, b):
+        return True
+    if abs(o2) <= _EPS and on_seg(a, d, b):
+        return True
+    if abs(o3) <= _EPS and on_seg(c, a, d):
+        return True
+    if abs(o4) <= _EPS and on_seg(c, b, d):
+        return True
+    return False
+
+
+def polygons_intersect_bounds(
+    polygons: Sequence[PolygonRings],
+    bounds: Sequence[float],
+) -> bool:
+    west, south, east, north = (
+        float(bounds[0]),
+        float(bounds[1]),
+        float(bounds[2]),
+        float(bounds[3]),
+    )
+    box_corners = [
+        (west, south),
+        (east, south),
+        (east, north),
+        (west, north),
+    ]
+    box_edges = [
+        (box_corners[0], box_corners[1]),
+        (box_corners[1], box_corners[2]),
+        (box_corners[2], box_corners[3]),
+        (box_corners[3], box_corners[0]),
+    ]
+    for poly in polygons:
+        if not poly:
+            continue
+        xs = [pt[0] for ring in poly for pt in ring]
+        ys = [pt[1] for ring in poly for pt in ring]
+        if not xs or not ys:
+            continue
+        if max(xs) < west or min(xs) > east or max(ys) < south or min(ys) > north:
+            continue
+        for ring in poly:
+            for lon, lat in ring:
+                if west <= lon <= east and south <= lat <= north:
+                    return True
+        for cx, cy in box_corners:
+            if point_in_polygon_lonlat(cx, cy, poly):
+                return True
+        for ring in poly:
+            n = len(ring)
+            for i in range(n - 1):
+                p1 = ring[i]
+                p2 = ring[i + 1]
+                for b1, b2 in box_edges:
+                    if _segments_intersect(p1, p2, b1, b2):
+                        return True
+    return False
+
+
 def _point_in_any_polygon(lon: float, lat: float, polygons: Sequence[PolygonRings]) -> bool:
     for poly in polygons:
         if point_in_polygon_lonlat(lon, lat, poly):
@@ -746,35 +899,47 @@ def evaluate_candidate_review(
     unknowns: set[str] = set()
     reject_reasons: set[str] = set()
 
-    # 1. outsideHazard (never excludes a point per A1/A2; fails closed when no polygons load)
-    combined_hz: list[PolygonRings] = list(hz_l29_polygons)
-    if hz_l28_polygons is not None:
-        combined_hz.extend(hz_l28_polygons)
+    # 1. outsideHazard (never excludes a point per A1/A2; fails closed when no L29 polygons load)
+    l29_crs_err = validate_wgs84_polygons(hz_l29_polygons) if hz_l29_polygons else None
+    l28_crs_err = validate_wgs84_polygons(hz_l28_polygons) if hz_l28_polygons else None
+    usable_l29 = hz_l29_polygons if (hz_l29_polygons and l29_crs_err is None) else ()
+    usable_l28 = (
+        hz_l28_polygons
+        if (hz_l28_polygons is not None and hz_l28_polygons and l28_crs_err is None)
+        else (() if hz_l28_polygons is not None else None)
+    )
 
-    inside_l29, signed_l29, _ = signed_distance_to_hz_edge(lon, lat, hz_l29_polygons)
-    inside_hz, signed_dist, nearest_edge = signed_distance_to_hz_edge(lon, lat, combined_hz)
+    combined_hz: list[PolygonRings] = list(usable_l29)
+    if usable_l29 and usable_l28:
+        combined_hz.extend(usable_l28)
+
+    inside_l29, signed_l29, _ = signed_distance_to_hz_edge(lon, lat, usable_l29)
+    if not usable_l29:
+        inside_hz, signed_dist, nearest_edge = (None, None, None)
+    else:
+        inside_hz, signed_dist, nearest_edge = signed_distance_to_hz_edge(lon, lat, combined_hz)
 
     l28_record: Any
     if hz_l28_polygons is None:
         l28_record = "not-provided"
-    elif not hz_l28_polygons:
+    elif not usable_l28:
         l28_record = {
             "inside": None,
             "signedDistanceToEdgeM": None,
             "status": "unknown",
         }
         unknowns.add(
-            "l28-hazard-data-unknown: L28 input contained no modeled flooding area polygons"
+            "l28-hazard-data-unknown: L28 input contained no usable WGS84 modeled flooding area polygons"
         )
     else:
-        inside_l28, signed_l28, _ = signed_distance_to_hz_edge(lon, lat, hz_l28_polygons)
+        inside_l28, signed_l28, _ = signed_distance_to_hz_edge(lon, lat, usable_l28)
         l28_record = {
             "inside": inside_l28,
             "signedDistanceToEdgeM": round(signed_l28, 2) if signed_l28 is not None else None,
         }
 
     extent_frac_outside: float | None = None
-    if geocode.extent is not None and combined_hz:
+    if geocode.extent is not None and usable_l29 and combined_hz:
         etype = geocode.extent.get("type")
         if etype == "LineString":
             extent_frac_outside = _linestring_fraction_outside_hz(
@@ -790,11 +955,11 @@ def evaluate_candidate_review(
             )
 
     edge_ambiguous: bool | None
-    if not combined_hz or inside_hz is None:
+    if not usable_l29 or not combined_hz or inside_hz is None:
         edge_ambiguous = None
         outside_status = "unknown"
         unknowns.add(
-            "hazard-data-unknown: no modeled flooding area polygons loaded (treated as unknown, not outside hazard)"
+            "hazard-data-unknown: no usable WGS84 L29 modeled flooding area polygons loaded (treated as unknown, not outside hazard)"
         )
     else:
         edge_ambiguous = (

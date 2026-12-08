@@ -286,11 +286,18 @@ def _make_stub_rasterio_modules(
     return rasterio_mod, windows_mod
 
 
+_WATCHED_GIS_MODULES = ("osmium", "osmium.io", "rasterio", "rasterio.windows", "pyproj")
+
+
 class TestProductionReaders(unittest.TestCase):
+    def setUp(self) -> None:
+        self._initial_gis_modules = {
+            mod_name: sys.modules.get(mod_name) for mod_name in _WATCHED_GIS_MODULES
+        }
+
     def tearDown(self) -> None:
-        # Ensure stubs never leak into sys.modules
-        for mod_name in ("osmium", "osmium.io", "rasterio", "rasterio.windows", "pyproj"):
-            self.assertNotIn(mod_name, sys.modules)
+        for mod_name in _WATCHED_GIS_MODULES:
+            self.assertIs(sys.modules.get(mod_name), self._initial_gis_modules[mod_name])
 
     # -----------------------------------------------------------------------
     # Stubbed pyosmium reader tests

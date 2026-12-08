@@ -29,6 +29,9 @@ from .candidate_review import (
     evaluate_candidate_review,
     extract_polygons_from_geojson,
     load_candidate_check_params,
+    polygons_intersect_bounds,
+    validate_geojson_wgs84_crs,
+    validate_wgs84_polygons,
 )
 from .common import (
     canonical_json_bytes,
@@ -534,20 +537,40 @@ def build_osm_provenance(
 
 
 def _load_hazard_polygons(path: Path, *, label: str) -> list[PolygonRings]:
-    """Load and validate hazard GeoJSON polygons, failing closed if unreadable or empty."""
+    """Load and validate WGS84 hazard GeoJSON polygons, failing closed if unreadable, empty, or non-WGS84."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise HazardDataError(f"Failed to read {label} hazard GeoJSON {path}: {exc}") from exc
     if not isinstance(raw, Mapping):
         raise HazardDataError(f"{label} hazard GeoJSON {path} must be a JSON object")
+    crs_err = validate_geojson_wgs84_crs(raw)
+    if crs_err is not None:
+        raise HazardDataError(f"{label} hazard GeoJSON {path.name}: {crs_err}")
     polygons = extract_polygons_from_geojson(raw)
     if not polygons:
         raise HazardDataError(
             f"No usable modeled flooding area polygons loaded from {label} input {path.name}; "
             "failing closed instead of treating points as outside the tsunami hazard area"
         )
+    coord_err = validate_wgs84_polygons(polygons)
+    if coord_err is not None:
+        raise HazardDataError(f"{label} hazard GeoJSON {path.name}: {coord_err}")
     return polygons
+
+
+def _assert_hazard_overlaps_bounds(
+    polygons: Sequence[PolygonRings],
+    bounds: Sequence[float],
+    *,
+    label: str,
+    path: Path,
+) -> None:
+    if not polygons_intersect_bounds(polygons, bounds):
+        raise HazardDataError(
+            f"No {label} hazard polygon from {path.name} intersects resolved search bounds {list(bounds)}; "
+            "failing closed instead of treating points as outside the tsunami hazard area"
+        )
 
 
 def assert_clean_wording(text: str, *, context: str) -> None:
@@ -1055,6 +1078,14 @@ def run_published_local_cli(
             pbf_path, doc["searchBounds"], params=params.geocode
         )
         osm_dataset = load_osm_elements(pbf_path, resolved_bounds.bounds)
+
+    _assert_hazard_overlaps_bounds(
+        hz_l29_polygons, resolved_bounds.bounds, label="L29", path=hz_path
+    )
+    if hz_l28_polygons is not None and hz_l28_path is not None:
+        _assert_hazard_overlaps_bounds(
+            hz_l28_polygons, resolved_bounds.bounds, label="L28", path=hz_l28_path
+        )
 
     osm_provenance = build_osm_provenance(
         pbf_path,
