@@ -5,8 +5,11 @@ import { navProgress, type NavProgress } from "./navProgress";
 
 const VOICE_KEY = "evacup.nav.voice.v1";
 
+// iOS Safari reports a compass heading as `webkitCompassHeading`; other browsers give `alpha`.
 type OrientationEvent = DeviceOrientationEvent & { webkitCompassHeading?: number };
 
+// Compass heading in degrees clockwise from north, or null when the event has no usable value.
+// `webkitCompassHeading` wins when present; otherwise `alpha` is converted to clockwise.
 function compassHeading(event: OrientationEvent): number | null {
   if (typeof event.webkitCompassHeading === "number" && Number.isFinite(event.webkitCompassHeading)) {
     return event.webkitCompassHeading;
@@ -23,6 +26,11 @@ function orientationApi(): boolean {
   return typeof DeviceOrientationEvent !== "undefined";
 }
 
+/**
+ * Asks for orientation access where the browser requires it (iOS `requestPermission`).
+ * Returns false when there is no orientation API at all or the request is refused or
+ * throws; returns true when the API exists without a permission step (other browsers).
+ */
 async function requestOrientationPermission(): Promise<boolean> {
   if (!orientationApi()) return false;
   const DOE = DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
@@ -36,6 +44,7 @@ async function requestOrientationPermission(): Promise<boolean> {
   return true;
 }
 
+/** Speech voices that run on the device itself (not a network voice); empty if speech is unsupported. */
 export function localVoices(): SpeechSynthesisVoice[] {
   if (typeof speechSynthesis === "undefined") return [];
   return speechSynthesis.getVoices().filter((voice) => voice.localService === true);
@@ -105,10 +114,15 @@ export function bindVoiceToggle(root: HTMLElement): () => void {
   };
 }
 
+// Payload of the "evacup:nav-fix" event: the fix plus any progress fields. An "outside"
+// fix carries only the position and accuracy.
 export type NavFixDetail = { lat: number; lon: number; accuracyM: number } & Partial<NavProgress>;
 
+// Handle returned by bindLiveNav. `destroy` removes every listener, stops orientation,
+// cancels a pending bearing change and releases the screen wake lock.
 export interface LiveNavSession {
   destroy: () => void;
+  /** Lets the screen sleep again without tearing down the rest of the session. */
   releaseWakeLock: () => void;
   /** Back to north up (bearing 0, pitch 0). Simulate drive Stop uses this. */
   northUp: () => void;
@@ -116,12 +130,18 @@ export interface LiveNavSession {
   compassState: () => LiveNavCompassState;
 }
 
+/**
+ * Snapshot of the compass for carrying across a nav re-render: heading up or north up,
+ * the bearing last sent to the map, and whether the map was following the user.
+ * app.ts stores it as `navCompass` and passes it back as `LiveNavOptions.restore`.
+ */
 export interface LiveNavCompassState {
   headingUp: boolean;
   bearing: number;
   follow: boolean;
 }
 
+/** Optional extras for bindLiveNav; app.ts passes both. */
 export interface LiveNavOptions {
   /** True while Practice supplies the position (demo location or Simulate drive). */
   simulated?: () => boolean;
@@ -145,8 +165,22 @@ const normalizeBearing = (value: number) => ((value % 360) + 360) % 360;
  * orientation while it is really firing, else to the course from fixes. While Practice
  * supplies the position (Simulate drive, demo location) only the simulated course is used:
  * no orientation listener and no orientation permission request.
+ *
+ * Parameters: `root` holds the nav screen (map, compass, Recenter); `handle` drives the map
+ * camera; `routeStart` is where Recenter goes before any fix; `locationSource` and
+ * `subscribe` supply fixes; `initiallyArrived` stops a repeat
+ * "arrived" event when the screen re-renders after arrival; `options` see LiveNavOptions.
+ *
+ * Follow (map stays centred on the user) starts off. It is turned on only by tapping the
+ * compass into heading up, by tapping Recenter, or by a restored heading-up session that
+ * was following. Dragging the map more than 12 px turns it off. Fixes never turn it on.
  */
 export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: readonly [number, number], locationSource: LocationSource = createLocationSource(), initiallyArrived = false, subscribe = locationSource.watchNavigation, options: LiveNavOptions = {}): LiveNavSession {
+  // Compass state. `headingUp` is the mode (false = north up). `deviceHeading` is the last
+  // orientation reading and `deviceHeadingAt` when it came; `gpsCourse` is the last course
+  // from a fix. `fixSource` is the source of the latest fix ("sim"/"demo" mean Practice).
+  // `listening` tracks the orientation listener; `asking` blocks taps while a permission
+  // request is open.
   let headingUp = false;
   let deviceHeading: number | null = null;
   let deviceHeadingAt = 0;
@@ -157,8 +191,10 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   /** The bearing last sent to the map. */
   let bearing = 0;
   let bearingAt = Number.NEGATIVE_INFINITY;
+  /** Timer for a bearing change held back by the reduced-motion limit. */
   let pendingBearing: ReturnType<typeof setTimeout> | undefined;
-  // Do not auto-follow until a live position exists; GO NOW fits the whole route.
+  // Follow starts off so the map keeps GO NOW's whole-route view. Live fixes never turn it
+  // on; only a compass tap into heading up, a Recenter tap, or a restored session does.
   let follow = false;
   let destroyed = false;
   let lastPos: [number, number] | null = null;
@@ -171,16 +207,23 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   const recenter = root.querySelector<HTMLButtonElement>("[data-recenter]");
   const needle = compassBtn?.querySelector<SVGElement>("svg") ?? null;
 
+  // Practice position: the app says so, or the latest fix came from Simulate drive or demo.
   const simulated = () => Boolean(options.simulated?.()) || fixSource === "sim" || fixSource === "demo";
   const easeDuration = () => (reducedMotion() ? 0 : undefined);
 
-  /** Show the compass only when it can work: orientation, or a course from fixes. */
+  /**
+   * Hides the compass button only when none of these exist: the orientation API, the
+   * geolocation API, a Practice position, or a course from a fix. Because geolocation is
+   * nearly universal, the button ends up shown on almost every browser.
+   * Re-checked when the first course arrives.
+   */
   const syncCompassVisibility = () => {
     if (!compassBtn) return;
     const geolocation = typeof navigator !== "undefined" && Boolean(navigator.geolocation);
     compassBtn.hidden = !(orientationApi() || geolocation || simulated() || gpsCourse != null);
   };
 
+  // Mirrors the mode on the button: aria-pressed, label and tooltip, and the needle angle.
   const syncCompassButton = () => {
     if (!compassBtn) return;
     const label = headingUp ? navCopy.compassHeading : navCopy.compassNorth;
@@ -191,6 +234,7 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
     if (needle) needle.style.transform = bearing ? `rotate(${-bearing}deg)` : "";
   };
 
+  // Removes the orientation listener (if added) and forgets the last device heading.
   const stopOrientation = () => {
     if (listening) window.removeEventListener("deviceorientation", onOrientation);
     listening = false;
@@ -203,13 +247,20 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
     return gpsCourse;
   };
 
+  // Turns the map and records the bearing and time (the reduced-motion limit uses the time).
   const sendBearing = (next: number) => {
     bearing = next;
     bearingAt = Date.now();
     handle.setBearing?.(next);
   };
 
-  /** `userAction`: a tap (or Stop) applies at once; automatic updates are throttled under reduced motion. */
+  /**
+   * Brings the map camera in line with the compass mode. North up: bearing 0, pitch 0.
+   * Heading up: turn to targetBearing(); a user action also sets the 30 degree tilt
+   * (0 under reduced motion). Automatic updates under reduced motion wait until a second
+   * has passed since the last bearing change, scheduling one catch-up call; an unchanged
+   * bearing from an automatic update is not re-sent. `userAction`: a tap (or Stop) applies at once.
+   */
   const applyBearing = (userAction = false) => {
     if (pendingBearing !== undefined) clearTimeout(pendingBearing);
     pendingBearing = undefined;
@@ -239,6 +290,8 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
     syncCompassButton();
   };
 
+  // Device orientation listener: stores the heading and turns the map in heading up.
+  // Ignored while Practice supplies the position.
   function onOrientation(event: Event) {
     if (simulated()) return;
     const heading = compassHeading(event as OrientationEvent);
@@ -248,12 +301,18 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
     if (headingUp) applyBearing();
   }
 
+  // Turns follow on, hides Recenter and centres on the last position (if there is one).
   const startFollow = () => {
     follow = true;
     if (recenter) recenter.hidden = true;
     if (lastPos) handle.easeToCenter?.(lastPos, easeDuration());
   };
 
+  // Compass tap. From heading up: back to north up. From north up: outside Practice, ask
+  // for orientation first (iOS shows its prompt here); granted adds the listener, refused
+  // shows the compass prompt if the screen has one. Either way heading up then turns on,
+  // follow starts, and the map turns (unless the session was destroyed meanwhile).
+  // A second tap while the request is open is ignored.
   const onCompass = async () => {
     if (asking) return;
     if (headingUp) {
@@ -305,12 +364,14 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   syncCompassVisibility();
   syncCompassButton();
 
+  // Back to north up and flat, and stop orientation. Follow is left as it is.
   const northUp = () => {
     headingUp = false;
     stopOrientation();
     applyBearing(true);
   };
 
+  // Dragging the map more than 12 px stops follow and shows the Recenter button.
   const mapEl = root.querySelector<HTMLElement>("[data-map]");
   let panStart: { x: number; y: number } | null = null;
   const onPanDown = (e: PointerEvent) => {
@@ -345,6 +406,11 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   recenter?.addEventListener("click", onRecenter);
   cleanups.push(() => recenter?.removeEventListener("click", onRecenter));
 
+  // Handle every position update. It remembers the GPS course (turning the map in heading
+  // up), then reports to the screen with DOM events: "evacup:nav-fix" (position and
+  // progress), "evacup:arrived" (once per arrival) and "evacup:reroute" (off route and not
+  // arrived). An "outside" fix (outside the loaded map's area) is reported as a plain fix
+  // only, with no progress, arrival or reroute. Follow, when on, eases to the snapped position.
   cleanups.push(subscribe(({ fix, status }) => {
     if (destroyed || !fix) return;
     fixSource = fix.source;
@@ -377,6 +443,9 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
     if (progress.offRoute && !progress.arrived) view?.dispatchEvent(new CustomEvent("evacup:reroute", { detail }));
   }));
 
+  // Ask the browser to keep the screen on while navigating. This is best effort: a refusal
+  // is ignored, and a lock granted after the session was destroyed is released at once.
+  // It is requested once per session and is not requested again if the browser drops it.
   if (typeof navigator !== "undefined" && navigator.wakeLock?.request) {
     void navigator.wakeLock
       .request("screen")
