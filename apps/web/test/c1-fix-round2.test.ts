@@ -421,7 +421,7 @@ describe("WWD-48 round 2 fixes: NB1, NM1, Nm1, Nm2, Nm3", () => {
     app2.destroy();
   });
 
-  it("NM1: manual pick, GPS select, switch suggestion, and stored detected choice make ZERO network fetches for not-downloaded areas and land on #/areas", async () => {
+  it("NM1: manual pick and stored detected choice make ZERO network fetches for not-downloaded areas; location-picked areas auto-download with privacy headers", async () => {
     const { key, orPack, waPack } = await makeSignedAreaPacks("k-nm1-zero");
 
     const routes = new Map<string, Uint8Array>();
@@ -488,19 +488,25 @@ describe("WWD-48 round 2 fixes: NB1, NM1, Nm1, Nm2, Nm3", () => {
     expect(calls).toHaveLength(0);
     expect(localStorage.getItem(AREA_V2_STORAGE_KEY)).toBeNull();
 
-    // 3. GPS "Use my location" returning fix in not-downloaded WA area -> 0 fetches, lands on #/areas.
+    // 3. GPS "Use my location" returning fix in not-downloaded WA area -> auto-downloads WA pack with privacy headers.
     const geo = geoStub("granted", [-124.054, 46.352]);
     history.replaceState(null, "", "#/area");
     await app.render();
     root.querySelector<HTMLButtonElement>('[data-area-action="read"]')!.click();
     await vi.waitFor(() => {
-      expect(location.hash).toBe("#/areas");
+      expect(JSON.parse(localStorage.getItem(AREA_V2_STORAGE_KEY) ?? "null")?.areaId).toBe("wa-333333333333");
+      expect(location.hash).toMatch(/^#\/home(?:\?|$)/);
     });
     expect(geo.read).toHaveBeenCalled();
-    expect(calls).toHaveLength(0);
-    expect(localStorage.getItem(AREA_V2_STORAGE_KEY)).toBeNull();
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) {
+      expect(call.url).toContain("/packs/wa-333333333333/");
+      expect(new URL(call.url).search).toBe("");
+      expect(call.init?.credentials).toBe("omit");
+      expect(call.init?.referrerPolicy).toBe("no-referrer");
+    }
 
-    // 4. Switch suggestion for not-downloaded WA area (while OR is downloaded & selected) -> 0 fetches, lands on #/areas.
+    // 4. Switch suggestion for not-downloaded WA area (while OR is downloaded & selected) -> 0 fetches until Switch, then auto-downloads WA.
     history.replaceState(null, "", "#/areas");
     await app.render();
     if (root.querySelector("[data-downloads-catalog]")?.hasAttribute("hidden")) {
@@ -511,7 +517,7 @@ describe("WWD-48 round 2 fixes: NB1, NM1, Nm1, Nm2, Nm3", () => {
       expect(root.querySelector('[data-downloaded-row="or-111111111111"]')).toBeTruthy();
     });
 
-    // Pick downloaded OR area, then clear fetch calls and verify zero network on switch suggestion to WA.
+    // Pick downloaded OR area, remove WA so it is not downloaded, then verify switch suggestion.
     history.replaceState(null, "", "#/area");
     await app.render();
     const orPick = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-area-pick]")).find((btn) =>
@@ -522,10 +528,21 @@ describe("WWD-48 round 2 fixes: NB1, NM1, Nm1, Nm2, Nm3", () => {
       expect(JSON.parse(localStorage.getItem(AREA_V2_STORAGE_KEY) ?? "null")?.areaId).toBe("or-111111111111");
     });
 
+    history.replaceState(null, "", "#/areas");
+    await app.render();
+    root.querySelector<HTMLButtonElement>('[data-delete-area="wa-333333333333"]')!.click();
+    root.querySelector<HTMLButtonElement>("[data-delete-confirm]")!.click();
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-downloaded-row="wa-333333333333"]')).toBeNull();
+    });
+
     calls.length = 0;
     geo.setAutomatic([-124.054, 46.352]);
     history.replaceState(null, "", "#/home");
     await app.render();
+    await vi.waitFor(() => {
+      expect(root.querySelector<HTMLButtonElement>('[data-area-action="read"]')).toBeTruthy();
+    });
     root.querySelector<HTMLButtonElement>('[data-area-action="read"]')!.click();
     await vi.waitFor(() => {
       expect(root.querySelector('[data-area-action="switch"]')).toBeTruthy();
@@ -534,10 +551,15 @@ describe("WWD-48 round 2 fixes: NB1, NM1, Nm1, Nm2, Nm3", () => {
 
     root.querySelector<HTMLButtonElement>('[data-area-action="switch"]')!.click();
     await vi.waitFor(() => {
-      expect(location.hash).toBe("#/areas");
+      expect(JSON.parse(localStorage.getItem(AREA_V2_STORAGE_KEY) ?? "null")?.areaId).toBe("wa-333333333333");
     });
-    expect(calls).toHaveLength(0);
-    expect(JSON.parse(localStorage.getItem(AREA_V2_STORAGE_KEY) ?? "null")?.areaId).toBe("or-111111111111");
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) {
+      expect(call.url).toContain("/packs/wa-333333333333/");
+      expect(new URL(call.url).search).toBe("");
+      expect(call.init?.credentials).toBe("omit");
+      expect(call.init?.referrerPolicy).toBe("no-referrer");
+    }
 
     app.destroy();
   });

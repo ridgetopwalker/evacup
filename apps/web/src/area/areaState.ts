@@ -122,7 +122,7 @@ export function createAreaState(pack: AreaPack) {
       streak = 0;
     }
     source = fix.source;
-    if (fix.accuracyM > ONE_MILE_M && (live || current())) {
+    if (fix.accuracyM > ONE_MILE_M && selected) {
       live ??= current();
       next = undefined;
       streak = 0;

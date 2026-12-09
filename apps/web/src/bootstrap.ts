@@ -23,6 +23,7 @@ import { AREA_V2_STORAGE_KEY, clearStoredAreaChoiceV2, readOrMigrateAreaChoice }
 import { loadDownloadedAssemblyPoints } from "./area/farFromBanner";
 import type { Bounds } from "./nav/navNotices";
 import { createAreaDownloads, type AreaDownloads } from "./offline/areaDownloads";
+import { endNavSession } from "./tabs/navSession";
 
 export interface BootstrapAppDeps {
   fetch?: typeof fetch;
@@ -156,11 +157,13 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
           }
         } catch {
           clearStoredAreaChoiceV2(storage);
+          endNavSession();
           core = createNoAreaAdapter(store);
           routeToAreasOnBoot = !isBundled;
         }
       } else {
         clearStoredAreaChoiceV2(storage);
+        endNavSession();
         core = createNoAreaAdapter(store);
         routeToAreasOnBoot = true;
       }
@@ -198,6 +201,7 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
         }
       }
     } else if (areaCatalog && areaCatalog.length > 0) {
+      endNavSession();
       core = createNoAreaAdapter(store);
     } else {
       const downloaded = areaDownloads ? await areaDownloads.list().catch(() => []) : [];
@@ -285,6 +289,7 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
     await app.render();
     return app;
   } catch {
+    endNavSession();
     history.replaceState(null, "", "#/no-data");
     const app = createApp(root, createNoAreaAdapter(store), {
       ...(deps?.desktopMinWidth !== undefined ? { desktopMinWidth: deps.desktopMinWidth } : {}),
