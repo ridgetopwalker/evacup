@@ -57,16 +57,22 @@ export function aboutScreen(
   licencesHref?: string,
   downloadedAreaCredits?: readonly AreaCreditsEntry[],
 ): string {
-  const packSections =
+  const activePackIncluded = Boolean(
+    pack && downloadedAreaCredits?.some((entry) => entry.areaId === pack.name),
+  );
+  const activePackSections =
+    !activePackIncluded && pack?.credits?.length
+      ? pack.credits
+          .map((s) =>
+            section(s.heading, s.paragraphs, urlsHtml(s.urls) + areaFineprint(s.fineprint)),
+          )
+          .join("")
+      : "";
+  const downloadedSections =
     downloadedAreaCredits && downloadedAreaCredits.length > 0
       ? downloadedAreaCreditsHtml(downloadedAreaCredits)
-      : pack?.credits?.length
-        ? pack.credits
-            .map((s) =>
-              section(s.heading, s.paragraphs, urlsHtml(s.urls) + areaFineprint(s.fineprint)),
-            )
-            .join("")
-        : "";
+      : "";
+  const packSections = activePackSections + downloadedSections;
   const aboutParas = [pack?.nonAffiliation || t("creditsAbout"), pack?.contact || t("creditsContact")];
   const synthetic = pack?.syntheticNote || (pack ? undefined : t("creditsSyntheticNote"));
   const packDetails = pack

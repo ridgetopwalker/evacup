@@ -699,6 +699,162 @@ class TestPublishedLocal(unittest.TestCase):
             self.assertIn("hazard", err_buf.getvalue().lower())
             self.assertFalse(out_bad_cli.exists())
 
+    def test_projected_crs_and_non_overlapping_hazard_geojson_fail_closed(self) -> None:
+        ds = load_osm_fixture_json(SYNTHETIC_OSM_PATH)
+        dem = CallableDemAccessor(lambda _x, _y: 20.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_pbf = root / "synthetic.osm.pbf"
+            fake_pbf.write_bytes(b"pbf")
+            fake_dem = root / "synthetic.tif"
+            fake_dem.write_bytes(b"dem")
+
+            # 1. Projected coordinates (WA State Plane feet) without crs member
+            projected_hz = root / "projected-hz.geojson"
+            projected_hz.write_text(
+                json.dumps(
+                    {
+                        "type": "FeatureCollection",
+                        "features": [
+                            {
+                                "type": "Feature",
+                                "properties": {},
+                                "geometry": {
+                                    "type": "Polygon",
+                                    "coordinates": [
+                                        [
+                                            [720000.0, 550000.0],
+                                            [730000.0, 550000.0],
+                                            [730000.0, 560000.0],
+                                            [720000.0, 560000.0],
+                                            [720000.0, 550000.0],
+                                        ]
+                                    ],
+                                },
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            proj_pins = root / "proj-pins.json"
+            _write_pins_file(
+                proj_pins, pbf=fake_pbf, hz=projected_hz, dem=fake_dem, doc=OCEAN_PARK_DOC_PATH
+            )
+            out_proj = root / "out-proj"
+            with self.assertRaises(HazardDataError):
+                run_published_local_cli(
+                    doc_path=OCEAN_PARK_DOC_PATH,
+                    pbf_path=fake_pbf,
+                    hz_path=projected_hz,
+                    dem_path=fake_dem,
+                    out_dir=out_proj,
+                    distribution="local",
+                    pins_path=proj_pins,
+                    osm_dataset_override=ds,
+                    dem_override=dem,
+                )
+            self.assertFalse(out_proj.exists())
+
+            # 2. Non-WGS84 crs member even when coordinate values happen to fall within [-180, 180]/[-90, 90]
+            bad_crs_hz = root / "bad-crs-hz.geojson"
+            bad_crs_hz.write_text(
+                json.dumps(
+                    {
+                        "type": "FeatureCollection",
+                        "crs": {
+                            "type": "name",
+                            "properties": {"name": "urn:ogc:def:crs:EPSG::2927"},
+                        },
+                        "features": [
+                            {
+                                "type": "Feature",
+                                "properties": {},
+                                "geometry": {
+                                    "type": "Polygon",
+                                    "coordinates": [
+                                        [
+                                            [-124.06, 46.48],
+                                            [-124.04, 46.48],
+                                            [-124.04, 46.50],
+                                            [-124.06, 46.50],
+                                            [-124.06, 46.48],
+                                        ]
+                                    ],
+                                },
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            bad_crs_pins = root / "bad-crs-pins.json"
+            _write_pins_file(
+                bad_crs_pins, pbf=fake_pbf, hz=bad_crs_hz, dem=fake_dem, doc=OCEAN_PARK_DOC_PATH
+            )
+            out_bad_crs = root / "out-bad-crs"
+            with self.assertRaises(HazardDataError):
+                run_published_local_cli(
+                    doc_path=OCEAN_PARK_DOC_PATH,
+                    pbf_path=fake_pbf,
+                    hz_path=bad_crs_hz,
+                    dem_path=fake_dem,
+                    out_dir=out_bad_crs,
+                    distribution="local",
+                    pins_path=bad_crs_pins,
+                    osm_dataset_override=ds,
+                    dem_override=dem,
+                )
+            self.assertFalse(out_bad_crs.exists())
+
+            # 3. Valid WGS84 hazard polygons from a different county that do not intersect resolved search bounds
+            disjoint_hz = root / "disjoint-hz.geojson"
+            disjoint_hz.write_text(
+                json.dumps(
+                    {
+                        "type": "FeatureCollection",
+                        "features": [
+                            {
+                                "type": "Feature",
+                                "properties": {},
+                                "geometry": {
+                                    "type": "Polygon",
+                                    "coordinates": [
+                                        [
+                                            [-122.5, 47.5],
+                                            [-122.4, 47.5],
+                                            [-122.4, 47.6],
+                                            [-122.5, 47.6],
+                                            [-122.5, 47.5],
+                                        ]
+                                    ],
+                                },
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            disjoint_pins = root / "disjoint-pins.json"
+            _write_pins_file(
+                disjoint_pins, pbf=fake_pbf, hz=disjoint_hz, dem=fake_dem, doc=OCEAN_PARK_DOC_PATH
+            )
+            out_disjoint = root / "out-disjoint"
+            with self.assertRaises(HazardDataError):
+                run_published_local_cli(
+                    doc_path=OCEAN_PARK_DOC_PATH,
+                    pbf_path=fake_pbf,
+                    hz_path=disjoint_hz,
+                    dem_path=fake_dem,
+                    out_dir=out_disjoint,
+                    distribution="local",
+                    pins_path=disjoint_pins,
+                    osm_dataset_override=ds,
+                    dem_override=dem,
+                )
+            self.assertFalse(out_disjoint.exists())
+
     def test_osm_licence_and_provenance_recorded_in_sources_and_markdown(self) -> None:
         ds = load_osm_fixture_json(SYNTHETIC_OSM_PATH)
         dem = CallableDemAccessor(lambda _x, _y: 18.0)

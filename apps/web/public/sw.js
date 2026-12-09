@@ -27,6 +27,24 @@ function isPackPath(pathname) {
   return pathname.includes("/packs/");
 }
 
+function shellBase() {
+  return (self.location && (self.location.href || self.location.origin)) || "";
+}
+
+const SHELL_URLS = new Set(
+  SHELL.map((u) => {
+    try {
+      return new URL(u, shellBase()).href;
+    } catch {
+      return u;
+    }
+  }),
+);
+
+function isNonShellPackUrl(urlObj) {
+  return isPackPath(urlObj.pathname) && !SHELL_URLS.has(urlObj.href);
+}
+
 async function matchServingCaches(req) {
   const keys = await caches.keys();
   for (const key of keys) {
@@ -52,9 +70,10 @@ self.addEventListener("install", (event) => {
       try {
         await Promise.all(
           SHELL.map(async (url) => {
-            const res = await fetch(url, { cache: "reload" });
+            const absUrl = new URL(url, shellBase()).href;
+            const res = await fetch(absUrl, { cache: "reload" });
             if (!res.ok) throw new Error("precache failed: " + url + " " + res.status);
-            await cache.put(url, res);
+            await cache.put(absUrl, res);
           }),
         );
       } catch (err) {
@@ -82,7 +101,7 @@ self.addEventListener("activate", (event) => {
           reqs
             .filter((req) => {
               try {
-                return isPackPath(new URL(req.url).pathname);
+                return isNonShellPackUrl(new URL(req.url));
               } catch {
                 return false;
               }
@@ -124,7 +143,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   const isRange = req.headers.has("range");
-  const isPack = isPackPath(url.pathname);
+  const isNonShellPack = isNonShellPackUrl(url);
   event.respondWith(
     (async () => {
       // ignoreVary: Vite (and some CDNs) send Vary: Origin, which would
@@ -133,7 +152,7 @@ self.addEventListener("fetch", (event) => {
       if (hit) return hit;
       try {
         const res = await fetch(req);
-        if (res.ok && res.status !== 206 && !isRange && !isPack) {
+        if (res.ok && res.status !== 206 && !isRange && !isNonShellPack) {
           const cache = await caches.open(CACHE);
           await cache.put(req.url, res.clone());
         }

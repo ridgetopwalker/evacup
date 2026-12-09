@@ -34,6 +34,9 @@ export function areaPickerScreen(frame: FrameOpts, o: {
   reason?: LocationStatus;
   busy: boolean;
   deletedNotice?: string;
+  pendingNotice?: string;
+  downloadNotice?: { areaId: string; areaName: string; percent: number };
+  errorNotice?: string;
 }): string {
   const reason = o.reason && o.reason in reasons ? reasons[o.reason as keyof typeof reasons] : undefined;
   const retry = button("read", o.busy ? c.C5 : o.reason === "outside" ? c.C16 : reason ? c.C15 : c.C3,
@@ -41,10 +44,19 @@ export function areaPickerScreen(frame: FrameOpts, o: {
   const deletedNoticeHtml = o.deletedNotice
     ? `<div class="area-reason area-deleted-notice" role="status" data-area-deleted-notice>${icon("info")}<div>${esc(o.deletedNotice)}</div></div>`
     : "";
+  const pendingNoticeHtml = o.pendingNotice
+    ? `<div class="area-reason area-pending-notice" role="status" data-area-pending-notice>${icon("info")}<div>${esc(o.pendingNotice)}</div></div>`
+    : "";
+  const downloadNoticeHtml = o.downloadNotice
+    ? `<div class="area-reason area-download-notice" role="status" data-area-download-progress="${esc(o.downloadNotice.areaId)}">${spinner}<div><strong data-area-download-text>${esc(t("area.downloads.progress", { areaName: o.downloadNotice.areaName, percent: o.downloadNotice.percent }))}</strong><div>${esc(t("area.downloads.keepOpen"))}</div></div></div>`
+    : "";
+  const errorNoticeHtml = o.errorNotice
+    ? `<div class="area-reason area-error-notice" role="alert" data-area-error-notice>${icon("info")}<div>${esc(o.errorNotice)}</div></div>`
+    : "";
   return phoneShell({
     frame,
     top: `<header class="area-heading">${o.back ? `<a class="area-back" href="${esc(o.back)}" aria-label="${esc(t("back"))}">${icon("back")}</a>` : ""}<h1>${esc(c.C1)}</h1></header>`,
-    body: `<div class="body area-picker">${deletedNoticeHtml}<div data-area-picker-suggestion></div>${reason
+    body: `<div class="body area-picker">${deletedNoticeHtml}${pendingNoticeHtml}${downloadNoticeHtml}${errorNoticeHtml}<div data-area-picker-suggestion></div>${reason
       ? `<div class="area-reason" role="status">${icon("info")}<div><strong>${esc(reason[0])}</strong><div>${esc(reason[1])}</div></div></div>`
       : o.first ? `<p class="area-intro">${esc(c.C2)}</p>` : ""}<div class="area-actions">${o.reason === "denied" ? button("instructions", c.C14, false, icon("info")) : ""}${retry}</div>${
       o.first && !reason && !o.busy ? `<p class="area-note">${icon("info", 18)}<span>${esc(c.C4)}</span></p>` : ""

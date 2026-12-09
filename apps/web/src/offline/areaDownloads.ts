@@ -16,6 +16,7 @@ import {
   cacheBelongsToArea,
   createCachePackSource,
   isAreaCacheName,
+  isKnownLiveAreaCacheName,
   isStagingCacheName,
   parseBaseUrl,
   resolvePackDirUrl,
@@ -25,6 +26,7 @@ import {
   DOWNLOADS_STORAGE_KEY,
   isValidAreaId,
   readStoredDownloadRegistry,
+  readStoredDownloadRegistryWithStatus,
   toPublicDownloadedArea,
   writeStoredDownloadRegistry,
   type DownloadedArea,
@@ -615,7 +617,8 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
     entries: StoredDownloadedArea[];
     result: AreaCleanupResult;
   }> {
-    const entries = readStoredDownloadRegistry(deps.store);
+    const readResult = readStoredDownloadRegistryWithStatus(deps.store);
+    const entries = readResult.entries;
     const cacheKeys = await listCacheKeys(deps.caches);
     const cacheKeySet = new Set(cacheKeys);
 
@@ -630,7 +633,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
       }
     }
 
-    if (removedEntries > 0) {
+    if (readResult.ok && removedEntries > 0) {
       try {
         writeStoredDownloadRegistry(deps.store, liveEntries);
       } catch (err) {
@@ -649,7 +652,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
         if (outcome === "deleted") {
           deletedStagingCaches += 1;
         }
-      } else if (!referencedCaches.has(key)) {
+      } else if (readResult.ok && isKnownLiveAreaCacheName(key) && !referencedCaches.has(key)) {
         const outcome = await tryDeleteUnheldCache(deps.caches, key, false);
         if (outcome === "deleted") {
           deletedOrphanCaches += 1;
@@ -668,18 +671,20 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
     };
   }
 
+  async function list(): Promise<DownloadedArea[]> {
+    try {
+      const { entries } = await withRegistryLock(() => runCleanupUnderRegistryLock());
+      return entries.map(toPublicDownloadedArea);
+    } catch (err) {
+      throw toStorageError(err);
+    }
+  }
+
   return {
-    async list(): Promise<DownloadedArea[]> {
-      try {
-        const { entries } = await withRegistryLock(() => runCleanupUnderRegistryLock());
-        return entries.map(toPublicDownloadedArea);
-      } catch (err) {
-        throw toStorageError(err);
-      }
-    },
+    list,
 
     async totalBytes(): Promise<number> {
-      const entries = await this.list();
+      const entries = await list();
       let sum = 0;
       for (const entry of entries) sum += entry.bytes;
       return sum;
@@ -912,6 +917,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
                       throw new AreaDownloadError("verification");
                     }
                     await putIntoCache(liveCache, url, stagedRes);
+                    await stagingCache.delete(url).catch(() => {});
                   }
 
                   throwIfAborted(effectiveSignal);

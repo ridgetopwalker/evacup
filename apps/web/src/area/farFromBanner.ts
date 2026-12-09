@@ -104,6 +104,7 @@ function minDistanceToAssemblyPoints(fix: LngLat, points: readonly LngLat[]): nu
 export interface EvaluateFarFromBannerInput {
   readonly fix: { readonly lat: number; readonly lon: number } | undefined;
   readonly activeAreaId?: string;
+  readonly activeAreaBounds?: Bounds;
   readonly downloadedAreas: readonly DownloadedAreaLocationInfo[];
   readonly online?: boolean;
   readonly thresholdM?: number;
@@ -115,6 +116,7 @@ export interface EvaluateFarFromBannerInput {
  * Pure on-device evaluation for the far-from-assembly-areas banner.
  * Measures straight-line distance from the user's fix to the nearest assembly
  * point across DOWNLOADED areas only (never non-downloaded catalog areas).
+ * Near-other and outside-active decisions use area coverage (bounds) only.
  */
 export function evaluateFarFromBanner(input: EvaluateFarFromBannerInput): FarFromBannerEvaluation {
   const { fix, activeAreaId, downloadedAreas } = input;
@@ -134,8 +136,7 @@ export function evaluateFarFromBanner(input: EvaluateFarFromBannerInput): FarFro
   const point: LngLat = [fix.lon, fix.lat];
 
   let nearestOverallM = Number.POSITIVE_INFINITY;
-  let activeDistM = Number.POSITIVE_INFINITY;
-  let activeContainsFix = false;
+  let activeDownloaded: DownloadedAreaLocationInfo | undefined;
 
   const otherMatches: Array<{ area: DownloadedAreaLocationInfo; distanceM: number }> = [];
 
@@ -146,16 +147,15 @@ export function evaluateFarFromBanner(input: EvaluateFarFromBannerInput): FarFro
     }
     const inBounds = area.bounds ? !isOutsidePackBounds(fix.lat, fix.lon, area.bounds) : false;
     if (activeAreaId && area.areaId === activeAreaId) {
-      activeDistM = distM;
-      activeContainsFix = inBounds;
-    } else if (inBounds || distM <= thresholdM) {
+      activeDownloaded = area;
+    } else if (inBounds) {
       otherMatches.push({ area, distanceM: distM });
     }
   }
 
-  // If the user is away from the active area and a DIFFERENT downloaded area matches the fix,
-  // show the "You seem to be near {areaName}, which is downloaded." variant.
-  const outsideActive = Boolean(activeAreaId) && !activeContainsFix && activeDistM > thresholdM;
+  const activeBounds = activeDownloaded?.bounds ?? input.activeAreaBounds;
+  const inActiveCoverage = Boolean(activeBounds && !isOutsidePackBounds(fix.lat, fix.lon, activeBounds));
+  const outsideActive = Boolean(activeAreaId && activeBounds && !inActiveCoverage);
   if (outsideActive && otherMatches.length > 0) {
     otherMatches.sort(
       (a, b) =>
@@ -172,6 +172,10 @@ export function evaluateFarFromBanner(input: EvaluateFarFromBannerInput): FarFro
       distanceM: distForDisplay,
       formattedDistance: Number.isFinite(distForDisplay) ? formatDistance(Math.max(distForDisplay, 1), units) : "",
     };
+  }
+
+  if (!activeDownloaded && inActiveCoverage) {
+    return { show: false };
   }
 
   if (Number.isFinite(nearestOverallM) && nearestOverallM > thresholdM) {

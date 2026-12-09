@@ -244,4 +244,135 @@ describe("C1 far-from-assembly-areas banner (P0)", () => {
 
     app.destroy();
   });
+
+  it("M1: rejecting or slow getDownloadedAssemblyPoints still renders Home with GO NOW, and About/#areas handle errors locally", async () => {
+    seedStoredArea("or-111111111111", "Seaside, Oregon");
+    const adapter = createMockAdapter(memoryStore());
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+
+    const app = createApp(root, {
+      ...adapter,
+      getAreaPack: async () => ({ packId: "or-111111111111", region: "Seaside, Oregon" }),
+    }, {
+      desktopMinWidth: 10_000,
+      getDownloadedAssemblyPoints: async () => {
+        throw new Error("storage read failed");
+      },
+      getDownloadedAreaCredits: async () => {
+        throw new Error("credits read failed");
+      },
+      areaDownloads: {
+        list: async () => {
+          throw new Error("downloads list failed");
+        },
+        totalBytes: async () => {
+          throw new Error("downloads total failed");
+        },
+        isDownloaded: async () => false,
+        download: vi.fn(),
+        remove: vi.fn(),
+        cleanup: async () => ({ removedEntries: 0, deletedOrphanCaches: 0, deletedStagingCaches: 0 }),
+        packSource: () => undefined,
+        storageEstimate: async () => ({}),
+      },
+    });
+
+    history.replaceState(null, "", "#/home?scenario=go-now");
+    await app.render();
+    await Promise.resolve();
+
+    expect(root.querySelector('[data-route-state="maps-check-failed"]')).toBeNull();
+    expect(root.querySelector(".btn.go[data-start-nav]")).toBeTruthy();
+    expect(root.querySelector("[data-far-from-banner]")).toBeNull();
+
+    history.replaceState(null, "", "#/about");
+    await app.render();
+    expect(root.querySelector('[data-route-state="maps-check-failed"]')).toBeNull();
+    expect(root.querySelector(".credits-body")).toBeTruthy();
+
+    history.replaceState(null, "", "#/areas");
+    await app.render();
+    expect(root.querySelector('[data-route-state="maps-check-failed"]')).toBeNull();
+    expect(root.querySelector("[data-downloads-screen]")).toBeTruthy();
+    expect(root.querySelector("[data-download-error] p")?.textContent).toBe(
+      "Download didn't finish. Nothing was saved.",
+    );
+
+    app.destroy();
+  });
+
+  it("M2: near-other and outside-active use coverage (bounds) only, never distance threshold, and bundled active pack is not auto-outside", () => {
+    expect(FAR_FROM_ASSEMBLY_AREA_M).toBe(10_000);
+
+    // 1. In-coverage of active area (even when overlapping another downloaded area): never shows near-other.
+    const overlappingOther: DownloadedAreaLocationInfo = {
+      ...CANNON_BEACH_AREA,
+      bounds: [-124.0, 45.79, -123.86, 46.06],
+    };
+    const inActiveRes = evaluateFarFromBanner({
+      fix: { lat: 45.9932, lon: -123.9226 },
+      activeAreaId: SEASIDE_AREA.areaId,
+      downloadedAreas: [SEASIDE_AREA, overlappingOther],
+      online: true,
+    });
+    expect(inActiveRes.show).toBe(false);
+
+    // 2. Out-of-coverage of active area and in-coverage of other (even though < 10 km from Seaside assembly point):
+    //    Seaside south bound is 45.96; fix at 45.915 is ~8.8 km from Seaside point (<= 10 km) and inside Cannon Beach bounds (north 45.92).
+    const outOfActiveButNearRes = evaluateFarFromBanner({
+      fix: { lat: 45.915, lon: -123.95 },
+      activeAreaId: SEASIDE_AREA.areaId,
+      downloadedAreas: [SEASIDE_AREA, CANNON_BEACH_AREA],
+      online: true,
+    });
+    expect(outOfActiveButNearRes.show).toBe(true);
+    if (!outOfActiveButNearRes.show || outOfActiveButNearRes.variant !== "near-other") {
+      throw new Error("expected near-other");
+    }
+    expect(outOfActiveButNearRes.nearAreaId).toBe(CANNON_BEACH_AREA.areaId);
+
+    // 3. Near-but-outside-coverage of another downloaded area:
+    //    Fix at 45.935, -123.95 is ~4.9 km from Cannon Beach point (<= 10 km) and outside BOTH bounds (45.92 < 45.935 < 45.96).
+    const nearButOutsideRes = evaluateFarFromBanner({
+      fix: { lat: 45.935, lon: -123.95 },
+      activeAreaId: SEASIDE_AREA.areaId,
+      downloadedAreas: [SEASIDE_AREA, CANNON_BEACH_AREA],
+      online: true,
+    });
+    expect(nearButOutsideRes.show).toBe(false);
+
+    // 4. Bundled active pack NOT in downloadedAreas must NOT automatically count as outside.
+    const bundledNoBoundsRes = evaluateFarFromBanner({
+      fix: { lat: 45.8918, lon: -123.9615 },
+      activeAreaId: "bundled-seaside",
+      downloadedAreas: [CANNON_BEACH_AREA],
+      online: true,
+    });
+    expect(bundledNoBoundsRes.show).toBe(false);
+
+    // 5. Bundled active pack with activeAreaBounds: inside active bounds -> never shows banner even if downloaded area is far.
+    const bundledInsideRes = evaluateFarFromBanner({
+      fix: { lat: 45.9932, lon: -123.9226 },
+      activeAreaId: "bundled-seaside",
+      activeAreaBounds: SEASIDE_AREA.bounds,
+      downloadedAreas: [CANNON_BEACH_AREA],
+      online: true,
+    });
+    expect(bundledInsideRes.show).toBe(false);
+
+    // 6. Bundled active pack with activeAreaBounds: outside active bounds and inside downloaded area -> shows near-other.
+    const bundledOutsideRes = evaluateFarFromBanner({
+      fix: { lat: 45.8918, lon: -123.9615 },
+      activeAreaId: "bundled-seaside",
+      activeAreaBounds: SEASIDE_AREA.bounds,
+      downloadedAreas: [CANNON_BEACH_AREA],
+      online: true,
+    });
+    expect(bundledOutsideRes.show).toBe(true);
+    if (!bundledOutsideRes.show || bundledOutsideRes.variant !== "near-other") {
+      throw new Error("expected near-other");
+    }
+    expect(bundledOutsideRes.nearAreaId).toBe(CANNON_BEACH_AREA.areaId);
+  });
 });

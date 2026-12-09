@@ -692,6 +692,41 @@ class TestCandidateReview(unittest.TestCase):
         self.assertIsNone(proposal_ext["nodeId"])
         self.assertIn("unknown", proposal_ext["note"].lower())
 
+    def test_empty_l29_with_nonempty_l28_still_fails_closed_as_unknown(self) -> None:
+        lon_out = 0.005
+        lat_out = 0.001
+        ds, geo = _clean_intersection_setup(lon_out, lat_out)
+        dem = CallableDemAccessor(lambda _x, _y: 20.0)
+        review, inside_hz, _ = evaluate_candidate_review(
+            geo,
+            hz_l29_polygons=[],
+            hz_l28_polygons=SYNTHETIC_SQUARE_HZ,
+            dem=dem,
+            osm_dataset=ds,
+        )
+        self.assertIsNone(inside_hz)
+        oh = review["checks"]["outsideHazard"]
+        self.assertIsNone(oh["insideModeledHazard"])
+        self.assertIsNone(oh["insideL29"])
+        self.assertEqual(oh["status"], "unknown")
+        self.assertEqual(review["verdict"], "doubtful")
+
+    def test_projected_coordinates_passed_in_memory_fail_closed_as_unknown(self) -> None:
+        ds, geo = _clean_intersection_setup(0.005, 0.001)
+        dem = CallableDemAccessor(lambda _x, _y: 20.0)
+        projected_poly = [[(725000.0, 560000.0), (726000.0, 560000.0), (726000.0, 561000.0), (725000.0, 560000.0)]]
+        review, inside_hz, _ = evaluate_candidate_review(
+            geo,
+            hz_l29_polygons=[projected_poly],
+            dem=dem,
+            osm_dataset=ds,
+        )
+        self.assertIsNone(inside_hz)
+        oh = review["checks"]["outsideHazard"]
+        self.assertIsNone(oh["insideModeledHazard"])
+        self.assertEqual(oh["status"], "unknown")
+        self.assertEqual(review["verdict"], "doubtful")
+
 
 if __name__ == "__main__":
     unittest.main()

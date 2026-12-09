@@ -51,7 +51,11 @@ export function downloadErrorText(
     return t(key, { areaName: ctx.areaName });
   }
   if (key === "area.downloads.notEnoughSpace") {
-    const size = ctx.bytes != null && ctx.bytes > 0 ? formatPackSize(ctx.bytes) : "";
+    if (ctx.bytes == null || !Number.isFinite(ctx.bytes) || ctx.bytes <= 0) {
+      return t("area.downloads.failed");
+    }
+    const size = formatPackSize(ctx.bytes);
+    if (!size) return t("area.downloads.failed");
     return t(key, { areaName: ctx.areaName, size });
   }
   return t(key);

@@ -668,6 +668,24 @@ describe("offline downloads round-1 fixes (B2, M2, M3, M4, m1-m8, NITs)", () => 
     });
     expect(downloads.packSource("staging-foo")).toBeUndefined();
 
+    err = undefined;
+    try {
+      await downloads.download({
+        areaId: "staging",
+        name: "Staging Bare",
+        dir: "packs/staging/",
+      });
+    } catch (e) {
+      err = e;
+    }
+    expectDownloadErrorCode(err, "invalid-area");
+    await expect(downloads.isDownloaded("staging")).resolves.toBe(false);
+    await expect(downloads.remove("staging")).resolves.toEqual({
+      removed: false,
+      wasActive: false,
+    });
+    expect(downloads.packSource("staging")).toBeUndefined();
+
     // m2: real cross-origin https:// baseUrl rejected against globalThis.location.origin ("https://evacup.test").
     const crossOriginDownloads = createAreaDownloads({
       fetch: fakeFetch,
@@ -1213,5 +1231,69 @@ describe("offline downloads round-1 fixes (B2, M2, M3, M4, m1-m8, NITs)", () => 
     await expect(badDownloads.list()).resolves.toEqual([]);
     // Orphan cache left by invalid entry is also cleaned up.
     expect(await badCaches.keys()).toEqual([]);
+  });
+
+  it("preserves live caches when registry is corrupt/unreadable (N3) and supports unbound totalBytes (N6)", async () => {
+    const key = await generateTestSigningKey("k-n3-n6");
+    const pack = await buildSignedTestPack({
+      packId: "or-keep",
+      region: "Keep, Oregon",
+      builtAt: "2026-06-01T00:00:00Z",
+      townName: "Keep",
+      state: "OR",
+      countyName: "Clatsop County",
+      signingKey: key,
+    });
+    const routes = new Map<string, Uint8Array>();
+    mountPackRoutes(routes, BASE_URL, "packs/or-keep/", pack);
+
+    const caches = new FakeCacheStorage();
+    const store = memoryStore();
+    const downloads = createAreaDownloads({
+      fetch: createFakeFetch(routes).fetch,
+      caches,
+      store,
+      baseUrl: BASE_URL,
+      verifySignature: key.verifySignature,
+      activeAreaId: () => undefined,
+      onActiveRemoved: () => {},
+    });
+
+    const saved = await downloads.download({
+      areaId: "or-keep",
+      name: "Keep",
+      dir: "packs/or-keep/",
+    });
+    const { totalBytes } = downloads;
+    await expect(totalBytes()).resolves.toBe(saved.bytes);
+
+    const liveKeys = await caches.keys();
+    expect(liveKeys).toHaveLength(1);
+
+    await caches.open("evacup-area-future__v9__extra");
+    store.set(DOWNLOADS_STORAGE_KEY, "{not-valid-json");
+    const corruptCleanup = await downloads.cleanup();
+    expect(corruptCleanup.deletedOrphanCaches).toBe(0);
+    expect(await caches.has(liveKeys[0]!)).toBe(true);
+    expect(await caches.has("evacup-area-future__v9__extra")).toBe(true);
+
+    const throwingStore: KeyValueStore = {
+      get: () => {
+        throw new Error("storage blocked");
+      },
+      set: () => {},
+    };
+    const unreadableDownloads = createAreaDownloads({
+      fetch: createFakeFetch(routes).fetch,
+      caches,
+      store: throwingStore,
+      baseUrl: BASE_URL,
+      verifySignature: key.verifySignature,
+      activeAreaId: () => undefined,
+      onActiveRemoved: () => {},
+    });
+    const unreadableCleanup = await unreadableDownloads.cleanup();
+    expect(unreadableCleanup.deletedOrphanCaches).toBe(0);
+    expect(await caches.has(liveKeys[0]!)).toBe(true);
   });
 });

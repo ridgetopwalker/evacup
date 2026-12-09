@@ -1,5 +1,7 @@
 import { t } from "../i18n/en";
+import type { AreaSemanticsPresentation } from "../area/areaRegistry";
 import { loadDangerZoneShown, saveDangerZoneShown } from "../map/dangerZone";
+import { esc } from "./html";
 import type { MapHandle } from "./map";
 
 // The only part of a map that this module needs: a way to show or hide its hazard zone layers.
@@ -18,8 +20,15 @@ export const EYE_ICON = `${SVG_OPEN}<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1
 export const EYE_SLASH_ICON = `${SVG_OPEN}<path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
 
 /** Legend shown with the zone overlay (hidden while the zone is hidden). */
-export function dangerZoneLegendHtml(compact = false): string {
-  return `<div class="zone-legend${compact ? " compact" : ""}" data-zone-legend hidden><span class="zl-row"><span class="zl-swatch zl-hazard" aria-hidden="true"></span>${t("zoneLegendHazard")}</span><span class="zl-row"><span class="zl-swatch zl-outside" aria-hidden="true"></span>${t("zoneLegendOutside")}</span><span class="zl-row"><span class="zl-swatch zl-point" aria-hidden="true"></span>${t("officialSafePoint")}</span></div>`;
+export function dangerZoneLegendHtml(compact = false, semantics?: AreaSemanticsPresentation): string {
+  const hazardLabel = semantics ? semantics.zoneLabel : t("zoneLegendHazard");
+  const showOutside = semantics ? semantics.showOutsideHazardGreenTint : true;
+  const outsideRow = showOutside
+    ? `<span class="zl-row"><span class="zl-swatch zl-outside" aria-hidden="true"></span>${esc(t("zoneLegendOutside"))}</span>`
+    : "";
+  return `<div class="zone-legend${compact ? " compact" : ""}" data-zone-legend${
+    semantics ? ` data-zone-semantics="${esc(semantics.zoneSemantics)}"` : ""
+  } hidden><span class="zl-row"><span class="zl-swatch zl-hazard" aria-hidden="true"></span>${esc(hazardLabel)}</span>${outsideRow}<span class="zl-row"><span class="zl-swatch zl-point" aria-hidden="true"></span>${esc(t("officialSafePoint"))}</span></div>`;
 }
 
 /** Small round icon button content plus accessible name (aria-label + title). */

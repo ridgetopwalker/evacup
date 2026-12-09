@@ -22,6 +22,7 @@ export interface DownloadErrorItem {
   readonly areaId: string;
   readonly areaName: string;
   readonly message: string;
+  readonly retryable?: boolean;
 }
 
 export interface DownloadedAreasScreenState {
@@ -74,9 +75,13 @@ export function downloadedAreasBodyHtml(state: DownloadedAreasScreenState): stri
   const errorHtml = state.error
     ? `<div class="download-status download-error" role="alert" data-download-error data-error-area="${esc(state.error.areaId)}"><p>${esc(
         state.error.message,
-      )}</p><button type="button" class="area-button" data-retry-download="${esc(state.error.areaId)}">${esc(
-        t("area.downloads.tryAgain"),
-      )}</button></div>`
+      )}</p>${
+        state.error.retryable === false
+          ? ""
+          : `<button type="button" class="area-button" data-retry-download="${esc(state.error.areaId)}">${esc(
+              t("area.downloads.tryAgain"),
+            )}</button>`
+      }</div>`
     : "";
 
   const progressHtml = state.inProgress
@@ -252,6 +257,178 @@ export function deletedActiveNoticeText(areaName: string, remainingCount: number
     : t("area.delete.deletedLastNotice", { areaName });
 }
 
+export interface DownloadSessionOpts {
+  readonly downloads: AreaDownloads;
+  readonly catalog: readonly CatalogDownloadItem[];
+  readonly initialDownloaded?: readonly DownloadedArea[];
+  readonly initialTotalBytes?: number;
+  readonly initialCatalogOpen?: boolean;
+  readonly onAfterDownload?: (area: DownloadedArea) => void | Promise<void>;
+  readonly onAfterRemove?: (areaId: string, wasActive: boolean) => void | Promise<void>;
+  readonly onActiveDeleted?: (noticeText: string, remainingCount: number) => void;
+}
+
+export interface DownloadSession {
+  catalogOpen: boolean;
+  doneAreaName?: string;
+  errorState?: DownloadErrorItem;
+  downloaded: DownloadedArea[];
+  totalBytes: number;
+  readonly inProgress: Map<string, { areaName: string; percent: number; controller: AbortController }>;
+  subscribe: (listener: (progressAreaId?: string) => void) => () => void;
+  notify: (progressAreaId?: string) => void;
+  refresh: () => Promise<void>;
+  startDownload: (areaId: string) => Promise<void>;
+  removeArea: (areaId: string, areaName: string, isActiveHint: boolean) => Promise<{ removed: boolean; wasActive: boolean }>;
+  cancelDownload: (areaId: string) => void;
+  abortAll: () => void;
+  snapshotInProgress: () => DownloadProgressItem[];
+}
+
+export function createDownloadSession(opts: DownloadSessionOpts): DownloadSession {
+  const listeners = new Set<(progressAreaId?: string) => void>();
+  const inProgress = new Map<string, { areaName: string; percent: number; controller: AbortController }>();
+
+  const session: DownloadSession = {
+    catalogOpen: opts.initialCatalogOpen ?? false,
+    doneAreaName: undefined,
+    errorState: undefined,
+    downloaded: opts.initialDownloaded ? [...opts.initialDownloaded] : [],
+    totalBytes: opts.initialTotalBytes ?? 0,
+    inProgress,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    notify(progressAreaId?: string) {
+      for (const listener of [...listeners]) {
+        listener(progressAreaId);
+      }
+    },
+    async refresh() {
+      try {
+        const list = await opts.downloads.list();
+        let total = 0;
+        for (const entry of list) total += entry.bytes;
+        session.downloaded = list;
+        session.totalBytes = total;
+        if (session.errorState?.retryable === false && session.errorState.areaId === "") {
+          session.errorState = undefined;
+        }
+      } catch {
+        session.errorState = {
+          areaId: "",
+          areaName: "",
+          message: t("area.downloads.failed"),
+          retryable: false,
+        };
+      }
+      session.notify();
+    },
+    async startDownload(areaId: string) {
+      if (inProgress.has(areaId)) return;
+      const item = opts.catalog.find((c) => c.areaId === areaId);
+      if (!item) return;
+
+      const controller = new AbortController();
+      inProgress.set(areaId, { areaName: item.name, percent: 0, controller });
+      session.doneAreaName = undefined;
+      if (session.errorState?.areaId === areaId) session.errorState = undefined;
+      session.notify();
+
+      try {
+        const saved = await opts.downloads.download(
+          { areaId: item.areaId, name: item.name, dir: item.dir },
+          {
+            signal: controller.signal,
+            onProgress: (doneBytes, total) => {
+              const current = inProgress.get(areaId);
+              if (!current) return;
+              const pct = total > 0 ? Math.min(100, Math.max(0, Math.round((doneBytes / total) * 100))) : 0;
+              if (pct !== current.percent) {
+                current.percent = pct;
+                session.notify(areaId);
+              }
+            },
+          },
+        );
+        inProgress.delete(areaId);
+        session.doneAreaName = saved.name;
+        session.errorState = undefined;
+        await session.refresh();
+        await opts.onAfterDownload?.(saved);
+      } catch (err) {
+        inProgress.delete(areaId);
+        const code = extractDownloadErrorCode(err);
+        const message = downloadErrorText(code, { areaName: item.name, bytes: item.bytes });
+        if (message !== null) {
+          session.errorState = { areaId: item.areaId, areaName: item.name, message, retryable: true };
+        } else if (session.errorState?.areaId === areaId) {
+          session.errorState = undefined;
+        }
+        await session.refresh();
+      }
+    },
+    async removeArea(areaId: string, areaName: string, isActiveHint: boolean) {
+      try {
+        const result = await opts.downloads.remove(areaId);
+        const wasActive = result.removed && (result.wasActive || isActiveHint);
+        await opts.onAfterRemove?.(areaId, wasActive);
+        if (wasActive) {
+          let remainingCount = 0;
+          try {
+            const remaining = await opts.downloads.list();
+            remainingCount = remaining.length;
+            let total = 0;
+            for (const entry of remaining) total += entry.bytes;
+            session.downloaded = remaining;
+            session.totalBytes = total;
+          } catch {
+            remainingCount = Math.max(0, session.downloaded.length - 1);
+          }
+          session.notify();
+          const notice = deletedActiveNoticeText(areaName, remainingCount);
+          opts.onActiveDeleted?.(notice, remainingCount);
+        } else {
+          await session.refresh();
+        }
+        return { removed: result.removed, wasActive };
+      } catch {
+        session.errorState = {
+          areaId,
+          areaName,
+          message: t("area.downloads.failed"),
+          retryable: false,
+        };
+        await session.refresh();
+        return { removed: false, wasActive: false };
+      }
+    },
+    cancelDownload(areaId: string) {
+      const entry = inProgress.get(areaId);
+      if (!entry) return;
+      entry.controller.abort();
+    },
+    abortAll() {
+      for (const entry of inProgress.values()) {
+        entry.controller.abort();
+      }
+      inProgress.clear();
+    },
+    snapshotInProgress() {
+      return [...inProgress.entries()].map(([areaId, p]) => ({
+        areaId,
+        areaName: p.areaName,
+        percent: p.percent,
+      }));
+    },
+  };
+
+  return session;
+}
+
 export interface DownloadManagerControllerOpts {
   readonly host: HTMLElement;
   readonly frame: FrameOpts;
@@ -262,6 +439,7 @@ export interface DownloadManagerControllerOpts {
   readonly isDirectionsRunning: () => boolean;
   readonly initialDownloaded?: readonly DownloadedArea[];
   readonly initialTotalBytes?: number;
+  readonly session?: DownloadSession;
   readonly showSaveNearbyStub?: boolean;
   readonly onActiveDeleted?: (noticeText: string, remainingCount: number) => void;
   readonly onAfterRemove?: (areaId: string, wasActive: boolean) => void | Promise<void>;
@@ -284,33 +462,34 @@ export interface DownloadManagerHandle {
  */
 export function mountDownloadManager(opts: DownloadManagerControllerOpts): DownloadManagerHandle {
   let destroyed = false;
-  let catalogOpen = false;
-  let doneAreaName: string | undefined;
-  let errorState: DownloadErrorItem | undefined;
-  let downloaded: DownloadedArea[] = opts.initialDownloaded ? [...opts.initialDownloaded] : [];
-  let totalBytes = opts.initialTotalBytes ?? 0;
   let activeDialog: DeleteAreaDialogHandle | null = null;
 
-  const inProgress = new Map<string, { areaName: string; percent: number; controller: AbortController }>();
+  const session =
+    opts.session ??
+    createDownloadSession({
+      downloads: opts.downloads,
+      catalog: opts.catalog,
+      initialDownloaded: opts.initialDownloaded,
+      initialTotalBytes: opts.initialTotalBytes,
+      onAfterDownload: opts.onAfterDownload,
+      onAfterRemove: opts.onAfterRemove,
+      onActiveDeleted: opts.onActiveDeleted,
+    });
 
   function renderView() {
     if (destroyed) return;
     const screenSlot = opts.host.querySelector<HTMLElement>("[data-downloads-screen]");
     const state: DownloadedAreasScreenState = {
       backHref: opts.backHref,
-      downloaded,
-      totalBytes,
+      downloaded: session.downloaded,
+      totalBytes: session.totalBytes,
       activeAreaId: opts.activeAreaId(),
       directionsActive: opts.isDirectionsRunning(),
       catalog: opts.catalog,
-      catalogOpen,
-      inProgress: [...inProgress.entries()].map(([areaId, p]) => ({
-        areaId,
-        areaName: p.areaName,
-        percent: p.percent,
-      })),
-      doneAreaName,
-      error: errorState,
+      catalogOpen: session.catalogOpen,
+      inProgress: session.snapshotInProgress(),
+      doneAreaName: session.doneAreaName,
+      error: session.errorState,
       showSaveNearbyStub: opts.showSaveNearbyStub,
     };
     if (screenSlot) {
@@ -320,66 +499,36 @@ export function mountDownloadManager(opts: DownloadManagerControllerOpts): Downl
     }
   }
 
+  const unsubscribe = session.subscribe((progressAreaId) => {
+    if (destroyed) return;
+    if (progressAreaId) {
+      const current = session.inProgress.get(progressAreaId);
+      const progressMain = opts.host.querySelector<HTMLElement>(
+        `[data-download-progress="${progressAreaId}"] .download-progress-main`,
+      );
+      if (current && progressMain) {
+        progressMain.textContent = t("area.downloads.progress", {
+          areaName: current.areaName,
+          percent: current.percent,
+        });
+        return;
+      }
+    }
+    renderView();
+  });
+
   async function refresh() {
     if (destroyed) return;
-    const [list, total] = await Promise.all([opts.downloads.list(), opts.downloads.totalBytes()]);
-    if (destroyed) return;
-    downloaded = list;
-    totalBytes = total;
-    renderView();
+    await session.refresh();
   }
 
   async function startDownload(areaId: string) {
-    if (destroyed || inProgress.has(areaId)) return;
-    const item = opts.catalog.find((c) => c.areaId === areaId);
-    if (!item) return;
-
-    const controller = new AbortController();
-    inProgress.set(areaId, { areaName: item.name, percent: 0, controller });
-    doneAreaName = undefined;
-    if (errorState?.areaId === areaId) errorState = undefined;
-    renderView();
-
-    try {
-      const saved = await opts.downloads.download(
-        { areaId: item.areaId, name: item.name, dir: item.dir },
-        {
-          signal: controller.signal,
-          onProgress: (doneBytes, total) => {
-            const current = inProgress.get(areaId);
-            if (!current || destroyed) return;
-            const pct = total > 0 ? Math.min(100, Math.max(0, Math.round((doneBytes / total) * 100))) : 0;
-            if (pct !== current.percent) {
-              current.percent = pct;
-              renderView();
-            }
-          },
-        },
-      );
-      inProgress.delete(areaId);
-      if (destroyed) return;
-      doneAreaName = saved.name;
-      errorState = undefined;
-      await refresh();
-      await opts.onAfterDownload?.(saved);
-    } catch (err) {
-      inProgress.delete(areaId);
-      if (destroyed) return;
-      const code = extractDownloadErrorCode(err);
-      const message = downloadErrorText(code, { areaName: item.name, bytes: item.bytes });
-      if (message !== null) {
-        errorState = { areaId: item.areaId, areaName: item.name, message };
-      } else if (errorState?.areaId === areaId) {
-        errorState = undefined;
-      }
-      await refresh();
-    }
+    if (destroyed) return;
+    await session.startDownload(areaId);
   }
 
   function cancelDownload(areaId: string) {
-    const entry = inProgress.get(areaId);
-    if (!entry) return;
-    entry.controller.abort();
+    session.cancelDownload(areaId);
   }
 
   const onClick = (event: Event) => {
@@ -389,7 +538,7 @@ export function mountDownloadManager(opts: DownloadManagerControllerOpts): Downl
     if (!target || destroyed) return;
 
     if (target.hasAttribute("data-toggle-catalog")) {
-      catalogOpen = !catalogOpen;
+      session.catalogOpen = !session.catalogOpen;
       renderView();
       return;
     }
@@ -408,27 +557,24 @@ export function mountDownloadManager(opts: DownloadManagerControllerOpts): Downl
 
     const deleteId = target.dataset.deleteArea;
     if (deleteId) {
-      const entry = downloaded.find((d) => d.areaId === deleteId);
+      const entry = session.downloaded.find((d) => d.areaId === deleteId);
       if (!entry) return;
       const isActive = entry.areaId === opts.activeAreaId();
       if (isActive && opts.isDirectionsRunning()) return;
       activeDialog = openDeleteAreaDialog(opts.host, {
         areaName: entry.name,
         isActive,
-        isOnlyArea: downloaded.length === 1,
+        isOnlyArea: session.downloaded.length === 1,
         opener: target,
         onConfirm: async () => {
           activeDialog = null;
-          const result = await opts.downloads.remove(entry.areaId);
+          const res = await session.removeArea(entry.areaId, entry.name, isActive);
           if (destroyed) return;
-          await opts.onAfterRemove?.(entry.areaId, result.wasActive);
-          if (result.wasActive) {
-            const remaining = await opts.downloads.list();
-            if (destroyed) return;
-            const notice = deletedActiveNoticeText(entry.name, remaining.length);
-            opts.onActiveDeleted?.(notice, remaining.length);
-          } else {
-            await refresh();
+          if (!res.wasActive) {
+            const focusTarget = res.removed
+              ? "[data-delete-area], [data-downloads-total]"
+              : "[data-downloads-total], h1";
+            opts.host.querySelector<HTMLElement>(focusTarget)?.focus?.();
           }
         },
         onCancel: () => {
@@ -446,13 +592,10 @@ export function mountDownloadManager(opts: DownloadManagerControllerOpts): Downl
     cancelDownload,
     destroy() {
       destroyed = true;
+      unsubscribe();
       opts.host.removeEventListener("click", onClick);
       activeDialog?.close();
       activeDialog = null;
-      for (const entry of inProgress.values()) {
-        entry.controller.abort();
-      }
-      inProgress.clear();
     },
   };
 }

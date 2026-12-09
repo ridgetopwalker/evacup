@@ -18,7 +18,7 @@ import {
   parsePackCatalog,
   type PackCatalog,
 } from "./packAssets";
-import { httpPackSource, resolveAreaPackSource } from "./packSource";
+import { httpPackSource } from "./packSource";
 import type { KeyValueStore } from "./storage";
 import type { EvacCoreAdapter, GeoJsonFeatureCollection } from "./types";
 
@@ -35,14 +35,32 @@ export interface AlertFixtureTexts {
   flashFloodXml: string;
 }
 
+const PACK_FETCH_INIT: RequestInit = {
+  credentials: "omit",
+  referrerPolicy: "no-referrer",
+};
+
+export class AreaNotDownloadedError extends Error {
+  readonly areaId: string;
+  constructor(areaId: string) {
+    super(`Area pack is not downloaded: ${areaId}`);
+    this.name = "AreaNotDownloadedError";
+    this.areaId = areaId;
+  }
+}
+
+function normalizePackDir(dir: string): string {
+  return dir.endsWith("/") ? dir : `${dir}/`;
+}
+
 async function text(url: string, fetchImpl: typeof fetch = fetch): Promise<string> {
-  const res = await fetchImpl(url);
+  const res = await fetchImpl(url, PACK_FETCH_INIT);
   if (!res.ok) throw new Error("Failed to load " + url + ": " + res.status);
   return res.text();
 }
 
 async function maybeBytes(url: string, fetchImpl: typeof fetch = fetch): Promise<number | undefined> {
-  const res = await fetchImpl(url);
+  const res = await fetchImpl(url, PACK_FETCH_INIT);
   if (!res.ok) return undefined;
   return (await res.arrayBuffer()).byteLength;
 }
@@ -70,18 +88,41 @@ export async function fetchPackCatalog(
   return parsePackCatalog(await res.json());
 }
 
-async function measurePackSize(packDir: string, manifest: PackManifest): Promise<number> {
+function assetUrl(rel: string, baseUrl?: string): string {
+  const p = asset(rel);
+  return baseUrl ? new URL(p, baseUrl).href : p;
+}
+
+export async function loadAlertFixtures(
+  fetchImpl: typeof fetch = fetch,
+  baseUrl?: string,
+): Promise<AlertFixtureTexts> {
+  const [warningXml, advisoryXml, exerciseXml, flashFloodXml] = await Promise.all([
+    text(assetUrl("packs/alerts/warning.xml", baseUrl), fetchImpl),
+    text(assetUrl("packs/alerts/advisory.xml", baseUrl), fetchImpl),
+    text(assetUrl("packs/alerts/exercise.xml", baseUrl), fetchImpl),
+    text(assetUrl("packs/alerts/flash-flood-warning.xml", baseUrl), fetchImpl),
+  ]);
+  return { warningXml, advisoryXml, exerciseXml, flashFloodXml };
+}
+
+async function measurePackSize(
+  packDir: string,
+  manifest: PackManifest,
+  fetchImpl: typeof fetch = fetch,
+  baseUrl?: string,
+): Promise<number> {
   const extras: Record<string, number> = {};
   for (const rel of packSizePaths(manifest)) {
     const listed = manifest.files?.find((f) => f.path === rel);
     if (rel === "manifest.json" || listed?.bytes == null) {
-      const n = await maybeBytes(asset(packDir + rel));
+      const n = await maybeBytes(assetUrl(packDir + rel, baseUrl), fetchImpl);
       if (n != null) extras[rel] = n;
     }
   }
   const attributionListed = manifest.files?.some((f) => f.path === "attribution.json");
   if (!attributionListed) {
-    const n = await maybeBytes(asset(packDir + "attribution.json"));
+    const n = await maybeBytes(assetUrl(packDir + "attribution.json", baseUrl), fetchImpl);
     if (n) extras["attribution.json"] = n;
   }
   return packSizeBytesFromManifest(manifest, extras);
@@ -106,23 +147,21 @@ export interface AreaPackAdapterOpts {
   baseUrl?: string;
   store?: KeyValueStore;
   packSizeBytes?: number;
+  fetch?: typeof fetch;
 }
 
 /**
  * Load a single area pack using A3 `downloads.packSource(areaId)` when cached offline,
  * verifying the Ed25519 manifest signature and per-file SHA-256 hashes via `createPackReader`
- * on every load. Works with the network completely off once cached.
+ * on every load. Works with the network completely off once cached, and never falls back to HTTP.
  */
 export async function createAreaPackAdapter(opts: AreaPackAdapterOpts): Promise<EvacCoreAdapter> {
+  const pack = opts.downloads?.packSource(opts.areaId);
+  if (!pack) {
+    throw new AreaNotDownloadedError(opts.areaId);
+  }
   const verifySignature = opts.verifySignature ?? createEd25519Verifier(await loadTrustedPackKeys());
-  const normalizedDir = opts.dir.endsWith("/") ? opts.dir : `${opts.dir}/`;
-  const fallbackBase =
-    opts.baseUrl !== undefined
-      ? new URL(normalizedDir, opts.baseUrl).href
-      : typeof document !== "undefined"
-        ? new URL(asset(normalizedDir), document.baseURI).href
-        : undefined;
-  const pack = resolveAreaPackSource(opts.areaId, opts.downloads, fallbackBase);
+  const normalizedDir = normalizePackDir(opts.dir);
 
   // Verify manifest signature and per-file hashes on every load before exposing the adapter.
   const reader = createPackReader(pack, {
@@ -166,34 +205,59 @@ export async function createBrowserCoreAdapter(opts?: {
   downloads?: Pick<AreaDownloads, "packSource">;
   areaId?: string;
   env?: Record<string, string | undefined>;
+  catalog?: PackCatalog;
+  alerts?: AlertFixtureTexts;
+  verifySignature?: PackSignatureVerifier;
+  fetch?: typeof fetch;
+  baseUrl?: string;
+  store?: KeyValueStore;
 }): Promise<EvacCoreAdapter> {
+  const fetchImpl = opts?.fetch ?? fetch;
+  const baseUrl = opts?.baseUrl;
   const envDir = bundledDirFromEnv(opts?.env ?? (import.meta.env as Record<string, string | undefined>));
-  const rawIndex = envDir ? { bundledDir: envDir } : await json<unknown>(asset(PACKS_INDEX_PATH));
-  const catalog = parsePackCatalog(rawIndex);
+  const catalog =
+    opts?.catalog ??
+    parsePackCatalog(envDir ? { bundledDir: envDir } : await json<unknown>(assetUrl(PACKS_INDEX_PATH, baseUrl), fetchImpl));
 
+  const bundledDir = envDir ?? catalog.bundledDir;
   let packDir: string;
   let selectedAreaId = opts?.areaId;
+  let allowBundledHttp = false;
   if (catalog.version === 3 && catalog.areas.length > 0) {
-    const matched = selectedAreaId ? catalog.areas.find((a) => a.areaId === selectedAreaId) : undefined;
-    const chosen = matched ?? catalog.areas[0]!;
-    selectedAreaId = chosen.areaId;
-    packDir = chosen.dir;
+    if (selectedAreaId) {
+      const matched = catalog.areas.find((a) => a.areaId === selectedAreaId);
+      if (!matched) {
+        throw new Error(`Unknown areaId: ${selectedAreaId}`);
+      }
+      packDir = matched.dir;
+      allowBundledHttp = Boolean(bundledDir && normalizePackDir(matched.dir) === normalizePackDir(bundledDir));
+    } else if (bundledDir) {
+      packDir = bundledDir;
+      const matchedBundled = catalog.areas.find((a) => normalizePackDir(a.dir) === normalizePackDir(bundledDir));
+      selectedAreaId = matchedBundled?.areaId;
+      allowBundledHttp = true;
+    } else {
+      throw new AreaNotDownloadedError("");
+    }
   } else {
-    packDir = parseBundledPackIndex(rawIndex).bundledDir;
+    packDir = bundledDir ?? parseBundledPackIndex({ bundledDir: envDir }).bundledDir;
+    allowBundledHttp = true;
   }
 
   const cachedSource = selectedAreaId ? opts?.downloads?.packSource(selectedAreaId) : undefined;
-  const packBase = new URL(asset(packDir), document.baseURI).href;
-  const packSource = cachedSource ?? httpPackSource(packBase);
+  if (!cachedSource && !allowBundledHttp) {
+    throw new AreaNotDownloadedError(selectedAreaId ?? "");
+  }
+  const resolvedBase = baseUrl ?? (typeof document !== "undefined" ? document.baseURI : "http://localhost/");
+  const packBase = new URL(asset(packDir), resolvedBase).href;
+  const packSource = cachedSource ?? httpPackSource(packBase, fetchImpl);
 
-  const [warningXml, advisoryXml, exerciseXml, flashFloodXml, keys] = await Promise.all([
-    text(asset("packs/alerts/warning.xml")),
-    text(asset("packs/alerts/advisory.xml")),
-    text(asset("packs/alerts/exercise.xml")),
-    text(asset("packs/alerts/flash-flood-warning.xml")),
-    loadTrustedPackKeys(),
+  const [alerts, verifySignature] = await Promise.all([
+    opts?.alerts ? Promise.resolve(opts.alerts) : loadAlertFixtures(fetchImpl, baseUrl),
+    opts?.verifySignature
+      ? Promise.resolve(opts.verifySignature)
+      : loadTrustedPackKeys().then((keys) => createEd25519Verifier(keys)),
   ]);
-  const verifySignature = createEd25519Verifier(keys);
 
   if (cachedSource && selectedAreaId) {
     return createAreaPackAdapter({
@@ -201,31 +265,35 @@ export async function createBrowserCoreAdapter(opts?: {
       dir: packDir,
       downloads: opts?.downloads,
       verifySignature,
-      alerts: { warningXml, advisoryXml, exerciseXml, flashFloodXml },
+      alerts,
+      baseUrl: resolvedBase,
+      store: opts?.store,
+      fetch: fetchImpl,
     });
   }
 
-  const manifest = await json<PackManifest>(asset(packDir + "manifest.json"));
+  const manifest = await json<PackManifest>(assetUrl(packDir + "manifest.json", baseUrl), fetchImpl);
   const basemapFile = findPackFile(manifest.files, "basemap") ?? "basemap.pmtiles";
   const contoursFile = findPackFile(manifest.files, "contours");
   const hillshadeFile = findPackFile(manifest.files, "hillshade");
   const topoFile = findPackFile(manifest.files, "topo");
   const [contours, packSizeBytes] = await Promise.all([
     contoursFile
-      ? json<GeoJsonFeatureCollection>(asset(packDir + contoursFile))
+      ? json<GeoJsonFeatureCollection>(assetUrl(packDir + contoursFile, baseUrl), fetchImpl)
       : Promise.resolve({ type: "FeatureCollection" as const, features: [] }),
-    measurePackSize(packDir, manifest),
+    measurePackSize(packDir, manifest, fetchImpl, baseUrl),
   ]);
   const hillshadeIsPmtiles = Boolean(hillshadeFile && /\.pmtiles$/i.test(hillshadeFile));
   return createCoreAdapter({
     pack: packSource,
-    alerts: { warningXml, advisoryXml, exerciseXml, flashFloodXml },
+    alerts,
     contours,
     pmtilesUrl: asset(packDir + basemapFile),
     hillshadeUrl: hillshadeFile && !hillshadeIsPmtiles ? asset(packDir + hillshadeFile) : asset(FALLBACK_HILLSHADE),
     hillshadePmtilesUrl: hillshadeIsPmtiles && hillshadeFile ? asset(packDir + hillshadeFile) : undefined,
     topoPmtilesUrl: topoFile ? asset(packDir + topoFile) : undefined,
     packSizeBytes,
+    store: opts?.store,
     verifySignature,
     allowUnsigned: false,
   });

@@ -502,12 +502,6 @@ export function createMultiAreaState(
       streak = 0;
     }
     source = fix.source;
-    if (fix.accuracyM > ONE_MILE_M && (live || current())) {
-      live ??= current();
-      next = undefined;
-      streak = 0;
-      return;
-    }
     const match = matchAreaForFix(fix, areas, { areaPointsById: opts?.areaPointsById });
     if (match.status === "outside" || !match.area) {
       outsideAll = true;
@@ -516,6 +510,12 @@ export function createMultiAreaState(
       next = undefined;
       streak = 0;
       clearSuggestion();
+      return;
+    }
+    if (fix.accuracyM > ONE_MILE_M && selected && match.area.areaId === selected.packId) {
+      live ??= current();
+      next = undefined;
+      streak = 0;
       return;
     }
     outsideAll = false;
