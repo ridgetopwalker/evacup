@@ -59,6 +59,14 @@ PUBLISHED_LOCAL_KIND = "published-local-assembly-area"
 PUBLISHED_LOCAL_TIER = 2
 VALID_DISTRIBUTIONS = frozenset({"local", "preview", "public"})
 
+# SPECIAL CASE: agency legal profiles for published-local brochures (Lawyer-approved text per agency;
+# mirrors the applicable subset of packages/core/regions/source-profiles.json).
+# Only WA (wadnr-wa) is mapped here; OR is intentionally absent because DOGAMI is not the publisher of
+# local brochures (tagging OR brochures with dogami-or would misattribute DOGAMI's legal identity).
+SOURCE_PROFILES_BY_STATE: dict[str, dict[str, str]] = {
+    "WA": {"disclaimerSet": "wadnr-wa", "zoneSemantics": "modeled-inundation"},
+}
+
 OSM_ATTRIBUTION = "© OpenStreetMap contributors"
 OSM_LICENSE = "ODbL 1.0"
 OSM_COPYRIGHT_URL = "https://www.openstreetmap.org/copyright"
@@ -991,9 +999,10 @@ def write_published_local_outputs(
         sources_doc["pinsSha256"] = pins_sha256
     if osm_provenance is not None:
         sources_doc["osm"] = dict(osm_provenance)
-    if state == "WA":
-        sources_doc["disclaimerSet"] = "wadnr-wa"
-        sources_doc["zoneSemantics"] = "modeled-inundation"
+    profile = SOURCE_PROFILES_BY_STATE.get(state)
+    if profile is not None:
+        sources_doc["disclaimerSet"] = profile["disclaimerSet"]
+        sources_doc["zoneSemantics"] = profile["zoneSemantics"]
 
     sources_preview = canonical_json_bytes(sources_doc)
     assert_clean_wording(sources_preview.decode("utf-8"), context="sources.json")

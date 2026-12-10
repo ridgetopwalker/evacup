@@ -1,42 +1,25 @@
+/**
+ * Test and local-development fixture adapter only. Production code (main.ts and
+ * coreAdapter.ts) must never import this module; pack-load failures fall back
+ * to `createNoDataAdapter`.
+ */
 import type { AlertDetailView, EvacCoreAdapter, EvacPoint, MapPackStatus, ScenarioId } from "./types";
 import { t } from "../i18n/en";
 import { evaluateRules, rulesV1 } from "@evacup/core";
+import { parseCustomPoints } from "./customPoints";
 import { DISTANT_WINDOW_MINUTES, presentDistantTsunami, presentFlashFlood } from "./floodDistant";
 import { SYNTHETIC_FLASH_FLOOD_ALERT, SYNTHETIC_TSUNAMI_WARNING_ALERT } from "./floodFixtures";
 import { centerOfBounds } from "./packGeo";
 import { ALERT_DETAIL, MOCK_BOUNDS, MOCK_DECISIONS, MOCK_PACK, MOCK_POINTS, MOCK_ROUTE } from "./mockData";
 import { browserStore, readBoolean, readJson, type KeyValueStore } from "./storage";
 
+export { parseCustomPoints };
+
 const POINTS_KEY = "evacup.points.custom.v1";
 const AUTO_DL_KEY = "evacup.settings.autoDownload.v1";
 
-export function parseCustomPoints(raw: unknown): EvacPoint[] {
-  if (!Array.isArray(raw)) return [];
-  const out: EvacPoint[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const p = item as Record<string, unknown>;
-    if (typeof p.id !== "string" || typeof p.name !== "string") continue;
-    if (p.kind !== "official" && p.kind !== "custom") continue;
-    if ((p.inZone !== undefined && typeof p.inZone !== "boolean") || typeof p.detail !== "string") continue;
-    const point: EvacPoint = {
-      id: p.id,
-      name: p.name,
-      kind: p.kind,
-      ...(typeof p.inZone === "boolean" ? { inZone: p.inZone } : {}),
-      detail: p.detail,
-    };
-    const loc = p.location;
-    if (Array.isArray(loc) && loc.length === 2 && loc.every((n) => typeof n === "number" && Number.isFinite(n))) {
-      point.location = [loc[0] as number, loc[1] as number];
-    }
-    out.push(point);
-  }
-  return out;
-}
-
 /**
- * STUB: replace with @evacup/core (packages/core). Returns fixed example data.
+ * Test/dev fixture adapter returning fixed example data.
  * Custom points and the auto-download setting are kept only in this browser.
  */
 export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCoreAdapter {

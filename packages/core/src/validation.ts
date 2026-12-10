@@ -4,6 +4,7 @@
  * external value is checked field by field before it is trusted; anything
  * unexpected makes the guard return false rather than being coerced.
  */
+import { isSourceProfileId } from "./source-profiles.js";
 import type {
   AreaFlags, AreaGeometry, BBox, CandidateReview, DisclaimerSet, JsonValue, LineGeometry, LinearRing, LngLat,
   PointScore, SafePoint, SafePointKind, ZoneSemantics,
@@ -42,11 +43,11 @@ export function isBounds(value: unknown): value is BBox {
 }
 
 /**
- * Which state's notice text applies: Oregon (DOGAMI, the Oregon Department of
- * Geology and Mineral Industries) or Washington (WA DNR, Department of Natural Resources).
+ * Which agency's notice profile applies (keys of SOURCE_PROFILES). Unknown
+ * profiles are rejected (fail closed).
  */
 export function isDisclaimerSet(value: unknown): value is DisclaimerSet {
-  return value === "dogami-or" || value === "wadnr-wa";
+  return isSourceProfileId(value);
 }
 
 /**

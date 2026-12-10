@@ -1,27 +1,53 @@
 import { esc } from "../ui/html";
 import { icon } from "../ui/icons";
 import { t } from "../i18n/en";
+import { officialPointLinesFor } from "../adapter/pointSourceLines";
 import type { EvacPoint } from "../adapter/types";
 import { tier2PointPresentation } from "../area/areaRegistry";
 import { poiCopy } from "./poiDetail";
 import { tabsCopy } from "../tabs/tabsCopy";
 
+/** Removes every occurrence of `fragment` so a line shown in its own card row is not repeated in the detail. */
+function stripAll(text: string, fragment: string | undefined): string {
+  return fragment ? text.split(fragment).join("") : text;
+}
+
 /**
  * Compact point card over the full-screen Map (spec v3 section 6). Only a close button:
  * no directions button, no Go. `distanceText` is "0.4 mi northeast" and is shown only with a fix.
+ *
+ * Official point source/agency lines are keyed strictly by point source ID via
+ * core's POINT_SOURCE_PROFILES (never by state, never falling back to DOGAMI).
+ * Tier-2 points keep their distinct marker variant and approximate-location notice.
  */
 export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?: boolean; warning?: boolean } = {}): string {
   const x = `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`;
   const tier2 = p.kind === "official"
     ? tier2PointPresentation({ tier: p.tier, kind: p.pointKind ?? "assembly-area", attribution: p.attribution })
     : undefined;
-  const source = p.kind === "official"
-    ? (tier2?.distinctMarker ? (tier2.attribution ?? "") : (p.attribution ?? t("dogamiSourceLine")))
-    : "";
-  const approxLine = tier2?.distinctMarker ? (tier2.approximateLocationLine ?? "") : "";
-  const detailText = source ? p.detail.split(source).join("").replace(/\s{2,}/g, " ").trim() : p.detail;
+  // One code path for source / approximate-location / agency lines: the adapter row
+  // carries them (officialPointLinesFor); rows built without them are resolved the same way.
+  const resolved = p.kind === "official"
+    ? (p.sourceLine || p.approximateLine || p.agencyLine
+        ? { sourceLine: p.sourceLine, approximateLine: p.approximateLine, agencyLine: p.agencyLine }
+        : officialPointLinesFor({
+            id: p.id,
+            sourceId: p.sourceId,
+            tier: p.tier,
+            kind: p.pointKind,
+            attribution: p.attribution,
+          }))
+    : undefined;
+  const source = resolved?.sourceLine ?? "";
+  const approx = resolved?.approximateLine ?? "";
+  const agency = resolved?.agencyLine ?? "";
+  let detailText = p.detail;
+  detailText = stripAll(detailText, approx);
+  detailText = stripAll(detailText, source);
+  detailText = stripAll(detailText, agency);
+  detailText = detailText.replace(/\s{2,}/g, " ").trim();
   const locationNote = p.kind === "custom" && !p.location ? t("pointNoLocation") : "";
-  const ariaParts = [p.name, detailText, approxLine, locationNote, source].map((s) => s.trim()).filter(Boolean);
+  const ariaParts = [p.name, detailText, approx, locationNote, source, agency].map((s) => s.trim()).filter(Boolean);
   const ariaLabel = ariaParts.map((s, i) => (i < ariaParts.length - 1 && !/[.!?]$/.test(s) ? `${s}.` : s)).join(" ");
   return `<aside class="poi-card map-point-card" data-map-point-card data-point-id="${esc(p.id)}"${
     tier2?.distinctMarker ? ` data-point-tier="${esc(tier2.markerVariant)}"` : ""
@@ -32,7 +58,7 @@ export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?
   )}</strong></div><button type="button" class="poi-card-x" data-point-card-close aria-label="${esc(poiCopy.close)}">${x}</button></div>${
     detailText ? `<p class="point-card-detail" data-point-detail>${esc(detailText)}</p>` : ""
   }${
-    approxLine ? `<p class="point-card-detail" data-point-approx>${esc(approxLine)}</p>` : ""
+    approx ? `<p class="point-card-detail" data-point-approx>${esc(approx)}</p>` : ""
   }${
     locationNote ? `<p class="point-card-detail">${esc(locationNote)}</p>` : ""
   }${
@@ -43,6 +69,8 @@ export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?
     p.inZone === true ? `<p class="poi-card-hazard point-card-hazard" data-point-hazard>${icon("warning", 18)}<span>${esc(poiCopy.hazard)}</span></p>` : ""
   }${
     source ? `<p class="poi-card-source point-card-source" data-point-source>${esc(source)}</p>` : ""
+  }${
+    agency ? `<p class="poi-card-source point-card-source" data-point-agency>${esc(agency)}</p>` : ""
   }${
     p.kind === "custom" ? `<p class="point-card-custom" data-tag-custom>${esc(tabsCopy.tagCustom)}</p>` : ""
   }${

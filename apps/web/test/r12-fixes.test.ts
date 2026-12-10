@@ -1,5 +1,6 @@
 import { seedAdapterArea } from "./area-setup";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -505,8 +506,8 @@ describe("Finding 11: listPoints recomputes custom points' inZone live", () => {
   });
 });
 
-describe("Finding 12: DOGAMI source line appears exactly once on official point cards", () => {
-  it("official card renders the DOGAMI line once in .point-card-source and includes it once in aria-label", async () => {
+describe("Finding 12: DOGAMI source line appears exactly once on DOGAMI official point cards and never on non-DOGAMI points", () => {
+  it("synthetic/unknown-source official card renders no DOGAMI source line", async () => {
     const core = makeSampleCoreAdapter();
     const pts = await core.listPoints();
     const off = pts.find((p) => p.kind === "official")!;
@@ -515,18 +516,35 @@ describe("Finding 12: DOGAMI source line appears exactly once on official point 
     const el = document.createElement("div");
     el.innerHTML = pointCardHtml(off, "0.2 mi east", { canGo: true });
     const card = el.querySelector<HTMLElement>("[data-map-point-card]")!;
-    const renderedCount = (card.textContent ?? "").split(source).length - 1;
-    expect(renderedCount).toBe(1);
-    expect(text(card.querySelector(".point-card-source"))).toBe(source);
-    const aria = card.getAttribute("aria-label") ?? "";
-    expect(aria.split(source).length - 1).toBe(1);
+    expect(card.textContent ?? "").not.toContain(source);
+    expect(card.querySelector(".point-card-source")).toBeNull();
+    expect(card.getAttribute("aria-label") ?? "").not.toContain(source);
   });
 
-  it("non-synthetic official points show the DOGAMI line in Points rows, once on the map card (visible + aria-label), and never on custom points", async () => {
+  it("DOGAMI official points show the DOGAMI line in Points rows, once on the map card (visible + aria-label), and never on custom points", async () => {
     const files: Record<string, Uint8Array> = {};
-    for (const name of ["manifest.json", "zones.json", "safe-points.json", "graph.json"]) {
+    for (const name of ["zones.json", "graph.json"]) {
       files[name] = new Uint8Array(readFileSync(path.join(samplePackDir, name)));
     }
+    const manifest = JSON.parse(readFileSync(path.join(samplePackDir, "manifest.json"), "utf8")) as {
+      sources: Array<Record<string, unknown>>;
+      files: Array<{ path: string; bytes: number; sha256: string }>;
+      [key: string]: unknown;
+    };
+    manifest.sources = [
+      manifest.sources[0]!,
+      { ...manifest.sources[0], id: "dogami-o-13-19", disclaimerSet: "dogami-or" },
+    ];
+    const safePoints = JSON.parse(readFileSync(path.join(samplePackDir, "safe-points.json"), "utf8")) as Array<Record<string, unknown>>;
+    for (const pt of safePoints) pt.sourceId = "dogami-o-13-19";
+    const spBytes = new TextEncoder().encode(JSON.stringify(safePoints));
+    files["safe-points.json"] = spBytes;
+    const spEntry = manifest.files.find((f) => f.path === "safe-points.json");
+    if (spEntry) {
+      spEntry.bytes = spBytes.byteLength;
+      spEntry.sha256 = createHash("sha256").update(spBytes).digest("hex");
+    }
+    files["manifest.json"] = new TextEncoder().encode(JSON.stringify(manifest));
     const attr = JSON.parse(readFileSync(path.join(samplePackDir, "attribution.json"), "utf8")) as Record<string, unknown>;
     delete attr.syntheticNote;
     files["attribution.json"] = new TextEncoder().encode(JSON.stringify(attr));
@@ -549,14 +567,14 @@ describe("Finding 12: DOGAMI source line appears exactly once on official point 
     const cust = pts.find((p) => p.id === addedCustom.id)!;
     const source = t("dogamiSourceLine");
 
-    // Official point detail and Points list row contain the DOGAMI line.
+    // Official DOGAMI point detail and Points list row contain the DOGAMI line.
     expect(off.detail).toContain(source);
     const pointsHost = document.createElement("div");
     pointsHost.innerHTML = pointsScreen(pts, { frame: false, mockPill: false });
     const offRow = pointsHost.querySelector<HTMLElement>(`[data-point-row="${off.id}"]`)!;
     expect(text(offRow)).toContain(source);
 
-    // Official map point card shows the DOGAMI line once in visible text and once in aria-label.
+    // Official DOGAMI map point card shows the DOGAMI line once in visible text and once in aria-label.
     const cardHost = document.createElement("div");
     cardHost.innerHTML = pointCardHtml(off, "0.2 mi east", { canGo: true });
     const card = cardHost.querySelector<HTMLElement>("[data-map-point-card]")!;

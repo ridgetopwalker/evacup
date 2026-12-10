@@ -212,10 +212,25 @@ export interface EvacPoint {
   inZone?: boolean;
   detail: string;
   location?: LngLat;
+  /** Pack tier for official points (2 = published local point with a distinct marker). */
   tier?: 1 | 2;
+  /** Pack safe-point kind for official points (drives the tier-2 presentation). */
   pointKind?: SafePoint["kind"];
+  /** Pack-provided point attribution, shown for tier-2 points with no source-ID profile. */
   attribution?: string;
+  /** Pack flag: the point lies inside a modeled hazard area. */
   insideModeledHazard?: boolean;
+  /** Pack source identifier used to look up Lawyer-cleared source/agency lines (never by state). */
+  sourceId?: string;
+  /**
+   * Source line: the Lawyer-cleared source-ID profile line, or a tier-2 point's own pack
+   * attribution when no profile matches. Omitted for unknown and synthetic sources.
+   */
+  sourceLine?: string;
+  /** Approximate-location notice (brochure profile line, or the tier-2 notice). */
+  approximateLine?: string;
+  /** Agency non-endorsement line when required by the point's source profile. */
+  agencyLine?: string;
 }
 
 export interface PackCreditSection {
@@ -242,6 +257,7 @@ export interface MapPackStatus {
   nonAffiliation?: string;
   contact?: string;
   syntheticNote?: string;
+  disclaimerSet?: DisclaimerSet;
 }
 
 /** One licence or notice file shipped in the pack (THIRD-PARTY-NOTICES, LICENSE, font OFL). */

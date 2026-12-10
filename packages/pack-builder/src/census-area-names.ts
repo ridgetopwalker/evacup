@@ -1,6 +1,6 @@
 /**
  * Builds area-names.json: place names and county outlines near the pack, used
- * to label a position offline (for example "near Seaside, Clatsop County").
+ * to label a position offline (for example "near Town, County").
  * Places come from the Census Gazetteer, with GNIS communities added when
  * supplied; counties come from the Census county shapefile, simplified.
  */

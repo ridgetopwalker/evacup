@@ -1037,21 +1037,26 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
       : createAreaState(pack);
     let redirectedToArea = false;
     if (!area.selected()) {
+      // No active area: a stale navigation session always ends here.
       if (isNavActive()) {
         endNavSession();
         clearNavigationWatch();
         activeRoute = null;
         activeRouteHasFix = false;
       }
-      if (route.name !== "area" && route.name !== "areas") {
-        redirectedToArea = true;
-        history.replaceState(null, "", `#/area${scenarioQuery(route.scenario, false)}`);
-        route = { ...route, name: "area", practice: false, from: undefined };
-      }
-      if (!requiredGuard && route.name === "area") {
-        history.pushState(null, "", location.href);
-        requiredGuard = true;
-        window.addEventListener("popstate", guardArea);
+      // Redirect to the area picker only when there is something to pick. With no
+      // options (e.g. the #/no-data fallback with no pack loaded) stay on the route.
+      if (area.options.length > 0) {
+        if (route.name !== "area" && route.name !== "areas") {
+          redirectedToArea = true;
+          history.replaceState(null, "", `#/area${scenarioQuery(route.scenario, false)}`);
+          route = { ...route, name: "area", practice: false, from: undefined };
+        }
+        if (!requiredGuard && route.name === "area") {
+          history.pushState(null, "", location.href);
+          requiredGuard = true;
+          window.addEventListener("popstate", guardArea);
+        }
       }
     }
     if (import.meta.env.VITE_TEST_TOOLS === "1" && currentRoute?.name !== route.name) tools?.screenChanged();
@@ -1200,7 +1205,9 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
         alert = reconciledAlert ?? await getAlert();
         layerData = await core.getMapLayers();
         const mapSemantics = activeAreaSemantics(layerData);
-        if (mapSemantics) {
+        // Only a resolved agency profile is written back. An "unknown" (fail-closed)
+        // presentation leaves the pack's own layer values unchanged.
+        if (mapSemantics && mapSemantics.zoneSemantics !== "unknown" && mapSemantics.disclaimerSet) {
           layerData = {
             ...layerData,
             zoneSemantics: mapSemantics.zoneSemantics,
@@ -1354,7 +1361,9 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
         }
         layerData = await core.getMapLayers();
         const navSemantics = activeAreaSemantics(layerData);
-        if (navSemantics) {
+        // Only a resolved agency profile is written back. An "unknown" (fail-closed)
+        // presentation leaves the pack's own layer values unchanged.
+        if (navSemantics && navSemantics.zoneSemantics !== "unknown" && navSemantics.disclaimerSet) {
           layerData = {
             ...layerData,
             zoneSemantics: navSemantics.zoneSemantics,

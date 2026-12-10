@@ -1,0 +1,329 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import type { PackManifest, SafePoint } from "@evacup/core";
+import { createCoreAdapter } from "../src/adapter/coreAdapter";
+import { memoryPackSource } from "../src/adapter/packSource";
+import { memoryStore } from "../src/adapter/storage";
+import type { EvacPoint } from "../src/adapter/types";
+import { t } from "../src/i18n/en";
+import { pointCardHtml } from "../src/map/pointCard";
+import { aboutScreen } from "../src/screens/credits";
+import { pointsScreen } from "../src/screens/other";
+
+/**
+ * WWD-34a merge (Lawyer condition): official point source, approximate-location and
+ * agency lines come from ONE code path keyed by the point's source ID. HEAD's tier-2
+ * presentation (distinct marker, approximate-location notice) is kept on the same row.
+ * No WA point, and no unknown-source point, ever renders DOGAMI text.
+ */
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const alertsDir = path.resolve(here, "../public/packs/alerts");
+const alertFixtures = {
+  warningXml: readFileSync(path.join(alertsDir, "warning.xml"), "utf8"),
+  advisoryXml: readFileSync(path.join(alertsDir, "advisory.xml"), "utf8"),
+  exerciseXml: readFileSync(path.join(alertsDir, "exercise.xml"), "utf8"),
+  flashFloodXml: readFileSync(path.join(alertsDir, "flash-flood-warning.xml"), "utf8"),
+};
+
+const DOGAMI_LINE = t("dogamiSourceLine");
+const WA_L26_SOURCE_LINE = t("waL26SourceLine");
+const WA_BROCHURE_SOURCE_LINE = t("waBrochureOceanPark2014SourceLine");
+const WA_BROCHURE_APPROX_LINE = t("waBrochureOceanPark2014ApproximateLine");
+const WA_AGENCY_LINE = t("waDnrAgencyLine");
+const OCEAN_PARK_ATTRIBUTION = "Washington DNR, Tsunami Evacuation, Ocean Park and Vicinity (2014)";
+
+function buildPack(sources: PackManifest["sources"], safePoints: SafePoint[]) {
+  const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+  const files: Record<string, Uint8Array> = {
+    "zones.json": encode({ zones: [] }),
+    "safe-points.json": encode({ safePoints }),
+    "graph.json": encode({
+      nodes: [
+        { id: "n1", coordinates: [-124.05, 46.35], elevationM: 5 },
+        { id: "n2", coordinates: [-124.04, 46.35], elevationM: 20 },
+      ],
+      edges: [
+        { id: "e1", from: "n1", to: "n2", lengthM: 800, modes: ["walk", "drive"], flags: [] },
+        { id: "e2", from: "n2", to: "n1", lengthM: 800, modes: ["walk", "drive"], flags: [] },
+      ],
+    }),
+  };
+  const manifest: PackManifest = {
+    schemaVersion: 2,
+    packId: "wa-444444444444",
+    region: "Ocean Park, Washington",
+    builtAt: "2026-12-09T00:00:00Z",
+    bounds: [-124.1, 46.28, -123.99, 46.56],
+    sources,
+    files: Object.entries(files).map(([p, bytes]) => ({
+      path: p,
+      bytes: bytes.byteLength,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      class: "S" as const,
+    })),
+    signature: { algorithm: "Ed25519", keyId: "unsigned", value: "" },
+  };
+  files["manifest.json"] = encode(manifest);
+  return createCoreAdapter({
+    pack: memoryPackSource(files),
+    alerts: alertFixtures,
+    pmtilesUrl: "packs/wa-444444444444/basemap.pmtiles",
+    store: memoryStore(),
+    allowUnsigned: true,
+  });
+}
+
+function renderCard(point: EvacPoint): HTMLElement {
+  const host = document.createElement("div");
+  host.innerHTML = pointCardHtml(point, "0.3 mi east", { canGo: true });
+  return host.querySelector<HTMLElement>("[data-map-point-card]")!;
+}
+
+function occurrences(text: string, fragment: string): number {
+  return text.split(fragment).length - 1;
+}
+
+describe("WWD-34a merge: one source-ID keyed code path for official point lines, tier-2 presentation kept", () => {
+  it("WA L26 and Ocean Park brochure points render WA lines and no DOGAMI text (detail, Points list, card, aria); DOGAMI only via its source ID", async () => {
+    const adapter = buildPack(
+      [
+        // A DOGAMI source listed first in the same manifest: point lines must still be chosen per point source ID.
+        {
+          id: "dogami-o-13-19",
+          dataset: "DOGAMI O-13-19",
+          version: "1",
+          license: "Public Domain",
+          attribution: "DOGAMI",
+          disclaimerSet: "dogami-or",
+        },
+        {
+          id: "wadnr-ds22-l26",
+          dataset: "Washington DNR DS-22 L26 assembly areas",
+          version: "2026",
+          license: "Public Domain",
+          attribution: "Washington Geological Survey (Washington DNR)",
+          disclaimerSet: "wadnr-wa",
+          zoneSemantics: "modeled-inundation",
+        },
+        {
+          id: "wadnr-oceanpark-2014",
+          dataset: "Washington DNR Ocean Park and Vicinity (2014)",
+          version: "2014",
+          license: "Public Domain",
+          attribution: OCEAN_PARK_ATTRIBUTION,
+          disclaimerSet: "wadnr-wa",
+        },
+      ],
+      [
+        {
+          id: "wadnr-l26-1",
+          name: "WA L26 Assembly Area 1",
+          kind: "assembly-area",
+          sourceId: "wadnr-ds22-l26",
+          tier: 1,
+          coordinates: [-124.04, 46.32],
+        },
+        {
+          id: "wadnr-brochure-oceanpark-2014-douglas-dr",
+          name: "Douglas Dr",
+          kind: "published-local-assembly-area",
+          sourceId: "wadnr-oceanpark-2014",
+          tier: 2,
+          attribution: OCEAN_PARK_ATTRIBUTION,
+          coordinates: [-124.05, 46.49],
+        },
+        {
+          id: "o1319-asm-1",
+          name: "Oregon control point",
+          kind: "assembly-area",
+          sourceId: "dogami-o-13-19",
+          coordinates: [-124.04, 46.36],
+        },
+      ],
+    );
+
+    const listed = await adapter.listPoints();
+    const l26 = listed.find((p) => p.id === "wadnr-l26-1")!;
+    const brochure = listed.find((p) => p.id === "wadnr-brochure-oceanpark-2014-douglas-dr")!;
+    const orControl = listed.find((p) => p.id === "o1319-asm-1")!;
+
+    // Points list rows: WA rows carry no DOGAMI text.
+    const listHost = document.createElement("div");
+    listHost.innerHTML = pointsScreen(listed, { frame: false, mockPill: false });
+    for (const id of [l26.id, brochure.id]) {
+      const row = listHost.querySelector<HTMLElement>(`[data-point-row="${id}"]`)!;
+      expect(row.textContent ?? "").not.toMatch(/dogami/i);
+    }
+
+    // L26 (tier 1): WA source + agency line on the row and the card, tier-1 marker, no approximate notice.
+    expect(l26.detail).toBe(`Official assembly area. ${WA_L26_SOURCE_LINE} ${WA_AGENCY_LINE}`);
+    expect(l26.tier).toBe(1);
+    expect(l26.pointKind).toBe("assembly-area");
+    expect(l26.sourceLine).toBe(WA_L26_SOURCE_LINE);
+    const l26Card = renderCard(l26);
+    expect(l26Card.textContent ?? "").not.toMatch(/dogami/i);
+    expect(l26Card.getAttribute("aria-label") ?? "").not.toMatch(/dogami/i);
+    expect(l26Card.hasAttribute("data-point-tier")).toBe(false);
+    expect(l26Card.querySelector("[data-point-approx]")).toBeNull();
+    expect(l26Card.querySelector("[data-point-source]")?.textContent).toBe(WA_L26_SOURCE_LINE);
+    expect(l26Card.querySelector("[data-point-agency]")?.textContent).toBe(WA_AGENCY_LINE);
+
+    // Brochure (tier 2): the source-ID profile lines win over the pack attribution, the tier-2
+    // distinct marker stays, and the approximate-location notice appears exactly once.
+    expect(brochure.detail).not.toMatch(/dogami/i);
+    expect(brochure.tier).toBe(2);
+    expect(brochure.pointKind).toBe("published-local-assembly-area");
+    expect(brochure.attribution).toBe(OCEAN_PARK_ATTRIBUTION);
+    expect(brochure.approximateLine).toBe(WA_BROCHURE_APPROX_LINE);
+    const brochureCard = renderCard(brochure);
+    const brochureText = brochureCard.textContent ?? "";
+    expect(brochureText).not.toMatch(/dogami/i);
+    expect(brochureCard.getAttribute("aria-label") ?? "").not.toMatch(/dogami/i);
+    expect(brochureCard.getAttribute("data-point-tier")).toBe("tier-2");
+    expect(brochureCard.querySelector("[data-point-detail]")?.textContent).toBe("Official assembly area.");
+    expect(brochureCard.querySelector("[data-point-approx]")?.textContent).toBe(WA_BROCHURE_APPROX_LINE);
+    expect(occurrences(brochureText, "Approximate location")).toBe(1);
+    expect(brochureCard.querySelector("[data-point-source]")?.textContent).toBe(WA_BROCHURE_SOURCE_LINE);
+    expect(brochureCard.querySelector("[data-point-agency]")?.textContent).toBe(WA_AGENCY_LINE);
+
+    // Map markers keep HEAD's tier-2 distinct variant.
+    const layers = await adapter.getMapLayers();
+    const feature = (id: string) => layers.safePoints.features.find((f) => f.properties.id === id)!;
+    expect(feature(l26.id).properties.markerVariant).toBe("tier-1");
+    expect(feature(brochure.id).properties.markerVariant).toBe("tier-2");
+
+    // Control: the DOGAMI line still renders for a point whose source ID maps to the dogami-or profile.
+    expect(orControl.detail).toContain(DOGAMI_LINE);
+    const orCard = renderCard(orControl);
+    expect(orCard.querySelector("[data-point-source]")?.textContent).toBe(DOGAMI_LINE);
+    expect(occurrences(orCard.textContent ?? "", DOGAMI_LINE)).toBe(1);
+  });
+
+  it("unknown sources render no source line, and a tier-2 point with no profile keeps only its tier-2 notice", async () => {
+    const adapter = buildPack(
+      [
+        {
+          id: "mystery-agency",
+          dataset: "Mystery dataset",
+          version: "1",
+          license: "Public Domain",
+          attribution: "Mystery Agency",
+        },
+      ],
+      [
+        {
+          id: "mystery-point-1",
+          name: "Mystery Assembly Area",
+          kind: "assembly-area",
+          sourceId: "mystery-agency",
+          tier: 1,
+          coordinates: [-124.04, 46.35],
+        },
+        {
+          id: "mystery-local-1",
+          name: "Mystery Local Area",
+          kind: "published-local-assembly-area",
+          sourceId: "mystery-agency",
+          tier: 2,
+          coordinates: [-124.05, 46.36],
+        },
+      ],
+    );
+    const listed = await adapter.listPoints();
+
+    const unknown = listed.find((p) => p.id === "mystery-point-1")!;
+    expect(unknown.detail).toBe("Official assembly area.");
+    expect(unknown.sourceLine).toBeUndefined();
+    expect(unknown.approximateLine).toBeUndefined();
+    expect(unknown.agencyLine).toBeUndefined();
+    const unknownCard = renderCard(unknown);
+    expect(unknownCard.querySelector("[data-point-source]")).toBeNull();
+    expect(unknownCard.querySelector("[data-point-agency]")).toBeNull();
+    expect(unknownCard.querySelector("[data-point-approx]")).toBeNull();
+    expect(unknownCard.textContent ?? "").not.toMatch(/dogami/i);
+
+    const localUnknown = listed.find((p) => p.id === "mystery-local-1")!;
+    expect(localUnknown.detail).toBe("Official assembly area. Approximate location.");
+    expect(localUnknown.sourceLine).toBeUndefined();
+    const localCard = renderCard(localUnknown);
+    expect(localCard.getAttribute("data-point-tier")).toBe("tier-2");
+    expect(localCard.querySelector("[data-point-approx]")?.textContent).toBe("Approximate location.");
+    expect(localCard.querySelector("[data-point-source]")).toBeNull();
+    expect(localCard.textContent ?? "").not.toMatch(/dogami/i);
+  });
+
+  it("point card rows built without line fields resolve through the same source-ID path (never DOGAMI by default)", () => {
+    const base = { kind: "official" as const, detail: "Official assembly area.", location: [-124.04, 46.35] as [number, number] };
+
+    const l26Card = renderCard({ ...base, id: "wadnr-l26-4", name: "L26 row", sourceId: "wadnr-ds22-l26", tier: 1 });
+    expect(l26Card.querySelector("[data-point-source]")?.textContent).toBe(WA_L26_SOURCE_LINE);
+    expect(l26Card.querySelector("[data-point-agency]")?.textContent).toBe(WA_AGENCY_LINE);
+    expect(l26Card.textContent ?? "").not.toMatch(/dogami/i);
+
+    const brochureCard = renderCard({
+      ...base,
+      id: "wadnr-brochure-oceanpark-2014-u-st-bay-ave",
+      name: "U St / Bay Ave",
+      sourceId: "wadnr-oceanpark-2014",
+      tier: 2,
+      pointKind: "published-local-assembly-area",
+    });
+    expect(brochureCard.getAttribute("data-point-tier")).toBe("tier-2");
+    expect(brochureCard.querySelector("[data-point-approx]")?.textContent).toBe(WA_BROCHURE_APPROX_LINE);
+    expect(brochureCard.querySelector("[data-point-source]")?.textContent).toBe(WA_BROCHURE_SOURCE_LINE);
+    expect(brochureCard.textContent ?? "").not.toMatch(/dogami/i);
+
+    const unknownCard = renderCard({ ...base, id: "unknown-1", name: "Unknown row", sourceId: "unknown-source" });
+    expect(unknownCard.querySelector("[data-point-source]")).toBeNull();
+    expect(unknownCard.querySelector("[data-point-agency]")).toBeNull();
+    expect(unknownCard.textContent ?? "").not.toMatch(/dogami/i);
+
+    const noSourceCard = renderCard({ ...base, id: "no-source", name: "No source row" });
+    expect(noSourceCard.querySelector("[data-point-source]")).toBeNull();
+    expect(noSourceCard.textContent ?? "").not.toMatch(/dogami/i);
+  });
+
+  it("About keeps both active-pack and downloaded-area credits; the DOGAMI quote prefix follows each pack's own profile", () => {
+    const dogamiFineprint = "DOGAMI disclaimer text for this test.";
+    const waFineprint = "WA DNR disclaimer text for this test.";
+    const html = aboutScreen(
+      { frame: false, mockPill: false },
+      "#/more",
+      {
+        name: "or-111111111111",
+        regionName: "Test Oregon area",
+        sizeLabel: "",
+        statusText: "",
+        detail: "",
+        autoDownloadOnAlert: false,
+        mapAttribution: "",
+        credits: [{ heading: "Tsunami evacuation data", paragraphs: ["DOGAMI"], fineprint: dogamiFineprint }],
+        disclaimerSet: "dogami-or",
+      },
+      undefined,
+      [
+        {
+          areaId: "wa-333333333333",
+          areaName: "Test Washington area",
+          regionName: "Test Washington area",
+          disclaimerSet: "wadnr-wa",
+          zoneSemantics: "modeled-inundation",
+          credits: [{ heading: "Tsunami hazard data", paragraphs: ["Washington DNR"], fineprint: waFineprint }],
+        },
+      ],
+    );
+    const host = document.createElement("div");
+    host.innerHTML = html;
+    // Active (bundled, not downloaded) pack: quoted as DOGAMI's own words via the dogami-or profile.
+    expect(host.querySelector("[data-dogami-disclaimer]")?.textContent).toBe(`DOGAMI: "${dogamiFineprint}"`);
+    // Downloaded WA area: its own block, unprefixed, and no DOGAMI text inside it.
+    const waBlock = host.querySelector<HTMLElement>('[data-area-credits="wa-333333333333"]')!;
+    expect(waBlock.getAttribute("data-disclaimer-set")).toBe("wadnr-wa");
+    expect(waBlock.querySelector("[data-area-disclaimer]")?.textContent).toBe(waFineprint);
+    expect(waBlock.textContent ?? "").not.toMatch(/dogami/i);
+  });
+});

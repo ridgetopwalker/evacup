@@ -1,5 +1,6 @@
 import {
   createPackReader,
+  sourceProfileForCreditSource,
   type DisclaimerSet,
   type PackManifest,
   type PackSignatureVerifier,
@@ -32,6 +33,7 @@ export interface PackAttributionSourceJson {
   note?: string;
   paragraphs?: string[];
   upstream?: string;
+  disclaimerSet?: DisclaimerSet;
 }
 
 export interface ResolvedPackCredits {
@@ -56,15 +58,14 @@ function asStringList(value: unknown): string[] {
   return value.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => v.trim());
 }
 
-function headingFor(id: string | undefined): string | undefined {
+function headingFor(id: string | undefined, disclaimerSet?: DisclaimerSet): string | undefined {
+  if (!id && !disclaimerSet) return undefined;
+  const profile = sourceProfileForCreditSource(id, disclaimerSet);
+  if (profile) return profile.profile.creditHeading;
   if (!id) return undefined;
   if (id.startsWith("osm") || id.startsWith("protomaps")) return "Map and routing data";
   if (id === "elevation" || id === "usgs" || id === "noaa" || id.startsWith("dem-") || id.startsWith("topo-")) return "Elevation";
   if (id === "esa-worldcover" || id === "landcover") return "Land cover";
-  if (id === "dogami" || id.startsWith("dogami-")) return "Tsunami evacuation data";
-  if (id === "wadnr" || id.startsWith("wadnr-") || id.startsWith("wa-") || id === "published-local" || id.startsWith("published-local-")) {
-    return "Tsunami hazard data";
-  }
   if (id === "alerts" || id === "nws" || id === "ntwc") return "Alerts and weather";
   if (id === "pack-metadata") return "EvacUp";
   return undefined;
@@ -82,7 +83,7 @@ function sectionFromSource(raw: PackAttributionSourceJson): PackCreditSection | 
     paragraphs,
     urls,
   };
-  const heading = raw.heading ?? headingFor(raw.id);
+  const heading = raw.heading ?? headingFor(raw.id, raw.disclaimerSet);
   if (heading) section.heading = heading;
   if (raw.note) section.fineprint = raw.note;
   return section;
@@ -117,6 +118,7 @@ function parseAttributionFile(raw: unknown): PackAttributionFile {
 }
 
 function fallbackFromManifest(manifest: PackManifest): PackAttributionSourceJson[] {
+  const byId = new Map((manifest.sources ?? []).map((s) => [s.id, s]));
   const fromAttr = (manifest.attribution ?? []).map((s) => ({
     id: s.id,
     attribution: s.attribution,
@@ -125,6 +127,7 @@ function fallbackFromManifest(manifest: PackManifest): PackAttributionSourceJson
     offer: s.offer,
     note: s.disclaimer,
     files: [...(s.files ?? [])],
+    disclaimerSet: byId.get(s.id)?.disclaimerSet,
   }));
   if (fromAttr.length) return fromAttr;
   return (manifest.sources ?? []).map((s) => ({
@@ -134,6 +137,7 @@ function fallbackFromManifest(manifest: PackManifest): PackAttributionSourceJson
     licenseUrl: s.licenseUrl,
     offer: s.offer,
     note: s.disclaimer,
+    disclaimerSet: s.disclaimerSet,
   }));
 }
 
@@ -192,7 +196,7 @@ export interface AreaCreditsEntry {
   readonly syntheticNote?: string;
 }
 
-function detectDisclaimerSet(manifest: PackManifest): DisclaimerSet | undefined {
+export function detectDisclaimerSet(manifest: PackManifest): DisclaimerSet | undefined {
   for (const s of manifest.sources ?? []) {
     if (s.disclaimerSet) return s.disclaimerSet;
   }

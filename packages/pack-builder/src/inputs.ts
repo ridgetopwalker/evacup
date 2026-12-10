@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { isDisclaimerSet, isLngLat, isRecord, isTimestamp, isZoneSemantics } from "@evacup/core";
+import { isDisclaimerSet, isLngLat, isRecord, isTimestamp, isZoneSemantics, sourceProfileByOrigin } from "@evacup/core";
 import type { BBox, LngLat, PackDatasetSource, PackInputProvenance, PackLicenseMetadata } from "@evacup/core";
 import { readPmtilesMetadata } from "./pmtiles.js";
 
@@ -61,7 +61,7 @@ export const censusInputPaths = [
 // Every supported input file name. The first four are required; the rest are optional.
 export const inputPaths = [
   "zones.geojson", "safe-points.geojson", "ways.geojson", "elevation.json",
-  "routes.geojson", "wave-arrival.geojson", "basemap.pmtiles", "seaside-base.pmtiles", "topo.pmtiles",
+  "routes.geojson", "wave-arrival.geojson", "basemap.pmtiles", "topo.pmtiles",
   "flood-zones.geojson", "waterways.geojson", "hillshade.pmtiles", ...legacyGlyphPaths, ...notoGlyphPaths, ...spritePaths,
   ...censusInputPaths,
 ] as const;
@@ -288,7 +288,8 @@ function readSource(entry: unknown, path: InputPath) {
   if (entry.disclaimerSet !== undefined && !isDisclaimerSet(entry.disclaimerSet)) {
     throw new Error(path + " has an invalid disclaimerSet");
   }
-  const disclaimerSet = entry.disclaimerSet ?? (origin === "dogami" ? "dogami-or" : origin === "wadnr" ? "wadnr-wa" : undefined);
+  const originProfile = sourceProfileByOrigin(origin);
+  const disclaimerSet = entry.disclaimerSet ?? originProfile?.id;
   if ((disclaimerSet === "dogami-or" && origin !== "dogami")
     || (origin === "dogami" && disclaimerSet !== "dogami-or")
     || (disclaimerSet !== undefined && (origin === "census" || origin === "gnis"))) {
@@ -344,7 +345,10 @@ function validateSpriteIndex(data: unknown, path: InputPath, pixelRatio: number)
  * Loads sources.json and every input it declares. Rules enforced here:
  * - Declared and present known inputs must match: a missing declared file is an
  *   error, and so is an undeclared file at a supported input path or under `gnis/*.txt`.
- * - Only one basemap. Glyph and sprite sets are all-or-nothing.
+ *   A declared name that is not a supported input path is also an error.
+ * - The basemap input is `basemap.pmtiles` only; the old `seaside-base.pmtiles`
+ *   input name is no longer supported, so a pack has at most one basemap.
+ * - Glyph and sprite sets are all-or-nothing.
  * - Census needs all four files, each pinned by SHA-256. GNIS needs Census.
  * - Source IDs are unique and may not reuse the builder's reserved IDs.
  * - Sprites require the Protomaps style version, for the style credit.
@@ -353,9 +357,6 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
   const { data: config, bytes, sha256 } = await readInput(join(directory, "sources.json"));
   if (!isRecord(config) || !isRecord(config.inputs)) throw new Error("sources.json must have an inputs object");
   const sources = config.inputs;
-  if (Object.hasOwn(sources, "basemap.pmtiles") && Object.hasOwn(sources, "seaside-base.pmtiles")) {
-    throw new Error("Declare just one basemap input");
-  }
   const names = new Set<string>(inputPaths);
   const declaredPaths = Object.keys(sources);
   const gnisPaths = declaredPaths.filter(isGnisInputPath).sort();

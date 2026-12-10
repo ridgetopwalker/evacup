@@ -26,7 +26,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
-  AREA_NAMES_PATH, classifyTsunamiZoneLocation, checkSafetyInvariants, isTimestamp, pointInPolygon, PACK_BUDGET_BYTES,
+  AREA_NAMES_PATH, classifyTsunamiZoneLocation, checkSafetyInvariants, isTimestamp, PACK_BUDGET_BYTES,
+  PACK_ID_PATTERN, pointInPolygon,
 } from "@evacup/core";
 import type {
   BBox, LngLat, PackAttributionSource, PackFile, PackFileClass, PackLicenseMetadata, PackManifest,
@@ -269,6 +270,9 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
 
   const inputs = await loadInputs(inputDir);
   const packId = requiredText(options.packId ?? inputs.packId, "packId in sources.json or build options");
+  if (!PACK_ID_PATTERN.test(packId)) {
+    throw new Error("Invalid packId: expected route-safe letters, digits, dots, underscores, or hyphens starting with a letter or digit");
+  }
   const region = requiredText(options.region ?? inputs.region, "region in sources.json or build options");
   const bounds = parseBounds(options.bounds ?? inputs.bounds);
   const distribution = options.distribution === "local" ? "local-only" : "public";

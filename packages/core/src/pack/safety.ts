@@ -25,8 +25,6 @@ import { isAreaGeometry, isLngLat } from "../validation.js";
 // the "preview budget" stated in docs/PACK-BUILDER.md; its derivation is not
 // recorded in the repo.
 export const PACK_BUDGET_BYTES = 27_640_539;
-/** @deprecated Use PACK_BUDGET_BYTES. */
-export const SEASIDE_PACK_BUDGET_BYTES = PACK_BUDGET_BYTES;
 // How far (meters) a retained line or polygon vertex may move from the clipped
 // source during processing (for example coordinate rounding) and still count as faithful.
 export const SAFETY_GEOMETRY_TOLERANCE_M = 2;

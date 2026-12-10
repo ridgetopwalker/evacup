@@ -1,5 +1,5 @@
 /**
- * Place labels for the map header ("Seaside, OR"): picks a nearby town name,
+ * Place labels for the map header (e.g. "Town, ST"): picks a nearby town name,
  * else the county, else the pack's region name, from an optional
  * area-names.json file in the pack.
  *

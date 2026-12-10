@@ -3,7 +3,8 @@ import type { DecisionView, MapPackStatus, RouteView, ScenarioId, EvacPoint } fr
 import type { PackBounds } from "./packGeo";
 
 /**
- * M0 mock adapter fixture data. Seaside, OR is the first test case only;
+ * Test and local-development fixture data only (never imported by production
+ * main.ts or coreAdapter.ts). Seaside, OR is the first test case only;
  * the wired core adapter reads region, bounds and size from the loaded pack.
  */
 const MOCK_REGION = "Seaside, OR";

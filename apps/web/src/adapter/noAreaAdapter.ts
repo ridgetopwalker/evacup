@@ -1,5 +1,5 @@
 import { t } from "../i18n/en";
-import { parseCustomPoints } from "./mockAdapter";
+import { parseCustomPoints } from "./customPoints";
 import { browserStore, readBoolean, readJson, type KeyValueStore } from "./storage";
 import type {
   AlertDetailView,
