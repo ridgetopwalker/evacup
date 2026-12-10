@@ -1,4 +1,5 @@
 import type { AreaPack } from "../area/areaState";
+import type { AreaSemanticsPresentation } from "../area/areaRegistry";
 import type { RoutingGraph } from "@evacup/core";
 import type {
   Decision,
@@ -214,9 +215,9 @@ export interface EvacPoint {
   location?: LngLat;
   /** Pack tier for official points (2 = published local point with a distinct marker). */
   tier?: 1 | 2;
-  /** Pack safe-point kind for official points (drives the tier-2 presentation). */
+  /** Pack point kind for official points, e.g. assembly area (drives the tier-2 presentation). */
   pointKind?: SafePoint["kind"];
-  /** Pack-provided point attribution, shown for tier-2 points with no source-ID profile. */
+  /** Pack-provided point attribution. Never shown as a point source or agency line (credits/About only). */
   attribution?: string;
   /** Pack flag: the point lies inside a modeled hazard area. */
   insideModeledHazard?: boolean;
@@ -238,6 +239,8 @@ export interface PackCreditSection {
   paragraphs: string[];
   urls?: string[];
   fineprint?: string;
+  /** This section's own agency profile, from its source ID or source metadata (never the pack's). */
+  disclaimerSet?: DisclaimerSet;
 }
 
 export interface MapPackStatus {
@@ -318,6 +321,12 @@ export interface MapLayerData {
   bounds: readonly [west: number, south: number, east: number, north: number];
   zoneSemantics?: ZoneSemantics;
   disclaimerSet?: DisclaimerSet;
+  /**
+   * The app's one resolved zone presentation (resolveAreaSemantics), set by the app
+   * shell so the map zone layers use exactly what the legend and nav use, including
+   * the neutral fail-closed result. Adapters never set it.
+   */
+  zonePresentation?: AreaSemanticsPresentation;
 }
 
 export interface EvacCoreAdapter {

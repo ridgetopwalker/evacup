@@ -89,40 +89,53 @@ export function sourceProfileForCreditSource(
   return undefined;
 }
 
+/** The agency profile a dataset source ID itself names (exact ID or ID prefix), ignoring any disclaimerSet. */
+function agencyProfileForSourceId(sourceId: string | undefined): DisclaimerSet | undefined {
+  return sourceId ? sourceProfileForCreditSource(sourceId)?.id : undefined;
+}
+
 /**
  * Resolves the Lawyer-cleared point source-line profile for an official point.
  *
- * Keyed strictly by point source ID (`point.sourceId` / `point.id`), never by
- * state, and NEVER falls back to DOGAMI. An explicit `manifestSource.disclaimerSet`
- * of `"dogami-or"` is accepted only as a match for DOGAMI packs whose manifest
- * source ID does not carry a `dogami-` / `o1319-asm-` prefix, and only after
- * explicit ID matches have been checked. Unknown sources return undefined.
+ * Keyed strictly by IDs listed in source-profiles.json, never by state, and
+ * NEVER falls back to DOGAMI:
+ * - A profile matches only when the point's own source ID or point ID is one of
+ *   that profile's listed exact IDs or ID prefixes.
+ * - The declared source ID (the manifest source's `id`, else `point.sourceId`)
+ *   is authoritative: it must itself name the same agency profile as the
+ *   matched point profile. A point whose declared source ID is unknown, or names
+ *   a different agency (e.g. a WA source with a DOGAMI-looking point ID), gets
+ *   no profile.
+ * - A manifest `disclaimerSet` is never used to pick point lines, so a source
+ *   that declares `"dogami-or"` cannot put DOGAMI text on a WA or unknown point.
+ * Unknown sources return undefined.
  */
 export function resolvePointSourceProfile(
   point: { readonly id?: string; readonly sourceId?: string },
-  manifestSource?: { readonly disclaimerSet?: unknown },
+  manifestSource?: { readonly id?: string; readonly disclaimerSet?: unknown },
 ): PointSourceProfile | undefined {
-  const candidates = [point.sourceId, point.id].filter(
+  const declaredSourceId = typeof manifestSource?.id === "string" && manifestSource.id.length > 0
+    ? manifestSource.id
+    : point.sourceId;
+  const declaredAgency = agencyProfileForSourceId(declaredSourceId);
+  if (!declaredAgency) return undefined;
+
+  const candidates = [declaredSourceId, point.id].filter(
     (value): value is string => typeof value === "string" && value.length > 0,
   );
-  const profiles = Object.values(POINT_SOURCE_PROFILES);
+  // Only profiles belonging to the declared source's agency can match.
+  const profiles = Object.values(POINT_SOURCE_PROFILES).filter((profile) => profile.profile === declaredAgency);
 
-  // 1. Exact source ID match (e.g. the 4 Ocean Park 2014 brochure point IDs).
+  // 1. Exact ID match (e.g. the 4 Ocean Park 2014 brochure point IDs).
   for (const profile of profiles) {
     if (candidates.some((id) => profile.exactIds.includes(id))) return profile;
   }
 
-  // 2. Explicit source ID prefix match (e.g. "wadnr-l26-", "o1319-asm-", "dogami-").
+  // 2. Explicit ID prefix match (e.g. "wadnr-l26-", "o1319-asm-", "dogami-").
   for (const profile of profiles) {
     if (candidates.some((id) => profile.idPrefixes.some((prefix) => id.startsWith(prefix)))) {
       return profile;
     }
-  }
-
-  // 3. DOGAMI manifest source profile when the pack explicitly declares disclaimerSet "dogami-or".
-  // Never applies to WA DNR or unknown sources (WA has distinct L26 vs brochure source IDs).
-  if (manifestSource?.disclaimerSet === "dogami-or") {
-    return POINT_SOURCE_PROFILES["dogami-or"];
   }
 
   return undefined;

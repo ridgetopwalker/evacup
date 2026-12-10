@@ -155,4 +155,32 @@ describe("source profiles and US states (A4, Decision 1 & 2)", () => {
     expect(resolvePointSourceProfile({ id: "unknown-1", sourceId: "unknown-src" })).toBeUndefined();
     expect(resolvePointSourceProfile({ id: "wadnr-other-1", sourceId: "wadnr-other" }, { disclaimerSet: "wadnr-wa" })).toBeUndefined();
   });
+
+  it("LAW-1: a manifest disclaimerSet of dogami-or never gives DOGAMI to an unknown or WA source ID; the declared source ID is authoritative", () => {
+    // Unknown source ID whose manifest source declares dogami-or: no profile (was DOGAMI before the fix).
+    expect(resolvePointSourceProfile(
+      { id: "wa-point-7", sourceId: "mystery-agency" },
+      { id: "mystery-agency", disclaimerSet: "dogami-or" },
+    )).toBeUndefined();
+    expect(resolvePointSourceProfile({ id: "wa-point-7", sourceId: "mystery-agency" }, { disclaimerSet: "dogami-or" })).toBeUndefined();
+    // WA source ID declaring dogami-or (conflict): the source ID wins, so no DOGAMI.
+    expect(resolvePointSourceProfile(
+      { id: "wa-point-8", sourceId: "wadnr-ds22" },
+      { id: "wadnr-ds22", disclaimerSet: "dogami-or" },
+    )).toBeUndefined();
+    expect(resolvePointSourceProfile(
+      { id: "wadnr-l26-9", sourceId: "wadnr-ds22" },
+      { id: "wadnr-ds22", disclaimerSet: "dogami-or" },
+    )?.id).toBe("wadnr-ds22-l26");
+    // DOGAMI-looking point ID under a WA or unknown declared source ID: no DOGAMI.
+    expect(resolvePointSourceProfile({ id: "o1319-asm-3", sourceId: "wadnr-ds22" })).toBeUndefined();
+    expect(resolvePointSourceProfile({ id: "dogami-3", sourceId: "mystery-agency" })).toBeUndefined();
+    expect(resolvePointSourceProfile({ id: "o1319-asm-3" })).toBeUndefined();
+    // Genuine DOGAMI source IDs still resolve to the DOGAMI profile.
+    expect(resolvePointSourceProfile({ id: "o1319-asm-3", sourceId: "dogami" })?.id).toBe("dogami-or");
+    expect(resolvePointSourceProfile(
+      { id: "o1319-asm-3", sourceId: "dogami-o-13-19" },
+      { id: "dogami-o-13-19", disclaimerSet: "dogami-or" },
+    )?.id).toBe("dogami-or");
+  });
 });

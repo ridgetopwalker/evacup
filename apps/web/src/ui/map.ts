@@ -12,7 +12,7 @@ import {
 import { DEFAULT_LAYER_VISIBILITY, enforceMustKeep, type LayerVisibility, type MapLayerId } from "../map/layers";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { DANGER_ZONE_FILL_OPACITY, DANGER_ZONE_OUTSIDE_OPACITY, applyDangerZoneVisibility, loadDangerZoneShown } from "../map/dangerZone";
-import { areaSemanticsPresentation, type AreaSemanticsPresentation } from "../area/areaRegistry";
+import { areaSemanticsPresentation, resolveAreaSemantics, type AreaSemanticsPresentation } from "../area/areaRegistry";
 
 /**
  * Offline map: the basemap is a PMTiles archive bundled in the pack (same origin,
@@ -407,6 +407,20 @@ type ZoneLayerMap = {
   getLayer: (id: string) => unknown;
   setLayoutProperty: (id: string, name: "visibility", value: "visible" | "none") => unknown;
 };
+
+/**
+ * The zone presentation the map draws: the app's resolved one (the same object the
+ * legend and nav use, including the neutral result) when present; otherwise resolved
+ * from the layers alone with the same rules. Legacy packs with no semantics keep the
+ * Oregon defaults.
+ */
+export function mapZonePresentation(
+  layers: Pick<MapLayerData, "zoneSemantics" | "disclaimerSet" | "zonePresentation">,
+): AreaSemanticsPresentation {
+  return layers.zonePresentation
+    ?? resolveAreaSemantics(layers, undefined)
+    ?? areaSemanticsPresentation({ zoneSemantics: "evacuation-zone", disclaimerSet: "dogami-or" });
+}
 
 export function addDangerZoneLayers(
   map: ZoneLayerMap,
@@ -818,11 +832,7 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         });
       }
 
-      const semantics = areaSemanticsPresentation({
-        zoneSemantics: layers.zoneSemantics ?? "evacuation-zone",
-        disclaimerSet: layers.disclaimerSet ?? "dogami-or",
-      });
-      addDangerZoneLayers(map, layers.zones, semantics);
+      addDangerZoneLayers(map, layers.zones, mapZonePresentation(layers));
 
       addSafePointLayers(map, layers.safePoints);
     }

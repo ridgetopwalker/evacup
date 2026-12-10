@@ -18,7 +18,8 @@ function stripAll(text: string, fragment: string | undefined): string {
  *
  * Official point source/agency lines are keyed strictly by point source ID via
  * core's POINT_SOURCE_PROFILES (never by state, never falling back to DOGAMI).
- * Tier-2 points keep their distinct marker variant and approximate-location notice.
+ * Tier-2 points keep their distinct marker variant and approximate-location notice;
+ * the pack's free-text point attribution is never shown as a source line.
  */
 export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?: boolean; warning?: boolean } = {}): string {
   const x = `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`;
@@ -35,7 +36,6 @@ export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?
             sourceId: p.sourceId,
             tier: p.tier,
             kind: p.pointKind,
-            attribution: p.attribution,
           }))
     : undefined;
   const source = resolved?.sourceLine ?? "";

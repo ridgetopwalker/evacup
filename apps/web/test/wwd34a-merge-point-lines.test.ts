@@ -256,6 +256,108 @@ describe("WWD-34a merge: one source-ID keyed code path for official point lines,
     expect(localCard.textContent ?? "").not.toMatch(/dogami/i);
   });
 
+  it("LAW-1: a WA area whose manifest declares dogami-or, and a tier-2 point with DOGAMI-ish pack attribution, render no Oregon/DOGAMI text (Points row, card, aria-label)", async () => {
+    const OREGON_TEXT = /dogami|oregon|tsunami evacuation maps/i;
+    const DOGAMI_ISH_ATTRIBUTION = "From DOGAMI tsunami evacuation maps (Oregon Department of Geology).";
+    const adapter = buildPack(
+      [
+        // (a) Unknown source ID whose manifest entry says dogami-or.
+        {
+          id: "mystery-wa-source",
+          dataset: "Unknown WA dataset",
+          version: "1",
+          license: "Public Domain",
+          attribution: "Mystery WA agency",
+          disclaimerSet: "dogami-or",
+        },
+        // A WA source ID that (wrongly) declares dogami-or: the source ID is authoritative.
+        {
+          id: "wadnr-ds22",
+          dataset: "Washington DNR DS-22",
+          version: "1",
+          license: "Public Domain",
+          attribution: "Washington Geological Survey (Washington DNR)",
+          disclaimerSet: "dogami-or",
+        },
+        // (b) Tier-2 source with no point profile and DOGAMI-ish attribution text.
+        {
+          id: "mystery-local",
+          dataset: "Unknown local brochure",
+          version: "1",
+          license: "Public Domain",
+          attribution: DOGAMI_ISH_ATTRIBUTION,
+        },
+      ],
+      [
+        {
+          id: "wa-unknown-1",
+          name: "WA unknown-source area",
+          kind: "assembly-area",
+          sourceId: "mystery-wa-source",
+          tier: 1,
+          coordinates: [-124.04, 46.33],
+        },
+        {
+          id: "o1319-asm-77",
+          name: "WA source, conflicting point ID",
+          kind: "assembly-area",
+          sourceId: "wadnr-ds22",
+          tier: 1,
+          coordinates: [-124.04, 46.34],
+        },
+        {
+          id: "mystery-local-2",
+          name: "Tier-2 local area",
+          kind: "published-local-assembly-area",
+          sourceId: "mystery-local",
+          tier: 2,
+          attribution: DOGAMI_ISH_ATTRIBUTION,
+          coordinates: [-124.05, 46.36],
+        },
+      ],
+    );
+    const listed = await adapter.listPoints();
+    const listHost = document.createElement("div");
+    listHost.innerHTML = pointsScreen(listed, { frame: false, mockPill: false });
+
+    for (const id of ["wa-unknown-1", "o1319-asm-77"]) {
+      const p = listed.find((x) => x.id === id)!;
+      expect(p.detail).toBe("Official assembly area.");
+      expect(p.sourceLine).toBeUndefined();
+      expect(p.agencyLine).toBeUndefined();
+      const row = listHost.querySelector<HTMLElement>(`[data-point-row="${id}"]`)!;
+      expect(row.textContent ?? "").not.toMatch(OREGON_TEXT);
+      const card = renderCard(p);
+      expect(card.textContent ?? "").not.toMatch(OREGON_TEXT);
+      expect(card.getAttribute("aria-label") ?? "").not.toMatch(OREGON_TEXT);
+      expect(card.querySelector("[data-point-source]")).toBeNull();
+      // Rows rebuilt without line fields resolve the same way.
+      const bare = renderCard({ ...p, detail: "Official assembly area.", sourceLine: undefined, agencyLine: undefined });
+      expect(bare.textContent ?? "").not.toMatch(OREGON_TEXT);
+      expect(bare.getAttribute("aria-label") ?? "").not.toMatch(OREGON_TEXT);
+    }
+
+    // (b) Tier-2, no profile: keeps the approximate notice and distinct marker, never the pack attribution.
+    const local = listed.find((x) => x.id === "mystery-local-2")!;
+    expect(local.detail).toBe("Official assembly area. Approximate location.");
+    expect(local.sourceLine).toBeUndefined();
+    expect(local.approximateLine).toBe("Approximate location.");
+    const localRow = listHost.querySelector<HTMLElement>('[data-point-row="mystery-local-2"]')!;
+    expect(localRow.textContent ?? "").not.toMatch(OREGON_TEXT);
+    const localCard = renderCard(local);
+    expect(localCard.getAttribute("data-point-tier")).toBe("tier-2");
+    expect(localCard.querySelector("[data-point-approx]")?.textContent).toBe("Approximate location.");
+    expect(localCard.querySelector("[data-point-source]")).toBeNull();
+    expect(localCard.textContent ?? "").not.toMatch(OREGON_TEXT);
+    expect(localCard.getAttribute("aria-label") ?? "").not.toMatch(OREGON_TEXT);
+    // A card row built without line fields (attribution still on the row) resolves the same way.
+    const localBare = renderCard({ ...local, sourceLine: undefined, approximateLine: undefined });
+    expect(localBare.querySelector("[data-point-source]")).toBeNull();
+    expect(localBare.querySelector("[data-point-approx]")?.textContent).toBe("Approximate location.");
+    expect(localBare.textContent ?? "").not.toMatch(OREGON_TEXT);
+    expect(localBare.getAttribute("aria-label") ?? "").not.toMatch(OREGON_TEXT);
+  });
+
   it("point card rows built without line fields resolve through the same source-ID path (never DOGAMI by default)", () => {
     const base = { kind: "official" as const, detail: "Official assembly area.", location: [-124.04, 46.35] as [number, number] };
 

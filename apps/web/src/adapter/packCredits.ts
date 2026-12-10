@@ -86,6 +86,10 @@ function sectionFromSource(raw: PackAttributionSourceJson): PackCreditSection | 
   const heading = raw.heading ?? headingFor(raw.id, raw.disclaimerSet);
   if (heading) section.heading = heading;
   if (raw.note) section.fineprint = raw.note;
+  // Per-section agency profile (from this section's own source ID / metadata), so a
+  // mixed-source pack never applies one source's disclaimer rules to another.
+  const profile = raw.id || raw.disclaimerSet ? sourceProfileForCreditSource(raw.id, raw.disclaimerSet) : undefined;
+  if (profile) section.disclaimerSet = profile.id;
   return section;
 }
 
@@ -160,7 +164,15 @@ export async function loadPackAttribution(pack: PackSource): Promise<unknown | u
 
 export function resolvePackCredits(manifest: PackManifest, attributionFile?: unknown): ResolvedPackCredits {
   const file = parseAttributionFile(attributionFile);
-  const sources = file.sources?.length ? file.sources : fallbackFromManifest(manifest);
+  const manifestById = new Map((manifest.sources ?? []).map((s) => [s.id, s]));
+  // attribution.json sections take their source metadata (disclaimerSet) from the
+  // manifest source with the same ID.
+  const sources = file.sources?.length
+    ? file.sources.map((s) => {
+        const disclaimerSet = s.id ? manifestById.get(s.id)?.disclaimerSet : undefined;
+        return disclaimerSet ? { ...s, disclaimerSet } : s;
+      })
+    : fallbackFromManifest(manifest);
   const sections = sources.map(sectionFromSource).filter((s): s is PackCreditSection => Boolean(s));
   return {
     regionName: file.displayName ?? manifest.region,

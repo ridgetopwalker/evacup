@@ -39,5 +39,5 @@
   ],
   "nonAffiliation": "EvacUp is an independent project of RidgetopWalker LLC. It is not an official emergency information source and is not affiliated with or endorsed by DOGAMI, the State of Oregon, NOAA, the National Weather Service, or the National Tsunami Warning Center. Use it as a companion to Wireless Emergency Alerts, sirens, and instructions from emergency officials. Follow official instructions for your location.",
   "contact": "Contact: dev@ridgetopwalker.com",
-  "syntheticNote": "This local build uses an unsigned synthetic sample pack. Its zones, safe points, contours and hillshade are synthetic stand-ins, not DOGAMI, USGS or NOAA data."
+  "syntheticNote": "This local build uses an unsigned synthetic sample pack. Its zones, evacuation points, contours and hillshade are synthetic stand-ins, not DOGAMI, USGS or NOAA data."
 }

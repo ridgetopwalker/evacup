@@ -46,7 +46,7 @@ function linesForProfileId(id: PointSourceProfileId): PointSourceLines {
 /** Resolves Lawyer-cleared source/agency lines for an official point, or undefined when unknown. */
 export function pointSourceLinesFor(
   point: { readonly id?: string; readonly sourceId?: string },
-  manifestSource?: { readonly disclaimerSet?: unknown },
+  manifestSource?: { readonly id?: string; readonly disclaimerSet?: unknown },
 ): PointSourceLines | undefined {
   const profile = resolvePointSourceProfile(point, manifestSource);
   return profile ? linesForProfileId(profile.id) : undefined;
@@ -59,9 +59,10 @@ export function pointSourceLinesFor(
  * 1. A source-ID profile match (pointSourceLinesFor) supplies the Lawyer-cleared
  *    lines. A tier-2 point whose profile has no approximate line still gets the
  *    tier-2 "Approximate location." notice.
- * 2. With no profile match, a tier-2 (published local) point keeps its tier-2
- *    presentation: the approximate-location notice plus the pack's own point
- *    attribution, when the pack provides one.
+ * 2. With no profile match, a tier-2 (published local) point keeps only its
+ *    tier-2 "Approximate location." notice. The pack's free-text point
+ *    attribution is NEVER used as a source or agency line (it is not
+ *    Lawyer-controlled and may name another agency); it stays in credits/About.
  * 3. Anything else (unknown source, synthetic sample, tier 1 without a profile)
  *    gets no lines. Nothing here falls back to DOGAMI or picks text by state.
  */
@@ -71,15 +72,13 @@ export function officialPointLinesFor(
     readonly sourceId?: string;
     readonly tier?: SafePoint["tier"];
     readonly kind?: SafePoint["kind"];
-    readonly attribution?: string;
   },
-  manifestSource?: { readonly disclaimerSet?: unknown },
+  manifestSource?: { readonly id?: string; readonly disclaimerSet?: unknown },
 ): OfficialPointLines | undefined {
   const profileLines = pointSourceLinesFor(point, manifestSource);
   const tier2 = tier2PointPresentation({
     tier: point.tier,
     kind: point.kind ?? "assembly-area",
-    attribution: point.attribution,
   });
   if (profileLines) {
     const approximateLine = profileLines.approximateLine
@@ -90,11 +89,8 @@ export function officialPointLinesFor(
       ...(profileLines.agencyLine ? { agencyLine: profileLines.agencyLine } : {}),
     };
   }
-  if (tier2.distinctMarker) {
-    return {
-      ...(tier2.attribution ? { sourceLine: tier2.attribution } : {}),
-      ...(tier2.approximateLocationLine ? { approximateLine: tier2.approximateLocationLine } : {}),
-    };
+  if (tier2.distinctMarker && tier2.approximateLocationLine) {
+    return { approximateLine: tier2.approximateLocationLine };
   }
   return undefined;
 }

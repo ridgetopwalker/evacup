@@ -367,6 +367,40 @@ export function areaSemanticsPresentation(
   };
 }
 
+type SemanticsFields = { readonly zoneSemantics?: ZoneSemantics; readonly disclaimerSet?: DisclaimerSet };
+
+/**
+ * The ONE resolved zone presentation for the active area, shared by the legend,
+ * the map zone layers (green outside-hazard tint) and navigation.
+ *
+ * - Pack values win over catalog values field by field (as before).
+ * - Any Washington signal from either the pack or the catalog entry
+ *   (`modeled-inundation` semantics or the `wadnr-wa` profile) normalizes to WA
+ *   semantics, as 3bc5b92 did: e.g. a WA catalog area whose pack declares
+ *   `dogami-or` but omits zone semantics is WA, never Oregon's green tint.
+ * - Otherwise the agency profile rules apply (areaSemanticsPresentation), which
+ *   fail closed to the neutral presentation (green tint off).
+ * - Neither source says anything: undefined (legacy pack defaults).
+ */
+export function resolveAreaSemantics(
+  pack: SemanticsFields | undefined,
+  catalog: SemanticsFields | undefined,
+): AreaSemanticsPresentation | undefined {
+  const zoneSemantics = pack?.zoneSemantics ?? catalog?.zoneSemantics;
+  const disclaimerSet = pack?.disclaimerSet ?? catalog?.disclaimerSet;
+  if (!zoneSemantics && !disclaimerSet) return undefined;
+  const waSignal = [pack, catalog].some(
+    (s) => s?.zoneSemantics === "modeled-inundation" || s?.disclaimerSet === "wadnr-wa",
+  );
+  if (waSignal) {
+    return areaSemanticsPresentation({ zoneSemantics: "modeled-inundation", disclaimerSet: "wadnr-wa" });
+  }
+  return areaSemanticsPresentation({
+    zoneSemantics: zoneSemantics ?? "evacuation-zone",
+    disclaimerSet: disclaimerSet ?? "dogami-or",
+  });
+}
+
 /**
  * Distinct marker styling and attribution metadata for tier-2 published local assembly areas.
  */
