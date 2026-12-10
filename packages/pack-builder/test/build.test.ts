@@ -793,6 +793,17 @@ describe("synthetic pack builds", () => {
     await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow("zones.geojson has an invalid disclaimerSet for its origin");
   });
 
+  it.each([["dogami-o1319", "wadnr"], ["wadnr-ds22", "dogami"]])(
+    "LAW-1: rejects source ID %s whose %s origin declares another agency's disclaimerSet",
+    async (id, origin) => {
+      await editInput("sources.json", ({ inputs }) => {
+        Object.assign(inputs["safe-points.geojson"], { id, origin });
+      });
+      await expect(buildPack({ inputDir, outDir, builtAt }))
+        .rejects.toThrow("safe-points.geojson source ID names a different agency than its disclaimerSet");
+    },
+  );
+
   it("uses placeholder attribution for a key-only Washington test source", async () => {
     await editInput("sources.json", ({ inputs }) => {
       Object.assign(inputs["zones.geojson"], { origin: "wadnr", attributionKey: "test.wa.source" });

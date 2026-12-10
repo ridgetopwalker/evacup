@@ -296,7 +296,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const safePoints = await reader.loadSafePoints();
       const graph = await reader.loadGraph();
       const areaNames = await reader.loadAreaNames();
-      const attribution = await loadPackAttribution(opts.pack);
+      const attribution = await loadPackAttribution(opts.pack, manifest);
       const credits = resolvePackCredits(manifest, attribution);
       const zoneList = [...zones.zones];
       const bounds = packViewBounds(manifest, [
@@ -828,6 +828,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           ...(p.attribution !== undefined ? { attribution: p.attribution } : {}),
           ...(p.insideModeledHazard !== undefined ? { insideModeledHazard: p.insideModeledHazard } : {}),
           sourceId: p.sourceId,
+          ...(manifestSource?.disclaimerSet ? { sourceDisclaimerSet: manifestSource.disclaimerSet } : {}),
+          ...(manifestSource?.zoneSemantics ? { sourceZoneSemantics: manifestSource.zoneSemantics } : {}),
           ...(lines?.sourceLine ? { sourceLine: lines.sourceLine } : {}),
           ...(lines?.approximateLine ? { approximateLine: lines.approximateLine } : {}),
           ...(lines?.agencyLine ? { agencyLine: lines.agencyLine } : {}),
@@ -883,6 +885,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         contact: pack.credits.contact,
         syntheticNote: pack.credits.syntheticNote,
         disclaimerSet: detectDisclaimerSet(pack.manifest),
+        ...(pack.zoneSemantics ? { zoneSemantics: pack.zoneSemantics } : {}),
       };
     },
 

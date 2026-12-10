@@ -102,11 +102,12 @@ describe("CRED-1: per-section DOGAMI disclaimer quoting", () => {
   });
 
   it("attribution.json sections take their profile from the manifest source with the same ID", () => {
+    // Fix loop 2 (CRED-3): only a hash-verified attribution.json gets this join.
     const resolved = resolvePackCredits(
       manifest([
         { id: "zones-src", dataset: "Zones", version: "1", license: "Public Domain", attribution: "WA DNR", disclaimerSet: "wadnr-wa" },
       ]),
-      { sources: [{ id: "zones-src", attribution: "Washington DNR", note: WA_NOTE }] },
+      { data: { sources: [{ id: "zones-src", attribution: "Washington DNR", note: WA_NOTE }] }, verified: true },
     );
     expect(resolved.sections[0]!.disclaimerSet).toBe("wadnr-wa");
     const host = render(aboutScreen({ frame: false, mockPill: false }, "#/more", packStatus(resolved.sections)));

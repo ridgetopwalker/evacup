@@ -224,8 +224,15 @@ export interface EvacPoint {
   /** Pack source identifier used to look up Lawyer-cleared source/agency lines (never by state). */
   sourceId?: string;
   /**
-   * Source line: the Lawyer-cleared source-ID profile line, or a tier-2 point's own pack
-   * attribution when no profile matches. Omitted for unknown and synthetic sources.
+   * The matched manifest source's disclaimerSet and zone semantics (source evidence only,
+   * never shown). A card rebuilt without line fields re-checks them so conflicting
+   * evidence stays neutral there too.
+   */
+  sourceDisclaimerSet?: DisclaimerSet;
+  sourceZoneSemantics?: ZoneSemantics;
+  /**
+   * Source line: the Lawyer-cleared source-ID profile line, only when every source
+   * signal agrees. Omitted for unknown, conflicting and synthetic sources.
    */
   sourceLine?: string;
   /** Approximate-location notice (brochure profile line, or the tier-2 notice). */
@@ -241,6 +248,11 @@ export interface PackCreditSection {
   fineprint?: string;
   /** This section's own agency profile, from its source ID or source metadata (never the pack's). */
   disclaimerSet?: DisclaimerSet;
+  /**
+   * True when the text comes from an attribution.json whose bytes were not verified against
+   * the manifest: shown as plain text, never with an agency heading or quoted as an agency's words.
+   */
+  unverified?: boolean;
 }
 
 export interface MapPackStatus {
@@ -261,6 +273,8 @@ export interface MapPackStatus {
   contact?: string;
   syntheticNote?: string;
   disclaimerSet?: DisclaimerSet;
+  /** The pack's effective zone semantics (zones first, then manifest sources), as on the map. */
+  zoneSemantics?: ZoneSemantics;
 }
 
 /** One licence or notice file shipped in the pack (THIRD-PARTY-NOTICES, LICENSE, font OFL). */

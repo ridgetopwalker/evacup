@@ -31,12 +31,10 @@ export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?
   const resolved = p.kind === "official"
     ? (p.sourceLine || p.approximateLine || p.agencyLine
         ? { sourceLine: p.sourceLine, approximateLine: p.approximateLine, agencyLine: p.agencyLine }
-        : officialPointLinesFor({
-            id: p.id,
-            sourceId: p.sourceId,
-            tier: p.tier,
-            kind: p.pointKind,
-          }))
+        : officialPointLinesFor(
+            { id: p.id, sourceId: p.sourceId, tier: p.tier, kind: p.pointKind },
+            { id: p.sourceId, disclaimerSet: p.sourceDisclaimerSet, zoneSemantics: p.sourceZoneSemantics },
+          ))
     : undefined;
   const source = resolved?.sourceLine ?? "";
   const approx = resolved?.approximateLine ?? "";

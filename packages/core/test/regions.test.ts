@@ -168,10 +168,11 @@ describe("source profiles and US states (A4, Decision 1 & 2)", () => {
       { id: "wa-point-8", sourceId: "wadnr-ds22" },
       { id: "wadnr-ds22", disclaimerSet: "dogami-or" },
     )).toBeUndefined();
+    // Even with a recognized WA point ID, the conflicting dogami-or declaration gives neutral output (fix loop 2).
     expect(resolvePointSourceProfile(
       { id: "wadnr-l26-9", sourceId: "wadnr-ds22" },
       { id: "wadnr-ds22", disclaimerSet: "dogami-or" },
-    )?.id).toBe("wadnr-ds22-l26");
+    )).toBeUndefined();
     // DOGAMI-looking point ID under a WA or unknown declared source ID: no DOGAMI.
     expect(resolvePointSourceProfile({ id: "o1319-asm-3", sourceId: "wadnr-ds22" })).toBeUndefined();
     expect(resolvePointSourceProfile({ id: "dogami-3", sourceId: "mystery-agency" })).toBeUndefined();
@@ -182,5 +183,54 @@ describe("source profiles and US states (A4, Decision 1 & 2)", () => {
       { id: "o1319-asm-3", sourceId: "dogami-o-13-19" },
       { id: "dogami-o-13-19", disclaimerSet: "dogami-or" },
     )?.id).toBe("dogami-or");
+  });
+
+  it("LAW-1 fix loop 2: conflicting source evidence gives no profile in either direction; agreeing or absent signals keep the profile", () => {
+    // dogami-* source ID under a manifest source declaring wadnr-wa (WA zone semantics) with a WA L26 point ID.
+    expect(resolvePointSourceProfile(
+      { id: "wadnr-l26-12", sourceId: "dogami-o1319" },
+      { id: "dogami-o1319", disclaimerSet: "wadnr-wa", zoneSemantics: "modeled-inundation" },
+    )).toBeUndefined();
+    // Each DOGAMI-conflicting signal alone is enough.
+    expect(resolvePointSourceProfile({ id: "o1319-asm-1", sourceId: "dogami-o1319" }, { id: "dogami-o1319", disclaimerSet: "wadnr-wa" }))
+      .toBeUndefined();
+    expect(resolvePointSourceProfile(
+      { id: "o1319-asm-1", sourceId: "dogami-o1319" },
+      { id: "dogami-o1319", zoneSemantics: "modeled-inundation" },
+    )).toBeUndefined();
+    expect(resolvePointSourceProfile({ id: "wadnr-l26-12", sourceId: "dogami-o1319" })).toBeUndefined();
+    expect(resolvePointSourceProfile({ id: "wadnr-other-3", sourceId: "dogami-o1319" })).toBeUndefined();
+    expect(resolvePointSourceProfile({ id: "x-1", sourceId: "wadnr-ds22" }, { id: "dogami-o1319" })).toBeUndefined();
+    // Symmetric WA conflicts: a wadnr source declared dogami-or, or with Oregon zone semantics, or a DOGAMI point ID.
+    expect(resolvePointSourceProfile(
+      { id: "wadnr-l26-12", sourceId: "wadnr-ds22" },
+      { id: "wadnr-ds22", disclaimerSet: "dogami-or", zoneSemantics: "evacuation-zone" },
+    )).toBeUndefined();
+    expect(resolvePointSourceProfile(
+      { id: "wadnr-brochure-oceanpark-2014-douglas-dr", sourceId: "wadnr-oceanpark" },
+      { id: "wadnr-oceanpark", zoneSemantics: "evacuation-zone" },
+    )).toBeUndefined();
+    expect(resolvePointSourceProfile({ id: "o1319-asm-4", sourceId: "wadnr-ds22" })).toBeUndefined();
+
+    // Agreeing signals keep each profile.
+    expect(resolvePointSourceProfile(
+      { id: "o1319-asm-1", sourceId: "dogami-o1319" },
+      { id: "dogami-o1319", disclaimerSet: "dogami-or", zoneSemantics: "evacuation-zone" },
+    )?.id).toBe("dogami-or");
+    expect(resolvePointSourceProfile(
+      { id: "wadnr-l26-12", sourceId: "wadnr-ds22" },
+      { id: "wadnr-ds22", disclaimerSet: "wadnr-wa", zoneSemantics: "modeled-inundation" },
+    )?.id).toBe("wadnr-ds22-l26");
+    expect(resolvePointSourceProfile(
+      { id: "wadnr-brochure-oceanpark-2014-douglas-dr", sourceId: "wadnr-oceanpark" },
+      { id: "wadnr-oceanpark", disclaimerSet: "wadnr-wa" },
+    )?.id).toBe("wadnr-brochure-oceanpark-2014");
+    // Absent signals neither confirm nor conflict.
+    expect(resolvePointSourceProfile({ id: "o1319-asm-1", sourceId: "dogami-o1319" })?.id).toBe("dogami-or");
+    expect(resolvePointSourceProfile({ id: "op-7", sourceId: "dogami-o1319" }, { id: "dogami-o1319" })?.id).toBe("dogami-or");
+    expect(resolvePointSourceProfile({ id: "wadnr-l26-12", sourceId: "wadnr-ds22" }, { id: "wadnr-ds22" })?.id)
+      .toBe("wadnr-ds22-l26");
+    // No signals at all: nothing.
+    expect(resolvePointSourceProfile({})).toBeUndefined();
   });
 });

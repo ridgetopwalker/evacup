@@ -27,14 +27,19 @@ The single allowed agency-specific table in core is [`packages/core/regions/sour
 
 ## Source-ID Keyed Point Source Lines (Lawyer Ruling 2026-12-07)
 
-Official evacuation-point source and agency lines in `POINT_SOURCE_PROFILES` (`packages/core/regions/source-profiles.json` and `packages/core/src/source-profiles.ts`, mapped to `apps/web/src/i18n/en.ts`) are keyed strictly by each point's **source ID** — never by state — with **no fallback to DOGAMI**:
+Official evacuation-point source and agency lines in `POINT_SOURCE_PROFILES` (`packages/core/regions/source-profiles.json` and `packages/core/src/source-profiles.ts`, mapped to `apps/web/src/i18n/en.ts`) are keyed strictly by each point's **source ID** — never by state — with **no fallback to DOGAMI** (`resolvePointSourceProfile`):
 
-| Profile ID | Matched by | Cleared strings (verbatim) |
+- **The declared dataset ID selects the profile.** This is the `id` of the manifest source the point belongs to (the `sources.json` dataset ID, e.g. `dogami-o1319` or `wadnr-ds22`), which the pack builder writes onto every packed point as `sourceId`. It must itself name an agency profile (exact `dogami` / prefix `dogami-` for `dogami-or`; prefix `wadnr-`, `wa-`, `published-local-` or exact `wadnr`, `published-local` for `wadnr-wa`). An unknown dataset ID gets no profile.
+- **The point ID is a different thing.** Oregon prep emits one feature ID per assembly area (`o1319-asm-<OBJECTID>`), and WA data uses IDs such as `wadnr-l26-*` or the Ocean Park brochure IDs. The point ID picks *which* line of the selected agency applies (for example the L26 or Ocean Park line) and counts as evidence below, but never selects an agency on its own.
+- **Every other signal must agree or the point shows neutral copy.** The matched manifest source's `disclaimerSet` and `zoneSemantics` (`evacuation-zone` = Oregon/DOGAMI, `modeled-inundation` = WA), and the agency the point ID names, must all point to the same agency as the dataset ID. A signal that is absent neither confirms nor conflicts. On any conflict (for example a `dogami-*` dataset declared `wadnr-wa`, or a `wadnr-*` dataset declared `dogami-or`) the point gets no profile: no Oregon/DOGAMI text and no WA text. A tier-1 point then shows only `"Official assembly area."`; a tier-2 point shows only `"Approximate location."` with its tier-2 marker.
+- A manifest `disclaimerSet` never selects a point line by itself. The pack builder rejects a `sources.json` entry whose dataset ID names a different agency than its `disclaimerSet`.
+
+| Profile ID | Matched by (after the agreement check above) | Cleared strings (verbatim) |
 | --- | --- | --- |
-| `dogami-or` | Prefix `o1319-asm-` / `dogami-`, exact `dogami`, or manifest source `disclaimerSet: "dogami-or"` | Source line: `"From DOGAMI tsunami evacuation maps."` |
+| `dogami-or` | Dataset ID `dogami` / `dogami-*`; point ID `o1319-asm-*` / `dogami-*` / `dogami` | Source line: `"From DOGAMI tsunami evacuation maps."` |
 | `wadnr-ds22-l26` | Prefix `wadnr-l26-` | Source line: `"From Washington Geological Survey tsunami hazard data (Washington DNR)."`<br>Agency line: `"Washington DNR did not make EvacUp and does not endorse it."` |
 | `wadnr-brochure-oceanpark-2014` | Exact 4 IDs (`wadnr-brochure-oceanpark-2014-surfside-inn-golf`, `wadnr-brochure-oceanpark-2014-douglas-dr`, `wadnr-brochure-oceanpark-2014-oysterville-stackpole`, `wadnr-brochure-oceanpark-2014-u-st-bay-ave`) | Source line: `"From Washington DNR's tsunami evacuation map for Ocean Park and Vicinity (2014)."`<br>Always paired with: `"Approximate location. Published 2014. Check with local officials for changes."`<br>Agency line: `"Washington DNR did not make EvacUp and does not endorse it."` |
-| Unknown / unprofiled source | No match | No source line, no agency line, never falls back to DOGAMI. |
+| Unknown / unprofiled / conflicting source | No match, or conflicting evidence | No source line, no agency line, never falls back to DOGAMI. |
 
 ## Shared US States Table and Web Fallbacks
 

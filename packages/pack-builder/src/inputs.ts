@@ -14,7 +14,9 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { isDisclaimerSet, isLngLat, isRecord, isTimestamp, isZoneSemantics, sourceProfileByOrigin } from "@evacup/core";
+import {
+  isDisclaimerSet, isLngLat, isRecord, isTimestamp, isZoneSemantics, sourceProfileByOrigin, sourceProfileForCreditSource,
+} from "@evacup/core";
 import type { BBox, LngLat, PackDatasetSource, PackInputProvenance, PackLicenseMetadata } from "@evacup/core";
 import { readPmtilesMetadata } from "./pmtiles.js";
 
@@ -294,6 +296,11 @@ function readSource(entry: unknown, path: InputPath) {
     || (origin === "dogami" && disclaimerSet !== "dogami-or")
     || (disclaimerSet !== undefined && (origin === "census" || origin === "gnis"))) {
     throw new Error(path + " has an invalid disclaimerSet for its origin");
+  }
+  // The dataset ID selects point source lines in the app; it must not name another agency.
+  const idProfile = sourceProfileForCreditSource(id)?.id;
+  if (idProfile !== undefined && disclaimerSet !== undefined && idProfile !== disclaimerSet) {
+    throw new Error(path + " source ID names a different agency than its disclaimerSet");
   }
   const attributionKey = entry.attributionKey === undefined ? undefined : requiredText(entry.attributionKey, path + " attributionKey");
   const attribution = disclaimerSet === "wadnr-wa" && attributionKey && entry.attribution === undefined

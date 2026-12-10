@@ -358,6 +358,115 @@ describe("WWD-34a merge: one source-ID keyed code path for official point lines,
     expect(localBare.getAttribute("aria-label") ?? "").not.toMatch(OREGON_TEXT);
   });
 
+  it("LAW-1 fix loop 2: conflicting source evidence shows neutral copy only (no Oregon/DOGAMI, no WA) on the Points row, card and aria-label", async () => {
+    const OREGON_TEXT = /dogami|oregon|tsunami evacuation maps/i;
+    const WA_TEXT = /washington|dnr|ocean park|published 2014/i;
+    const adapter = buildPack(
+      [
+        // (a) dogami-* source ID whose manifest entry declares wadnr-wa with WA zone semantics.
+        {
+          id: "dogami-o1319",
+          dataset: "Mislabelled dataset A",
+          version: "1",
+          license: "Public Domain",
+          attribution: "Agency A",
+          disclaimerSet: "wadnr-wa",
+          zoneSemantics: "modeled-inundation",
+        },
+        // (b) wadnr source ID whose manifest entry declares dogami-or.
+        {
+          id: "wadnr-ds22",
+          dataset: "Mislabelled dataset B",
+          version: "1",
+          license: "Public Domain",
+          attribution: "Agency B",
+          disclaimerSet: "dogami-or",
+        },
+        // (c) dogami-* source ID with WA zone semantics only (tier-2 point with a WA brochure ID).
+        {
+          id: "dogami-local",
+          dataset: "Mislabelled dataset C",
+          version: "1",
+          license: "Public Domain",
+          attribution: "Agency C",
+          zoneSemantics: "modeled-inundation",
+        },
+        // Control: every signal agrees on DOGAMI.
+        {
+          id: "dogami-o-13-19",
+          dataset: "DOGAMI O-13-19",
+          version: "1",
+          license: "Public Domain",
+          attribution: "DOGAMI",
+          disclaimerSet: "dogami-or",
+          zoneSemantics: "evacuation-zone",
+        },
+      ],
+      [
+        { id: "wadnr-l26-21", name: "Area A1", kind: "assembly-area", sourceId: "dogami-o1319", tier: 1, coordinates: [-124.04, 46.33] },
+        // Only the manifest signals conflict here (the point ID names no agency).
+        { id: "op-9", name: "Area A2", kind: "assembly-area", sourceId: "dogami-o1319", tier: 1, coordinates: [-124.04, 46.335] },
+        { id: "wadnr-l26-22", name: "Area B1", kind: "assembly-area", sourceId: "wadnr-ds22", tier: 1, coordinates: [-124.04, 46.34] },
+        {
+          id: "wadnr-brochure-oceanpark-2014-douglas-dr",
+          name: "Area C1",
+          kind: "published-local-assembly-area",
+          sourceId: "dogami-local",
+          tier: 2,
+          coordinates: [-124.05, 46.36],
+        },
+        { id: "o1319-asm-5", name: "Area D1", kind: "assembly-area", sourceId: "dogami-o-13-19", tier: 1, coordinates: [-124.04, 46.37] },
+      ],
+    );
+    const listed = await adapter.listPoints();
+    const listHost = document.createElement("div");
+    listHost.innerHTML = pointsScreen(listed, { frame: false, mockPill: false });
+    const neutral = (text: string) => {
+      expect(text).not.toMatch(OREGON_TEXT);
+      expect(text).not.toMatch(WA_TEXT);
+    };
+
+    // Tier 1 conflicts: exactly "Official assembly area." everywhere.
+    for (const id of ["wadnr-l26-21", "op-9", "wadnr-l26-22"]) {
+      const p = listed.find((x) => x.id === id)!;
+      expect(p.detail).toBe("Official assembly area.");
+      expect(p.sourceLine).toBeUndefined();
+      expect(p.approximateLine).toBeUndefined();
+      expect(p.agencyLine).toBeUndefined();
+      neutral(listHost.querySelector<HTMLElement>(`[data-point-row="${id}"]`)!.textContent ?? "");
+      for (const card of [renderCard(p), renderCard({ ...p, sourceLine: undefined, approximateLine: undefined, agencyLine: undefined })]) {
+        neutral(card.textContent ?? "");
+        neutral(card.getAttribute("aria-label") ?? "");
+        expect(card.querySelector("[data-point-source]")).toBeNull();
+        expect(card.querySelector("[data-point-agency]")).toBeNull();
+        expect(card.querySelector("[data-point-approx]")).toBeNull();
+      }
+    }
+
+    // Tier 2 conflict: only "Approximate location." plus the tier-2 marker.
+    const local = listed.find((x) => x.id === "wadnr-brochure-oceanpark-2014-douglas-dr")!;
+    expect(local.detail).toBe("Official assembly area. Approximate location.");
+    expect(local.sourceLine).toBeUndefined();
+    expect(local.approximateLine).toBe("Approximate location.");
+    expect(local.agencyLine).toBeUndefined();
+    neutral(listHost.querySelector<HTMLElement>(`[data-point-row="${local.id}"]`)!.textContent ?? "");
+    for (const card of [renderCard(local), renderCard({ ...local, sourceLine: undefined, approximateLine: undefined })]) {
+      neutral(card.textContent ?? "");
+      neutral(card.getAttribute("aria-label") ?? "");
+      expect(card.getAttribute("data-point-tier")).toBe("tier-2");
+      expect(card.querySelector("[data-point-approx]")?.textContent).toBe("Approximate location.");
+      expect(card.querySelector("[data-point-source]")).toBeNull();
+    }
+
+    // Control: genuine DOGAMI (all signals agree) keeps its line on the row, card and aria-label.
+    const control = listed.find((x) => x.id === "o1319-asm-5")!;
+    expect(control.detail).toBe(`Official assembly area. ${DOGAMI_LINE}`);
+    expect(listHost.querySelector<HTMLElement>('[data-point-row="o1319-asm-5"]')!.textContent ?? "").toContain(DOGAMI_LINE);
+    const controlCard = renderCard(control);
+    expect(controlCard.querySelector("[data-point-source]")?.textContent).toBe(DOGAMI_LINE);
+    expect(controlCard.getAttribute("aria-label") ?? "").toContain(DOGAMI_LINE);
+  });
+
   it("point card rows built without line fields resolve through the same source-ID path (never DOGAMI by default)", () => {
     const base = { kind: "official" as const, detail: "Official assembly area.", location: [-124.04, 46.35] as [number, number] };
 

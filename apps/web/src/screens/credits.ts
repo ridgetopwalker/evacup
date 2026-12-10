@@ -41,13 +41,16 @@ function areaAllowsLegacyQuote(disclaimerSet?: DisclaimerSet, zoneSemantics?: Zo
  * - a section with its own agency profile is quoted only when that profile enables prefixing;
  * - a section with no profile (legacy pack, no disclaimerSet) keeps 3bc5b92's rule: quoted when
  *   it names DOGAMI, unless the area is a WA area.
+ * - a section read from an unverified attribution.json is never quoted.
  * Everything else stays unprefixed.
  */
 function areaFineprint(s: PackCreditSection, legacyQuoteAllowed: boolean): string {
   const fineprint = s.fineprint;
   if (!fineprint) return "";
-  const profile = getSourceProfile(s.disclaimerSet);
-  const quote = /dogami/i.test(fineprint) && (profile ? profile.prefixAgencyDisclaimer : legacyQuoteAllowed);
+  const profile = s.unverified ? undefined : getSourceProfile(s.disclaimerSet);
+  const quote = !s.unverified
+    && /dogami/i.test(fineprint)
+    && (profile ? profile.prefixAgencyDisclaimer : legacyQuoteAllowed);
   if (quote) {
     return `<p class="fineprint" data-dogami-disclaimer>${esc(`DOGAMI: "${fineprint}"`)}</p>`;
   }
@@ -80,7 +83,7 @@ export function aboutScreen(
   const activePackIncluded = Boolean(
     pack && downloadedAreaCredits?.some((entry) => entry.areaId === pack.name),
   );
-  const activeLegacyQuote = areaAllowsLegacyQuote(pack?.disclaimerSet);
+  const activeLegacyQuote = areaAllowsLegacyQuote(pack?.disclaimerSet, pack?.zoneSemantics);
   const activePackSections =
     !activePackIncluded && pack?.credits?.length
       ? pack.credits

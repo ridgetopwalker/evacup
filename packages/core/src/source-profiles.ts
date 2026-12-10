@@ -94,31 +94,64 @@ function agencyProfileForSourceId(sourceId: string | undefined): DisclaimerSet |
   return sourceId ? sourceProfileForCreditSource(sourceId)?.id : undefined;
 }
 
+/** The agency profile whose zone semantics equal `zoneSemantics`, if exactly one does. */
+function agencyProfileForZoneSemantics(zoneSemantics: unknown): DisclaimerSet | undefined {
+  const ids = (Object.keys(SOURCE_PROFILES) as DisclaimerSet[])
+    .filter((id) => SOURCE_PROFILES[id].zoneSemantics === zoneSemantics);
+  return ids.length === 1 ? ids[0] : undefined;
+}
+
+/**
+ * The agency profile a point ID names: a point-profile exact ID or ID prefix
+ * (e.g. "wadnr-l26-", "o1319-asm-"), else an agency source-ID prefix (e.g. "wadnr-").
+ */
+function agencyProfileForPointId(pointId: string | undefined): DisclaimerSet | undefined {
+  if (!pointId) return undefined;
+  for (const profile of Object.values(POINT_SOURCE_PROFILES)) {
+    if (profile.exactIds.includes(pointId) || profile.idPrefixes.some((prefix) => pointId.startsWith(prefix))) {
+      return profile.profile;
+    }
+  }
+  return agencyProfileForSourceId(pointId);
+}
+
 /**
  * Resolves the Lawyer-cleared point source-line profile for an official point.
  *
  * Keyed strictly by IDs listed in source-profiles.json, never by state, and
  * NEVER falls back to DOGAMI:
- * - A profile matches only when the point's own source ID or point ID is one of
- *   that profile's listed exact IDs or ID prefixes.
  * - The declared source ID (the manifest source's `id`, else `point.sourceId`)
- *   is authoritative: it must itself name the same agency profile as the
- *   matched point profile. A point whose declared source ID is unknown, or names
- *   a different agency (e.g. a WA source with a DOGAMI-looking point ID), gets
- *   no profile.
- * - A manifest `disclaimerSet` is never used to pick point lines, so a source
- *   that declares `"dogami-or"` cannot put DOGAMI text on a WA or unknown point.
+ *   is the positive selector: it must itself name an agency profile, or the
+ *   point gets no profile.
+ * - Every other available signal must agree with that agency: the point's own
+ *   `sourceId`, the matched manifest source's `disclaimerSet` and
+ *   `zoneSemantics`, and the agency the point ID pattern names. A signal that is
+ *   absent (or names no agency) neither confirms nor conflicts. ANY conflict
+ *   (e.g. a `dogami-*` source declared `wadnr-wa`, or a WA source declared
+ *   `dogami-or`) gives no profile, so the point shows neutral copy only.
+ * - A profile then matches only when the declared source ID or the point ID is
+ *   one of that agency's listed point exact IDs or ID prefixes.
+ * - A manifest `disclaimerSet` never selects point lines on its own.
  * Unknown sources return undefined.
  */
 export function resolvePointSourceProfile(
   point: { readonly id?: string; readonly sourceId?: string },
-  manifestSource?: { readonly id?: string; readonly disclaimerSet?: unknown },
+  manifestSource?: { readonly id?: string; readonly disclaimerSet?: unknown; readonly zoneSemantics?: unknown },
 ): PointSourceProfile | undefined {
   const declaredSourceId = typeof manifestSource?.id === "string" && manifestSource.id.length > 0
     ? manifestSource.id
     : point.sourceId;
   const declaredAgency = agencyProfileForSourceId(declaredSourceId);
   if (!declaredAgency) return undefined;
+
+  // Conflicting source evidence: no profile at all (neutral copy, never Oregon or WA text).
+  const signals = [
+    agencyProfileForSourceId(point.sourceId),
+    isSourceProfileId(manifestSource?.disclaimerSet) ? manifestSource.disclaimerSet : undefined,
+    agencyProfileForZoneSemantics(manifestSource?.zoneSemantics),
+    agencyProfileForPointId(point.id),
+  ];
+  if (signals.some((agency) => agency !== undefined && agency !== declaredAgency)) return undefined;
 
   const candidates = [declaredSourceId, point.id].filter(
     (value): value is string => typeof value === "string" && value.length > 0,

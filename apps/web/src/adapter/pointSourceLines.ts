@@ -46,7 +46,7 @@ function linesForProfileId(id: PointSourceProfileId): PointSourceLines {
 /** Resolves Lawyer-cleared source/agency lines for an official point, or undefined when unknown. */
 export function pointSourceLinesFor(
   point: { readonly id?: string; readonly sourceId?: string },
-  manifestSource?: { readonly id?: string; readonly disclaimerSet?: unknown },
+  manifestSource?: { readonly id?: string; readonly disclaimerSet?: unknown; readonly zoneSemantics?: unknown },
 ): PointSourceLines | undefined {
   const profile = resolvePointSourceProfile(point, manifestSource);
   return profile ? linesForProfileId(profile.id) : undefined;
@@ -57,7 +57,9 @@ export function pointSourceLinesFor(
  * agency lines (Points rows, the map point card and its aria-label).
  *
  * 1. A source-ID profile match (pointSourceLinesFor) supplies the Lawyer-cleared
- *    lines. A tier-2 point whose profile has no approximate line still gets the
+ *    lines, only when every source signal (source ID, manifest disclaimerSet and
+ *    zone semantics, point ID pattern) agrees; any conflict gives no profile.
+ *    A tier-2 point whose profile has no approximate line still gets the
  *    tier-2 "Approximate location." notice.
  * 2. With no profile match, a tier-2 (published local) point keeps only its
  *    tier-2 "Approximate location." notice. The pack's free-text point
@@ -73,7 +75,7 @@ export function officialPointLinesFor(
     readonly tier?: SafePoint["tier"];
     readonly kind?: SafePoint["kind"];
   },
-  manifestSource?: { readonly id?: string; readonly disclaimerSet?: unknown },
+  manifestSource?: { readonly id?: string; readonly disclaimerSet?: unknown; readonly zoneSemantics?: unknown },
 ): OfficialPointLines | undefined {
   const profileLines = pointSourceLinesFor(point, manifestSource);
   const tier2 = tier2PointPresentation({
