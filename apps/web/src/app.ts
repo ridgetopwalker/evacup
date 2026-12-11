@@ -1744,9 +1744,12 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
       releaseWakeLock: () => liveNav?.releaseWakeLock(),
     });
     const unbindVoice = route.name === "details" || route.name === "nav" ? spokenDirections.bindToggle(root) : null;
+    const startDirections = root.querySelectorAll("[data-start-nav]");
+    startDirections.forEach((button) => button.addEventListener("click", spokenDirections.prime));
     tabsCleanup = () => {
       unbindVoice?.();
       unbindTabs();
+      startDirections.forEach((button) => button.removeEventListener("click", spokenDirections.prime));
     };
     bindInteractions(root, {
       core,
@@ -1902,6 +1905,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
               setChosenId(target.id);
               handle.setRoute?.(next);
               setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
+              spokenDirections.resetSteps();
               const isHazard =
                 next.destinationInHazardZone === true || (next.destinationInHazardZone === undefined && target.inZone === true);
               showInstruction(next, fix, { scrollTop: true });
@@ -1937,6 +1941,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
               routeView = routeViewFromCore(routeView, result);
               handle.setRoute?.(routeView);
               setNavProgressProvider(new CoreNavProgress(result));
+              spokenDirections.resetSteps();
             }
             activeRoute = routeView;
             const wasOff = view?.getAttribute("data-route-state") === "off-route";
@@ -1963,6 +1968,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
                 activeRouteHasFix = !next.outsideArea;
                 activeRoute = routeView = next;
                 setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
+                spokenDirections.resetSteps();
                 if (view.dataset.outsideArea === "0") {
                   showInstruction(next, { lat: d.lat, lon: d.lon, accuracyM: d.accuracyM });
                   void render();

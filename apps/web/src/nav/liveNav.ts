@@ -5,6 +5,7 @@ import { navProgress, type NavProgress } from "./navProgress";
 
 const VOICE_KEY = "evacup.nav.voice.v1";
 const SPEECH_START_TIMEOUT_MS = 1000;
+const SPEECH_WATCHDOG_MS = 12_000;
 
 type SpokenInstruction = { spoken: string; attempts: number; started: boolean };
 
@@ -65,27 +66,47 @@ export function createSpokenDirections() {
   let latest: SpokenInstruction | undefined;
   let active: SpeechSynthesisUtterance | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
 
   function clearSpeechTimer() {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
   }
 
-  function cancelSpeech() {
-    const hasWork = active !== undefined || timer !== undefined;
-    latest = undefined;
+  function clearActiveSpeech() {
     active = undefined;
     clearSpeechTimer();
-    if (hasWork && typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
+    if (watchdog !== undefined) clearTimeout(watchdog);
+    watchdog = undefined;
+  }
+
+  function resetSteps() {
+    latest = undefined;
+    instructions.clear();
+  }
+
+  function cancelSpeech() {
+    latest = undefined;
+    clearActiveSpeech();
+    if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
   }
 
   function stop() {
     cancelSpeech();
-    instructions.clear();
+    resetSteps();
   }
 
   function availableVoice(): SpeechSynthesisVoice | undefined {
-    return typeof SpeechSynthesisUtterance === "undefined" ? undefined : localVoices()[0];
+    if (typeof SpeechSynthesisUtterance === "undefined") return;
+    const voices = localVoices();
+    const pageLang = document.documentElement.lang.toLowerCase();
+    const preferred = (matches: (voice: SpeechSynthesisVoice) => boolean) =>
+      voices.find((voice) => voice.default && matches(voice)) ?? voices.find(matches);
+    const matching = pageLang && preferred(({ lang }) => {
+      const voiceLang = lang.toLowerCase();
+      return voiceLang === pageLang || voiceLang.startsWith(`${pageLang}-`);
+    });
+    return matching || preferred(({ lang }) => lang.toLowerCase().startsWith("en")) || voices[0];
   }
 
   function nextInstruction() {
@@ -98,46 +119,64 @@ export function createSpokenDirections() {
     timer = setTimeout(() => {
       timer = undefined;
       const instruction = nextInstruction();
-      if (instruction) speak(instruction);
+      const voice = instruction && availableVoice();
+      if (voice) speak(voice, instruction);
     }, 0);
   }
 
-  function speak(instruction: SpokenInstruction) {
-    const voice = availableVoice();
-    if (!voice) return;
-    const utterance = new SpeechSynthesisUtterance(instruction.spoken);
+  function speak(voice: SpeechSynthesisVoice, instruction?: SpokenInstruction) {
+    const synthesis = speechSynthesis;
+    const utterance = new SpeechSynthesisUtterance(instruction?.spoken ?? "");
     utterance.voice = voice;
+    utterance.lang = voice.lang;
+    if (instruction) instruction.attempts++;
+    else utterance.volume = 0;
     active = utterance;
-    instruction.attempts++;
 
-    const finish = () => {
+    const finish = (cancel = false) => {
       if (active !== utterance) return;
-      active = undefined;
-      clearSpeechTimer();
+      clearActiveSpeech();
+      if (cancel) synthesis.cancel();
       scheduleSpeech();
     };
+    const fail = () => finish(instruction !== undefined && nextInstruction() === instruction);
     utterance.onstart = () => {
       if (active !== utterance) return;
-      instruction.started = true;
+      if (instruction) instruction.started = true;
       clearSpeechTimer();
     };
     utterance.onend = () => {
       if (active !== utterance) return;
-      instruction.started = true;
+      if (instruction) instruction.started = true;
       finish();
     };
-    utterance.onerror = finish;
+    utterance.onerror = fail;
     timer = setTimeout(() => {
       timer = undefined;
-      // An utterance still held by the browser can start late. Wait for its events to avoid a duplicate.
-      if (!speechSynthesis.speaking && !speechSynthesis.pending) finish();
+      // Give a busy engine time to start. Clear an idle engine's queue before retrying.
+      if (!synthesis.speaking && !synthesis.pending) finish(true);
     }, SPEECH_START_TIMEOUT_MS);
+    watchdog = setTimeout(() => {
+      // Drop the stalled submission and keep the newest waiting step.
+      if (latest === instruction) latest = undefined;
+      finish(true);
+    }, SPEECH_WATCHDOG_MS);
 
     try {
-      speechSynthesis.speak(utterance);
+      synthesis.speak(utterance);
     } catch {
-      finish();
+      fail();
     }
+  }
+
+  function prime() {
+    if (!enabled) return;
+    const voice = availableVoice();
+    if (!voice) return;
+    speechSynthesis.resume();
+    if (active) return;
+    clearSpeechTimer();
+    speak(voice);
   }
 
   function announce(step: number | "arrived", text: string, spoken: string) {
@@ -178,7 +217,8 @@ export function createSpokenDirections() {
       } catch {
         // Keep the in-memory preference when storage is blocked.
       }
-      if (!enabled) cancelSpeech();
+      if (enabled) prime();
+      else cancelSpeech();
       sync();
     };
 
@@ -192,7 +232,7 @@ export function createSpokenDirections() {
     };
   }
 
-  return { bindToggle, announce, stop };
+  return { bindToggle, announce, prime, resetSteps, stop };
 }
 
 // Payload of the "evacup:nav-fix" event: the fix plus any progress fields. An "outside"
