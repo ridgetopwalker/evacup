@@ -207,6 +207,48 @@ describe("WWD-34a merge: one source-ID keyed code path for official point lines,
     expect(occurrences(orCard.textContent ?? "", DOGAMI_LINE)).toBe(1);
   });
 
+  it.each([
+    {
+      id: "wadnr-l26-431",
+      sourceId: "wadnr-brochure-oceanpark-2014-douglas-dr",
+      kind: "assembly-area",
+      tier: 1,
+      detail: UNCONFIRMED_LINE,
+    },
+    {
+      id: "wadnr-l26-432",
+      sourceId: "wadnr-oceanpark-2014",
+      kind: "published-local-assembly-area",
+      tier: 2,
+      detail: "Official assembly area. Approximate location.",
+    },
+  ] as const)("LAW-1: $id with conflicting source $sourceId renders neutral copy", async ({ id, sourceId, kind, tier, detail }) => {
+    const adapter = buildPack(
+      [{
+        id: sourceId,
+        dataset: "Washington DNR dataset",
+        version: "1",
+        license: "Public Domain",
+        attribution: "Washington DNR",
+        disclaimerSet: "wadnr-wa",
+      }],
+      [{ id, name: "Area A", sourceId, kind, tier, coordinates: [-124.04, 46.35] }],
+    );
+    const [point] = await adapter.listPoints();
+    const listHost = document.createElement("div");
+    listHost.innerHTML = pointsScreen([point], { frame: false, mockPill: false });
+    const row = listHost.querySelector<HTMLElement>(`[data-point-row="${id}"]`)!;
+    const card = renderCard(point);
+
+    for (const copy of [point.detail, row.textContent, card.textContent, card.getAttribute("aria-label")]) {
+      expect(copy).not.toMatch(/Ocean Park|Published 2014|Washington Geological Survey/i);
+    }
+    expect(point.detail).toBe(detail);
+    expect(point.sourceLine).toBeUndefined();
+    expect(point.agencyLine).toBeUndefined();
+    expect(card.querySelector("[data-point-source]")).toBeNull();
+  });
+
   it("unknown sources render no source line, and a tier-2 point with no profile keeps only its tier-2 notice", async () => {
     const adapter = buildPack(
       [

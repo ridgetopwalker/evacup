@@ -25,12 +25,16 @@
   "pointSourceProfiles": {
     "dogami-or": {
       "profile": "dogami-or",
+      "sourceIdPrefixes": ["dogami-"],
+      "sourceExactIds": ["dogami"],
       "idPrefixes": ["o1319-asm-", "dogami-"],
       "exactIds": ["dogami"],
       "sourceLine": "From DOGAMI tsunami evacuation maps."
     },
     "wadnr-ds22-l26": {
       "profile": "wadnr-wa",
+      "sourceIdPrefixes": ["wadnr-l26-"],
+      "sourceExactIds": ["wadnr-ds22", "wadnr-ds22-l26", "wadnr-ds22-assembly-areas"],
       "idPrefixes": ["wadnr-l26-"],
       "exactIds": [],
       "sourceLine": "From Washington Geological Survey tsunami hazard data (Washington DNR).",
@@ -38,6 +42,16 @@
     },
     "wadnr-brochure-oceanpark-2014": {
       "profile": "wadnr-wa",
+      "sourceIdPrefixes": [],
+      "sourceExactIds": [
+        "wadnr-oceanpark",
+        "wadnr-oceanpark-2014",
+        "wadnr-brochure-oceanpark-2014",
+        "wadnr-brochure-oceanpark-2014-surfside-inn-golf",
+        "wadnr-brochure-oceanpark-2014-douglas-dr",
+        "wadnr-brochure-oceanpark-2014-oysterville-stackpole",
+        "wadnr-brochure-oceanpark-2014-u-st-bay-ave"
+      ],
       "idPrefixes": [],
       "exactIds": [
         "wadnr-brochure-oceanpark-2014-surfside-inn-golf",

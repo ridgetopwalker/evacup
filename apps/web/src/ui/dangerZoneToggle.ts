@@ -28,7 +28,7 @@ export function dangerZoneLegendHtml(compact = false, semantics?: AreaSemanticsP
     : "";
   return `<div class="zone-legend${compact ? " compact" : ""}" data-zone-legend${
     semantics ? ` data-zone-semantics="${esc(semantics.zoneSemantics)}"` : ""
-  } hidden><span class="zl-row"><span class="zl-swatch zl-hazard" aria-hidden="true"></span>${esc(hazardLabel)}</span>${outsideRow}<span class="zl-row"><span class="zl-swatch zl-point" aria-hidden="true"></span>${esc(t("officialSafePoint"))}</span></div>`;
+  } hidden><span class="zl-row"><span class="zl-swatch zl-hazard" aria-hidden="true"></span>${esc(hazardLabel)}</span>${outsideRow}<span class="zl-row"><span class="zl-swatch zl-point" aria-hidden="true"></span>${esc(t("layerSafePoints"))}</span></div>`;
 }
 
 /** Small round icon button content plus accessible name (aria-label + title). */

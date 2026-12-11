@@ -126,6 +126,9 @@ describe("source profiles and US states (A4, Decision 1 & 2)", () => {
     expect(l26?.sourceLine).toBe("From Washington Geological Survey tsunami hazard data (Washington DNR).");
     expect(l26?.agencyLine).toBe("Washington DNR did not make EvacUp and does not endorse it.");
     expect(l26?.approximateLine).toBeUndefined();
+    for (const sourceId of ["wadnr-ds22-l26", "wadnr-ds22-assembly-areas", "wadnr-l26-431"]) {
+      expect(resolvePointSourceProfile({ id: "wadnr-l26-431", sourceId })).toBe(l26);
+    }
 
     const brochureIds = [
       "wadnr-brochure-oceanpark-2014-surfside-inn-golf",
@@ -144,16 +147,37 @@ describe("source profiles and US states (A4, Decision 1 & 2)", () => {
         "Approximate location. Published 2014. Check with local officials for changes.",
       );
       expect(brochure?.agencyLine).toBe("Washington DNR did not make EvacUp and does not endorse it.");
+      for (const sourceId of ["wadnr-oceanpark-2014", "wadnr-brochure-oceanpark-2014", brochureId]) {
+        expect(resolvePointSourceProfile({ id: brochureId, sourceId })).toBe(brochure);
+      }
     }
 
     const dogami = resolvePointSourceProfile({ id: "o1319-asm-1", sourceId: "dogami-o-13-19" });
     expect(dogami?.id).toBe("dogami-or");
     expect(dogami?.sourceLine).toBe("From DOGAMI tsunami evacuation maps.");
     expect(dogami?.agencyLine).toBeUndefined();
+    expect(resolvePointSourceProfile({ id: "o1319-asm-1", sourceId: "dogami-o1319-assembly" })).toBe(dogami);
 
     // Unknown sources and unprofiled WA IDs never fall back to DOGAMI or any agency line.
     expect(resolvePointSourceProfile({ id: "unknown-1", sourceId: "unknown-src" })).toBeUndefined();
     expect(resolvePointSourceProfile({ id: "wadnr-other-1", sourceId: "wadnr-other" }, { disclaimerSet: "wadnr-wa" })).toBeUndefined();
+  });
+
+  it.each([
+    ["wadnr-l26-431", "wadnr-oceanpark-2014"],
+    ["wadnr-l26-431", "wadnr-brochure-oceanpark-2014-douglas-dr"],
+    ["wadnr-brochure-oceanpark-2014-douglas-dr", "wadnr-ds22-l26"],
+    ["wadnr-brochure-oceanpark-2014-douglas-dr", "wadnr-l26-431"],
+    ["wadnr-l26-431", "wadnr-ds22-hazard-areas"],
+  ])("LAW-1: point %s gets no profile with conflicting or unprofiled source %s", (id, sourceId) => {
+    expect(resolvePointSourceProfile({ id, sourceId })).toBeUndefined();
+  });
+
+  it.each([
+    ["wadnr-l26-431", "wadnr-oceanpark-2014", "wadnr-ds22-l26"],
+    ["wadnr-brochure-oceanpark-2014-douglas-dr", "wadnr-ds22-l26", "wadnr-oceanpark-2014"],
+  ])("LAW-1: point %s gets no profile when its source %s conflicts with manifest %s", (id, sourceId, manifestId) => {
+    expect(resolvePointSourceProfile({ id, sourceId }, { id: manifestId, disclaimerSet: "wadnr-wa" })).toBeUndefined();
   });
 
   it("LAW-1: a manifest disclaimerSet of dogami-or never gives DOGAMI to an unknown or WA source ID; the declared source ID is authoritative", () => {

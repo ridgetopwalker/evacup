@@ -34,11 +34,12 @@ describe("tsunami zone overlay data (Sean 1:56 PM PT)", () => {
     expect(ZONE_OUTSIDE_FILTER).toEqual(["all", ["==", ["get", "hazard"], "tsunami"], ["==", ["get", "outsideHazard"], true]]);
   });
 
-  it("legend says Tsunami hazard zone / Outside hazard zone / Official assembly area, never safe", () => {
+  it("legend says Tsunami hazard zone / Outside hazard zone / Evacuation points", () => {
     const html = dangerZoneLegendHtml();
     expect(html).toContain("Tsunami hazard zone");
     expect(html).toContain("Outside hazard zone");
-    expect(html).toContain("Official assembly area");
+    expect(html).toContain("Evacuation points");
+    expect(html).not.toContain("Official assembly area");
     expect(`${html} ${en.zoneLegendHazard} ${en.zoneLegendOutside}`).not.toMatch(/safe/i);
     expect(html).toContain("hidden");
   });
