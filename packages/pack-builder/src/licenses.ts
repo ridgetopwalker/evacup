@@ -33,6 +33,18 @@ export const waNoticePlaceholders = {
   [publishedLocalAttributionKey]: "[TEST ONLY: published local assembly area attribution]",
 } as const;
 
+/** Includes Washington notices from all point datasets on the shared file. */
+export function pointFileLicense(primary: PackLicenseMetadata, sources: readonly PackLicenseMetadata[]): PackLicenseMetadata {
+  if (sources.length === 1 || !sources.some(({ disclaimerKey }) => disclaimerKey === waDisclaimerKey)) return primary;
+  const keys = ([waAssemblyLimitsKey, publishedLocalLimitsKey] as const).filter((key) => sources.some((source) =>
+    source.assemblyLimitsKey === key || source.assemblyLimitsKeys?.includes(key)));
+  const disclaimer = [primary.disclaimerKey === waDisclaimerKey ? undefined : primary.disclaimer,
+    waNoticePlaceholders[waDisclaimerKey], ...keys.map((key) => waNoticePlaceholders[key])].filter(Boolean).join(" ");
+  return { ...primary, disclaimer, disclaimerKey: waDisclaimerKey,
+    assemblyLimitsKey: keys.length === 1 ? keys[0] : undefined,
+    assemblyLimitsKeys: keys.length > 1 ? keys : undefined };
+}
+
 // Reserved source ID for files the builder writes itself (inventory, attribution).
 export const metadataId = "pack-metadata";
 export const censusLicense = {

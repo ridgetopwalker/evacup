@@ -45,7 +45,7 @@ import {
 } from "./inputs.js";
 import type { InputArtifact, InputPath } from "./inputs.js";
 import {
-  isOdblDerivative, metadataId, metadataLicense, protomapsStyleCredit, sourceLicense, thirdPartyNoticesPath,
+  isOdblDerivative, metadataId, metadataLicense, pointFileLicense, protomapsStyleCredit, sourceLicense, thirdPartyNoticesPath,
   thirdPartyNoticesSource, waZoneSemanticsKey, worldCoverId, worldCoverLicense,
 } from "./licenses.js";
 import { signManifest } from "./signing.js";
@@ -307,7 +307,12 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const zonesInput = get("zones.geojson");
   const pointsInput = get("safe-points.geojson");
   const zones = convertZones(zonesInput, bounds);
-  const points = convertSafePoints(pointsInput, bounds);
+  const points = convertSafePoints(pointsInput, bounds, inputs.pointSources);
+  const pointInputs = points.groups.map(({ input }) => input);
+  const artifacts = [...inputs.artifacts, ...pointInputs.filter((input) => input !== pointsInput)];
+  if (pointInputs.some(isOdblDerivative) && pointInputs.some(referencesDogami)) {
+    throw new Error("DOGAMI data cannot be stored in an OSM derivative database");
+  }
   verifyZoneClassification(zonesInput, zones.output, zoneTestPoints);
   const graph = convertGraph(ways, bounds, elevationSampler(elevation));
   const routesInput = byPath.get("routes.geojson");
@@ -321,7 +326,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   if (floodZones && floodZonesInput) {
     verifyZoneClassification(floodZonesInput, floodZones.output, zoneTestPoints);
   }
-  const layers = [zones, points, graph, routes, wave, floodZones, waterways].filter((layer) => layer !== undefined);
+  const layers = [zones, ...points.groups, graph, routes, wave, floodZones, waterways].filter((layer) => layer !== undefined);
   const featureAudit = new Map(layers.map(({ audit, layer }) => [layer.sourceId, audit]));
   // Attach each assembly area to its nearest graph node for the reachability check.
   const snapped = snapForSafety(graph.output, points.output);
@@ -339,12 +344,10 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   };
   const inventory = withReachabilityReasons(invariantInput, zones.zoneSemantics);
 
-  // The kinds of points present decide which assembly-area limit notices apply (licenses.ts).
-  const pointKinds = new Set(points.output.map(({ kind }) => kind));
   // Source ID -> output file path and license, filled in as each output is created.
   const sourceOutputs = new Map<string, { path: string; license: PackLicenseMetadata }>();
   function outputLicense(input: InputArtifact, path: string) {
-    const license = sourceLicense(input, elevation, offer, path, input === pointsInput ? pointKinds : undefined);
+    const license = sourceLicense(input, elevation, offer, path);
     sourceOutputs.set(input.source.id, { path, license });
     return license;
   }
@@ -360,11 +363,18 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   function outputFor(input: InputArtifact, path: string, data: object) {
     return jsonOutput(path, input.source.id, outputLicense(input, path), data);
   }
+  const pointPath = "safe-points.json";
+  // Each point dataset has its own credits for the shared output.
+  const pointLicenses = points.groups.map(({ input, output }) => {
+    const license = sourceLicense(input, elevation, offer, pointPath, new Set(output.map(({ kind }) => kind)));
+    sourceOutputs.set(input.source.id, { path: pointPath, license });
+    return license;
+  });
   const inventoryPath = "safety-inventory.json";
   // Evacuation-critical outputs. These are never trimmed.
   const outputs: OutputArtifact[] = [
     outputFor(zonesInput, "zones.json", { zones: zones.output }),
-    outputFor(pointsInput, "safe-points.json", { safePoints: points.output }),
+    jsonOutput(pointPath, pointsInput.source.id, pointFileLicense(pointLicenses[0], pointLicenses), { safePoints: points.output }),
     outputFor(ways, "graph.json", graph.output),
     jsonOutput(inventoryPath, metadataId, metadataLicense, inventory),
   ];
@@ -466,8 +476,9 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     const shippedIds = new Set(payload.map(({ file }) => file.sourceId));
     const areaNames = payload.some(({ file }) => file.path === AREA_NAMES_PATH) ? AREA_NAMES_PATH : undefined;
     // The elevation grid is represented by node elevations in the routing graph.
-    const included = inputs.artifacts.filter((input) =>
+    const included = artifacts.filter((input) =>
       input === elevation || shippedIds.has(input.source.id)
+        || sourceOutputs.get(input.source.id)?.path === pointPath
         || (areaNames && sourceOutputs.get(input.source.id)?.path === AREA_NAMES_PATH));
     // Tiles that have (or may have) a landcover layer need the ESA WorldCover credit.
     // A mismatched layer list also counts, to be cautious.
@@ -566,7 +577,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   await writeDirectory(auditDir, async (temporary) => {
     await writeFile(join(temporary, "source-manifest.json"), auditJson({
       _license: metadataLicense, packId, region, bounds, config: inputs.config,
-      sources: inputs.artifacts.map((input) => ({
+      sources: artifacts.map((input) => ({
         ...sourceMetadata(input),
         status: trimmed.some(({ path }) => path === (sourceOutputs.get(input.source.id)?.path ?? input.path))
           ? "trimmed: pack budget" : "used",

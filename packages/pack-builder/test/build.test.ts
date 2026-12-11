@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createEd25519Verifier, createPackReader, loadTrustedPackKeys, PACK_BUDGET_BYTES } from "@evacup/core";
+import { createEd25519Verifier, createPackReader, loadTrustedPackKeys, PACK_BUDGET_BYTES, resolvePointSourceProfile } from "@evacup/core";
 import type { BBox, PackManifest, PackRollbackStore, PackSource, TrustedPackKey } from "@evacup/core";
+import { createCoreAdapter } from "../../../apps/web/src/adapter/coreAdapter.js";
+import { memoryStore } from "../../../apps/web/src/adapter/storage.js";
 import { buildPack } from "../src/index.js";
 import { legacyGlyphPaths } from "../src/inputs.js";
 
@@ -619,7 +621,8 @@ describe("synthetic pack builds", () => {
         disclaimerSet: "wadnr-wa",
       });
       Object.assign(inputs["safe-points.geojson"], {
-        origin: "wadnr", dataset: "Synthetic WGS DS-22 L26", attribution: "Synthetic WGS assembly data",
+        id: "wadnr-ds22-assembly-areas", origin: "wadnr", dataset: "Synthetic WGS DS-22 L26",
+        attribution: "Synthetic WGS assembly data",
       });
       Object.assign(inputs[tilePath], {
         origin: "wadnr", dataset: "Synthetic WGS DS-22 L29", attribution: "Synthetic WGS hazard tiles",
@@ -648,10 +651,10 @@ describe("synthetic pack builds", () => {
       attribution: "Synthetic WGS hazard tiles", disclaimer: "[TEST ONLY: Washington source disclaimer]",
     });
     expect(manifest.sources.filter(({ disclaimerSet }) => disclaimerSet === "wadnr-wa").map(({ id }) => id))
-      .toEqual(["synthetic-zones", "synthetic-assembly", "synthetic-topo"]);
+      .toEqual(["synthetic-zones", "wadnr-ds22-assembly-areas", "synthetic-topo"]);
     expect(JSON.stringify(manifest)).not.toMatch(/dogami|State of Oregon/i);
     const inventory = await json(join(outDir, "safety-inventory.json"));
-    expect(inventory.layers.find(({ sourceId }: { sourceId: string }) => sourceId === "synthetic-assembly")).toMatchObject({
+    expect(inventory.layers.find(({ sourceId }: { sourceId: string }) => sourceId === "wadnr-ds22-assembly-areas")).toMatchObject({
       officialSafePoints: expect.arrayContaining([{
         featureId: "assembly-island", safePointId: "assembly-island",
         unreachableReason: "No open directed walking or driving route from a graph node in the modeled flooding area",
@@ -670,7 +673,8 @@ describe("synthetic pack builds", () => {
     await editInput("sources.json", ({ inputs }) => {
       inputs["zones.geojson"].origin = "wadnr";
       Object.assign(inputs["safe-points.geojson"], {
-        origin: "wadnr", dataset: "Synthetic WGS DS-22 L26", attribution: "Synthetic WGS point data",
+        id: "wadnr-ds22-assembly-areas", origin: "wadnr", dataset: "Synthetic WGS DS-22 L26",
+        attribution: "Synthetic WGS point data",
       });
     });
     await editInput("safe-points.geojson", ({ features }) => {
@@ -695,7 +699,7 @@ describe("synthetic pack builds", () => {
         + " [TEST ONLY: published local assembly area limits]",
     };
     const pointFile = "safe-points.json";
-    const pointSource = "synthetic-assembly";
+    const pointSource = "wadnr-ds22-assembly-areas";
     for (const entry of [
       manifest.sources.find(({ id }) => id === pointSource),
       manifest.files.find(({ path }) => path === pointFile),
@@ -707,6 +711,123 @@ describe("synthetic pack builds", () => {
     }
   });
 
+  it("resolves the reviewed lines and neutral copy from a built mixed Washington pack", async () => {
+    const { entries } = JSON.parse(readFileSync(new URL(
+      "../../../pack-inputs/published-local-points/wa/wadnr-brochure-oceanpark-2014.json", import.meta.url,
+    ), "utf8")) as { entries: { sourceId: string }[] };
+    const brochureIds = entries.map(({ sourceId }) => sourceId);
+    expect(brochureIds).toHaveLength(4);
+    const l26Source = "wadnr-ds22-assembly-areas";
+    const brochureSource = "wadnr-oceanpark-2014";
+    const brochureCredit = "Synthetic Ocean Park brochure credit";
+    await editInput("sources.json", (config) => {
+      const primary = config.inputs["safe-points.geojson"];
+      Object.assign(primary, { id: l26Source, origin: "wadnr", dataset: "Synthetic WGS DS-22 L26" });
+      config.pointSources = [{
+        ...primary, id: brochureSource, dataset: "Synthetic Ocean Park and Vicinity", version: "2014",
+        attribution: brochureCredit, featureSourceIds: brochureIds,
+      }];
+    });
+    await editInput("safe-points.geojson", ({ features }) => {
+      const template = features[0];
+      features.splice(0, 2,
+        { ...template, id: "wadnr-l26-1", properties: { ...template.properties, tier: 1, sourceId: "wadnr-l26-1" } },
+        { ...template, id: "wadnr-l26-2", properties: { ...template.properties, tier: 1 } },
+        ...brochureIds.map((id) => ({
+          ...template, id, properties: { kind: "published-local-assembly-area", tier: 2, sourceId: id },
+        })),
+        { ...template, id: "wadnr-l26-3", properties: { ...template.properties, tier: 1, sourceId: brochureSource } },
+      );
+    });
+
+    const { entry, signing } = ephemeralSigner();
+    await buildPack({ inputDir, outDir, builtAt, signing, distribution: "local" });
+    const pack = source(outDir);
+    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
+    const reader = createPackReader(pack, { verifySignature, allowUnsigned: false });
+    const manifest = await reader.readManifest();
+    await expect(reader.verifyFiles(manifest)).resolves.toEqual({ ok: true });
+    const points = await reader.loadSafePoints();
+    const sources = new Map(manifest.sources.map((entry) => [entry.id, entry]));
+    const l26Lines = {
+      sourceLine: "From Washington Geological Survey tsunami hazard data (Washington DNR).",
+      agencyLine: "Washington DNR did not make EvacUp and does not endorse it.",
+    };
+    const brochureLines = {
+      sourceLine: "From Washington DNR's tsunami evacuation map for Ocean Park and Vicinity (2014).",
+      approximateLine: "Approximate location. Published 2014. Check with local officials for changes.",
+      agencyLine: l26Lines.agencyLine,
+    };
+    for (const [index, point] of points.entries()) {
+      const expectedSource = index < 2 ? l26Source : brochureSource;
+      expect(point.sourceId, point.id).toBe(expectedSource);
+      const profile = resolvePointSourceProfile(point, sources.get(point.sourceId));
+      if (point.id === "wadnr-l26-3") {
+        expect(profile).toBeUndefined();
+      } else {
+        expect(profile).toMatchObject(index < 2 ? l26Lines : brochureLines);
+        if (index < 2) expect(profile?.approximateLine).toBeUndefined();
+      }
+    }
+    expect(points.map(({ id }) => id)).toEqual(["wadnr-l26-1", "wadnr-l26-2", ...brochureIds, "wadnr-l26-3"]);
+    expect(sources.get(brochureSource)).toMatchObject({
+      attribution: brochureCredit, disclaimerSet: "wadnr-wa", assemblyLimitsKey: "wa.assemblyLimits.published-local",
+    });
+    for (const credits of [manifest.attribution, (await json(join(outDir, "attribution.json"))).sources]) {
+      expect(credits).toContainEqual(expect.objectContaining({
+        id: brochureSource, attribution: brochureCredit, files: ["safe-points.json"],
+      }));
+    }
+    expect(manifest.files.find(({ path }) => path === "safe-points.json")).toMatchObject({
+      assemblyLimitsKeys: ["wa.assemblyLimits.ds22", "wa.assemblyLimits.published-local"],
+    });
+    const inventory = await json(join(outDir, "safety-inventory.json"));
+    expect(inventory.layers).toContainEqual(expect.objectContaining({
+      sourceId: brochureSource, outputFeatureIds: [...brochureIds, "wadnr-l26-3"],
+      officialSafePoints: [expect.objectContaining({ safePointId: "wadnr-l26-3" })],
+    }));
+    const alert = (name: string) => readFileSync(new URL(
+      `../../../apps/web/public/packs/alerts/${name}.xml`, import.meta.url,
+    ), "utf8");
+    const adapter = createCoreAdapter({
+      pack, verifySignature, allowUnsigned: false, store: memoryStore(), pmtilesUrl: "unused.pmtiles",
+      alerts: { warningXml: alert("warning"), advisoryXml: alert("advisory"), exerciseXml: alert("exercise") },
+    });
+    const listed = await adapter.listPoints();
+    expect(listed.slice(0, 2)).toMatchObject(Array(2).fill(l26Lines));
+    expect(listed.slice(2, 6)).toMatchObject(Array(4).fill({ ...brochureLines, sourceDisclaimerSet: "wadnr-wa" }));
+    expect(listed[6]).toMatchObject({ id: "wadnr-l26-3", detail: "Assembly area. Source not confirmed. Check with local officials." });
+    expect(listed[6]).not.toHaveProperty("sourceLine");
+    expect(listed[6]).not.toHaveProperty("agencyLine");
+    expect((await adapter.getMapPack()).credits).toContainEqual(expect.objectContaining({
+      paragraphs: expect.arrayContaining([brochureCredit]), disclaimerSet: "wadnr-wa",
+    }));
+  });
+
+  it("rejects a point reference to a source that was not declared", async () => {
+    await editInput("safe-points.geojson", ({ features }) => {
+      features[0].properties.sourceId = "wadnr-oceanpark-2014";
+    });
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(
+      "feature assembly-east: Undeclared point source ID wadnr-oceanpark-2014",
+    );
+  });
+
+  it.each(["file", "additional"])("rejects an unmatched Washington %s point source ID", async (entry) => {
+    const id = entry === "file" ? "wadnr-ds22-2026" : "wa-ds22-assembly";
+    await editInput("sources.json", (config) => {
+      const primary = config.inputs["safe-points.geojson"];
+      if (entry === "file") Object.assign(primary, { origin: "wadnr", id });
+      else config.pointSources = [{ ...primary, id }];
+    });
+    if (entry === "additional") await editInput("safe-points.geojson", ({ features }) => {
+      features[0].properties.sourceId = id;
+    });
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(
+      `Washington point source ID ${id} matches no point source profile`,
+    );
+  });
+
   it("passes published local point metadata and route flags through the builder", async () => {
     const score = { rubricId: "test-walk", rubricVersion: "0.4-test", value: 18.25,
       components: { elevation: { raw: 41.2, score: 17.5 }, access: 0.75, capacity: null } };
@@ -714,7 +835,7 @@ describe("synthetic pack builds", () => {
       reasons: ["Synthetic review reason"] };
     await editInput("sources.json", ({ inputs }) => {
       Object.assign(inputs["safe-points.geojson"], {
-        origin: "other", dataset: "Synthetic Ocean Park and Vicinity", disclaimerSet: "wadnr-wa",
+        id: "wadnr-oceanpark-2014", origin: "other", dataset: "Synthetic Ocean Park and Vicinity", disclaimerSet: "wadnr-wa",
       });
       inputs["routes.geojson"] = {
         ...inputs["zones.geojson"], id: "synthetic-routes", dataset: "Synthetic walking routes",
@@ -759,6 +880,7 @@ describe("synthetic pack builds", () => {
       Object.assign(inputs["safe-points.geojson"], {
         origin, dataset, attribution: "Synthetic point data",
       });
+      if (origin === "wadnr") inputs["safe-points.geojson"].id = "wadnr-ds22-assembly-areas";
     });
     await editInput("safe-points.geojson", ({ features }) => {
       for (const point of features) point.properties.kind = "route-high-end";

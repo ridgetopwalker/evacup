@@ -15,7 +15,8 @@ import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
-  isDisclaimerSet, isLngLat, isRecord, isTimestamp, isZoneSemantics, sourceProfileByOrigin, sourceProfileForCreditSource,
+  isDisclaimerSet, isLngLat, isRecord, isTimestamp, isZoneSemantics, POINT_SOURCE_PROFILES,
+  sourceProfileByOrigin, sourceProfileForCreditSource,
 } from "@evacup/core";
 import type { BBox, LngLat, PackDatasetSource, PackInputProvenance, PackLicenseMetadata } from "@evacup/core";
 import { readPmtilesMetadata } from "./pmtiles.js";
@@ -88,6 +89,7 @@ export interface InputArtifact {
 
 export interface BuildInputs {
   artifacts: readonly InputArtifact[];
+  pointSources: ReadonlyMap<string, InputArtifact>;
   bounds?: BBox;
   zoneTestPoints?: readonly LngLat[];
   packId?: string;
@@ -291,16 +293,23 @@ function readSource(entry: unknown, path: InputPath) {
     throw new Error(path + " has an invalid disclaimerSet");
   }
   const originProfile = sourceProfileByOrigin(origin);
-  const disclaimerSet = entry.disclaimerSet ?? originProfile?.id;
+  const idProfile = sourceProfileForCreditSource(id)?.id;
+  const pointInput = path === "safe-points.geojson";
+  const disclaimerSet = entry.disclaimerSet ?? originProfile?.id
+    ?? (pointInput && idProfile === "wadnr-wa" ? idProfile : undefined);
   if ((disclaimerSet === "dogami-or" && origin !== "dogami")
     || (origin === "dogami" && disclaimerSet !== "dogami-or")
     || (disclaimerSet !== undefined && (origin === "census" || origin === "gnis"))) {
     throw new Error(path + " has an invalid disclaimerSet for its origin");
   }
   // The dataset ID selects point source lines in the app; it must not name another agency.
-  const idProfile = sourceProfileForCreditSource(id)?.id;
   if (idProfile !== undefined && disclaimerSet !== undefined && idProfile !== disclaimerSet) {
     throw new Error(path + " source ID names a different agency than its disclaimerSet");
+  }
+  if (pointInput && disclaimerSet === "wadnr-wa" && !Object.values(POINT_SOURCE_PROFILES).some((profile) =>
+    profile.profile === disclaimerSet && (profile.sourceExactIds.includes(id)
+      || profile.sourceIdPrefixes.some((prefix) => id.startsWith(prefix))))) {
+    throw new Error(path + ": Washington point source ID " + id + " matches no point source profile");
   }
   const attributionKey = entry.attributionKey === undefined ? undefined : requiredText(entry.attributionKey, path + " attributionKey");
   const attribution = disclaimerSet === "wadnr-wa" && attributionKey && entry.attribution === undefined
@@ -333,6 +342,28 @@ function readSource(entry: unknown, path: InputPath) {
       archiveSha256: typeof archiveSha256 === "string" ? archiveSha256 : undefined,
       archiveBytes: typeof archiveBytes === "number" ? archiveBytes : undefined },
   };
+}
+
+/** Declares additional datasets in the points input, with optional references from the prep output. */
+function readPointSources(entries: unknown, input: InputArtifact, seenIds: Set<string>): Map<string, InputArtifact> {
+  const sources = new Map([[input.source.id, input]]);
+  if (entries === undefined) return sources;
+  if (!Array.isArray(entries)) throw new Error("pointSources in sources.json must be an array");
+  const { bytes, sha256 } = input.source.input;
+  for (const entry of entries) {
+    const { source, provenance, origin } = readSource(entry, input.path);
+    if (origin === "census" || origin === "gnis") throw new Error("Invalid origin for point source " + source.id);
+    const references = entry.featureSourceIds === undefined ? [] : entry.featureSourceIds;
+    if (!Array.isArray(references)) throw new Error("featureSourceIds for " + source.id + " must be an array");
+    const artifact: InputArtifact = { path: input.path, filePath: input.filePath, origin,
+      source: { ...source, input: { ...provenance, bytes, sha256 } } };
+    for (const id of [source.id, ...references.map((ref) => requiredText(ref, "featureSourceIds entry"))]) {
+      if (seenIds.has(id)) throw new Error("Duplicate or reserved source ID " + id);
+      seenIds.add(id);
+      sources.set(id, artifact);
+    }
+  }
+  return sources;
 }
 
 /** Checks that a sprite index has every icon the style needs, at the right pixel ratio. */
@@ -456,8 +487,10 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
   if (config.releaseUrl !== undefined && typeof config.releaseUrl !== "string") {
     throw new Error("Expected releaseUrl to be a string");
   }
+  const pointsInput = artifacts.find(({ path }) => path === "safe-points.geojson")!;
   return {
-    artifacts, config: { path: "sources.json", bytes, sha256 },
+    artifacts, pointSources: readPointSources(config.pointSources, pointsInput, seenIds),
+    config: { path: "sources.json", bytes, sha256 },
     bounds: config.bounds === undefined ? undefined : parseBounds(config.bounds),
     zoneTestPoints: testPoints,
     packId: config.packId === undefined ? undefined : requiredText(config.packId, "packId"),
