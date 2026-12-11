@@ -415,6 +415,7 @@ describe("Finding 9: Details Spoken directions switch hides without local voices
 
   it("hides the voice row when no localService voice exists and toggles stored preference when one exists", async () => {
     const origSpeech = (globalThis as { speechSynthesis?: unknown }).speechSynthesis;
+    vi.stubGlobal("SpeechSynthesisUtterance", class {});
     const listeners = new Set<EventListener>();
     let voices: Array<{ localService: boolean; name: string }> = [{ localService: false, name: "Cloud Voice" }];
     Object.defineProperty(globalThis, "speechSynthesis", {
@@ -451,6 +452,7 @@ describe("Finding 9: Details Spoken directions switch hides without local voices
       withLocal.app.destroy();
       expect(listeners.size).toBe(0);
     } finally {
+      vi.unstubAllGlobals();
       if (origSpeech === undefined) delete (globalThis as { speechSynthesis?: unknown }).speechSynthesis;
       else Object.defineProperty(globalThis, "speechSynthesis", { configurable: true, value: origSpeech });
     }

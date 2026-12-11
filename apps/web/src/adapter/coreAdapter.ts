@@ -32,7 +32,7 @@ import {
 } from "./packCredits";
 import { centerOfBounds, packViewBounds, type PackBounds } from "./packGeo";
 import { packSizePaths } from "./packAssets";
-import { ALERT_POLLER_STUB, PACK_BUILDER_STUB, WEATHER_STUB } from "./stubs";
+import { testToolsEnabled } from "../testing/testBuild";
 import { formatPtAsOf } from "../ui/time";
 import { parseCustomPoints } from "./customPoints";
 import { decisionTemplate } from "./decisionTemplates";
@@ -75,7 +75,7 @@ const METERS_PER_MILE = 1609.344;
 
 export interface CoreAdapterOptions {
   pack: PackSource;
-  alerts: {
+  alerts?: {
     warningXml: string;
     advisoryXml: string;
     exerciseXml: string;
@@ -185,7 +185,7 @@ function featureCollection(features: GeoJsonFeatureCollection["features"]): GeoJ
  * createPackReader, classifyZoneLocation, evaluateRules, createRouter, parseCapXml.
  *
  * Still stubbed (not core):
- * - alert poller / snapshot (T5): bundled CAP fixtures
+ * - alert poller / snapshot (T5): test builds use bundled CAP fixtures
  * - weather snapshot (T6): sample evacuation-relevant strip
  * - live device GPS: review fixtures and the pack center until GPS is wired
  *
@@ -272,10 +272,12 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     verifySignature: opts.verifySignature,
     allowUnsigned,
   });
-  const warning = parseAlert(opts.alerts.warningXml);
-  const advisory = parseAlert(opts.alerts.advisoryXml);
-  const exercise = parseAlert(opts.alerts.exerciseXml);
-  const flashFlood = opts.alerts.flashFloodXml ? parseAlert(opts.alerts.flashFloodXml) : undefined;
+  const fixtures = testToolsEnabled() && opts.alerts ? {
+    warning: parseAlert(opts.alerts.warningXml),
+    advisory: parseAlert(opts.alerts.advisoryXml),
+    exercise: parseAlert(opts.alerts.exerciseXml),
+    flashFlood: opts.alerts.flashFloodXml ? parseAlert(opts.alerts.flashFloodXml) : undefined,
+  } : undefined;
 
   let loaded: Promise<{
     zones: Zone[];
@@ -359,7 +361,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
 
   function situationFor(scenario: ScenarioId, practice: boolean, location: LngLat) {
     const freshness =
-      scenario === "no-data"
+      !fixtures || scenario === "no-data"
         ? { alerts: "stale" as const, pack: "fresh" as const }
         : { alerts: "fresh" as const, pack: "fresh" as const };
     const mode = practice ? ("simulation" as const) : ("live" as const);
@@ -416,13 +418,13 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     };
   }
 
-  /** The alerts fed to the rules for a scenario (bundled CAP fixtures; STUB for the T5 poller). */
+  /** Bundled CAP alerts for test scenarios. */
   function alertsFor(scenario: ScenarioId, practice: boolean): CapAlert[] {
-    if (scenario === "safe" || scenario === "no-data") return [];
-    if (scenario === "flash-flood") return flashFlood ? [flashFlood] : [];
-    if (practice) return [exercise];
-    if (scenario === "stay") return [advisory];
-    return [warning];
+    if (!fixtures || scenario === "safe" || scenario === "no-data") return [];
+    if (scenario === "flash-flood") return fixtures.flashFlood ? [fixtures.flashFlood] : [];
+    if (practice) return [fixtures.exercise];
+    if (scenario === "stay") return [fixtures.advisory];
+    return [fixtures.warning];
   }
 
   function officialTextFor(scenario: ScenarioId, practice: boolean): OfficialAlertText | undefined {
@@ -505,13 +507,15 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     },
     getAreaZoneStatus: zoneStatusAt,
     ...(import.meta.env.VITE_TEST_TOOLS === "1" ? { getPracticeGraph: async () => (await loadPack()).graph } : {}),
-    async getDecision(scenario: ScenarioId, callOpts) {
+    async getDecision(requestedScenario, callOpts) {
+      const scenario = fixtures ? requestedScenario : "safe";
       const practice = Boolean(callOpts?.practice);
       if (scenario === "flash-flood") {
         const hasGps = callOpts?.location !== undefined;
         const location = callOpts?.location;
         const floodPack = hasGps ? (callOpts?.floodPack ?? await reader.loadFloodPack()) : undefined;
         const lowLyingAnswer = callOpts?.lowLyingAnswer;
+        const flashFlood = fixtures?.flashFlood;
         const floodAlert = flashFlood
           ? practice
             ? { ...flashFlood, status: "Exercise" as const, isLive: false }
@@ -548,7 +552,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           location,
           zoneStatus: "inside" as const,
           officialOrderPresent: false,
-          alerts: practice ? [exercise] : [warning],
+          alerts: alertsFor(scenario, practice),
           feltStrongShaking: false,
           dataFreshness: { alerts: "fresh" as const, pack: "fresh" as const },
           mode: practice ? ("simulation" as const) : ("live" as const),
@@ -567,14 +571,14 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const inZone = zoneStatus === "inside";
       const inZoneText = inZone ? t("inZone") : t("outsideZone");
       const place = await regionName();
-      if (level === "safe") {
+      if (scenario === "safe") {
         const pack = await this.getMapPack();
         return {
-          level: "safe",
+          level,
           practice,
           coreDecision,
           kicker: "",
-          headline: t("copyYouReSafeRightNow"),
+          headline: level === "no-data" ? t("copyWeDonTHaveEnoughData") : t("copyYouReSafeRightNow"),
           placeName: place,
           inZone,
           inZoneText,
@@ -600,7 +604,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
             { tone: "source", icon: "info", label: t("aboutTitle"), href: "#/about?from=home" },
           ],
           source: {
-            agency: t("alertDetailSafeSource"),
+            agency: level === "no-data" ? t("alertFeedStale") : t("alertDetailSafeSource"),
             issuedText: t("lastUpdateUnknown"),
             hazardText: "",
             officialUrl: "https://www.tsunami.gov/",
@@ -889,7 +893,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         regionName: pack.credits.regionName,
         sizeLabel: packSizeLabel(pack.manifest, opts.packSizeBytes) || t("packBundled"),
         statusText: pack.signatureOk ? t("packVerified") : t("packUnsigned"),
-        detail: pack.signatureOk ? t("packVerifiedDetail") : PACK_BUILDER_STUB,
+        detail: pack.signatureOk ? t("packVerifiedDetail") : "",
         autoDownloadOnAlert: auto,
         mapsSaved: readBoolean(store, MAPS_SAVED_KEY, false),
         mapAttribution: pack.credits.mapAttribution,
@@ -919,7 +923,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           headingLevel: "no-data",
           heading: t("copyWeDonTHaveEnoughData"),
           why: [t("alertFeedStale"), t("followLocalOfficials"), t("alertDetailNoDataWhy")],
-          sourceParagraphs: [t("lastUpdateUnknown"), ALERT_POLLER_STUB],
+          sourceParagraphs: [t("lastUpdateUnknown")],
           ...links,
           feedStale: true,
         };
@@ -929,7 +933,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           headingLevel: "safe",
           heading: decision.headline,
           why: [t("alertDetailSafeWhy")],
-          sourceParagraphs: [t("alertDetailSafeSource"), ALERT_POLLER_STUB],
+          sourceParagraphs: [t("alertDetailSafeSource")],
           ...links,
           feedStale: false,
         };
@@ -947,7 +951,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         headingLevel: decision.level,
         heading,
         why,
-        sourceParagraphs: [decision.source.agency, decision.source.issuedText, decision.source.hazardText, ALERT_POLLER_STUB],
+        sourceParagraphs: [decision.source.agency, decision.source.issuedText, decision.source.hazardText].filter(Boolean),
         ...links,
         feedStale: false,
       };
@@ -961,7 +965,6 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         asOfText: "Sample, not live",
         stale: true,
         stub: true,
-        stubNote: WEATHER_STUB,
         hours: [
           { label: "Now", tempF: 52, wind: "W 12 mph", summary: "Cloudy" },
           { label: "+1 hr", tempF: 52, wind: "W 14 mph", summary: "Cloudy" },

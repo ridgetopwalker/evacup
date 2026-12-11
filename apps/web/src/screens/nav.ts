@@ -2,6 +2,7 @@ import { dangerZoneLegendHtml, dangerZoneToggleInner } from "../ui/dangerZoneTog
 import type { AreaSemanticsPresentation } from "../area/areaRegistry";
 import type { RouteStep, RouteView, WeatherView } from "../adapter/types";
 import type { LayerVisibility } from "../map/layers";
+import { testToolsEnabled } from "../testing/testBuild";
 import { layerToggleHtml, mapCreditHtml, weatherStripHtml } from "../ui/mapOverlays";
 import { MAP_LAYERS } from "../map/layers";
 import { navCopy, fillCopy, SHOW_DEFAULT_VIEW_GUIDE_LINE } from "../nav/navCopy";
@@ -371,7 +372,7 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
   const noRoute = card.state === "no-route";
   const collapsed = opts.noRouteCollapsed ?? isNoRouteCollapsed();
   const alertActive = Boolean(opts.alertActive);
-  const demoAllowed = (import.meta.env.VITE_TEST_TOOLS === "1" || import.meta.env.MODE === "test")
+  const demoAllowed = testToolsEnabled()
     && (opts.testTools ?? true) && Boolean(opts.practice) && !alertActive;
   const demoOn = demoAllowed && (opts.demoLocation ?? isDemoLocation());
   const bottomSlot = startCard
