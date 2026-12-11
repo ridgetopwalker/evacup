@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadAlertFixtures } from "../src/adapter/browserPack";
+import { getLastWalkRoute } from "../src/adapter/coreAdapter";
 import { createApp, type AppHandle } from "../src/app";
 import { aboutBackHref, aboutHref, parseRoute } from "../src/router";
 import { AREA_STORAGE_KEY } from "../src/area/areaState";
 import { scenarioQuery } from "../src/tabs/shellChrome";
 import { navHref } from "../src/ui/html";
 import { createSpokenDirections } from "../src/nav/liveNav";
+import { setPendingChange } from "../src/tabs/destination";
 import { course, fixtureAdapter, packId } from "./area-test-pack";
 import { geoStub } from "./area-geo-stub";
 
@@ -35,9 +37,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function open(url: string) {
+async function open(url: string, core?: ReturnType<typeof fixtureAdapter>) {
   history.replaceState(null, "", url);
-  app ??= createApp(root, fixtureAdapter(), { desktopMinWidth: 10_000 });
+  app ??= createApp(root, core ?? fixtureAdapter(), { desktopMinWidth: 10_000 });
   await app.render();
 }
 
@@ -97,42 +99,55 @@ describe("H1 alert scenarios", () => {
 });
 
 describe("H3 spoken navigation", () => {
-  const localVoice = { name: "On-device voice", localService: true };
-  const cloudVoice = { name: "Cloud voice", localService: false };
+  const localVoice = { name: "On-device voice", lang: "en-US", default: false, localService: true };
+  const cloudVoice = { name: "Cloud voice", lang: "en-US", default: true, localService: false };
+  type SpeechOutcome = "drop" | "error" | "stuck-pending" | "late-idle";
 
-  function mockSpeech(voices = [cloudVoice, localVoice], outcomes: ("drop" | "error" | "delay-start")[] = []) {
+  function mockSpeech(voices = [cloudVoice, localVoice], outcomes: SpeechOutcome[] = []) {
     class Utterance {
       voice: SpeechSynthesisVoice | null = null;
+      lang = "";
+      volume = 1;
       onstart: (() => void) | null = null;
       onend: (() => void) | null = null;
       onerror: (() => void) | null = null;
       constructor(readonly text: string) {}
     }
-    const queue: Utterance[] = [];
+    const queue: { utterance: Utterance; outcome?: SpeechOutcome }[] = [];
     const spoken: Utterance[] = [];
     let playing: Utterance | undefined;
     let canceledThisTurn = false;
 
     function start() {
       if (playing) return;
-      playing = queue.shift();
+      playing = queue.shift()?.utterance;
       if (!playing) return;
       spoken.push(playing);
       playing.onstart?.();
     }
 
-    const synth = Object.assign(new EventTarget(), {
+    const events = new EventTarget();
+    const synth = {
+      addEventListener: events.addEventListener.bind(events),
+      removeEventListener: events.removeEventListener.bind(events),
+      get speaking() { return Boolean(playing); },
+      get pending() { return queue.some(({ outcome }) => outcome !== "late-idle"); },
       getVoices: () => voices,
+      resume: vi.fn(),
       speak: vi.fn((utterance: Utterance) => {
         if (canceledThisTurn) return;
+        if (!utterance.text.trim() && utterance.volume === 0) {
+          queueMicrotask(() => utterance.onend?.());
+          return;
+        }
         const outcome = outcomes.shift();
         if (outcome === "drop") return;
         if (outcome === "error") {
-          utterance.onerror?.();
+          queueMicrotask(() => utterance.onerror?.());
           return;
         }
-        queue.push(utterance);
-        if (outcome !== "delay-start") start();
+        queue.push({ utterance, outcome });
+        if (!outcome) queueMicrotask(start);
       }),
       cancel: vi.fn(() => {
         canceledThisTurn = true;
@@ -140,21 +155,18 @@ describe("H3 spoken navigation", () => {
         const interrupted = playing;
         playing = undefined;
         queue.length = 0;
-        interrupted?.onerror?.();
+        queueMicrotask(() => interrupted?.onerror?.());
       }),
       spoken,
-      start,
       finish(event: "onend" | "onerror" = "onend") {
         const finished = playing;
         playing = undefined;
-        finished?.[event]?.();
-        start();
+        queueMicrotask(() => {
+          finished?.[event]?.();
+          start();
+        });
       },
-    });
-    Object.defineProperties(synth, {
-      speaking: { get: () => Boolean(playing) },
-      pending: { get: () => queue.length > 0 },
-    });
+    };
     vi.stubGlobal("speechSynthesis", synth);
     vi.stubGlobal("SpeechSynthesisUtterance", Utterance);
     return synth;
@@ -164,9 +176,9 @@ describe("H3 spoken navigation", () => {
     localStorage.setItem("evacup.nav.voice.v1", "1");
   }
 
-  function fix(step: number, distance: number) {
+  function fix(step: number, distance: number, event = "evacup:nav-fix") {
     const [lon, lat] = course[0]!;
-    root.querySelector(".route-view")!.dispatchEvent(new CustomEvent("evacup:nav-fix", {
+    root.querySelector(".route-view")!.dispatchEvent(new CustomEvent(event, {
       detail: { lon, lat, accuracyM: 5, currentStepIndex: step, distanceToManeuverM: distance, alongRouteDistanceM: 0 },
     }));
   }
@@ -185,22 +197,22 @@ describe("H3 spoken navigation", () => {
     await open("/#/details");
     toggle().click();
     await open("/#/nav");
-    expect(speech.speak).not.toHaveBeenCalled();
+    expect(speech.spoken).toHaveLength(0);
     fix(1, 80);
     await vi.waitFor(() => expect(speech.spoken).toHaveLength(1));
-    expect(speech.speak.mock.calls[0]?.[0].text).toBe(root.querySelector("[data-nav-live]")?.textContent);
-    expect(speech.speak.mock.calls[0]?.[0].voice).toBe(localVoice);
+    expect(speech.spoken[0]?.text).toBe(root.querySelector("[data-nav-live]")?.textContent);
+    expect(speech.spoken[0]?.voice).toBe(localVoice);
 
     fix(1, 70);
-    expect(speech.speak).toHaveBeenCalledTimes(1);
+    expect(speech.speak).toHaveBeenCalledTimes(2);
     await app?.render();
     fix(1, 60);
-    expect(speech.speak).toHaveBeenCalledTimes(1);
+    expect(speech.speak).toHaveBeenCalledTimes(2);
     speech.finish();
     fix(2, 50);
     await vi.waitFor(() => expect(speech.spoken).toHaveLength(2));
-    expect(speech.speak.mock.calls[1]?.[0].text).toBe(root.querySelector("[data-nav-live]")?.textContent);
-    expect(speech.speak.mock.calls[1]?.[0].voice).toBe(localVoice);
+    expect(speech.spoken[1]?.text).toBe(root.querySelector("[data-nav-live]")?.textContent);
+    expect(speech.spoken[1]?.voice).toBe(localVoice);
 
     await open("/#/details");
     speech.cancel.mockClear();
@@ -208,7 +220,7 @@ describe("H3 spoken navigation", () => {
     expect(speech.cancel).toHaveBeenCalled();
     await open("/#/nav");
     fix(3, 50);
-    expect(speech.speak).toHaveBeenCalledTimes(2);
+    expect(speech.speak).toHaveBeenCalledTimes(3);
 
     await open("/#/details");
     toggle().click();
@@ -240,7 +252,75 @@ describe("H3 spoken navigation", () => {
     await vi.waitFor(() => expect(root.querySelector('[data-tab="map"][aria-current="page"]')).not.toBeNull());
   });
 
-  it("starts each successive step once with the Chromium cancel behavior", async () => {
+  it("primes silently inside the toggle-on click and leaves the first step unspoken", async () => {
+    const speech = mockSpeech();
+    geoStub("granted", course[0]);
+    await open("/#/details");
+    expect(speech.speak).not.toHaveBeenCalled();
+    toggle().click();
+    expect(speech.speak).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      text: "", volume: 0, voice: localVoice, lang: localVoice.lang,
+    }));
+
+    await open("/#/nav");
+    fix(1, 80);
+    await vi.waitFor(() => expect(speech.spoken.map(({ text }) => text)).toEqual([
+      root.querySelector("[data-nav-live]")?.textContent,
+    ]));
+  });
+
+  it.each(["enabled", "disabled", "cloud only", "no API", "no utterance constructor"] as const)(
+    "primes inside the Start-directions click only with enabled local speech (%s)", async (mode) => {
+      const speech = mockSpeech(mode === "cloud only" ? [cloudVoice] : undefined);
+      if (mode !== "disabled") enableVoice();
+      if (mode === "no API") vi.stubGlobal("speechSynthesis", undefined);
+      if (mode === "no utterance constructor") vi.stubGlobal("SpeechSynthesisUtterance", undefined);
+      geoStub("granted", course[0]);
+      await open("/#/start");
+      expect(speech.speak).not.toHaveBeenCalled();
+      const button = root.querySelector<HTMLElement>(".start-go[data-start-nav]")!;
+      button.addEventListener("click", (event) => event.preventDefault());
+      button.click();
+      if (mode === "enabled") {
+        expect(speech.speak).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+          text: "", volume: 0, voice: localVoice, lang: localVoice.lang,
+        }));
+      } else {
+        expect(speech.resume).not.toHaveBeenCalled();
+        expect(speech.speak).not.toHaveBeenCalled();
+      }
+      expect(speech.spoken).toHaveLength(0);
+    },
+  );
+
+  const italian = { ...localVoice, name: "Italian", lang: "it-IT" };
+  const french = { ...localVoice, name: "French", lang: "fr-CA" };
+  const frenchCloud = { ...french, default: true, localService: false };
+  const defaultEnglish = { ...localVoice, name: "Default English", lang: "en-GB", default: true };
+  it.each([
+    { lang: "fr", voices: [defaultEnglish, frenchCloud, french], expected: french },
+    { lang: "fr-CA", voices: [defaultEnglish, french], expected: french },
+    { lang: "de", voices: [italian, localVoice, defaultEnglish], expected: defaultEnglish },
+    { lang: "en", voices: [localVoice, defaultEnglish], expected: defaultEnglish },
+    { lang: "de", voices: [italian, localVoice, cloudVoice], expected: localVoice },
+    { lang: "de", voices: [cloudVoice, italian, french], expected: italian },
+  ])("chooses $expected.name for page language $lang and sets utterance.lang", async ({ lang, voices, expected }) => {
+    vi.useFakeTimers();
+    const previousLang = document.documentElement.lang;
+    document.documentElement.lang = lang;
+    try {
+      const speech = mockSpeech(voices);
+      enableVoice();
+      const directions = createSpokenDirections();
+      directions.announce(1, "First", "First");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(speech.spoken).toEqual([expect.objectContaining({ voice: expected, lang: expected.lang })]);
+    } finally {
+      document.documentElement.lang = previousLang;
+    }
+  });
+
+  it("starts each successive step once without canceling between steps", async () => {
     vi.useFakeTimers();
     const speech = mockSpeech();
     enableVoice();
@@ -294,31 +374,143 @@ describe("H3 spoken navigation", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(speech.speak).toHaveBeenCalledTimes(2);
     expect(speech.spoken).toHaveLength(0);
+    expect(speech.cancel).toHaveBeenCalled();
+    expect(speech.cancel.mock.invocationCallOrder[0]!).toBeLessThan(speech.speak.mock.invocationCallOrder[1]!);
 
     directions.announce(2, "Second", "Second");
     await vi.advanceTimersByTimeAsync(5_000);
     expect(speech.speak.mock.calls.map(([utterance]) => utterance.text)).toEqual(["First", "First", "Second", "Second"]);
     expect(speech.spoken.map(({ text }) => text)).toEqual(["Second"]);
     speech.finish();
+    await Promise.resolve();
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("lets an utterance still held by the browser start without submitting a duplicate", async () => {
+  it("cancels a slow utterance that reports idle before submitting its retry on a later task", async () => {
     vi.useFakeTimers();
-    const speech = mockSpeech(undefined, ["delay-start"]);
+    const speech = mockSpeech(undefined, ["late-idle"]);
     enableVoice();
     const directions = createSpokenDirections();
     directions.announce(1, "First", "First");
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(speech.spoken).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(0);
     expect(speech.speak).toHaveBeenCalledOnce();
+    expect(speech.pending).toBe(false);
 
-    directions.announce(2, "Second", "Second");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(speech.cancel).toHaveBeenCalledOnce();
     expect(speech.speak).toHaveBeenCalledOnce();
-    speech.start();
-    speech.finish();
     await vi.advanceTimersByTimeAsync(1);
-    expect(speech.spoken.map(({ text }) => text)).toEqual(["First", "Second"]);
+    speech.finish();
+    await Promise.resolve();
+    expect(speech.speak).toHaveBeenCalledTimes(2);
+    expect(speech.spoken.map(({ text }) => text)).toEqual(["First"]);
+  });
+
+  it.each(["pending before start", "speaking after start"] as const)(
+    "recovers the newest step after the watchdog with speech stuck %s", async (state) => {
+      vi.useFakeTimers();
+      const pendingBeforeStart = state === "pending before start";
+      const speech = mockSpeech(undefined, pendingBeforeStart ? ["stuck-pending"] : []);
+      enableVoice();
+      const directions = createSpokenDirections();
+      directions.announce(1, "First", "First");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(speech.pending).toBe(pendingBeforeStart);
+      expect(speech.speaking).toBe(!pendingBeforeStart);
+      const [stuck] = speech.speak.mock.calls[0]!;
+
+      directions.announce(2, "Second", "Second");
+      directions.announce(3, "Third", "Third");
+      await vi.advanceTimersByTimeAsync(11_999);
+      expect(speech.cancel).not.toHaveBeenCalled();
+      expect(speech.speak).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(speech.cancel).toHaveBeenCalledOnce();
+      expect(speech.speak).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      if (!pendingBeforeStart) queueMicrotask(() => stuck.onend?.());
+      directions.announce(4, "Fourth", "Fourth");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(speech.speak.mock.calls.map(([utterance]) => utterance.text)).toEqual(["First", "Third"]);
+
+      speech.finish();
+      await vi.advanceTimersByTimeAsync(1);
+      speech.finish();
+      await Promise.resolve();
+      directions.announce(3, "Third", "Third again");
+      directions.announce(4, "Fourth", "Fourth again");
+      if (!pendingBeforeStart) directions.announce(1, "First", "First again");
+      await vi.advanceTimersByTimeAsync(12_001);
+      expect(speech.spoken.map(({ text }) => text)).toEqual(
+        pendingBeforeStart ? ["Third", "Fourth"] : ["First", "Third", "Fourth"],
+      );
+      expect(speech.cancel).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["toggle off", "stop directions"] as const)("cancels on %s with no tracked speech", async (action) => {
+    const speech = mockSpeech();
+    geoStub("granted", course[0]);
+    enableVoice();
+    await open("/#/nav");
+    await open("/#/details");
+    expect(speech.speak).not.toHaveBeenCalled();
+    speech.cancel.mockClear();
+    if (action === "toggle off") {
+      toggle().click();
+    } else {
+      root.querySelector<HTMLButtonElement>("[data-stop-open]")!.click();
+      root.querySelector<HTMLButtonElement>("[data-stop-confirm]")!.click();
+    }
+    expect(speech.cancel).toHaveBeenCalledOnce();
+    expect(speech.speak).not.toHaveBeenCalled();
+    if (action === "stop directions") {
+      await vi.waitFor(() => expect(root.querySelector('[data-tab="map"][aria-current="page"]')).not.toBeNull());
+    }
+  });
+
+  it("speaks a matching step again after a successful reroute without interrupting speech", async () => {
+    const speech = mockSpeech();
+    geoStub("granted", course[0]);
+    enableVoice();
+    await open("/#/nav");
+    await vi.waitFor(() => expect(root.querySelector(".route-view")).not.toBeNull());
+    speech.cancel.mockClear();
+    fix(1, 80);
+    await vi.waitFor(() => expect(speech.spoken).toHaveLength(1));
+    const first = speech.spoken[0]?.text;
+    const originalRoute = getLastWalkRoute();
+    fix(1, 80, "evacup:reroute");
+    expect(getLastWalkRoute()).not.toBe(originalRoute);
+    expect(root.querySelector("[data-nav-live]")?.textContent).toBe(first);
+    expect(speech.cancel).not.toHaveBeenCalled();
+    expect(speech.speak).toHaveBeenCalledOnce();
+    speech.finish();
+    await vi.waitFor(() => expect(speech.spoken.map(({ text }) => text)).toEqual([first, first]));
+    expect(speech.cancel).not.toHaveBeenCalled();
+  });
+
+  it("speaks a matching step again after changing destination without interrupting speech", async () => {
+    const speech = mockSpeech();
+    const geo = geoStub("granted", course[0]);
+    const core = fixtureAdapter();
+    const destination = await core.addCustomPoint({ name: "Alternate destination", location: course[4]! });
+    enableVoice();
+    await open("/#/nav", core);
+    speech.cancel.mockClear();
+    geo.stream(course[0]!);
+    await vi.waitFor(() => expect(speech.spoken).toHaveLength(1));
+    const first = speech.spoken[0]?.text;
+    setPendingChange(destination.id);
+    await app?.render();
+    await vi.waitFor(() => expect(root.querySelector("[data-finding]")).toBeNull());
+    expect(getLastWalkRoute()?.targetSafePointId).toBe(destination.id);
+    expect(root.querySelector("[data-nav-live]")?.textContent).toBe(first);
+    expect(speech.cancel).not.toHaveBeenCalled();
+    expect(speech.speak).toHaveBeenCalledOnce();
+    speech.finish();
+    await vi.waitFor(() => expect(speech.spoken.map(({ text }) => text)).toEqual([first, first]));
+    expect(speech.cancel).not.toHaveBeenCalled();
   });
 
   it.each(["toggle off", "stop directions", "destroy"])("clears pending speech and retry work on %s", async (action) => {
@@ -335,21 +527,24 @@ describe("H3 spoken navigation", () => {
     const [dropped] = speech.speak.mock.calls[0]!;
 
     if (action === "destroy") {
+      speech.cancel.mockClear();
       app?.destroy();
       app = undefined;
     } else {
       await open("/#/details");
-      if (action === "toggle off") toggle().click();
-      else {
+      if (action === "stop directions") {
         root.querySelector<HTMLButtonElement>("[data-stop-open]")!.click();
-        dropped.onerror?.();
-        root.querySelector<HTMLButtonElement>("[data-stop-confirm]")!.click();
+        queueMicrotask(() => dropped.onerror?.());
+        await Promise.resolve();
       }
+      speech.cancel.mockClear();
+      const button = action === "toggle off" ? toggle() : root.querySelector<HTMLButtonElement>("[data-stop-confirm]")!;
+      button.click();
     }
     expect(speech.cancel).toHaveBeenCalledOnce();
 
-    dropped.onerror?.();
-    await vi.advanceTimersByTimeAsync(5_000);
+    queueMicrotask(() => dropped.onerror?.());
+    await vi.advanceTimersByTimeAsync(12_001);
     expect(speech.speak).toHaveBeenCalledOnce();
     expect(speech.spoken).toHaveLength(0);
   });
