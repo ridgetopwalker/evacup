@@ -25,6 +25,13 @@ export const en = {
   imSafe: "I've arrived",
   earthquakeWarningSubline: "A strong earthquake is your tsunami warning. Don't wait for an alert.",
   dogamiSourceLine: "From DOGAMI tsunami evacuation maps.",
+  // Lawyer-cleared WA official point source lines (2026-12-07, verbatim).
+  waL26SourceLine: "From Washington Geological Survey tsunami hazard data (Washington DNR).",
+  waBrochureOceanPark2014SourceLine:
+    "From Washington DNR's tsunami evacuation map for Ocean Park and Vicinity (2014).",
+  waBrochureOceanPark2014ApproximateLine:
+    "Approximate location. Published 2014. Check with local officials for changes.",
+  waDnrAgencyLine: "Washington DNR did not make EvacUp and does not endorse it.",
   routeDetails: "Route details",
   toPrefix: "To ",
   usesTrail: " · uses a trail",
@@ -89,6 +96,8 @@ export const en = {
   continueToHighGround: "Continue to high ground.",
   highGround: "High ground",
   officialSafePoint: "Official assembly area",
+  // Lawyer-cleared (2026-12-10, item 4): tier-1 point with a conflicting, unknown or missing source.
+  unconfirmedSourcePoint: "Assembly area. Source not confirmed. Check with local officials.",
   fromSamplePack: "from the synthetic sample pack",
   packUnsigned: "Unsigned synthetic sample",
   packVerified: "Signed pack verified",

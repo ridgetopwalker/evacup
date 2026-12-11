@@ -4,8 +4,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchPackCatalog } from "../src/adapter/browserPack";
+import { createCoreAdapter } from "../src/adapter/coreAdapter";
 import { createMockAdapter } from "../src/adapter/mockAdapter";
+import { memoryPackSource } from "../src/adapter/packSource";
 import { memoryStore } from "../src/adapter/storage";
+import { aboutScreen } from "../src/screens/credits";
 import { createApp } from "../src/app";
 import { AREA_V2_STORAGE_KEY, matchAreaForFix, writeStoredAreaChoiceV2 } from "../src/area/areaRegistry";
 import {
@@ -17,6 +20,7 @@ import { en } from "../src/i18n/en";
 import { TEST_BUILD_BANNER_TEXT } from "../src/ui/testBanner";
 import { parsePackCatalog } from "../src/adapter/packAssets";
 import { seedStoredArea } from "./area-setup";
+import { alertFixtures } from "./area-test-pack";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const srcRoot = path.resolve(here, "../src");
@@ -118,6 +122,41 @@ describe("C1 Lawyer verbatim copy guard (2026-12-06)", () => {
       if (/time to safety/i.test(val)) violations.push(`${key} (time to safety): ${val}`);
       if (/evacuation zone/i.test(val)) violations.push(`${key} (evacuation zone): ${val}`);
     }
+    expect(violations).toEqual([]);
+  });
+
+  it("wording guard: rendered sample-pack copy (About/credits) never says safe, safely or time to safety", async () => {
+    const sampleDir = path.resolve(here, "../public/packs/seaside-sample");
+    const files: Record<string, Uint8Array> = {};
+    for (const name of ["manifest.json", "attribution.json", "zones.json", "safe-points.json", "graph.json"]) {
+      files[name] = new Uint8Array(readFileSync(path.join(sampleDir, name)));
+    }
+    const core = createCoreAdapter({
+      pack: memoryPackSource(files),
+      alerts: alertFixtures,
+      pmtilesUrl: "packs/seaside-sample/basemap.pmtiles",
+      store: memoryStore(),
+      allowUnsigned: true,
+    });
+    const pack = await core.getMapPack();
+    // The sample note must actually render in About for this guard to mean anything.
+    expect(pack.syntheticNote).toBeTruthy();
+    const host = document.createElement("div");
+    host.innerHTML = aboutScreen({ frame: false, mockPill: false }, "#/more", pack);
+    expect(host.querySelector("[data-synthetic-note]")?.textContent).toBe(pack.syntheticNote);
+    // Rendered pack copy only: the About text plus every pack-provided string.
+    const rendered = [
+      host.textContent ?? "",
+      pack.syntheticNote ?? "",
+      pack.nonAffiliation ?? "",
+      pack.contact ?? "",
+      ...pack.credits.flatMap((s) => [s.heading ?? "", ...s.paragraphs, s.fineprint ?? ""]),
+    ].join("\n");
+    const violations: string[] = [];
+    // "safety" inside DOGAMI's verbatim disclaimer ("no guarantee of safety") is agency text, not a "safe" label.
+    if (/\bsafe\b/i.test(rendered)) violations.push(`safe: ${rendered.match(/.{0,40}\bsafe\b.{0,40}/i)?.[0]}`);
+    if (/\bsafely\b/i.test(rendered)) violations.push(`safely: ${rendered.match(/.{0,40}\bsafely\b.{0,40}/i)?.[0]}`);
+    if (/time to safety/i.test(rendered)) violations.push("time to safety");
     expect(violations).toEqual([]);
   });
 });

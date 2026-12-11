@@ -796,6 +796,8 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
                 (file) => file.path === "attribution.json",
               );
               if (!attributionListed) {
+                // Unlisted, so never hash-verified: About shows its notes as plain text only
+                // (no agency heading or quote; see resolvePackCredits in adapter/packCredits.ts).
                 const attrUrl = resolvePackFileUrl("attribution.json", dirUrl, parsedBaseUrl);
                 if (attrUrl) {
                   const fetchedAttr = await fetchSameOriginBytes(

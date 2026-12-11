@@ -1,15 +1,17 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createEd25519Verifier, createPackReader, loadTrustedPackKeys, PACK_BUDGET_BYTES } from "@evacup/core";
-import type { PackManifest, PackRollbackStore, PackSource, TrustedPackKey } from "@evacup/core";
-import { buildPack, SEASIDE_BOUNDS } from "../src/index.js";
+import type { BBox, PackManifest, PackRollbackStore, PackSource, TrustedPackKey } from "@evacup/core";
+import { buildPack } from "../src/index.js";
 import { legacyGlyphPaths } from "../src/inputs.js";
 
 const fixture = fileURLToPath(new URL("../../../fixtures/pack-builder/", import.meta.url));
+const FIXTURE_BOUNDS: BBox = (JSON.parse(readFileSync(join(fixture, "sources.json"), "utf8")) as { bounds: BBox }).bounds;
 const pmtilesFixture = join(fixture, "pmtiles-metadata");
 const builtAt = "2026-12-03T00:00:00Z";
 const later = "2026-12-04T00:00:00Z";
@@ -78,11 +80,11 @@ afterEach(async () => {
 });
 
 describe("synthetic pack builds", () => {
-  it("reproduces the pre-change synthetic Seaside manifest byte for byte", async () => {
+  it("reproduces the deterministic synthetic manifest byte for byte after the A6 basemap rename", async () => {
     await buildPack({ inputDir, outDir, builtAt, distribution: "local" });
     const bytes = await readFile(join(outDir, "manifest.json"));
     expect(createHash("sha256").update(bytes).digest("hex"))
-      .toBe("e482ccc48aeaef411910502c655f34a65449103b8b807fbde177a408f6605689");
+      .toBe("4061518a68cad7b4dd0ff7918d3e6acea5aa2f6382729dbfde0da7f382c8c806");
   });
 
   it("keeps name and ref on both directed edges and leaves untagged ways unnamed", async () => {
@@ -237,7 +239,7 @@ describe("synthetic pack builds", () => {
 
   it("clips and converts all safety layers, audits all source IDs, and measures all download bytes", async () => {
     const { manifest, report, auditDir } = await buildPack({ inputDir, outDir, builtAt });
-    expect(manifest).toMatchObject({ schemaVersion: 2, distribution: "public", bounds: SEASIDE_BOUNDS, builtAt });
+    expect(manifest).toMatchObject({ schemaVersion: 2, distribution: "public", bounds: FIXTURE_BOUNDS, builtAt });
     expect(report).toMatchObject({
       counts: { zones: 3, safePoints: 2, graphNodes: 7, graphEdges: 10 },
       invariants: { ok: true }, budget: { ok: true, limitBytes: PACK_BUDGET_BYTES },
@@ -246,7 +248,7 @@ describe("synthetic pack builds", () => {
     const reader = createPackReader(source(outDir));
     await expect(reader.verifyFiles(await reader.readManifest())).resolves.toEqual({ ok: true });
     const graph = await reader.loadGraph();
-    expect(graph.nodes.find(({ coordinates }) => coordinates[0] === SEASIDE_BOUNDS[0])).toBeDefined();
+    expect(graph.nodes.find(({ coordinates }) => coordinates[0] === FIXTURE_BOUNDS[0])).toBeDefined();
     expect(graph.nodes.every(({ elevationM }) => Number.isFinite(elevationM))).toBe(true);
     expect(graph.nodes.find(({ id }) => id === "osm-node:shore")?.elevationM).toBeCloseTo(8.4);
     expect(graph.edges.filter(({ flags }) => flags.includes("bridge")).map(({ wayId }) => wayId))
@@ -254,7 +256,7 @@ describe("synthetic pack builds", () => {
     expect(graph.edges.find(({ id }) => id === "east-drive/0/0/r")?.modes).toEqual(["walk"]);
     const zones = await reader.loadZones();
     expect(zones.zones.find(({ id }) => id === "local-synthetic")?.geometry.coordinates[0])
-      .toContainEqual([SEASIDE_BOUNDS[0], 45.97]);
+      .toContainEqual([FIXTURE_BOUNDS[0], 45.97]);
     expect(zones.zones.some(({ outsideHazard }) => outsideHazard)).toBe(true);
     await expect(reader.loadSafePoints()).resolves.toMatchObject([{ id: "assembly-east" }, { id: "assembly-island" }]);
     const inventory = await json(join(outDir, "safety-inventory.json"));
@@ -277,7 +279,7 @@ describe("synthetic pack builds", () => {
     });
     expect(report.budget.totalBytes).toBe((await readFile(join(outDir, "manifest.json"))).length
       + manifest.files.reduce((bytes, file) => bytes + file.bytes, 0));
-    expect(await readFile(join(outDir, "seaside-base.pmtiles"))).toEqual(await readFile(join(inputDir, "seaside-base.pmtiles")));
+    expect(await readFile(join(outDir, "basemap.pmtiles"))).toEqual(await readFile(join(inputDir, "basemap.pmtiles")));
   });
 
   it("uses caller-supplied pack identity, bbox and release URL and can compare a prior build", async () => {
@@ -298,8 +300,8 @@ describe("synthetic pack builds", () => {
 
   it("builds the second region using its config and a generic basemap", async () => {
     const harbor = await json(fileURLToPath(new URL("../../../fixtures/regions/synthetic-harbor-ca.json", import.meta.url)));
-    const longitudeOffset = harbor.bounds[0] - SEASIDE_BOUNDS[0];
-    const latitudeOffset = harbor.bounds[1] - SEASIDE_BOUNDS[1];
+    const longitudeOffset = harbor.bounds[0] - FIXTURE_BOUNDS[0];
+    const latitudeOffset = harbor.bounds[1] - FIXTURE_BOUNDS[1];
     function relocate(coordinates: unknown[]): unknown[] {
       if (typeof coordinates[0] !== "number") return coordinates.map((value) => relocate(value as unknown[]));
       return [longitudeOffset + Number(coordinates[0]), latitudeOffset + Number(coordinates[1])]
@@ -314,11 +316,9 @@ describe("synthetic pack builds", () => {
     await editInput("sources.json", (data) => {
       for (const key of ["packId", "bounds", "region"]) delete data[key];
       data.zoneTestPoints = relocate(data.zoneTestPoints);
-      data.inputs["basemap.pmtiles"] = { ...data.inputs["seaside-base.pmtiles"], origin: "other",
+      data.inputs["basemap.pmtiles"] = { ...data.inputs["basemap.pmtiles"], origin: "other",
         dataset: "Synthetic Beacon Harbor cartography", attribution: "Synthetic Harbor cartographers" };
-      delete data.inputs["seaside-base.pmtiles"];
     });
-    await rename(join(inputDir, "seaside-base.pmtiles"), join(inputDir, "basemap.pmtiles"));
     const { packId, region, bounds } = harbor;
     const { manifest, report } = await buildPack({ inputDir, outDir, builtAt, packId, region, bounds });
     expect(manifest).toMatchObject({ packId, region, bounds });
@@ -331,6 +331,19 @@ describe("synthetic pack builds", () => {
     const reader = createPackReader(source(outDir));
     await expect(reader.verifyFiles(await reader.readManifest())).resolves.toEqual({ ok: true });
     expect(await readFile(join(outDir, "basemap.pmtiles"))).toEqual(await readFile(join(inputDir, "basemap.pmtiles")));
+  });
+
+  it("rejects legacy seaside-base.pmtiles input name (A6)", async () => {
+    await rename(join(inputDir, "basemap.pmtiles"), join(inputDir, "seaside-base.pmtiles"));
+    await editInput("sources.json", (data) => {
+      data.inputs["seaside-base.pmtiles"] = data.inputs["basemap.pmtiles"];
+      delete data.inputs["basemap.pmtiles"];
+    });
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(/Unsupported declared input seaside-base\.pmtiles/);
+  });
+
+  it.each(["../bad", "has space", "-leading-dash", "pack/slash"])("rejects invalid route-unsafe packId %s (A13)", async (badId) => {
+    await expect(buildPack({ inputDir, outDir, packId: badId })).rejects.toThrow(/Invalid packId/);
   });
 
   it.each([["packId", /Expected packId/], ["region", /Expected region/], ["bounds", /Expected a bbox/]] as const)(
@@ -366,7 +379,7 @@ describe("synthetic pack builds", () => {
     const { manifest, report } = await buildPack({ inputDir, outDir, builtAt });
     const attribution = await json(join(outDir, "attribution.json"));
     for (const entries of [manifest.files, report.files]) {
-      for (const path of ["graph.json", "seaside-base.pmtiles"]) {
+      for (const path of ["graph.json", "basemap.pmtiles"]) {
         expect(entries.find((entry) => entry.path === path)).toMatchObject({
           license: "ODbL-1.0", licenseUrl: "https://opendatacommons.org/licenses/odbl/1-0/",
           databaseType: "Derivative Database", offer: expect.stringContaining("`" + path + "`"),
@@ -389,9 +402,9 @@ describe("synthetic pack builds", () => {
   it.each([[undefined, null, true], [[], false, false]] as const)(
     "records layer metadata %j and credits WorldCover only when it may be present",
     async (layers, detected, credited) => {
-      await editInput("sources.json", (data) => { data.inputs["seaside-base.pmtiles"].layers = layers; });
+      await editInput("sources.json", (data) => { data.inputs["basemap.pmtiles"].layers = layers; });
       const { manifest } = await buildPack({ inputDir, outDir, builtAt });
-      expect(manifest.files.find(({ path }) => path === "seaside-base.pmtiles")?.landcoverDetected).toBe(detected);
+      expect(manifest.files.find(({ path }) => path === "basemap.pmtiles")?.landcoverDetected).toBe(detected);
       expect(manifest.attribution?.some(({ id }) => id === "esa-worldcover")).toBe(credited);
     },
   );
@@ -402,7 +415,7 @@ describe("synthetic pack builds", () => {
     [["roads", "landcover"], true],
     [["water"], true],
   ] as const)("uses the roads-only archive for detection with declared layers %j", async (layers, mismatch) => {
-    const path = "seaside-base.pmtiles";
+    const path = "basemap.pmtiles";
     await copyFile(join(pmtilesFixture, "seaside-sample-basemap-roads-only.pmtiles"), join(inputDir, path));
     await editInput("sources.json", (data) => { data.inputs[path].layers = layers; });
     const { manifest, report, auditDir } = await buildPack({ inputDir, outDir, builtAt });
@@ -421,7 +434,7 @@ describe("synthetic pack builds", () => {
   });
 
   it("reads the staged Protomaps gzip metadata from a relocated archive range", async () => {
-    const path = "seaside-base.pmtiles";
+    const path = "basemap.pmtiles";
     const header = await readFile(join(pmtilesFixture, "protomaps-20261203-header16k.bin"));
     const metadata = await readFile(join(pmtilesFixture, "meta.bin"));
     expect(header.readBigUInt64LE(24)).toBe(139762263402n);
@@ -445,7 +458,7 @@ describe("synthetic pack builds", () => {
   });
 
   it("falls back to declared layers when the PMTiles metadata range is unavailable", async () => {
-    const path = "seaside-base.pmtiles";
+    const path = "basemap.pmtiles";
     await copyFile(join(pmtilesFixture, "protomaps-20261203-header16k.bin"), join(inputDir, path));
     const { manifest, report } = await buildPack({ inputDir, outDir, builtAt });
     expect(manifest.files.find((file) => file.path === path)?.landcoverDetected).toBe(true);
@@ -483,10 +496,10 @@ describe("synthetic pack builds", () => {
     const reader = createPackReader(source(outDir));
     expect((await reader.loadZones()).zones.every(({ hazard }) => hazard !== "flood")).toBe(true);
     const flood = await reader.loadFloodPack();
-    expect(flood.bounds).toEqual(SEASIDE_BOUNDS);
+    expect(flood.bounds).toEqual(FIXTURE_BOUNDS);
     expect(flood.zones?.zones).toMatchObject([{ id: "synthetic-flood", hazard: "flood" }]);
     expect(flood.waterways?.features).toMatchObject([{
-      id: "synthetic-creek", geometry: { coordinates: [[SEASIDE_BOUNDS[0], 45.99], [-123.90, 45.99]] },
+      id: "synthetic-creek", geometry: { coordinates: [[FIXTURE_BOUNDS[0], 45.99], [-123.90, 45.99]] },
     }]);
     expect(flood.graph?.nodes.length).toBeGreaterThan(1);
     await writeFile(join(outDir, "waterways.geojson"), "{}");
@@ -516,7 +529,7 @@ describe("synthetic pack builds", () => {
       offer: expect.stringContaining(`build scripts and source-input details for pack version ${packVersion} at ${releaseUrl}`),
     };
     expect(file).toMatchObject({ ...notice, class: "S", sourceId });
-    expect(file?.offer).not.toContain("`seaside-base.pmtiles`");
+    expect(file?.offer).not.toContain("`basemap.pmtiles`");
     expect(manifest.sources.find(({ id }) => id === sourceId)).toMatchObject(notice);
     expect((await json(join(outDir, path)))._license).toMatchObject(notice);
     const attribution = await json(join(outDir, "attribution.json"));
@@ -780,6 +793,17 @@ describe("synthetic pack builds", () => {
     await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow("zones.geojson has an invalid disclaimerSet for its origin");
   });
 
+  it.each([["dogami-o1319", "wadnr"], ["wadnr-ds22", "dogami"]])(
+    "LAW-1: rejects source ID %s whose %s origin declares another agency's disclaimerSet",
+    async (id, origin) => {
+      await editInput("sources.json", ({ inputs }) => {
+        Object.assign(inputs["safe-points.geojson"], { id, origin });
+      });
+      await expect(buildPack({ inputDir, outDir, builtAt }))
+        .rejects.toThrow("safe-points.geojson source ID names a different agency than its disclaimerSet");
+    },
+  );
+
   it("uses placeholder attribution for a key-only Washington test source", async () => {
     await editInput("sources.json", ({ inputs }) => {
       Object.assign(inputs["zones.geojson"], { origin: "wadnr", attributionKey: "test.wa.source" });
@@ -849,7 +873,25 @@ describe("synthetic pack builds", () => {
     await expect(buildPack({ inputDir, outDir })).rejects.toThrow(/DOGAMI data found without/);
   });
 
-  it.each(["seaside-base.pmtiles", "topo.pmtiles"])("rejects declared DOGAMI layers in OSM-origin %s", async (path) => {
+  it("rejects an origin:other ODbL-1.0 input with a nested DOGAMI reference (A13)", async () => {
+    const path = "waterways.geojson";
+    await editInput("sources.json", (data) => {
+      data.inputs[path] = {
+        ...data.inputs["ways.geojson"], id: "third-party-odbl-waterways", origin: "other",
+        dataset: "Third-party ODbL waterways", license: "ODbL-1.0",
+        pinnedUrl: "https://example.invalid/20261203/" + path,
+      };
+    });
+    await writeFile(join(inputDir, path), JSON.stringify({
+      type: "FeatureCollection", features: [{
+        type: "Feature", id: "creek-1", properties: { links: [{ ref: "dogami-assembly-1" }] },
+        geometry: { type: "LineString", coordinates: [[-123.95, 45.99], [-123.90, 45.99]] },
+      }],
+    }));
+    await expect(buildPack({ inputDir, outDir })).rejects.toThrow(/waterways\.geojson.*DOGAMI cross-reference/);
+  });
+
+  it.each(["basemap.pmtiles", "topo.pmtiles"])("rejects declared DOGAMI layers in OSM-origin %s", async (path) => {
     await editInput("sources.json", (data) => {
       data.inputs[path].origin = "osm";
       data.inputs[path].layers.push("dogami-tsunami");
@@ -862,8 +904,8 @@ describe("synthetic pack builds", () => {
 
   it.each([
     ["ways.geojson", "https://download.geofabrik.de/north-america/us/oregon-latest.osm.pbf"],
-    ["seaside-base.pmtiles", "https://build.protomaps.com/latest.pmtiles"],
-    ["seaside-base.pmtiles", "https://build.protomaps.com/oregon.pmtiles"],
+    ["basemap.pmtiles", "https://build.protomaps.com/latest.pmtiles"],
+    ["basemap.pmtiles", "https://build.protomaps.com/oregon.pmtiles"],
   ])("rejects undated or mutable URLs for %s", async (path, pinnedUrl) => {
     await editInput("sources.json", (data) => { data.inputs[path].pinnedUrl = pinnedUrl; });
     await expect(buildPack({ inputDir, outDir })).rejects.toThrow(/requires a pinned source URL/);
@@ -871,7 +913,7 @@ describe("synthetic pack builds", () => {
 
   it("records dates and separately hashes prepared inputs and pinned upstream archives", async () => {
     await editInput("sources.json", (data) => {
-      data.inputs["seaside-base.pmtiles"].pinnedUrl = "https://build.protomaps.com/20261203.pmtiles";
+      data.inputs["basemap.pmtiles"].pinnedUrl = "https://build.protomaps.com/20261203.pmtiles";
       Object.assign(data.inputs["ways.geojson"], {
         pinnedUrl: "https://download.geofabrik.de/north-america/us/oregon-261203.osm.pbf",
         archivePath: "archives/oregon-261203.osm.pbf", archiveSha256: "a".repeat(64), archiveBytes: 500_123,
@@ -930,15 +972,15 @@ describe("synthetic pack builds", () => {
   });
 
   it("removes trimmed basemap and its WorldCover and ODbL credits from shipped metadata", async () => {
-    await truncate(join(inputDir, "seaside-base.pmtiles"), PACK_BUDGET_BYTES);
+    await truncate(join(inputDir, "basemap.pmtiles"), PACK_BUDGET_BYTES);
     const { manifest, report, auditDir } = await buildPack({ inputDir, outDir, builtAt });
-    expect(report.trimmed).toMatchObject([{ path: "seaside-base.pmtiles" }]);
+    expect(report.trimmed).toMatchObject([{ path: "basemap.pmtiles" }]);
     const attribution = await json(join(outDir, "attribution.json"));
     expect(attribution.sources).toEqual(JSON.parse(JSON.stringify(manifest.attribution)));
     for (const entries of [manifest.sources, manifest.attribution!, attribution.sources, report.attribution]) {
       expect(entries.map(({ id }: { id: string }) => id)).not.toContain("synthetic-basemap");
       expect(entries.map(({ id }: { id: string }) => id)).not.toContain("esa-worldcover");
-      expect(JSON.stringify(entries)).not.toContain("seaside-base.pmtiles");
+      expect(JSON.stringify(entries)).not.toContain("basemap.pmtiles");
     }
     expect(manifest.files.find(({ path }) => path === "attribution.json")).toMatchObject({ class: "S" });
     expect(manifest.files.find(({ path }) => path === "graph.json")?.offer).toContain("graph.json");
@@ -967,7 +1009,7 @@ describe("synthetic pack builds", () => {
     const { manifest } = await buildPack({ inputDir, outDir, builtAt });
     expect(manifest.files.find((file) => file.path === path)?.landcoverDetected).toBe(false);
     expect(manifest.attribution?.find(({ id }) => id === "esa-worldcover")?.files)
-      .toEqual(["seaside-base.pmtiles (landcover layer)"]);
+      .toEqual(["basemap.pmtiles (landcover layer)"]);
   });
 
   it.each([["6/9", "6 and 9"], ["6, 9, and 12", "6, 9, and 12"]])(
@@ -994,7 +1036,7 @@ describe("synthetic pack builds", () => {
 
 it.skipIf(!seasideGoldenInput)("matches the prepared Seaside pre-change golden manifest apart from disclaimerSet", { timeout: 0 }, async () => {
   const { manifest } = await buildPack({
-    inputDir: seasideGoldenInput!, outDir, builtAt, packId: "seaside-or", bounds: SEASIDE_BOUNDS, distribution: "local",
+    inputDir: seasideGoldenInput!, outDir, builtAt, packId: "seaside-or", bounds: FIXTURE_BOUNDS, distribution: "local",
   });
   expect(manifest.sources.filter(({ disclaimerSet }) => disclaimerSet === "dogami-or").map(({ id }) => id))
     .toEqual(["dogami-otgc1-zones", "dogami-o1319-assembly", "dogami-o1502-routes", "dogami-otgc1-wave-arrival"]);
@@ -1032,7 +1074,7 @@ describe("build-side signing and device trust", () => {
     const wrong = createEd25519Verifier(await loadTrustedPackKeys([wrongKey]));
     await expect(createPackReader(source(outDir), { verifySignature: wrong }).readManifest())
       .rejects.toMatchObject({ reason: "invalid" });
-    expect(await readFile(join(outDir, "seaside-base.pmtiles"))).toEqual(await readFile(join(inputDir, "seaside-base.pmtiles")));
+    expect(await readFile(join(outDir, "basemap.pmtiles"))).toEqual(await readFile(join(inputDir, "basemap.pmtiles")));
     const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
     const { manifest } = signed;
     for (const changed of [

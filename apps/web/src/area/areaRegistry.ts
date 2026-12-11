@@ -1,5 +1,7 @@
 import {
+  getSourceProfile,
   haversineDistance,
+  usStateName,
   type AreaIndexPlace,
   type DisclaimerSet,
   type LngLat,
@@ -42,8 +44,8 @@ export interface AreaFixMatchResult {
 }
 
 export interface AreaSemanticsPresentation {
-  readonly zoneSemantics: ZoneSemantics;
-  readonly disclaimerSet: DisclaimerSet;
+  readonly zoneSemantics: ZoneSemantics | "unknown";
+  readonly disclaimerSet: DisclaimerSet | undefined;
   readonly zoneLabelKey: string;
   readonly zoneLabel: string;
   readonly hazardAreaLabel: string;
@@ -56,11 +58,6 @@ export interface Tier2MarkerPresentation {
   readonly approximateLocationLine?: string;
   readonly attribution?: string;
 }
-
-const STATE_FULL_NAME: Readonly<Record<CatalogArea["state"], string>> = {
-  OR: "Oregon",
-  WA: "Washington",
-};
 
 function isValidSource(value: unknown): value is AreaChoiceSource {
   return value === "detected" || value === "chosen" || value === "demo";
@@ -133,7 +130,7 @@ function parseV2(raw: string | null): StoredAreaChoiceV2 | null {
 
 /**
  * Read `evacup.area.v2`, or migrate a legacy `evacup.area.v1` stored choice via
- * `area.lineage` (e.g. `seaside-or` -> `or-<hash>`). Never stores coordinates.
+ * `area.lineage` (e.g. `<legacy-pack-id>` -> `<state>-<hash>`). Never stores coordinates.
  */
 export function readOrMigrateAreaChoice(
   areas: readonly CatalogArea[],
@@ -203,7 +200,7 @@ export function catalogPlaceOptions(areas: readonly CatalogArea[]): CatalogPlace
   const options: CatalogPlaceOption[] = [];
 
   for (const area of areas) {
-    const stateName = STATE_FULL_NAME[area.state] ?? area.state;
+    const stateName = usStateName(area.state) ?? area.state;
     const subline = t("area.downloads.partOfAreaMap", { areaName: area.name });
     for (const place of area.pickablePlaces) {
       if (seenPlaceIds.has(place.placeId)) continue;
@@ -331,31 +328,77 @@ export function matchAreaForFix(
 }
 
 /**
- * WA vs OR zone-semantics and disclaimer presentation rules.
- * WA areas use "modeled flooding area" / "tsunami hazard area" (never "evacuation zone")
- * and disable the green outside-hazard tint.
+ * Agency zone-semantics and disclaimer presentation rules backed by core
+ * `SOURCE_PROFILES`. Fails closed to a neutral hazard presentation with green
+ * tint off if an unknown or mismatched profile is ever passed (never falls back
+ * to DOGAMI).
  */
 export function areaSemanticsPresentation(
   area: Pick<CatalogArea, "zoneSemantics" | "disclaimerSet">,
 ): AreaSemanticsPresentation {
-  if (area.zoneSemantics === "modeled-inundation" || area.disclaimerSet === "wadnr-wa") {
+  const profile = getSourceProfile(area.disclaimerSet);
+  if (profile && profile.zoneSemantics === area.zoneSemantics) {
+    if (profile.zoneSemantics === "modeled-inundation") {
+      return {
+        zoneSemantics: profile.zoneSemantics,
+        disclaimerSet: area.disclaimerSet,
+        zoneLabelKey: "wa.zoneSemantics.modeled-inundation",
+        zoneLabel: "Modeled flooding area",
+        hazardAreaLabel: "Tsunami hazard area",
+        showOutsideHazardGreenTint: profile.showOutsideHazardGreenTint,
+      };
+    }
     return {
-      zoneSemantics: "modeled-inundation",
-      disclaimerSet: "wadnr-wa",
-      zoneLabelKey: "wa.zoneSemantics.modeled-inundation",
-      zoneLabel: "Modeled flooding area",
-      hazardAreaLabel: "Tsunami hazard area",
-      showOutsideHazardGreenTint: false,
+      zoneSemantics: profile.zoneSemantics,
+      disclaimerSet: area.disclaimerSet,
+      zoneLabelKey: "zoneLegendHazard",
+      zoneLabel: t("zoneLegendHazard"),
+      hazardAreaLabel: t("zoneLegendHazard"),
+      showOutsideHazardGreenTint: profile.showOutsideHazardGreenTint,
     };
   }
   return {
-    zoneSemantics: "evacuation-zone",
-    disclaimerSet: "dogami-or",
+    zoneSemantics: "unknown",
+    disclaimerSet: undefined,
     zoneLabelKey: "zoneLegendHazard",
-    zoneLabel: t("zoneLegendHazard"),
-    hazardAreaLabel: t("zoneLegendHazard"),
-    showOutsideHazardGreenTint: true,
+    zoneLabel: "Tsunami hazard area",
+    hazardAreaLabel: "Tsunami hazard area",
+    showOutsideHazardGreenTint: false,
   };
+}
+
+type SemanticsFields = { readonly zoneSemantics?: ZoneSemantics; readonly disclaimerSet?: DisclaimerSet };
+
+/**
+ * The ONE resolved zone presentation for the active area, shared by the legend,
+ * the map zone layers (green outside-hazard tint) and navigation.
+ *
+ * - Pack values win over catalog values field by field (as before).
+ * - Any Washington signal from either the pack or the catalog entry
+ *   (`modeled-inundation` semantics or the `wadnr-wa` profile) normalizes to WA
+ *   semantics, as 3bc5b92 did: e.g. a WA catalog area whose pack declares
+ *   `dogami-or` but omits zone semantics is WA, never Oregon's green tint.
+ * - Otherwise the agency profile rules apply (areaSemanticsPresentation), which
+ *   fail closed to the neutral presentation (green tint off).
+ * - Neither source says anything: undefined (legacy pack defaults).
+ */
+export function resolveAreaSemantics(
+  pack: SemanticsFields | undefined,
+  catalog: SemanticsFields | undefined,
+): AreaSemanticsPresentation | undefined {
+  const zoneSemantics = pack?.zoneSemantics ?? catalog?.zoneSemantics;
+  const disclaimerSet = pack?.disclaimerSet ?? catalog?.disclaimerSet;
+  if (!zoneSemantics && !disclaimerSet) return undefined;
+  const waSignal = [pack, catalog].some(
+    (s) => s?.zoneSemantics === "modeled-inundation" || s?.disclaimerSet === "wadnr-wa",
+  );
+  if (waSignal) {
+    return areaSemanticsPresentation({ zoneSemantics: "modeled-inundation", disclaimerSet: "wadnr-wa" });
+  }
+  return areaSemanticsPresentation({
+    zoneSemantics: zoneSemantics ?? "evacuation-zone",
+    disclaimerSet: disclaimerSet ?? "dogami-or",
+  });
 }
 
 /**

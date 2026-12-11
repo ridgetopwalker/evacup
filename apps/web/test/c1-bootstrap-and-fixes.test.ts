@@ -552,13 +552,17 @@ describe("B1 production bootstrap, M4 pack switching/delete, m5 unknown areaId, 
     expect(tier2Layer).toBeTruthy();
     expect(tier1Layer.paint?.["circle-color"]).not.toBe(tier2Layer.paint?.["circle-color"]);
 
-    // 4. Point card: tier-2 shows Approximate location. + WA attribution (never DOGAMI).
+    // 4. Point card: tier-2 shows Approximate location. (never DOGAMI). "wa-t2" has no
+    // source-ID point profile, so its free-text pack attribution is NOT promoted to a
+    // source line (LAW-1: only Lawyer-controlled profile text goes on the card; the
+    // attribution stays in credits/About).
     const points = await waAdapter.listPoints();
     const t2Point = points.find((p) => p.id === "wa-t2")!;
     const card = pointCardHtml(t2Point, "0.2 mi east");
     expect(card).toContain('data-point-tier="tier-2"');
     expect(card).toContain("Approximate location.");
-    expect(card).toContain("Washington DNR, Tsunami Evacuation, Ocean Park and Vicinity (2014)");
+    expect(card).not.toContain("data-point-source");
+    expect(card).not.toContain("Washington DNR, Tsunami Evacuation, Ocean Park and Vicinity (2014)");
     expect(card).not.toContain("DOGAMI");
   });
 });

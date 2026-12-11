@@ -30,8 +30,8 @@
     },
     {
       "path": "attribution.json",
-      "sha256": "f70d14a393033d3c314a837bd54e305809b51f3a5f73cdb3564c00f2cd573998",
-      "bytes": 3001
+      "sha256": "b0d2a6eea657638ba65f8998f6f05c7975011082e823e261f0e5676af1ee8e75",
+      "bytes": 3007
     },
     {
       "path": "basemap.pmtiles",

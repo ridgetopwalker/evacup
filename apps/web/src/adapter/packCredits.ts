@@ -1,5 +1,7 @@
 import {
   createPackReader,
+  SOURCE_PROFILES,
+  sourceProfileForCreditSource,
   type DisclaimerSet,
   type PackManifest,
   type PackSignatureVerifier,
@@ -32,6 +34,9 @@ export interface PackAttributionSourceJson {
   note?: string;
   paragraphs?: string[];
   upstream?: string;
+  disclaimerSet?: DisclaimerSet;
+  /** Read from an attribution.json NOT verified against the manifest: plain text, no agency profile. */
+  unverified?: boolean;
 }
 
 export interface ResolvedPackCredits {
@@ -56,15 +61,21 @@ function asStringList(value: unknown): string[] {
   return value.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => v.trim());
 }
 
-function headingFor(id: string | undefined): string | undefined {
+const AGENCY_HEADINGS: ReadonlySet<string> = new Set(Object.values(SOURCE_PROFILES).map((p) => p.creditHeading));
+
+function headingFor(id: string | undefined, disclaimerSet?: DisclaimerSet): string | undefined {
+  if (!id && !disclaimerSet) return undefined;
+  const profile = sourceProfileForCreditSource(id, disclaimerSet);
+  if (profile) return profile.profile.creditHeading;
+  return nonAgencyHeadingFor(id);
+}
+
+/** Headings for non-agency credit sources (map, elevation, land cover, alerts, EvacUp). */
+function nonAgencyHeadingFor(id: string | undefined): string | undefined {
   if (!id) return undefined;
   if (id.startsWith("osm") || id.startsWith("protomaps")) return "Map and routing data";
   if (id === "elevation" || id === "usgs" || id === "noaa" || id.startsWith("dem-") || id.startsWith("topo-")) return "Elevation";
   if (id === "esa-worldcover" || id === "landcover") return "Land cover";
-  if (id === "dogami" || id.startsWith("dogami-")) return "Tsunami evacuation data";
-  if (id === "wadnr" || id.startsWith("wadnr-") || id.startsWith("wa-") || id === "published-local" || id.startsWith("published-local-")) {
-    return "Tsunami hazard data";
-  }
   if (id === "alerts" || id === "nws" || id === "ntwc") return "Alerts and weather";
   if (id === "pack-metadata") return "EvacUp";
   return undefined;
@@ -82,9 +93,22 @@ function sectionFromSource(raw: PackAttributionSourceJson): PackCreditSection | 
     paragraphs,
     urls,
   };
-  const heading = raw.heading ?? headingFor(raw.id);
+  if (raw.unverified) {
+    // Unverified attribution.json text: plain and unattributed. No agency profile, no
+    // agency heading (derived or copied), and the note is never quoted (credits.ts).
+    const plainHeading = raw.heading && !AGENCY_HEADINGS.has(raw.heading) ? raw.heading : nonAgencyHeadingFor(raw.id);
+    if (plainHeading) section.heading = plainHeading;
+    if (raw.note) section.fineprint = raw.note;
+    section.unverified = true;
+    return section;
+  }
+  const heading = raw.heading ?? headingFor(raw.id, raw.disclaimerSet);
   if (heading) section.heading = heading;
   if (raw.note) section.fineprint = raw.note;
+  // Per-section agency profile (from this section's own source ID / metadata), so a
+  // mixed-source pack never applies one source's disclaimer rules to another.
+  const profile = raw.id || raw.disclaimerSet ? sourceProfileForCreditSource(raw.id, raw.disclaimerSet) : undefined;
+  if (profile) section.disclaimerSet = profile.id;
   return section;
 }
 
@@ -117,6 +141,7 @@ function parseAttributionFile(raw: unknown): PackAttributionFile {
 }
 
 function fallbackFromManifest(manifest: PackManifest): PackAttributionSourceJson[] {
+  const byId = new Map((manifest.sources ?? []).map((s) => [s.id, s]));
   const fromAttr = (manifest.attribution ?? []).map((s) => ({
     id: s.id,
     attribution: s.attribution,
@@ -125,6 +150,7 @@ function fallbackFromManifest(manifest: PackManifest): PackAttributionSourceJson
     offer: s.offer,
     note: s.disclaimer,
     files: [...(s.files ?? [])],
+    disclaimerSet: byId.get(s.id)?.disclaimerSet,
   }));
   if (fromAttr.length) return fromAttr;
   return (manifest.sources ?? []).map((s) => ({
@@ -134,6 +160,7 @@ function fallbackFromManifest(manifest: PackManifest): PackAttributionSourceJson
     licenseUrl: s.licenseUrl,
     offer: s.offer,
     note: s.disclaimer,
+    disclaimerSet: s.disclaimerSet,
   }));
 }
 
@@ -144,19 +171,71 @@ function mapMarkFrom(file: PackAttributionFile, sources: PackAttributionSourceJs
   return "";
 }
 
-/** Read optional attribution.json from the pack; fall back to manifest.attribution / sources. */
-export async function loadPackAttribution(pack: PackSource): Promise<unknown | undefined> {
-  try {
-    const bytes = await pack.getBytes("attribution.json");
-    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
-  } catch {
-    return undefined;
-  }
+/** Optional attribution.json contents, and whether its bytes match the manifest's file entry. */
+export interface PackAttributionLoad {
+  readonly data?: unknown;
+  /** True only when the manifest lists attribution.json and the bytes match its size and SHA-256. */
+  readonly verified: boolean;
 }
 
-export function resolvePackCredits(manifest: PackManifest, attributionFile?: unknown): ResolvedPackCredits {
-  const file = parseAttributionFile(attributionFile);
-  const sources = file.sources?.length ? file.sources : fallbackFromManifest(manifest);
+/** True when `manifest` lists attribution.json and `bytes` match that entry's size and SHA-256. */
+async function attributionBytesVerified(manifest: PackManifest, bytes: Uint8Array): Promise<boolean> {
+  const entry = (manifest.files ?? []).find((f) => f.path === "attribution.json");
+  if (!entry || typeof entry.sha256 !== "string" || bytes.byteLength !== entry.bytes) return false;
+  const digest = await crypto.subtle.digest("SHA-256", Uint8Array.from(bytes));
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return hex === entry.sha256.toLowerCase();
+}
+
+/**
+ * Read optional attribution.json from the pack and check its bytes against the
+ * manifest's file list. Credits fall back to manifest.attribution / sources without it.
+ */
+export async function loadPackAttribution(pack: PackSource, manifest: PackManifest): Promise<PackAttributionLoad> {
+  let bytes: Uint8Array;
+  let data: unknown;
+  try {
+    bytes = await pack.getBytes("attribution.json");
+    data = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+  } catch {
+    return { verified: false };
+  }
+  const verified = await attributionBytesVerified(manifest, bytes).catch(() => false);
+  return { data, verified };
+}
+
+/**
+ * Resolves About credits. Sections from a VERIFIED attribution.json take their agency
+ * profile (heading, quote rule) from their own ID and the manifest source with that ID.
+ * An unverified or unlisted attribution.json never does: sources the manifest profiles
+ * use the manifest's own credits, and the file's other sections are plain text.
+ */
+export function resolvePackCredits(manifest: PackManifest, attribution?: PackAttributionLoad): ResolvedPackCredits {
+  const file = parseAttributionFile(attribution?.data);
+  const manifestById = new Map((manifest.sources ?? []).map((s) => [s.id, s]));
+  let sources: PackAttributionSourceJson[];
+  if (!file.sources?.length) {
+    sources = fallbackFromManifest(manifest);
+  } else if (attribution?.verified) {
+    // Verified attribution.json sections take their source metadata (disclaimerSet)
+    // from the manifest source with the same ID.
+    sources = file.sources.map((s) => {
+      const disclaimerSet = s.id ? manifestById.get(s.id)?.disclaimerSet : undefined;
+      return disclaimerSet ? { ...s, disclaimerSet } : s;
+    });
+  } else {
+    const profiled = fallbackFromManifest(manifest).filter((s) => sourceProfileForCreditSource(s.id, s.disclaimerSet));
+    const profiledById = new Map(profiled.map((s) => [s.id, s]));
+    const used = new Set<string | undefined>();
+    sources = file.sources.flatMap((s): PackAttributionSourceJson[] => {
+      const fromManifest = s.id ? profiledById.get(s.id) : undefined;
+      if (!fromManifest) return [{ ...s, disclaimerSet: undefined, unverified: true }];
+      if (used.has(s.id)) return [];
+      used.add(s.id);
+      return [fromManifest];
+    });
+    sources.push(...profiled.filter((s) => !used.has(s.id)));
+  }
   const sections = sources.map(sectionFromSource).filter((s): s is PackCreditSection => Boolean(s));
   return {
     regionName: file.displayName ?? manifest.region,
@@ -192,7 +271,7 @@ export interface AreaCreditsEntry {
   readonly syntheticNote?: string;
 }
 
-function detectDisclaimerSet(manifest: PackManifest): DisclaimerSet | undefined {
+export function detectDisclaimerSet(manifest: PackManifest): DisclaimerSet | undefined {
   for (const s of manifest.sources ?? []) {
     if (s.disclaimerSet) return s.disclaimerSet;
   }
@@ -224,7 +303,7 @@ export async function loadDownloadedAreasCredits(
     try {
       const reader = createPackReader(source, { verifySignature, allowUnsigned: false });
       const manifest = await reader.readManifest();
-      const attribution = await loadPackAttribution(source);
+      const attribution = await loadPackAttribution(source, manifest);
       const resolved = resolvePackCredits(manifest, attribution);
       const meta = metaByAreaId?.get(entry.areaId);
       result.push({

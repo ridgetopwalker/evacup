@@ -35,7 +35,7 @@ import type { NavToast } from "./screens/nav";
 import { distanceDirectionText, sortNearestFirst } from "./tabs/pointsFix";
 import { coordinates, createLocationSource, type DeviceFix, type LocationStatus } from "./location/locationSource";
 import { areaCopy } from "./area/areaCopy";
-import { areaSemanticsPresentation, createMultiAreaState, type AreaSemanticsPresentation } from "./area/areaRegistry";
+import { createMultiAreaState, resolveAreaSemantics, type AreaSemanticsPresentation } from "./area/areaRegistry";
 import { createAreaState, sameArea, type AreaOption, type AreaPack, type AreaState, type SelectedArea } from "./area/areaState";
 import { areaPickerScreen, areaResults, areaSuggestionHtml, closeLocationInstructions, homeAreaHtml, mapAreaHtml, mapLocateHtml, navAreaSuggestion, showLocationInstructions } from "./area/areaUi";
 import { createDownloadSession, downloadedAreasScreen, mountDownloadManager, type CatalogDownloadItem, type DownloadManagerHandle, type DownloadSession } from "./area/downloadsUi";
@@ -531,13 +531,28 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
   function activeAreaSemantics(layers?: MapLayerData): AreaSemanticsPresentation | undefined {
     const selectedId = area?.selected()?.packId;
     const catEntry = selectedId ? opts?.areaCatalog?.find((a) => a.areaId === selectedId) : undefined;
-    const zoneSemantics = layers?.zoneSemantics ?? catEntry?.zoneSemantics;
-    const disclaimerSet = layers?.disclaimerSet ?? catEntry?.disclaimerSet;
-    if (!zoneSemantics && !disclaimerSet) return undefined;
-    return areaSemanticsPresentation({
-      zoneSemantics: zoneSemantics ?? (disclaimerSet === "wadnr-wa" ? "modeled-inundation" : "evacuation-zone"),
-      disclaimerSet: disclaimerSet ?? (zoneSemantics === "modeled-inundation" ? "wadnr-wa" : "dogami-or"),
-    });
+    return resolveAreaSemantics(layers, catEntry);
+  }
+
+  /**
+   * Resolves the active area's zone presentation once and attaches it to the layer
+   * data, so the legend, the map zone layers (green tint) and nav all use the same
+   * result, including the neutral fail-closed one. Only a resolved agency profile is
+   * written back to the layer's zoneSemantics/disclaimerSet fields.
+   */
+  function withAreaSemantics(layers: MapLayerData): { layers: MapLayerData; semantics?: AreaSemanticsPresentation } {
+    const semantics = activeAreaSemantics(layers);
+    if (!semantics) return { layers };
+    return {
+      semantics,
+      layers: {
+        ...layers,
+        zonePresentation: semantics,
+        ...(semantics.zoneSemantics !== "unknown" && semantics.disclaimerSet
+          ? { zoneSemantics: semantics.zoneSemantics, disclaimerSet: semantics.disclaimerSet }
+          : {}),
+      },
+    };
   }
 
   const isThenable = (value: unknown): value is PromiseLike<unknown> =>
@@ -1037,21 +1052,26 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
       : createAreaState(pack);
     let redirectedToArea = false;
     if (!area.selected()) {
+      // No active area: a stale navigation session always ends here.
       if (isNavActive()) {
         endNavSession();
         clearNavigationWatch();
         activeRoute = null;
         activeRouteHasFix = false;
       }
-      if (route.name !== "area" && route.name !== "areas") {
-        redirectedToArea = true;
-        history.replaceState(null, "", `#/area${scenarioQuery(route.scenario, false)}`);
-        route = { ...route, name: "area", practice: false, from: undefined };
-      }
-      if (!requiredGuard && route.name === "area") {
-        history.pushState(null, "", location.href);
-        requiredGuard = true;
-        window.addEventListener("popstate", guardArea);
+      // Redirect to the area picker only when there is something to pick. With no
+      // options (e.g. the #/no-data fallback with no pack loaded) stay on the route.
+      if (area.options.length > 0) {
+        if (route.name !== "area" && route.name !== "areas") {
+          redirectedToArea = true;
+          history.replaceState(null, "", `#/area${scenarioQuery(route.scenario, false)}`);
+          route = { ...route, name: "area", practice: false, from: undefined };
+        }
+        if (!requiredGuard && route.name === "area") {
+          history.pushState(null, "", location.href);
+          requiredGuard = true;
+          window.addEventListener("popstate", guardArea);
+        }
       }
     }
     if (import.meta.env.VITE_TEST_TOOLS === "1" && currentRoute?.name !== route.name) tools?.screenChanged();
@@ -1198,15 +1218,9 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
       }
       case "map": {
         alert = reconciledAlert ?? await getAlert();
-        layerData = await core.getMapLayers();
-        const mapSemantics = activeAreaSemantics(layerData);
-        if (mapSemantics) {
-          layerData = {
-            ...layerData,
-            zoneSemantics: mapSemantics.zoneSemantics,
-            disclaimerSet: mapSemantics.disclaimerSet,
-          };
-        }
+        const resolvedMap = withAreaSemantics(await core.getMapLayers());
+        layerData = resolvedMap.layers;
+        const mapSemantics = resolvedMap.semantics;
         if (locationSource.current()?.status === "outside" && !browseOutside) {
           layerData = { ...layerData, safePoints: { type: "FeatureCollection", features: [] } };
         } else {
@@ -1352,15 +1366,9 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
           activeRoute = routeView;
           setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
         }
-        layerData = await core.getMapLayers();
-        const navSemantics = activeAreaSemantics(layerData);
-        if (navSemantics) {
-          layerData = {
-            ...layerData,
-            zoneSemantics: navSemantics.zoneSemantics,
-            disclaimerSet: navSemantics.disclaimerSet,
-          };
-        }
+        const resolvedNav = withAreaSemantics(await core.getMapLayers());
+        layerData = resolvedNav.layers;
+        const navSemantics = resolvedNav.semantics;
         weather = await core.getWeather();
         const desktop = route.desktop || window.innerWidth >= desktopMin;
         const pack = await core.getMapPack();
@@ -1786,7 +1794,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
     const screenMapEl = root.querySelector<HTMLElement>("[data-map-screen]");
     if (screenMapEl) {
       try {
-        const layers = layerData ?? (await core.getMapLayers());
+        const layers = layerData ?? withAreaSemantics(await core.getMapLayers()).layers;
         if (seq !== renderSeq || destroyed) return;
         const nearest = locationSource.current()?.status === "outside" ? undefined : await core.getNearestPoint(routingStart());
         if (seq !== renderSeq || destroyed) return;

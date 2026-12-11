@@ -23,14 +23,21 @@ import {
 import { tier2PointPresentation } from "../area/areaRegistry";
 import { officialSourceLabel } from "./sourceLabel";
 import { arrivalWindowInfo, DISTANT_WINDOW_MINUTES, presentDistantTsunami, presentFlashFlood } from "./floodDistant";
-import { loadPackAttribution, packSizeLabel, resolvePackCredits, type ResolvedPackCredits } from "./packCredits";
+import {
+  detectDisclaimerSet,
+  loadPackAttribution,
+  packSizeLabel,
+  resolvePackCredits,
+  type ResolvedPackCredits,
+} from "./packCredits";
 import { centerOfBounds, packViewBounds, type PackBounds } from "./packGeo";
 import { packSizePaths } from "./packAssets";
 import { ALERT_POLLER_STUB, PACK_BUILDER_STUB, WEATHER_STUB } from "./stubs";
 import { formatPtAsOf } from "../ui/time";
-import { MOCK_DECISIONS, MOCK_PACK } from "./mockData";
+import { parseCustomPoints } from "./customPoints";
+import { decisionTemplate } from "./decisionTemplates";
+import { officialPointLinesFor, type OfficialPointLines } from "./pointSourceLines";
 import { browserStore, readBoolean, readJson, type KeyValueStore } from "./storage";
-import { parseCustomPoints } from "./mockAdapter";
 import type {
   AlertDetailView,
   DecisionLevel,
@@ -89,17 +96,39 @@ export interface CoreAdapterOptions {
 }
 
 
+/**
+ * Formats the detail string for an official assembly area row from its merged
+ * source-ID / tier-2 lines (officialPointLinesFor).
+ */
 function officialPointDetail(
-  point: Pick<SafePoint, "tier" | "kind" | "attribution">,
+  lines: OfficialPointLines | undefined,
+  tier: SafePoint["tier"],
   credits: Pick<ResolvedPackCredits, "syntheticNote">,
 ): string {
-  const tier2 = tier2PointPresentation(point);
-  const base = t("officialSafePoint");
-  if (tier2.distinctMarker) {
-    return tier2.attribution ? `${base}. ${tier2.attribution}` : base;
+  // Do not show the raw pack kind slug (e.g. "assembly-area"). Source/agency lines
+  // are keyed strictly by source ID, with no DOGAMI fallback for unknown or synthetic
+  // sources. pointCard.ts strips these lines from the detail and shows each once in
+  // its own card row.
+  //
+  // Status copy (Lawyer item 4, 2026-12-10): a point with no source profile (a
+  // profile always supplies a source line) that is tier 1, or that has no tier-2
+  // notice at all, is never called "Official". It shows "Assembly area. Source not
+  // confirmed. Check with local officials.", followed only by the approximate-
+  // location line its kind adds, if any. No sample-pack note is appended: a pack's
+  // syntheticNote can come from unverified attribution, so it is not proof of a sample.
+  const hasProfile = Boolean(lines?.sourceLine);
+  if (!hasProfile && (tier === 1 || !lines)) {
+    return [t("unconfirmedSourcePoint"), lines?.approximateLine].filter(Boolean).join(" ");
   }
-  if (credits.syntheticNote) return `${base}. ${t("fromSamplePack")}.`;
-  return `${base}. ${t("dogamiSourceLine")}`;
+  // From here on, lines is set: a profiled point, or a tier-2 point with no profile.
+  const resolved = lines as OfficialPointLines;
+  const base = `${t("officialSafePoint")}.`;
+  if (credits.syntheticNote && !resolved.sourceLine) {
+    return [base, resolved.approximateLine, `${t("fromSamplePack")}.`].filter(Boolean).join(" ");
+  }
+  return [base, resolved.approximateLine, resolved.sourceLine, resolved.agencyLine]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** Licence and notice files listed in the pack manifest (full texts shown in About). */
@@ -280,7 +309,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const safePoints = await reader.loadSafePoints();
       const graph = await reader.loadGraph();
       const areaNames = await reader.loadAreaNames();
-      const attribution = await loadPackAttribution(opts.pack);
+      const attribution = await loadPackAttribution(opts.pack, manifest);
       const credits = resolvePackCredits(manifest, attribution);
       const zoneList = [...zones.zones];
       const bounds = packViewBounds(manifest, [
@@ -580,7 +609,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         };
       }
       const templateKey = level;
-      const template = MOCK_DECISIONS[templateKey as Exclude<ScenarioId, "flash-flood" | "distant" | "safe">] ?? MOCK_DECISIONS["go-now"];
+      const template = decisionTemplate(templateKey as Exclude<ScenarioId, "flash-flood" | "distant" | "safe">);
       // Decision copy uses the nearest walk for context without changing the navigation session.
       const decisionRoute = callOpts?.location && outside(await loadPack(), callOpts.location)
         ? undefined : await defaultWalkRoute(callOpts?.location);
@@ -793,21 +822,30 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
 
     async listPoints(): Promise<EvacPoint[]> {
       const pack = await loadPack();
+      const sourcesById = new Map(pack.manifest.sources.map((s) => [s.id, s]));
       const official: EvacPoint[] = [];
       for (const p of pack.safePoints) {
         if (p.kind === "ves") continue; // plan: no planned or unbuilt vertical-evacuation structures
         const status = await zoneStatusAt(p.coordinates);
+        const manifestSource = sourcesById.get(p.sourceId);
+        const lines = officialPointLinesFor(p, manifestSource);
         official.push({
           id: p.id,
           name: p.name ?? p.id,
           kind: "official",
           inZone: status === "inside",
-          detail: officialPointDetail(p, pack.credits),
+          detail: officialPointDetail(lines, p.tier, pack.credits),
           location: p.coordinates,
           ...(p.tier !== undefined ? { tier: p.tier } : {}),
           pointKind: p.kind,
           ...(p.attribution !== undefined ? { attribution: p.attribution } : {}),
           ...(p.insideModeledHazard !== undefined ? { insideModeledHazard: p.insideModeledHazard } : {}),
+          sourceId: p.sourceId,
+          ...(manifestSource?.disclaimerSet ? { sourceDisclaimerSet: manifestSource.disclaimerSet } : {}),
+          ...(manifestSource?.zoneSemantics ? { sourceZoneSemantics: manifestSource.zoneSemantics } : {}),
+          ...(lines?.sourceLine ? { sourceLine: lines.sourceLine } : {}),
+          ...(lines?.approximateLine ? { approximateLine: lines.approximateLine } : {}),
+          ...(lines?.agencyLine ? { agencyLine: lines.agencyLine } : {}),
         });
       }
       const storedCustom = parseCustomPoints(readJson(store, POINTS_KEY));
@@ -845,7 +883,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
 
     async getMapPack(): Promise<MapPackStatus> {
       const pack = await loadPack();
-      const auto = readBoolean(store, AUTO_DL_KEY, MOCK_PACK.autoDownloadOnAlert);
+      const auto = readBoolean(store, AUTO_DL_KEY, true);
       return {
         name: pack.packId,
         regionName: pack.credits.regionName,
@@ -859,6 +897,8 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         nonAffiliation: pack.credits.nonAffiliation,
         contact: pack.credits.contact,
         syntheticNote: pack.credits.syntheticNote,
+        disclaimerSet: detectDisclaimerSet(pack.manifest),
+        ...(pack.zoneSemantics ? { zoneSemantics: pack.zoneSemantics } : {}),
       };
     },
 

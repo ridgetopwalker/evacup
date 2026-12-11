@@ -76,7 +76,7 @@
       "pinnedUrl": "https://example.invalid/2026-12-03/elevation.json",
       "archivePath": "fixtures/pack-builder/elevation.json"
     },
-    "seaside-base.pmtiles": {
+    "basemap.pmtiles": {
       "id": "synthetic-basemap",
       "dataset": "SYNTHETIC basemap byte stream",
       "version": "2026-12-03-demo",
@@ -85,8 +85,8 @@
       "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
       "attribution": "EvacUp original synthetic basemap byte stream",
       "retrievedAt": "2026-12-03T00:00:00Z",
-      "pinnedUrl": "https://example.invalid/2026-12-03/seaside-base.pmtiles",
-      "archivePath": "fixtures/pack-builder/seaside-base.pmtiles",
+      "pinnedUrl": "https://example.invalid/2026-12-03/basemap.pmtiles",
+      "archivePath": "fixtures/pack-builder/basemap.pmtiles",
       "layers": [
         "roads",
         "water",

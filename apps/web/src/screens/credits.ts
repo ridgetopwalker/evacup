@@ -1,6 +1,7 @@
+import { getSourceProfile, type DisclaimerSet, type ZoneSemantics } from "@evacup/core";
 import { t } from "../i18n/en";
 import type { AreaCreditsEntry } from "../adapter/packCredits";
-import type { MapPackStatus } from "../adapter/types";
+import type { MapPackStatus, PackCreditSection } from "../adapter/types";
 import { esc } from "../ui/html";
 import { backHeader, phoneShell, type FrameOpts } from "./shell";
 import { TEST_BUILD_BANNER_TEXT } from "../ui/testBanner";
@@ -25,21 +26,43 @@ function urlsHtml(urls: string[] | undefined): string {
 }
 
 
-/** Show a DOGAMI disclaimer as DOGAMI's own words. WA/non-DOGAMI disclaimers stay unprefixed. */
-function areaFineprint(fineprint: string | undefined, isWa = false): string {
+/**
+ * Whether an area lets an unprofiled (legacy) section's DOGAMI disclaimer be quoted:
+ * not for WA areas (WA profile or modeled-inundation semantics), as in 3bc5b92.
+ */
+function areaAllowsLegacyQuote(disclaimerSet?: DisclaimerSet, zoneSemantics?: ZoneSemantics): boolean {
+  if (zoneSemantics === "modeled-inundation") return false;
+  const profile = getSourceProfile(disclaimerSet);
+  return profile ? profile.prefixAgencyDisclaimer : true;
+}
+
+/**
+ * Show a DOGAMI disclaimer as DOGAMI's own words, decided PER SECTION:
+ * - a section with its own agency profile is quoted only when that profile enables prefixing;
+ * - a section with no profile (legacy pack, no disclaimerSet) keeps 3bc5b92's rule: quoted when
+ *   it names DOGAMI, unless the area is a WA area.
+ * - a section read from an unverified attribution.json is never quoted.
+ * Everything else stays unprefixed.
+ */
+function areaFineprint(s: PackCreditSection, legacyQuoteAllowed: boolean): string {
+  const fineprint = s.fineprint;
   if (!fineprint) return "";
-  if (isWa || !/dogami/i.test(fineprint)) {
-    return `<p class="fineprint" data-area-disclaimer>${esc(fineprint)}</p>`;
+  const profile = s.unverified ? undefined : getSourceProfile(s.disclaimerSet);
+  const quote = !s.unverified
+    && /dogami/i.test(fineprint)
+    && (profile ? profile.prefixAgencyDisclaimer : legacyQuoteAllowed);
+  if (quote) {
+    return `<p class="fineprint" data-dogami-disclaimer>${esc(`DOGAMI: "${fineprint}"`)}</p>`;
   }
-  return `<p class="fineprint" data-dogami-disclaimer>${esc(`DOGAMI: "${fineprint}"`)}</p>`;
+  return `<p class="fineprint" data-area-disclaimer>${esc(fineprint)}</p>`;
 }
 
 function downloadedAreaCreditsHtml(entries: readonly AreaCreditsEntry[]): string {
   return entries
     .map((entry) => {
-      const isWa = entry.disclaimerSet === "wadnr-wa" || entry.zoneSemantics === "modeled-inundation";
+      const legacyQuote = areaAllowsLegacyQuote(entry.disclaimerSet, entry.zoneSemantics);
       const sections = entry.credits
-        .map((s) => section(s.heading, s.paragraphs, urlsHtml(s.urls) + areaFineprint(s.fineprint, isWa)))
+        .map((s) => section(s.heading, s.paragraphs, urlsHtml(s.urls) + areaFineprint(s, legacyQuote)))
         .join("");
       return `<section class="credits-area-block" data-area-credits="${esc(entry.areaId)}"${
         entry.disclaimerSet ? ` data-disclaimer-set="${esc(entry.disclaimerSet)}"` : ""
@@ -60,11 +83,12 @@ export function aboutScreen(
   const activePackIncluded = Boolean(
     pack && downloadedAreaCredits?.some((entry) => entry.areaId === pack.name),
   );
+  const activeLegacyQuote = areaAllowsLegacyQuote(pack?.disclaimerSet, pack?.zoneSemantics);
   const activePackSections =
     !activePackIncluded && pack?.credits?.length
       ? pack.credits
           .map((s) =>
-            section(s.heading, s.paragraphs, urlsHtml(s.urls) + areaFineprint(s.fineprint)),
+            section(s.heading, s.paragraphs, urlsHtml(s.urls) + areaFineprint(s, activeLegacyQuote)),
           )
           .join("")
       : "";

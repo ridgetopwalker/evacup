@@ -77,7 +77,7 @@ export function outsideAreaText(region: string): string {
   return noticeCopy.outsideArea.replace("{region}", region);
 }
 
-/** "Seaside, Oregon" -> "Seaside": the place part of the loaded pack's region name. */
+/** Returns the place part of the loaded pack's region name (e.g. "Town, State" -> "Town"). */
 export function demoPlaceName(region: string): string {
   return region.split(",")[0].trim() || region;
 }

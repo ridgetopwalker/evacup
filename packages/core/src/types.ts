@@ -8,6 +8,7 @@
  * field is readonly because parsed data is treated as immutable.
  */
 import type { AreaNames } from "./area-names.js";
+import type { DisclaimerSet } from "./source-profiles.js";
 
 // Geometry
 
@@ -307,7 +308,7 @@ export interface PackLicenseMetadata {
   readonly assemblyLimitsKeys?: readonly string[];
 }
 
-export type DisclaimerSet = "dogami-or" | "wadnr-wa";
+export type { DisclaimerSet };
 export type ZoneSemantics = "evacuation-zone" | "modeled-inundation";
 
 /** Where a prepared input came from: path, pinned download URL and hashes. */

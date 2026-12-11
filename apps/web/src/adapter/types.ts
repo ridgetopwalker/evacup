@@ -1,4 +1,5 @@
 import type { AreaPack } from "../area/areaState";
+import type { AreaSemanticsPresentation } from "../area/areaRegistry";
 import type { RoutingGraph } from "@evacup/core";
 import type {
   Decision,
@@ -212,10 +213,32 @@ export interface EvacPoint {
   inZone?: boolean;
   detail: string;
   location?: LngLat;
+  /** Pack tier for official points (2 = published local point with a distinct marker). */
   tier?: 1 | 2;
+  /** Pack point kind for official points, e.g. assembly area (drives the tier-2 presentation). */
   pointKind?: SafePoint["kind"];
+  /** Pack-provided point attribution. Never shown as a point source or agency line (credits/About only). */
   attribution?: string;
+  /** Pack flag: the point lies inside a modeled hazard area. */
   insideModeledHazard?: boolean;
+  /** Pack source identifier used to look up Lawyer-cleared source/agency lines (never by state). */
+  sourceId?: string;
+  /**
+   * The matched manifest source's disclaimerSet and zone semantics (source evidence only,
+   * never shown). A card rebuilt without line fields re-checks them so conflicting
+   * evidence stays neutral there too.
+   */
+  sourceDisclaimerSet?: DisclaimerSet;
+  sourceZoneSemantics?: ZoneSemantics;
+  /**
+   * Source line: the Lawyer-cleared source-ID profile line, only when every source
+   * signal agrees. Omitted for unknown, conflicting and synthetic sources.
+   */
+  sourceLine?: string;
+  /** Approximate-location notice (brochure profile line, or the tier-2 notice). */
+  approximateLine?: string;
+  /** Agency non-endorsement line when required by the point's source profile. */
+  agencyLine?: string;
 }
 
 export interface PackCreditSection {
@@ -223,6 +246,13 @@ export interface PackCreditSection {
   paragraphs: string[];
   urls?: string[];
   fineprint?: string;
+  /** This section's own agency profile, from its source ID or source metadata (never the pack's). */
+  disclaimerSet?: DisclaimerSet;
+  /**
+   * True when the text comes from an attribution.json whose bytes were not verified against
+   * the manifest: shown as plain text, never with an agency heading or quoted as an agency's words.
+   */
+  unverified?: boolean;
 }
 
 export interface MapPackStatus {
@@ -242,6 +272,9 @@ export interface MapPackStatus {
   nonAffiliation?: string;
   contact?: string;
   syntheticNote?: string;
+  disclaimerSet?: DisclaimerSet;
+  /** The pack's effective zone semantics (zones first, then manifest sources), as on the map. */
+  zoneSemantics?: ZoneSemantics;
 }
 
 /** One licence or notice file shipped in the pack (THIRD-PARTY-NOTICES, LICENSE, font OFL). */
@@ -302,6 +335,12 @@ export interface MapLayerData {
   bounds: readonly [west: number, south: number, east: number, north: number];
   zoneSemantics?: ZoneSemantics;
   disclaimerSet?: DisclaimerSet;
+  /**
+   * The app's one resolved zone presentation (resolveAreaSemantics), set by the app
+   * shell so the map zone layers use exactly what the legend and nav use, including
+   * the neutral fail-closed result. Adapters never set it.
+   */
+  zonePresentation?: AreaSemanticsPresentation;
 }
 
 export interface EvacCoreAdapter {

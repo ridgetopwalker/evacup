@@ -1,5 +1,7 @@
 """Washington DNR / WGS Digital Data Series 22 pack input preparation (Chunk A2).
 
+SPECIAL CASE: DOGAMI / WA DNR source adapter (Washington DNR DS-22 data format).
+
 Implements writer brief §3 A2:
 - L29 (Cascadia M9.0 L1) -> zones with ``tsunamiSource: "local"``.
 - L28 (Alaska M9.2) -> zones with ``tsunamiSource: "distant"``. L28 MUST come

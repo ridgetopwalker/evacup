@@ -155,6 +155,16 @@ describe("walk-time calibration", () => {
     expect(formatWalkTimeCalibration(report)).toContain(routes.licenseUrl);
   });
 
+  it("advises an official regional dataset for a synthetic reference even when reference.name is set (A13)", async () => {
+    const input = await uphillInput();
+    const report = calibrateWalkTime({
+      ...input,
+      reference: { ...input.reference, source: "synthetic", name: "Named Synthetic Run" },
+    });
+    expect(report.recommendation).toContain("an official regional dataset");
+    expect(report.recommendation).not.toContain("Named Synthetic Run");
+  });
+
   it("rejects out-of-zone starts, mismatched comparison keys and unknown closure IDs", async () => {
     const input = await uphillInput();
     expect(() => calibrateWalkTime({
