@@ -34,6 +34,8 @@ const WA_L26_SOURCE_LINE = t("waL26SourceLine");
 const WA_BROCHURE_SOURCE_LINE = t("waBrochureOceanPark2014SourceLine");
 const WA_BROCHURE_APPROX_LINE = t("waBrochureOceanPark2014ApproximateLine");
 const WA_AGENCY_LINE = t("waDnrAgencyLine");
+// Lawyer item 4 (2026-12-10): tier-1 point with a conflicting, unknown or missing source.
+const UNCONFIRMED_LINE = "Assembly area. Source not confirmed. Check with local officials.";
 const OCEAN_PARK_ATTRIBUTION = "Washington DNR, Tsunami Evacuation, Ocean Park and Vicinity (2014)";
 
 function buildPack(sources: PackManifest["sources"], safePoints: SafePoint[]) {
@@ -236,7 +238,7 @@ describe("WWD-34a merge: one source-ID keyed code path for official point lines,
     const listed = await adapter.listPoints();
 
     const unknown = listed.find((p) => p.id === "mystery-point-1")!;
-    expect(unknown.detail).toBe("Official assembly area.");
+    expect(unknown.detail).toBe(UNCONFIRMED_LINE);
     expect(unknown.sourceLine).toBeUndefined();
     expect(unknown.approximateLine).toBeUndefined();
     expect(unknown.agencyLine).toBeUndefined();
@@ -322,7 +324,7 @@ describe("WWD-34a merge: one source-ID keyed code path for official point lines,
 
     for (const id of ["wa-unknown-1", "o1319-asm-77"]) {
       const p = listed.find((x) => x.id === id)!;
-      expect(p.detail).toBe("Official assembly area.");
+      expect(p.detail).toBe(UNCONFIRMED_LINE);
       expect(p.sourceLine).toBeUndefined();
       expect(p.agencyLine).toBeUndefined();
       const row = listHost.querySelector<HTMLElement>(`[data-point-row="${id}"]`)!;
@@ -426,10 +428,10 @@ describe("WWD-34a merge: one source-ID keyed code path for official point lines,
       expect(text).not.toMatch(WA_TEXT);
     };
 
-    // Tier 1 conflicts: exactly "Official assembly area." everywhere.
+    // Tier 1 conflicts: exactly the Lawyer-cleared unconfirmed-source line everywhere (Lawyer item 4, 2026-12-10).
     for (const id of ["wadnr-l26-21", "op-9", "wadnr-l26-22"]) {
       const p = listed.find((x) => x.id === id)!;
-      expect(p.detail).toBe("Official assembly area.");
+      expect(p.detail).toBe(UNCONFIRMED_LINE);
       expect(p.sourceLine).toBeUndefined();
       expect(p.approximateLine).toBeUndefined();
       expect(p.agencyLine).toBeUndefined();
@@ -536,5 +538,120 @@ describe("WWD-34a merge: one source-ID keyed code path for official point lines,
     expect(waBlock.getAttribute("data-disclaimer-set")).toBe("wadnr-wa");
     expect(waBlock.querySelector("[data-area-disclaimer]")?.textContent).toBe(waFineprint);
     expect(waBlock.textContent ?? "").not.toMatch(/dogami/i);
+  });
+  it("Lawyer item 4: tier-1 points with a conflicting, unknown or missing source show the unconfirmed-source line and never \"Official\"; tier-2 and DOGAMI are unchanged", async () => {
+    const adapter = buildPack(
+      [
+        // Conflicting: dogami-* source ID whose manifest entry declares wadnr-wa.
+        {
+          id: "dogami-conflict",
+          dataset: "Conflicting dataset",
+          version: "1",
+          license: "Public Domain",
+          attribution: "Agency X",
+          disclaimerSet: "wadnr-wa",
+          zoneSemantics: "modeled-inundation",
+        },
+        // Unknown: a source ID with no point-source profile.
+        {
+          id: "unknown-agency",
+          dataset: "Unknown dataset",
+          version: "1",
+          license: "Public Domain",
+          attribution: "Unknown Agency",
+        },
+        {
+          id: "wadnr-unprofiled",
+          dataset: "Unprofiled dataset",
+          version: "1",
+          license: "Public Domain",
+          attribution: "Unprofiled Agency",
+        },
+        // Control: every signal agrees on DOGAMI.
+        {
+          id: "dogami-o-13-19",
+          dataset: "DOGAMI O-13-19",
+          version: "1",
+          license: "Public Domain",
+          attribution: "DOGAMI",
+          disclaimerSet: "dogami-or",
+          zoneSemantics: "evacuation-zone",
+        },
+      ],
+      [
+        { id: "law4-conflict", name: "Conflict area", kind: "assembly-area", sourceId: "dogami-conflict", tier: 1, coordinates: [-124.04, 46.33] },
+        { id: "law4-unknown", name: "Unknown area", kind: "assembly-area", sourceId: "unknown-agency", tier: 1, coordinates: [-124.04, 46.335] },
+        // Missing source profile: a WA-style source ID that no point-source profile covers.
+        { id: "law4-missing", name: "No-profile area", kind: "assembly-area", sourceId: "wadnr-unprofiled", tier: 1, coordinates: [-124.04, 46.34] },
+        // Tier 2 with an unknown source: unchanged.
+        { id: "law4-local", name: "Local area", kind: "published-local-assembly-area", sourceId: "unknown-agency", tier: 2, coordinates: [-124.05, 46.36] },
+        // Oregon DOGAMI control: unchanged.
+        { id: "o1319-asm-9", name: "Oregon area", kind: "assembly-area", sourceId: "dogami-o-13-19", tier: 1, coordinates: [-124.04, 46.37] },
+      ],
+    );
+    const listed = await adapter.listPoints();
+    const listHost = document.createElement("div");
+    listHost.innerHTML = pointsScreen(listed, { frame: false, mockPill: false });
+
+    // The word "Official" must not appear (the line's own "officials" is allowed).
+    const NOT_OFFICIAL = /\bofficial\b/i;
+    for (const id of ["law4-conflict", "law4-unknown", "law4-missing"]) {
+      const p = listed.find((x) => x.id === id)!;
+      expect(p.detail).toBe(UNCONFIRMED_LINE);
+      expect(p.detail).not.toMatch(NOT_OFFICIAL);
+      expect(p.sourceLine).toBeUndefined();
+      expect(p.approximateLine).toBeUndefined();
+      expect(p.agencyLine).toBeUndefined();
+      const row = listHost.querySelector<HTMLElement>(`[data-point-row="${id}"]`)!;
+      expect(row.textContent ?? "").toContain(UNCONFIRMED_LINE);
+      expect(row.textContent ?? "").not.toContain("Official assembly area");
+      const card = renderCard(p);
+      expect(card.querySelector("[data-point-detail]")?.textContent).toBe(UNCONFIRMED_LINE);
+      expect(card.textContent ?? "").not.toMatch(NOT_OFFICIAL);
+      expect(card.getAttribute("aria-label") ?? "").toContain(UNCONFIRMED_LINE);
+      expect(card.getAttribute("aria-label") ?? "").not.toMatch(NOT_OFFICIAL);
+      expect(card.textContent ?? "").not.toMatch(/dogami|washington|dnr|ocean park/i);
+    }
+
+    // Tier 2 with no profile: unchanged ("Approximate location." plus its tier-2 marker).
+    const local = listed.find((x) => x.id === "law4-local")!;
+    expect(local.detail).toBe("Official assembly area. Approximate location.");
+    expect(local.approximateLine).toBe("Approximate location.");
+    expect(local.detail).not.toContain("Source not confirmed");
+    const localCard = renderCard(local);
+    expect(localCard.getAttribute("data-point-tier")).toBe("tier-2");
+    expect(localCard.querySelector("[data-point-approx]")?.textContent).toBe("Approximate location.");
+
+    // Oregon DOGAMI control: keeps its DOGAMI source line, and never the unconfirmed-source line.
+    const oregon = listed.find((x) => x.id === "o1319-asm-9")!;
+    expect(oregon.detail).toBe(`Official assembly area. ${DOGAMI_LINE}`);
+    expect(oregon.sourceLine).toBe(DOGAMI_LINE);
+    expect(oregon.detail).not.toContain("Source not confirmed");
+    const oregonCard = renderCard(oregon);
+    expect(oregonCard.querySelector("[data-point-source]")?.textContent).toBe(DOGAMI_LINE);
+    expect(oregonCard.textContent ?? "").not.toContain("Source not confirmed");
+
+    // Oregon pack's verbatim DOGAMI agency line (About) is unchanged: still quoted as DOGAMI's own words.
+    const fineprint = "DOGAMI disclaimer text for the Lawyer item 4 test.";
+    const about = document.createElement("div");
+    about.innerHTML = aboutScreen({ frame: false, mockPill: false }, "#/more", {
+      name: "or-111111111111",
+      regionName: "Test Oregon area",
+      sizeLabel: "",
+      statusText: "",
+      detail: "",
+      autoDownloadOnAlert: false,
+      mapAttribution: "",
+      credits: [{ heading: "Tsunami evacuation data", paragraphs: ["DOGAMI"], fineprint }],
+      disclaimerSet: "dogami-or",
+    });
+    expect(about.querySelector("[data-dogami-disclaimer]")?.textContent).toBe(`DOGAMI: "${fineprint}"`);
+
+    // A point whose source ID has no manifest entry at all never reaches the UI: the pack reader fails closed.
+    const missing = buildPack(
+      [{ id: "unknown-agency", dataset: "Unknown dataset", version: "1", license: "Public Domain", attribution: "Unknown Agency" }],
+      [{ id: "law4-orphan", name: "Orphan area", kind: "assembly-area", sourceId: "not-in-manifest", tier: 1, coordinates: [-124.04, 46.34] }],
+    );
+    await expect(missing.listPoints()).rejects.toThrow("Unknown safe point source");
   });
 });

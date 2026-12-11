@@ -96,6 +96,8 @@ export const en = {
   continueToHighGround: "Continue to high ground.",
   highGround: "High ground",
   officialSafePoint: "Official assembly area",
+  // Lawyer-cleared (2026-12-10, item 4): tier-1 point with a conflicting, unknown or missing source.
+  unconfirmedSourcePoint: "Assembly area. Source not confirmed. Check with local officials.",
   fromSamplePack: "from the synthetic sample pack",
   packUnsigned: "Unsigned synthetic sample",
   packVerified: "Signed pack verified",

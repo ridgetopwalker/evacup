@@ -112,7 +112,9 @@ function officialPointDetail(
   if (credits.syntheticNote && !lines?.sourceLine) {
     return [base, lines?.approximateLine, `${t("fromSamplePack")}.`].filter(Boolean).join(" ");
   }
-  if (!lines) return base;
+  // No profile and no tier-2 notice (tier 1 with a conflicting, unknown or missing
+  // source): "official" is not claimed for an unconfirmed source.
+  if (!lines) return t("unconfirmedSourcePoint");
   return [base, lines.approximateLine, lines.sourceLine, lines.agencyLine]
     .filter(Boolean)
     .join(" ");

@@ -277,7 +277,7 @@ describe("A9 + Lawyer 2026-12-07 ruling: WA source lines keyed by source ID with
     const listed = await adapter.listPoints();
     expect(listed).toHaveLength(2);
     for (const point of listed) {
-      expect(point.detail).toBe("Official assembly area.");
+      expect(point.detail).toBe("Assembly area. Source not confirmed. Check with local officials.");
       expect(point.sourceLine).toBeUndefined();
       expect(point.agencyLine).toBeUndefined();
       expect(point.approximateLine).toBeUndefined();
