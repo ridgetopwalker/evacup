@@ -102,28 +102,31 @@ export interface CoreAdapterOptions {
  */
 function officialPointDetail(
   lines: OfficialPointLines | undefined,
+  tier: SafePoint["tier"],
   credits: Pick<ResolvedPackCredits, "syntheticNote">,
 ): string {
-  // Do not show the raw pack kind slug (e.g. "assembly-area"). A point with a source
-  // profile or a tier-2 notice is labelled "Official assembly area."; a tier-1 point
-  // with no profile (conflicting, unknown or missing source) is labelled only
-  // "Assembly area. Source not confirmed. Check with local officials." (Lawyer
-  // item 4, 2026-12-10). Source/agency lines are keyed strictly by source ID,
-  // with no DOGAMI fallback for unknown or synthetic sources. pointCard.ts strips
-  // these lines from the detail and shows each once in its own card row.
-  // Checked before the sample-pack branch: a pack's syntheticNote (which can come
-  // from unverified attribution text) never brings back "Official" for an
-  // unprofiled tier-1 point; it only appends the sample-pack note.
-  if (!lines) {
-    return [t("unconfirmedSourcePoint"), credits.syntheticNote ? `${t("fromSamplePack")}.` : undefined]
-      .filter(Boolean)
-      .join(" ");
+  // Do not show the raw pack kind slug (e.g. "assembly-area"). Source/agency lines
+  // are keyed strictly by source ID, with no DOGAMI fallback for unknown or synthetic
+  // sources. pointCard.ts strips these lines from the detail and shows each once in
+  // its own card row.
+  //
+  // Status copy (Lawyer item 4, 2026-12-10): a point with no source profile (a
+  // profile always supplies a source line) that is tier 1, or that has no tier-2
+  // notice at all, is never called "Official". It shows "Assembly area. Source not
+  // confirmed. Check with local officials.", followed only by the approximate-
+  // location line its kind adds, if any. No sample-pack note is appended: a pack's
+  // syntheticNote can come from unverified attribution, so it is not proof of a sample.
+  const hasProfile = Boolean(lines?.sourceLine);
+  if (!hasProfile && (tier === 1 || !lines)) {
+    return [t("unconfirmedSourcePoint"), lines?.approximateLine].filter(Boolean).join(" ");
   }
+  // From here on, lines is set: a profiled point, or a tier-2 point with no profile.
+  const resolved = lines as OfficialPointLines;
   const base = `${t("officialSafePoint")}.`;
-  if (credits.syntheticNote && !lines.sourceLine) {
-    return [base, lines.approximateLine, `${t("fromSamplePack")}.`].filter(Boolean).join(" ");
+  if (credits.syntheticNote && !resolved.sourceLine) {
+    return [base, resolved.approximateLine, `${t("fromSamplePack")}.`].filter(Boolean).join(" ");
   }
-  return [base, lines.approximateLine, lines.sourceLine, lines.agencyLine]
+  return [base, resolved.approximateLine, resolved.sourceLine, resolved.agencyLine]
     .filter(Boolean)
     .join(" ");
 }
@@ -831,7 +834,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           name: p.name ?? p.id,
           kind: "official",
           inZone: status === "inside",
-          detail: officialPointDetail(lines, pack.credits),
+          detail: officialPointDetail(lines, p.tier, pack.credits),
           location: p.coordinates,
           ...(p.tier !== undefined ? { tier: p.tier } : {}),
           pointKind: p.kind,

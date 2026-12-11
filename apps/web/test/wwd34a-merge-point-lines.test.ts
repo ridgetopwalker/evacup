@@ -656,9 +656,9 @@ describe("WWD-34a merge: one source-ID keyed code path for official point lines,
     );
     await expect(missing.listPoints()).rejects.toThrow("Unknown safe point source");
   });
-  it("LAW4-1: a pack sample-pack note (unverified attribution) never brings back \"Official\" for an unprofiled tier-1 point", async () => {
+  it("LAW4-1 / LAW4B-1: a pack sample-pack note (unverified attribution) neither brings back \"Official\" nor adds a suffix for an unprofiled tier-1 point", async () => {
     const NOT_OFFICIAL = /\bofficial\b/i;
-    const EXPECTED = `${UNCONFIRMED_LINE} from the synthetic sample pack.`;
+    const EXPECTED = UNCONFIRMED_LINE;
     const adapter = buildPack(
       [
         {
@@ -681,6 +681,8 @@ describe("WWD-34a merge: one source-ID keyed code path for official point lines,
       [
         { id: "law4b-unknown", name: "Unknown area", kind: "assembly-area", sourceId: "unknown-agency", tier: 1, coordinates: [-124.04, 46.335] },
         { id: "law4b-local", name: "Local area", kind: "published-local-assembly-area", sourceId: "unknown-agency", tier: 2, coordinates: [-124.05, 46.36] },
+        // Conflicting metadata: explicit tier 1 with the published-local kind (which adds the approximate line).
+        { id: "law4c-t1-local", name: "Tier-1 local area", kind: "published-local-assembly-area", sourceId: "unknown-agency", tier: 1, coordinates: [-124.05, 46.365] },
         { id: "o1319-asm-11", name: "Oregon area", kind: "assembly-area", sourceId: "dogami-o-13-19", tier: 1, coordinates: [-124.04, 46.37] },
       ],
       // Not listed in the manifest, so unverified; it still sets the pack's syntheticNote.
@@ -699,6 +701,19 @@ describe("WWD-34a merge: one source-ID keyed code path for official point lines,
     expect(card.querySelector("[data-point-detail]")?.textContent).toBe(EXPECTED);
     expect(card.getAttribute("aria-label")).toBe(`Unknown area. ${EXPECTED}`);
     expect(card.textContent ?? "").not.toMatch(NOT_OFFICIAL);
+
+    // LAW4-1: explicit tier 1 + published-local kind + no profile: cleared sentence, then the kind's approximate line.
+    const t1Local = listed.find((x) => x.id === "law4c-t1-local")!;
+    expect(t1Local.detail).toBe(`${UNCONFIRMED_LINE} Approximate location.`);
+    expect(t1Local.approximateLine).toBe("Approximate location.");
+    const t1Row = listHost.querySelector<HTMLElement>('[data-point-row="law4c-t1-local"]')!;
+    expect(t1Row.querySelector(".point-row-detail")?.textContent).toBe(`${UNCONFIRMED_LINE} Approximate location.`);
+    expect(t1Row.textContent ?? "").not.toMatch(NOT_OFFICIAL);
+    const t1Card = renderCard(t1Local);
+    expect(t1Card.querySelector("[data-point-detail]")?.textContent).toBe(UNCONFIRMED_LINE);
+    expect(t1Card.querySelector("[data-point-approx]")?.textContent).toBe("Approximate location.");
+    expect(t1Card.getAttribute("aria-label")).toBe(`Tier-1 local area. ${UNCONFIRMED_LINE} Approximate location.`);
+    expect(t1Card.textContent ?? "").not.toMatch(NOT_OFFICIAL);
 
     // Unchanged: tier-2 keeps its sample-pack copy and marker; DOGAMI keeps its source line.
     const local = listed.find((x) => x.id === "law4b-local")!;

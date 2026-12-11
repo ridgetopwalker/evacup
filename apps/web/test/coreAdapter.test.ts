@@ -140,7 +140,8 @@ describe("core-backed UI adapter", () => {
     expect(ids).toContain("assembly");
     expect(ids).toContain("high-end");
     expect(ids).not.toContain("tower");
-    expect(pts[0]?.detail).toMatch(/from the synthetic sample pack/);
+    // Lawyer item 4: an unprofiled tier-1 point gets the cleared sentence only (no sample suffix).
+    expect(pts[0]?.detail).toBe("Assembly area. Source not confirmed. Check with local officials.");
   });
 
   it("custom points stay in the local store", async () => {
