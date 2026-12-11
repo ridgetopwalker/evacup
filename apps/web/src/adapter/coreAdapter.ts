@@ -104,17 +104,25 @@ function officialPointDetail(
   lines: OfficialPointLines | undefined,
   credits: Pick<ResolvedPackCredits, "syntheticNote">,
 ): string {
-  // Do not show the raw pack kind slug (e.g. "assembly-area"). The label is already
-  // "Official assembly area". Source/agency lines are keyed strictly by source ID,
+  // Do not show the raw pack kind slug (e.g. "assembly-area"). A point with a source
+  // profile or a tier-2 notice is labelled "Official assembly area."; a tier-1 point
+  // with no profile (conflicting, unknown or missing source) is labelled only
+  // "Assembly area. Source not confirmed. Check with local officials." (Lawyer
+  // item 4, 2026-12-10). Source/agency lines are keyed strictly by source ID,
   // with no DOGAMI fallback for unknown or synthetic sources. pointCard.ts strips
   // these lines from the detail and shows each once in its own card row.
-  const base = `${t("officialSafePoint")}.`;
-  if (credits.syntheticNote && !lines?.sourceLine) {
-    return [base, lines?.approximateLine, `${t("fromSamplePack")}.`].filter(Boolean).join(" ");
+  // Checked before the sample-pack branch: a pack's syntheticNote (which can come
+  // from unverified attribution text) never brings back "Official" for an
+  // unprofiled tier-1 point; it only appends the sample-pack note.
+  if (!lines) {
+    return [t("unconfirmedSourcePoint"), credits.syntheticNote ? `${t("fromSamplePack")}.` : undefined]
+      .filter(Boolean)
+      .join(" ");
   }
-  // No profile and no tier-2 notice (tier 1 with a conflicting, unknown or missing
-  // source): "official" is not claimed for an unconfirmed source.
-  if (!lines) return t("unconfirmedSourcePoint");
+  const base = `${t("officialSafePoint")}.`;
+  if (credits.syntheticNote && !lines.sourceLine) {
+    return [base, lines.approximateLine, `${t("fromSamplePack")}.`].filter(Boolean).join(" ");
+  }
   return [base, lines.approximateLine, lines.sourceLine, lines.agencyLine]
     .filter(Boolean)
     .join(" ");

@@ -38,7 +38,8 @@ const WA_AGENCY_LINE = t("waDnrAgencyLine");
 const UNCONFIRMED_LINE = "Assembly area. Source not confirmed. Check with local officials.";
 const OCEAN_PARK_ATTRIBUTION = "Washington DNR, Tsunami Evacuation, Ocean Park and Vicinity (2014)";
 
-function buildPack(sources: PackManifest["sources"], safePoints: SafePoint[]) {
+/** `unlisted` files are added to the pack but not to the manifest (unverified, e.g. attribution.json). */
+function buildPack(sources: PackManifest["sources"], safePoints: SafePoint[], unlisted: Record<string, unknown> = {}) {
   const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
   const files: Record<string, Uint8Array> = {
     "zones.json": encode({ zones: [] }),
@@ -70,6 +71,7 @@ function buildPack(sources: PackManifest["sources"], safePoints: SafePoint[]) {
     signature: { algorithm: "Ed25519", keyId: "unsigned", value: "" },
   };
   files["manifest.json"] = encode(manifest);
+  for (const [p, value] of Object.entries(unlisted)) files[p] = encode(value);
   return createCoreAdapter({
     pack: memoryPackSource(files),
     alerts: alertFixtures,
@@ -603,8 +605,8 @@ describe("WWD-34a merge: one source-ID keyed code path for official point lines,
       expect(p.approximateLine).toBeUndefined();
       expect(p.agencyLine).toBeUndefined();
       const row = listHost.querySelector<HTMLElement>(`[data-point-row="${id}"]`)!;
-      expect(row.textContent ?? "").toContain(UNCONFIRMED_LINE);
-      expect(row.textContent ?? "").not.toContain("Official assembly area");
+      expect(row.querySelector(".point-row-detail")?.textContent).toBe(UNCONFIRMED_LINE);
+      expect(row.textContent ?? "").not.toMatch(NOT_OFFICIAL);
       const card = renderCard(p);
       expect(card.querySelector("[data-point-detail]")?.textContent).toBe(UNCONFIRMED_LINE);
       expect(card.textContent ?? "").not.toMatch(NOT_OFFICIAL);
@@ -653,5 +655,55 @@ describe("WWD-34a merge: one source-ID keyed code path for official point lines,
       [{ id: "law4-orphan", name: "Orphan area", kind: "assembly-area", sourceId: "not-in-manifest", tier: 1, coordinates: [-124.04, 46.34] }],
     );
     await expect(missing.listPoints()).rejects.toThrow("Unknown safe point source");
+  });
+  it("LAW4-1: a pack sample-pack note (unverified attribution) never brings back \"Official\" for an unprofiled tier-1 point", async () => {
+    const NOT_OFFICIAL = /\bofficial\b/i;
+    const EXPECTED = `${UNCONFIRMED_LINE} from the synthetic sample pack.`;
+    const adapter = buildPack(
+      [
+        {
+          id: "unknown-agency",
+          dataset: "Unknown dataset",
+          version: "1",
+          license: "Public Domain",
+          attribution: "Unknown Agency",
+        },
+        {
+          id: "dogami-o-13-19",
+          dataset: "DOGAMI O-13-19",
+          version: "1",
+          license: "Public Domain",
+          attribution: "DOGAMI",
+          disclaimerSet: "dogami-or",
+          zoneSemantics: "evacuation-zone",
+        },
+      ],
+      [
+        { id: "law4b-unknown", name: "Unknown area", kind: "assembly-area", sourceId: "unknown-agency", tier: 1, coordinates: [-124.04, 46.335] },
+        { id: "law4b-local", name: "Local area", kind: "published-local-assembly-area", sourceId: "unknown-agency", tier: 2, coordinates: [-124.05, 46.36] },
+        { id: "o1319-asm-11", name: "Oregon area", kind: "assembly-area", sourceId: "dogami-o-13-19", tier: 1, coordinates: [-124.04, 46.37] },
+      ],
+      // Not listed in the manifest, so unverified; it still sets the pack's syntheticNote.
+      { "attribution.json": { syntheticNote: "Synthetic sample pack (test)." } },
+    );
+    const listed = await adapter.listPoints();
+    const listHost = document.createElement("div");
+    listHost.innerHTML = pointsScreen(listed, { frame: false, mockPill: false });
+
+    const p = listed.find((x) => x.id === "law4b-unknown")!;
+    expect(p.detail).toBe(EXPECTED);
+    const row = listHost.querySelector<HTMLElement>('[data-point-row="law4b-unknown"]')!;
+    expect(row.querySelector(".point-row-detail")?.textContent).toBe(EXPECTED);
+    expect(row.textContent ?? "").not.toMatch(NOT_OFFICIAL);
+    const card = renderCard(p);
+    expect(card.querySelector("[data-point-detail]")?.textContent).toBe(EXPECTED);
+    expect(card.getAttribute("aria-label")).toBe(`Unknown area. ${EXPECTED}`);
+    expect(card.textContent ?? "").not.toMatch(NOT_OFFICIAL);
+
+    // Unchanged: tier-2 keeps its sample-pack copy and marker; DOGAMI keeps its source line.
+    const local = listed.find((x) => x.id === "law4b-local")!;
+    expect(local.detail).toBe("Official assembly area. Approximate location. from the synthetic sample pack.");
+    const oregon = listed.find((x) => x.id === "o1319-asm-11")!;
+    expect(oregon.detail).toBe(`Official assembly area. ${DOGAMI_LINE}`);
   });
 });
