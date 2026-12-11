@@ -1,4 +1,5 @@
 import type { LowLyingState, ScenarioId } from "./adapter/types";
+import { testToolsEnabled } from "./testing/testBuild";
 
 export type RouteName =
   | "area"
@@ -90,17 +91,20 @@ export function parseRoute(hash: string, search = ""): ParsedRoute {
   let name = (pathPart || "home") as RouteName;
   const q = new URLSearchParams(search);
   for (const [k, v] of new URLSearchParams(hashQuery)) q.set(k, v);
+  const testBuild = testToolsEnabled();
   const fallback: ScenarioId =
     name === "go" ? "go" : name === "stay" ? "stay" : name === "flood" ? "flash-flood" : name === "distant" ? "distant" : name === "no-data"
       ? "no-data"
       : ["nav", "about", "credits", "settings"].includes(name)
         ? "go-now"
         : "safe";
-  const scenario = asScenario(q.get("scenario"), name === "no-data" ? "no-data" : fallback);
+  const scenario = testBuild && name !== "no-data" && name !== "flood" && name !== "distant"
+    ? asScenario(q.get("scenario"), fallback) : fallback;
+  const floodDemo = q.get("demo");
   if (name === "credits") name = "about";
   return {
     name: NAMES.includes(name) ? name : "not-found",
-    scenario: name === "no-data" ? "no-data" : name === "flood" ? "flash-flood" : name === "distant" ? "distant" : scenario,
+    scenario: testBuild ? scenario : "safe",
     practice: q.get("practice") === "1",
     frame: q.get("frame") === "1",
     desktop: q.get("desktop") === "1",
@@ -108,7 +112,7 @@ export function parseRoute(hash: string, search = ""): ParsedRoute {
     lowLying: asLowLying(q.get("lowLying")),
     dismissFloodAsk: q.get("dismiss") === "1",
     gps: q.get("gps") === "1",
-    floodDemo: q.get("demo") === "not-low-lying" ? "not-low-lying" : q.get("demo") === "low-lying" ? "low-lying" : undefined,
+    floodDemo: testBuild && (floodDemo === "not-low-lying" || floodDemo === "low-lying") ? floodDemo : undefined,
     confirmStop: q.get("confirm") === "stop",
     focus: q.get("focus") || undefined,
   };
@@ -157,7 +161,7 @@ export type CreditFlags = {
 
 function queryFromRoute(route: Pick<ParsedRoute, "practice" | "frame" | "desktop" | "scenario" | "lowLying" | "dismissFloodAsk">, includeScenario: boolean, from?: RouteName): string {
   const q = new URLSearchParams();
-  if (includeScenario && route.scenario) q.set("scenario", route.scenario);
+  if (testToolsEnabled() && includeScenario && route.scenario) q.set("scenario", route.scenario);
   if (route.practice) q.set("practice", "1");
   if (route.frame) q.set("frame", "1");
   if (route.desktop) q.set("desktop", "1");
@@ -182,7 +186,7 @@ export function aboutBackHref(route: ParsedRoute): string {
 export function aboutHref(from: RouteName, extras?: CreditFlags): string {
   const q = new URLSearchParams();
   q.set("from", from);
-  if (extras?.scenario) q.set("scenario", extras.scenario);
+  if (testToolsEnabled() && extras?.scenario) q.set("scenario", extras.scenario);
   if (extras?.practice) q.set("practice", "1");
   if (extras?.desktop) q.set("desktop", "1");
   if (extras?.lowLying === true) q.set("lowLying", "yes");

@@ -1,3 +1,5 @@
+import { testToolsEnabled } from "../testing/testBuild";
+
 // HTML special characters and the entities that replace them. Every string that comes from
 // data (pack names, alert text, user-typed point names) goes through `esc` before it is
 // placed into an HTML template string.
@@ -32,5 +34,9 @@ export function asset(path: string): string {
 
 /** Hash-route link to the navigation screen for a scenario; adds `practice=1` in practice mode. */
 export function navHref(scenario: "go" | "go-now", practice: boolean): string {
-  return `#/nav?scenario=${scenario}${practice ? "&practice=1" : ""}`;
+  const q = new URLSearchParams();
+  if (testToolsEnabled()) q.set("scenario", scenario);
+  if (practice) q.set("practice", "1");
+  const query = q.toString();
+  return query ? `#/nav?${query}` : "#/nav";
 }

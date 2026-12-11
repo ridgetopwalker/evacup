@@ -131,7 +131,6 @@ export function createNoAreaAdapter(store: KeyValueStore = browserStore()): Evac
         asOfText: "",
         stale: true,
         stub: true,
-        stubNote: "",
         hours: [],
         alerts: [],
       };

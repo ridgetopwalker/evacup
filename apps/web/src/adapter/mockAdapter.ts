@@ -120,7 +120,6 @@ export function createMockAdapter(store: KeyValueStore = browserStore()): EvacCo
         asOfText: "Sample",
         stale: true,
         stub: true,
-        stubNote: "STUB",
         hours: [],
         alerts: [],
       };

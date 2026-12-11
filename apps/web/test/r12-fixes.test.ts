@@ -415,12 +415,18 @@ describe("Finding 9: Details Spoken directions switch hides without local voices
 
   it("hides the voice row when no localService voice exists and toggles stored preference when one exists", async () => {
     const origSpeech = (globalThis as { speechSynthesis?: unknown }).speechSynthesis;
+    vi.stubGlobal("SpeechSynthesisUtterance", class {});
     const listeners = new Set<EventListener>();
-    let voices: Array<{ localService: boolean; name: string }> = [{ localService: false, name: "Cloud Voice" }];
+    const speak = vi.fn();
+    const cancel = vi.fn();
+    let voices = [{ localService: false, name: "Cloud Voice", lang: "en-US" }];
     Object.defineProperty(globalThis, "speechSynthesis", {
       configurable: true,
       value: {
         getVoices: () => voices,
+        speak,
+        cancel,
+        resume: vi.fn(),
         addEventListener: (_t: string, fn: EventListener) => listeners.add(fn),
         removeEventListener: (_t: string, fn: EventListener) => listeners.delete(fn),
       },
@@ -433,7 +439,7 @@ describe("Finding 9: Details Spoken directions switch hides without local voices
       expect(listeners.size).toBe(0);
       document.body.innerHTML = "";
 
-      voices = [{ localService: true, name: "Local Voice" }];
+      voices = [{ localService: true, name: "Local Voice", lang: "en-US" }];
       const withLocal = await renderAt("#/details");
       const row = withLocal.root.querySelector<HTMLElement>("[data-voice-row]")!;
       const toggle = withLocal.root.querySelector<HTMLButtonElement>("[data-voice-toggle]")!;
@@ -441,16 +447,20 @@ describe("Finding 9: Details Spoken directions switch hides without local voices
       expect(toggle.hidden).toBe(false);
       expect(toggle.getAttribute("aria-checked")).toBe("false");
       toggle.click();
+      expect(speak).toHaveBeenCalledOnce();
       expect(localStorage.getItem("evacup.nav.voice.v1")).toBe("1");
       expect(toggle.getAttribute("aria-checked")).toBe("true");
       expect(toggle.classList.contains("off")).toBe(false);
+      cancel.mockClear();
       toggle.click();
+      expect(cancel).toHaveBeenCalledOnce();
       expect(localStorage.getItem("evacup.nav.voice.v1")).toBe("0");
       expect(toggle.getAttribute("aria-checked")).toBe("false");
       expect(toggle.classList.contains("off")).toBe(true);
       withLocal.app.destroy();
       expect(listeners.size).toBe(0);
     } finally {
+      vi.unstubAllGlobals();
       if (origSpeech === undefined) delete (globalThis as { speechSynthesis?: unknown }).speechSynthesis;
       else Object.defineProperty(globalThis, "speechSynthesis", { configurable: true, value: origSpeech });
     }

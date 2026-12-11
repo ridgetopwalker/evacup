@@ -1,6 +1,7 @@
 import { esc } from "../ui/html";
 import { icon } from "../ui/icons";
 import { TEST_BUILD_BANNER_TEXT } from "../ui/testBanner";
+import { testToolsEnabled } from "../testing/testBuild";
 import type { ScenarioId } from "../adapter/types";
 import { tabsCopy } from "./tabsCopy";
 import type { AlertState } from "./alertState";
@@ -33,6 +34,7 @@ export function scenarioQuery(scenario: ScenarioId, practice: boolean, extra: Re
   if (scenario !== "safe") q.set("scenario", scenario);
   if (practice) q.set("practice", "1");
   for (const [k, v] of Object.entries(extra)) q.set(k, v);
+  if (!testToolsEnabled()) q.delete("scenario");
   const s = q.toString();
   return s ? `?${s}` : "";
 }

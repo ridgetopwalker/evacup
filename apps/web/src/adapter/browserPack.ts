@@ -8,6 +8,7 @@ import {
 } from "@evacup/core";
 import type { AreaDownloads } from "../offline/areaDownloads";
 import { asset } from "../ui/html";
+import { testToolsEnabled } from "../testing/testBuild";
 import { createCoreAdapter } from "./coreAdapter";
 import {
   bundledDirFromEnv,
@@ -96,7 +97,8 @@ function assetUrl(rel: string, baseUrl?: string): string {
 export async function loadAlertFixtures(
   fetchImpl: typeof fetch = fetch,
   baseUrl?: string,
-): Promise<AlertFixtureTexts> {
+): Promise<AlertFixtureTexts | undefined> {
+  if (!testToolsEnabled()) return undefined;
   const [warningXml, advisoryXml, exerciseXml, flashFloodXml] = await Promise.all([
     text(assetUrl("packs/alerts/warning.xml", baseUrl), fetchImpl),
     text(assetUrl("packs/alerts/advisory.xml", baseUrl), fetchImpl),
@@ -143,7 +145,7 @@ export interface AreaPackAdapterOpts {
   dir: string;
   downloads?: Pick<AreaDownloads, "packSource">;
   verifySignature?: PackSignatureVerifier;
-  alerts: AlertFixtureTexts;
+  alerts?: AlertFixtureTexts;
   baseUrl?: string;
   store?: KeyValueStore;
   packSizeBytes?: number;

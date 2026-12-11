@@ -139,7 +139,6 @@ export function createNoDataAdapter(store: KeyValueStore = browserStore()): Evac
         asOfText: t("lastUpdateUnknown"),
         stale: true,
         stub: true,
-        stubNote: "",
         hours: [],
         alerts: [],
       };
