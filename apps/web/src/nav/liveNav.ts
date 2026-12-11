@@ -4,6 +4,9 @@ import { navCopy } from "./navCopy";
 import { navProgress, type NavProgress } from "./navProgress";
 
 const VOICE_KEY = "evacup.nav.voice.v1";
+const SPEECH_START_TIMEOUT_MS = 1000;
+
+type SpokenInstruction = { spoken: string; attempts: number; started: boolean };
 
 // iOS Safari reports a compass heading as `webkitCompassHeading`; other browsers give `alpha`.
 type OrientationEvent = DeviceOrientationEvent & { webkitCompassHeading?: number };
@@ -58,26 +61,96 @@ export function createSpokenDirections() {
   } catch {
     // The switch can still be used for the current app session.
   }
-  let lastInstruction: { step: number | "arrived"; text: string } | undefined;
+  const instructions = new Map<string, SpokenInstruction>();
+  let latest: SpokenInstruction | undefined;
+  let active: SpeechSynthesisUtterance | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearSpeechTimer() {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  }
+
+  function cancelSpeech() {
+    const hasWork = active !== undefined || timer !== undefined;
+    latest = undefined;
+    active = undefined;
+    clearSpeechTimer();
+    if (hasWork && typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
+  }
 
   function stop() {
-    if (lastInstruction) speechSynthesis.cancel();
-    lastInstruction = undefined;
+    cancelSpeech();
+    instructions.clear();
   }
 
   function availableVoice(): SpeechSynthesisVoice | undefined {
     return typeof SpeechSynthesisUtterance === "undefined" ? undefined : localVoices()[0];
   }
 
-  function announce(step: number | "arrived", text: string, spoken: string) {
-    if (!enabled || (lastInstruction?.step === step && lastInstruction.text === text)) return;
+  function nextInstruction() {
+    if (latest && !latest.started && latest.attempts < 2) return latest;
+  }
+
+  function scheduleSpeech() {
+    if (active || timer !== undefined || !nextInstruction()) return;
+    // Keep only the latest waiting step. A new submission gets its own task, including after cancel().
+    timer = setTimeout(() => {
+      timer = undefined;
+      const instruction = nextInstruction();
+      if (instruction) speak(instruction);
+    }, 0);
+  }
+
+  function speak(instruction: SpokenInstruction) {
     const voice = availableVoice();
     if (!voice) return;
-    const utterance = new SpeechSynthesisUtterance(spoken);
+    const utterance = new SpeechSynthesisUtterance(instruction.spoken);
     utterance.voice = voice;
-    stop();
-    speechSynthesis.speak(utterance);
-    lastInstruction = { step, text };
+    active = utterance;
+    instruction.attempts++;
+
+    const finish = () => {
+      if (active !== utterance) return;
+      active = undefined;
+      clearSpeechTimer();
+      scheduleSpeech();
+    };
+    utterance.onstart = () => {
+      if (active !== utterance) return;
+      instruction.started = true;
+      clearSpeechTimer();
+    };
+    utterance.onend = () => {
+      if (active !== utterance) return;
+      instruction.started = true;
+      finish();
+    };
+    utterance.onerror = finish;
+    timer = setTimeout(() => {
+      timer = undefined;
+      // An utterance still held by the browser can start late. Wait for its events to avoid a duplicate.
+      if (!speechSynthesis.speaking && !speechSynthesis.pending) finish();
+    }, SPEECH_START_TIMEOUT_MS);
+
+    try {
+      speechSynthesis.speak(utterance);
+    } catch {
+      finish();
+    }
+  }
+
+  function announce(step: number | "arrived", text: string, spoken: string) {
+    if (!enabled || !availableVoice()) return;
+    const key = `${step}:${text}`;
+    let instruction = instructions.get(key);
+    if (!instruction) {
+      instruction = { spoken, attempts: 0, started: false };
+      instructions.set(key, instruction);
+    }
+    instruction.spoken = spoken;
+    latest = instruction;
+    scheduleSpeech();
   }
 
   function bindToggle(root: HTMLElement): () => void {
@@ -105,7 +178,7 @@ export function createSpokenDirections() {
       } catch {
         // Keep the in-memory preference when storage is blocked.
       }
-      if (!enabled) stop();
+      if (!enabled) cancelSpeech();
       sync();
     };
 
