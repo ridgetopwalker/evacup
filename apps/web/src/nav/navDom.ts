@@ -1,5 +1,5 @@
 import type { RouteView } from "../adapter/types";
-import { directionRowsHtml, instructionCardContentHtml, instructionCardFor, instructionCardLabel, routeHasSteps, toastHtml, type NavToast } from "../screens/nav";
+import { directionRowsHtml, instructionCardContentHtml, instructionCardFor, instructionCardLabel, routeHasSteps, toastHtml, type InstructionCard, type NavToast } from "../screens/nav";
 import { formatDistance, type NavProgress } from "./navProgress";
 import { navCopy } from "./navCopy";
 import { setNavView, type NavView } from "../tabs/navSession";
@@ -16,7 +16,7 @@ const METERS_PER_MILE = 1609.344;
  * Update the pinned turn card, the route state and the Directions list in place. Live fixes keep
  * the scroll position, while a new route can reset it.
  */
-export function updateNavCard(root: ParentNode, r: RouteView, live?: NavProgress, opts: { announceNewRoute?: boolean; scrollTop?: boolean } = {}): void {
+export function updateNavCard(root: ParentNode, r: RouteView, live?: NavProgress, opts: { announceNewRoute?: boolean; scrollTop?: boolean } = {}): InstructionCard {
   const view = root.querySelector<HTMLElement>(".route-view, [data-nav-route]");
   const card = instructionCardFor(r, undefined, live);
   const desktopTurn = root.querySelector<HTMLElement>("[data-desktop-turn]");
@@ -44,6 +44,7 @@ export function updateNavCard(root: ParentNode, r: RouteView, live?: NavProgress
   } else if (routeHasSteps(r)) {
     root.querySelector<HTMLElement>("[data-view-switch]")?.removeAttribute("hidden");
   }
+  return card;
 }
 
 /** Update the Directions destination row and map aria-label in place after a mid-trip destination change. */

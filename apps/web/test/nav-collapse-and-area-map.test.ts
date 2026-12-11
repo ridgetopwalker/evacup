@@ -49,7 +49,6 @@ describe("route screen collapse", () => {
         asOfText: "Sample",
         stale: true,
         stub: true,
-        stubNote: "STUB",
         hours: [],
         alerts: [],
       },

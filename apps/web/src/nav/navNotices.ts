@@ -1,4 +1,5 @@
 import { esc } from "../ui/html";
+import { testToolsEnabled } from "../testing/testBuild";
 
 /**
  * Nav notices (Sean 2:44–2:46 PM PT):
@@ -214,7 +215,7 @@ export function bindNavNoticeControls(root: HTMLElement, o: { onDemoLocation?: (
       if (notice) notice.hidden = true;
       return;
     }
-    if ((import.meta.env.VITE_TEST_TOOLS === "1" || import.meta.env.MODE === "test")
+    if (testToolsEnabled()
       && target.closest("[data-use-demo-location]")) {
       setDemoLocation(true);
       const notice = root.querySelector<HTMLElement>("[data-outside-notice]");

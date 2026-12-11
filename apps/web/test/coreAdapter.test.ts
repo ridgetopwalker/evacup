@@ -12,6 +12,9 @@ import type { PackManifest } from "@evacup/core";
 import { GPS_FLOOD_FIXTURE_LOCATION, GPS_FLOOD_ZONE_PACK, GPS_NOT_LOW_LYING_PACK } from "../src/adapter/floodFixtures";
 import { t } from "../src/i18n/en";
 import { decisionScreen } from "../src/screens/decision";
+import { alertDetailScreen } from "../src/screens/other";
+import { creditsScreen } from "../src/screens/credits";
+import { weatherStripHtml } from "../src/ui/mapOverlays";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pub = path.resolve(here, "../public/packs");
@@ -162,18 +165,18 @@ describe("core-backed UI adapter", () => {
     expect(m.safePoints.features.map((f) => f.properties.id)).not.toContain("tower");
   });
 
-  it("weather strip is a marked stub, cached, evacuation-relevant", async () => {
+  it("marks sample weather as cached and unavailable for display", async () => {
     const w = await adapter().getWeather();
     expect(w.stub).toBe(true);
     expect(w.stale).toBe(true);
-    expect(w.stubNote).toMatch(/STUB/);
     expect(w.hours).toHaveLength(6);
     expect(w.alerts.every((a) => /tsunami|flood|evacuation/i.test(a))).toBe(true);
   });
 
-  it("alert detail marks the poller as a stub", async () => {
+  it("alert detail keeps the issuer and time in the source section", async () => {
     const d = await adapter().getAlertDetail("go-now");
-    expect(d.sourceParagraphs.join(" ")).toMatch(/STUB: alert poller/);
+    expect(d.sourceParagraphs[0]).toMatch(/National Tsunami Warning Center/);
+    expect(d.sourceParagraphs[1]).toMatch(/Issued/);
   });
 
   it("no-data and safe alert detail never show GO NOW or warning copy", async () => {
@@ -365,4 +368,28 @@ describe("region-neutral pack wiring", () => {
     expect(blob).not.toMatch(/Seaside/i);
     expect(JSON.stringify(layers.bounds)).not.toContain("-123.96");
   });
+});
+
+it("H2 omits placeholder strings from adapter views and rendered alert, weather and About screens", async () => {
+  const core = adapter();
+  const alertViews = await Promise.all(
+    (["no-data", "safe", "go-now"] as const).map((scenario) => core.getAlertDetail(scenario)),
+  );
+  expect(alertViews.map((view) => view.headingLevel)).toEqual(["no-data", "safe", "go-now"]);
+  expect(alertViews[2]?.officialAlert?.event).toMatch(/Tsunami Warning/i);
+  const pack = await core.getMapPack();
+  const weather = await core.getWeather();
+  expect(pack.statusText).toMatch(/unsigned/i);
+  expect(weather.stub).toBe(true);
+
+  const frame = { frame: false, mockPill: false };
+  const rendered = document.createElement("div");
+  rendered.innerHTML = [
+    ...alertViews.map((view) => alertDetailScreen(view, frame)),
+    creditsScreen(frame, "#/home", pack),
+    weatherStripHtml(weather),
+  ].join("");
+  expect(rendered.textContent).not.toMatch(/\bSTUB\b|snapshot not connected/i);
+  expect(JSON.stringify({ alertViews, pack, weather })).not.toMatch(/\bSTUB\b/);
+  expect(rendered.querySelector("[data-weather]")).toBeNull();
 });

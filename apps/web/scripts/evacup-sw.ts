@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Plugin } from "vite";
+import { testToolsEnabled } from "../src/testing/testBuild";
 
 export const PRECACHE_START = "/* __EVACUP_PRECACHE__ */";
 export const PRECACHE_END = "/* __EVACUP_PRECACHE_END__ */";
@@ -99,14 +100,18 @@ export function injectCsp(html: string): string {
 
 export function evacupSwPlugin(): Plugin {
   let outDir = "dist";
+  let includeAlertFixtures = false;
   return {
     name: "evacup-sw-precache",
     apply: "build",
     configResolved(c) {
       outDir = path.resolve(c.root, c.build.outDir);
+      includeAlertFixtures = testToolsEnabled(c.env);
     },
     closeBundle() {
-      const files = listDistAssets(outDir);
+      const files = listDistAssets(outDir).filter((file) =>
+        includeAlertFixtures || !path.relative(outDir, file).startsWith(`packs${path.sep}alerts${path.sep}`),
+      );
       const shell = toShell(outDir, files);
       const name = cacheNameFor(shell, digestAssets(outDir, files));
       const swPath = path.join(outDir, "sw.js");

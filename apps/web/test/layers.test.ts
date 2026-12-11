@@ -55,18 +55,19 @@ describe("layer policy (plan §4.2 must-keep)", () => {
     expect(html).not.toContain("DOGAMI");
   });
 
-  it("weather strip marks the stub and shows as-of time", () => {
-    const html = weatherStripHtml({
+  it("hides sample weather and shows the as-of time for cached observations", () => {
+    const weather = {
       source: "National Weather Service",
-      asOfText: "Sample, not live",
+      asOfText: "9:00 AM PT",
       stale: true,
       stub: true,
-      stubNote: "STUB",
       hours: [{ label: "Now", tempF: 52, wind: "W 12 mph", summary: "Cloudy" }],
       alerts: ["Tsunami Warning"],
-    });
-    expect(html).toContain('data-stub="weather"');
-    expect(html).toContain("As of Sample, not live");
+    };
+    expect(weatherStripHtml(weather)).toBe("");
+    const html = weatherStripHtml({ ...weather, stub: false });
+    expect(html).toContain("As of 9:00 AM PT");
+    expect(html).toContain("Cached");
     expect(html).toContain("Evacuation-relevant only");
   });
 });

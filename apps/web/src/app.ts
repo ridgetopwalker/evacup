@@ -44,8 +44,9 @@ import type { CatalogArea } from "./adapter/packAssets";
 import type { AreaCreditsEntry } from "./adapter/packCredits";
 import type { AreaDownloads } from "./offline/areaDownloads";
 import type { PracticeTools } from "./testing/practiceTools";
+import { testToolsEnabled } from "./testing/testBuild";
 import { bindDangerZoneToggles, registerDangerZoneMap, syncDangerZoneToggles, unregisterDangerZoneMap } from "./ui/dangerZoneToggle";
-import { bindLiveNav, bindVoiceToggle, type LiveNavCompassState, type LiveNavSession, type NavFixDetail } from "./nav/liveNav";
+import { bindLiveNav, createSpokenDirections, type LiveNavCompassState, type LiveNavSession, type NavFixDetail } from "./nav/liveNav";
 import { getLastWalkRoute, noRouteView, rerouteWalk, routeViewFromCore } from "./adapter/coreAdapter";
 import { CoreNavProgress, navProgress, setNavProgressProvider } from "./nav/navProgress";
 import { aboutScreen } from "./screens/credits";
@@ -680,6 +681,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
   let navArrived = false;
   let navWatchBound = false;
   let stopNavigationWatch: (() => void) | undefined;
+  const spokenDirections = createSpokenDirections();
   let refreshAreaUi = () => {};
   let refreshToolsUi = () => {};
 
@@ -913,6 +915,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
   }
 
   function clearNavigationWatch() {
+    spokenDirections.stop();
     stopNavigationWatch?.();
     stopNavigationWatch = undefined;
   }
@@ -1077,11 +1080,13 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
     if (import.meta.env.VITE_TEST_TOOLS === "1" && currentRoute?.name !== route.name) tools?.screenChanged();
     currentRoute = route;
     const practice = route.practice;
-    const scenario: ScenarioId = route.name === "go" || route.name === "go-now" || route.name === "stay"
+    const testBuild = testToolsEnabled();
+    const scenario: ScenarioId = testBuild && (route.name === "go" || route.name === "go-now" || route.name === "stay")
       ? route.name : route.scenario;
     // The existing go-now Practice link selects the exercise fixture. Other
     // official scenarios still interrupt Practice, including Watch/Advisory.
     const getAlert = async () => {
+      if (!testBuild) return loadAlertState(core, scenario, false);
       const realAlert = practice && scenario !== "go-now"
         ? await loadAlertState(core, scenario, false) : undefined;
       return realAlert && isOfficialAlert(realAlert.kind)
@@ -1311,9 +1316,9 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
       }
       case "flood": {
         const demo = route.floodDemo;
-        const hasGps = Boolean(route.gps) || demo !== undefined;
+        const hasGps = testBuild && (Boolean(route.gps) || demo !== undefined);
         html = decisionScreen(
-          await core.getDecision("flash-flood", {
+          await core.getDecision(scenario, {
             practice,
             lowLyingAnswer: toLowLyingAnswer(route.lowLying),
             dismissFloodAsk: route.dismissFloodAsk,
@@ -1329,7 +1334,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
         break;
       }
       case "distant":
-        html = decisionScreen(await core.getDecision("distant", { practice }), frame);
+        html = decisionScreen(await core.getDecision(scenario, { practice }), frame);
         break;
       case "nav": {
         const startingNew = location.hash.includes("start=1");
@@ -1738,7 +1743,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
       },
       releaseWakeLock: () => liveNav?.releaseWakeLock(),
     });
-    const unbindVoice = route.name === "details" ? bindVoiceToggle(root) : null;
+    const unbindVoice = route.name === "details" || route.name === "nav" ? spokenDirections.bindToggle(root) : null;
     tabsCleanup = () => {
       unbindVoice?.();
       unbindTabs();
@@ -1852,6 +1857,22 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
           detachTools?.();
           prevUnmount?.();
         };
+        const showInstruction = (current: RouteView, fix?: NavFixDetail, options?: Parameters<typeof updateNavCard>[3]) => {
+          let live;
+          if (fix && !current.noRoute && !current.outsideArea) {
+            live = fix.currentStepIndex === undefined || fix.alongRouteDistanceM === undefined
+              ? navProgress.getProgress({
+                steps: current.steps?.length ? current.steps : [current.nextStep],
+                routeGeometry: current.geometry, position: [fix.lon, fix.lat], accuracyM: fix.accuracyM,
+              })
+              : { currentStepIndex: fix.currentStepIndex, distanceToManeuverM: fix.distanceToManeuverM ?? 0,
+                offRoute: Boolean(fix.offRoute), arrived: Boolean(fix.arrived), snappedPosition: fix.snappedPosition };
+          }
+          const card = updateNavCard(root, current, live, options);
+          if (live && (card.state === "navigating" || card.state === "arrived")) {
+            spokenDirections.announce(card.state === "arrived" ? "arrived" : live.currentStepIndex, card.text, card.spoken);
+          }
+        };
         if (finding) {
           const target = finding;
           view?.setAttribute("data-finding", "1");
@@ -1883,7 +1904,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
               setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
               const isHazard =
                 next.destinationInHazardZone === true || (next.destinationInHazardZone === undefined && target.inZone === true);
-              updateNavCard(root, next, undefined, { scrollTop: true });
+              showInstruction(next, fix, { scrollTop: true });
               updateNavDestination(root, next, {
                 destinationTag: next.destinationCustom ? tabsCopy.tagCustom : undefined,
                 destinationHazardLine: isHazard ? tabsCopy.toastHazard : undefined,
@@ -1900,7 +1921,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
         let rerouteBusy = false;
         const onReroute = (event: Event) => {
           if (rerouteBusy || !routeView || navArrived) return;
-          const detail = (event as CustomEvent<{ lat: number; lon: number; accuracyM: number }>).detail;
+          const detail = (event as CustomEvent<NavFixDetail>).detail;
           if (!detail) return;
           // Outside the loaded pack: do not route and do not show "No route found" (Sean 2:46 PM PT).
           if (!activeRouteHasFix || isOutsidePackBounds(detail.lat, detail.lon, packBounds)) return;
@@ -1919,7 +1940,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
             }
             activeRoute = routeView;
             const wasOff = view?.getAttribute("data-route-state") === "off-route";
-            updateNavCard(root, routeView, undefined, { announceNewRoute: wasOff && !routeView.noRoute, scrollTop: true });
+            showInstruction(routeView, detail, { announceNewRoute: wasOff && !routeView.noRoute, scrollTop: true });
             syncNoRouteControls(root, routeView.noRoute === true, isOfficialAlert(alert.kind));
           } finally {
             rerouteBusy = false;
@@ -1942,7 +1963,10 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
                 activeRouteHasFix = !next.outsideArea;
                 activeRoute = routeView = next;
                 setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
-                if (view.dataset.outsideArea === "0") void render();
+                if (view.dataset.outsideArea === "0") {
+                  showInstruction(next, { lat: d.lat, lon: d.lon, accuracyM: d.accuracyM });
+                  void render();
+                }
               } finally {
                 startingRoute = false;
               }
@@ -1950,16 +1974,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
             return;
           }
           maybeCloseStartCardByDistance(root, d.lat, d.lon, d.accuracyM, () => void render(), d.alongRouteDistanceM);
-          if (routeView && !routeView.noRoute && !d.offRoute) {
-            const live = d.currentStepIndex === undefined || d.alongRouteDistanceM === undefined
-              ? navProgress.getProgress({
-                steps: routeView.steps?.length ? routeView.steps : [routeView.nextStep],
-                routeGeometry: routeView.geometry, position: [d.lon, d.lat], accuracyM: d.accuracyM,
-              })
-              : { currentStepIndex: d.currentStepIndex, distanceToManeuverM: d.distanceToManeuverM ?? 0,
-                offRoute: Boolean(d.offRoute), arrived: Boolean(d.arrived), snappedPosition: d.snappedPosition };
-            updateNavCard(root, routeView, live);
-          }
+          if (routeView && !routeView.noRoute && !routeView.outsideArea && !d.offRoute) showInstruction(routeView, d);
         });
         view?.addEventListener("evacup:arrived", () => {
           if (!activeRouteHasFix && currentFix()?.source === "device") return;

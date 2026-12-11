@@ -36,8 +36,9 @@ export function syncLayerToggles(root: ParentNode, visibility: LayerVisibility):
   });
 }
 
-/** NWS weather strip, evacuation-relevant only. STUB until the T6 snapshot exists. */
+/** Evacuation-relevant NWS weather observations and alerts. */
 export function weatherStripHtml(w: WeatherView): string {
+  if (w.stub) return "";
   const hours = w.hours
     .map(
       (h) =>
@@ -47,12 +48,11 @@ export function weatherStripHtml(w: WeatherView): string {
     )
     .join("");
   const alerts = w.alerts.map((a) => `<span class="wx-alert">${esc(a)}</span>`).join("");
-  const stub = w.stub ? `<span class="wx-stub" data-stub="weather">${esc(t("weatherStub"))}</span>` : "";
   return `<section class="wx-strip" data-weather aria-label="${esc(t("weatherTitle"))}"><div class="wx-head"><strong>${esc(
     t("weatherTitle"),
   )}</strong><span class="wx-scope">${esc(t("weatherEvacOnly"))}</span>${alerts}<span class="wx-asof">${esc(
     t("weatherAsOf"),
-  )} ${esc(w.asOfText)}${w.stale ? ` · ${esc(t("weatherCached"))}` : ""}</span>${stub}</div><ul class="wx-hours">${hours}</ul></section>`;
+  )} ${esc(w.asOfText)}${w.stale ? ` · ${esc(t("weatherCached"))}` : ""}</span></div><ul class="wx-hours">${hours}</ul></section>`;
 }
 
 // Returns an empty string when the pack provides no attribution text, so nothing is drawn.

@@ -300,7 +300,6 @@ export interface WeatherView {
   /** True when this strip is cached/sample and must not be shown as current live weather. */
   stale: boolean;
   stub: boolean;
-  stubNote: string;
   hours: WeatherHour[];
   /** Evacuation-relevant alerts only (tsunami, flood/coastal flood, evacuation order). */
   alerts: string[];

@@ -50,68 +50,76 @@ export function localVoices(): SpeechSynthesisVoice[] {
   return speechSynthesis.getVoices().filter((voice) => voice.localService === true);
 }
 
-/**
- * Spoken-directions toggle (local voices only). Hides the control and row when no
- * `localService === true` voice exists. Works on both nav and Details. Returns cleanup.
- */
-export function bindVoiceToggle(root: HTMLElement): () => void {
-  const voiceBtn = root.querySelector<HTMLButtonElement>("[data-voice-toggle]");
-  const voiceRow = root.querySelector<HTMLElement>("[data-voice-row]");
-  if (!voiceBtn) return () => undefined;
-
-  const isSwitch = () => voiceBtn.getAttribute("role") === "switch";
-  const syncState = (on: boolean) => {
-    if (isSwitch()) {
-      voiceBtn.setAttribute("aria-checked", on ? "true" : "false");
-      voiceBtn.classList.toggle("off", !on);
-    } else {
-      voiceBtn.setAttribute("aria-pressed", on ? "true" : "false");
-    }
-  };
-
-  const refreshVoice = () => {
-    const voices = localVoices();
-    if (!voices.length) {
-      voiceBtn.hidden = true;
-      if (voiceRow) voiceRow.hidden = true;
-      return;
-    }
-    voiceBtn.hidden = false;
-    if (voiceRow) voiceRow.hidden = false;
-    let on = false;
-    try {
-      on = localStorage.getItem(VOICE_KEY) === "1";
-    } catch {
-      on = false;
-    }
-    syncState(on);
-  };
-
-  const onVoice = () => {
-    const voices = localVoices();
-    if (!voices.length) return;
-    let next = true;
-    try {
-      next = localStorage.getItem(VOICE_KEY) !== "1";
-      localStorage.setItem(VOICE_KEY, next ? "1" : "0");
-    } catch {
-      const curr = isSwitch() ? voiceBtn.getAttribute("aria-checked") === "true" : voiceBtn.getAttribute("aria-pressed") === "true";
-      next = !curr;
-    }
-    syncState(next);
-  };
-
-  const cleanups: Array<() => void> = [];
-  if (typeof speechSynthesis !== "undefined") {
-    speechSynthesis.addEventListener("voiceschanged", refreshVoice);
-    cleanups.push(() => speechSynthesis.removeEventListener("voiceschanged", refreshVoice));
+/** Spoken directions for the current trip, shared by the nav and Details screens. */
+export function createSpokenDirections() {
+  let enabled = false;
+  try {
+    enabled = localStorage.getItem(VOICE_KEY) === "1";
+  } catch {
+    // The switch can still be used for the current app session.
   }
-  voiceBtn.addEventListener("click", onVoice);
-  cleanups.push(() => voiceBtn.removeEventListener("click", onVoice));
-  refreshVoice();
-  return () => {
-    for (const fn of cleanups) fn();
-  };
+  let lastInstruction: { step: number | "arrived"; text: string } | undefined;
+
+  function stop() {
+    if (lastInstruction) speechSynthesis.cancel();
+    lastInstruction = undefined;
+  }
+
+  function availableVoice(): SpeechSynthesisVoice | undefined {
+    return typeof SpeechSynthesisUtterance === "undefined" ? undefined : localVoices()[0];
+  }
+
+  function announce(step: number | "arrived", text: string, spoken: string) {
+    if (!enabled || (lastInstruction?.step === step && lastInstruction.text === text)) return;
+    const voice = availableVoice();
+    if (!voice) return;
+    const utterance = new SpeechSynthesisUtterance(spoken);
+    utterance.voice = voice;
+    stop();
+    speechSynthesis.speak(utterance);
+    lastInstruction = { step, text };
+  }
+
+  function bindToggle(root: HTMLElement): () => void {
+    const button = root.querySelector<HTMLButtonElement>("[data-voice-toggle]");
+    const row = root.querySelector<HTMLElement>("[data-voice-row]");
+    if (!button) return () => undefined;
+
+    const sync = () => {
+      const available = Boolean(availableVoice());
+      button.hidden = !available;
+      if (row) row.hidden = !available;
+      if (button.getAttribute("role") === "switch") {
+        button.setAttribute("aria-checked", String(enabled));
+        button.classList.toggle("off", !enabled);
+      } else {
+        button.setAttribute("aria-pressed", String(enabled));
+      }
+    };
+
+    const onClick = () => {
+      if (!availableVoice()) return;
+      enabled = !enabled;
+      try {
+        localStorage.setItem(VOICE_KEY, enabled ? "1" : "0");
+      } catch {
+        // Keep the in-memory preference when storage is blocked.
+      }
+      if (!enabled) stop();
+      sync();
+    };
+
+    const synthesis = typeof speechSynthesis === "undefined" ? undefined : speechSynthesis;
+    synthesis?.addEventListener("voiceschanged", sync);
+    button.addEventListener("click", onClick);
+    sync();
+    return () => {
+      synthesis?.removeEventListener("voiceschanged", sync);
+      button.removeEventListener("click", onClick);
+    };
+  }
+
+  return { bindToggle, announce, stop };
 }
 
 // Payload of the "evacup:nav-fix" event: the fix plus any progress fields. An "outside"
@@ -465,8 +473,6 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
       })
       .catch(() => undefined);
   }
-
-  cleanups.push(bindVoiceToggle(root));
 
   const releaseWakeLock = () => {
     void wake?.release().catch(() => undefined);

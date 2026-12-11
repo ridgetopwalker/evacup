@@ -25,6 +25,8 @@ it("compiles drive UI, CSS, feeder and fake GPS out of production and includes t
       vi.stubEnv("VITE_PACK_DIR", "packs/seaside-sample/");
       await build({ logLevel: "silent", build: { outDir: dir, sourcemap: "hidden" } });
       const assets = join(dir, "assets");
+      const worker = readFileSync(join(dir, "sw.js"), "utf8");
+      expect(worker.includes("/packs/alerts/warning.xml")).toBe(test);
       const names = readdirSync(assets);
       const code = names.filter((name) => /\.(js|css)$/.test(name))
         .map((name) => readFileSync(join(assets, name), "utf8")).join("\n");
