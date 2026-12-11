@@ -128,10 +128,9 @@ export function resolvePointSourceProfile(
   const profiles = Object.values(POINT_SOURCE_PROFILES);
   const matchingProfiles = profiles.filter((profile) => profile.sourceExactIds.includes(declaredSourceId)
     || profile.sourceIdPrefixes.some((prefix) => declaredSourceId.startsWith(prefix)));
+  if (matchingProfiles.length !== 1) return undefined;
   const [profile] = matchingProfiles;
-  if (matchingProfiles.length !== 1 || !profile || agencyProfileForSourceId(declaredSourceId) !== profile.profile) {
-    return undefined;
-  }
+  if (agencyProfileForSourceId(declaredSourceId) !== profile.profile) return undefined;
 
   const signals = [
     isSourceProfileId(manifestSource?.disclaimerSet) ? manifestSource.disclaimerSet : undefined,

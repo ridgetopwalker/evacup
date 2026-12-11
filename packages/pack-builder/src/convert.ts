@@ -11,7 +11,7 @@
  */
 import {
   haversineDistance, isAreaFlags, isAreaGeometry, isLngLat, isPointMetadata, isRecord, isSafePointKind, isZoneSemantics,
-  pointInPolygon,
+  pointInPolygon, POINT_SOURCE_PROFILES, resolvePointSourceProfile,
 } from "@evacup/core";
 import type {
   AreaFlags, AreaGeometry, BBox, EdgeFlag, HazardType, LineGeometry, LngLat, RouteMode, RoutingEdge, RoutingGraph,
@@ -62,6 +62,7 @@ const boundaryOnly: Outcome = { intersects: true, reason: "Intersection has no p
 function convertLayer<T>(
   input: InputArtifact,
   convert: (feature: Feature) => Retained<T>,
+  features = readFeatures(input),
 ): LayerConversion<T[]> {
   const { id: sourceId, dataset, version } = input.source;
   const output: T[] = [];
@@ -69,7 +70,7 @@ function convertLayer<T>(
   const inputFeatureIds: string[] = [];
   const exclusions: { featureId: string; reason: string }[] = [];
   const checks: SafetyGeometryCheck[] = [];
-  const audit = readFeatures(input).map((feature) => {
+  const audit = features.map((feature) => {
     const { id } = feature;
     try {
       if (input.origin === "dogami") assertIndependentFeature(feature, "osm");
@@ -180,6 +181,38 @@ export function verifyZoneClassification(
   }
 }
 
+/** Assigns points to declared datasets and keeps the input feature order in the pack. */
+export function convertSafePoints(input: InputArtifact, bounds: BBox, sources: ReadonlyMap<string, InputArtifact>) {
+  const features = readFeatures(input);
+  const grouped = new Map<InputArtifact, Feature[]>([[input, []]]);
+  for (const feature of features) {
+    const source = pointSource(input, feature, sources);
+    const group = grouped.get(source) ?? [];
+    group.push(feature);
+    grouped.set(source, group);
+  }
+  const groups = [...grouped].map(([source, group]) => ({ input: source, ...convertPointLayer(source, bounds, group) }));
+  const pointsById = new Map(groups.flatMap(({ output }) => output.map((point) => [point.id, point] as const)));
+  return { output: features.flatMap(({ id }) => pointsById.get(id) ?? []), groups };
+}
+
+function pointSource(input: InputArtifact, { id, properties }: Feature, sources: ReadonlyMap<string, InputArtifact>): InputArtifact {
+  if (properties.sourceId === undefined) return input;
+  const reference = requiredText(properties.sourceId, input.path + " feature " + id + " sourceId");
+  const declared = sources.get(reference);
+  if (declared) return declared;
+
+  // Oregon and Washington prep also use sourceId for stable feature references.
+  // Map those references back to the file dataset when its profile confirms them.
+  if (reference === id) {
+    const profile = input.origin === "dogami"
+      ? POINT_SOURCE_PROFILES["dogami-or"]
+      : resolvePointSourceProfile({ id }, input.source);
+    if (profile && (profile.exactIds.includes(id) || profile.idPrefixes.some((prefix) => id.startsWith(prefix)))) return input;
+  }
+  throw new Error(input.path + " feature " + id + ": Undeclared point source ID " + reference);
+}
+
 /**
  * Converts assembly areas and other evacuation points (point features inside the bbox).
  *
@@ -195,7 +228,7 @@ export function verifyZoneClassification(
  * - Published local assembly areas get an attribution key. When no attribution
  *   text exists yet, a "[TEST ONLY: ...]" placeholder is used (licenses.ts).
  */
-export function convertSafePoints(input: InputArtifact, bounds: BBox): LayerConversion<SafePoint[]> {
+function convertPointLayer(input: InputArtifact, bounds: BBox, features: Feature[]): LayerConversion<SafePoint[]> {
   const officialSafePoints: NonNullable<SafetyInventoryLayer["officialSafePoints"]>[number][] = [];
   const result = convertLayer<SafePoint>(input, ({ id, geometry, properties }) => {
     if (!isRecord(geometry) || geometry.type !== "Point" || !isLngLat(geometry.coordinates)) {
@@ -230,7 +263,7 @@ export function convertSafePoints(input: InputArtifact, bounds: BBox): LayerConv
       value: { id, sourceId: input.source.id, coordinates: geometry.coordinates, kind, name,
         tier, insideModeledHazard, attribution, attributionKey, score, candidateReview },
     };
-  });
+  }, features);
   return { ...result, layer: { ...result.layer, officialSafePoints } };
 }
 
