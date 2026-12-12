@@ -3,6 +3,7 @@ import { chromium } from "playwright";
 
 const base = process.argv[2] ?? "http://127.0.0.1:4179/";
 const browser = await chromium.launch({ channel: "chrome", args: ["--font-render-hinting=none"] });
+// A fresh browser context starts without a cache or worker installation from an earlier run.
 const context = await browser.newContext();
 const page = await context.newPage();
 const failures = [];
@@ -11,6 +12,8 @@ page.on("pageerror", (e) => console.log("pageerror", e.message));
 
 await page.goto(new URL("#/home", base).href, { waitUntil: "load", timeout: 30000 });
 await page.waitForSelector("#stage, .phone, .h-status", { timeout: 15000 });
+// Look for app-shell assets precached during installation by the service worker,
+// the browser handler that will serve this page while offline.
 await page.waitForFunction(async () => {
   const keys = await caches.keys();
   for (const k of keys) {
@@ -35,6 +38,7 @@ const cacheInfo = await page.evaluate(async () => {
 });
 console.log("online home ok, sw controlling, caches:", cacheInfo);
 
+// Cut network access only after the browser's cache and its active controller are ready.
 await context.setOffline(true);
 
 await page.reload({ waitUntil: "domcontentloaded", timeout: 20000 });
@@ -43,6 +47,7 @@ const offlineHome = await page.evaluate(() => document.querySelector("#stage")?.
 if (!/safe|Practice|tsunami/i.test(offlineHome)) failures.push("offline home reload failed: " + offlineHome.slice(0, 200));
 else console.log("offline home reload ok");
 
+// Check that navigation's shell renders offline. This probe does not verify tiles.
 await page.goto(new URL("#/nav", base).href, { waitUntil: "domcontentloaded", timeout: 20000 });
 await page.waitForSelector("#stage", { timeout: 15000 });
 const nav = await page.evaluate(() => ({

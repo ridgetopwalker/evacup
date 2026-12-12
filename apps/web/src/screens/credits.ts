@@ -7,6 +7,8 @@ import { backHeader, phoneShell, type FrameOpts } from "./shell";
 import { TEST_BUILD_BANNER_TEXT } from "../ui/testBanner";
 import { licenceCopy, mapStyleLineHtml } from "./licences";
 
+// DOGAMI is the Oregon Department of Geology and Mineral Industries. Modeled
+// inundation means predicted flooding from a tsunami scenario (docs/REGIONS.md).
 /**
  * About screen. Data-licence and attribution lines come from the loaded pack
  * (attribution.json or the manifest). EvacUp identity/contact is app-level.
@@ -20,6 +22,7 @@ function section(heading: string | undefined, paragraphs: string[], extra = ""):
     .join("")}${extra}</section>`;
 }
 
+/** Present pack-supplied URLs as escaped text, with no link navigation from this section. */
 function urlsHtml(urls: string[] | undefined): string {
   if (!urls?.length) return "";
   return `<p class="body-text credits-urls">${urls.map((u) => `<span>${esc(u)}</span>`).join(" · ")}</p>`;
@@ -57,6 +60,7 @@ function areaFineprint(s: PackCreditSection, legacyQuoteAllowed: boolean): strin
   return `<p class="fineprint" data-area-disclaimer>${esc(fineprint)}</p>`;
 }
 
+/** Keep each downloaded area's notices together so a mixed list identifies their scope. */
 function downloadedAreaCreditsHtml(entries: readonly AreaCreditsEntry[]): string {
   return entries
     .map((entry) => {
@@ -73,6 +77,7 @@ function downloadedAreaCreditsHtml(entries: readonly AreaCreditsEntry[]): string
     .join("");
 }
 
+/** Combine active and downloaded pack credits with the app's About information. */
 export function aboutScreen(
   frame: FrameOpts,
   backHref = "#/home",
@@ -80,6 +85,7 @@ export function aboutScreen(
   licencesHref?: string,
   downloadedAreaCredits?: readonly AreaCreditsEntry[],
 ): string {
+  // When the active pack is in the downloaded list, its area block already renders the credits.
   const activePackIncluded = Boolean(
     pack && downloadedAreaCredits?.some((entry) => entry.areaId === pack.name),
   );

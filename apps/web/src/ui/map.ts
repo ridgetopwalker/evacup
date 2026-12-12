@@ -14,6 +14,8 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { DANGER_ZONE_FILL_OPACITY, DANGER_ZONE_OUTSIDE_OPACITY, applyDangerZoneVisibility, loadDangerZoneShown } from "../map/dangerZone";
 import { areaSemanticsPresentation, resolveAreaSemantics, type AreaSemanticsPresentation } from "../area/areaRegistry";
 
+// MapLibre renders the map in the browser. PMTiles stores many tiles in a single archive.
+// The service worker, a browser request handler, precaches assets during installation for offline use.
 /**
  * Offline map: the basemap is a PMTiles archive bundled in the pack (same origin,
  * precached by the service worker) and read through the pmtiles protocol from memory.
@@ -61,8 +63,10 @@ export const MAPLIBRE_LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
   route: ["route-casing", "route-line", "start-dot", "end-dot"],
 };
 
+/** Pack extent in geographic degrees, ordered west, south, east, north. */
 type Bounds = readonly [west: number, south: number, east: number, north: number];
 
+/** MapLibre image corners run clockwise from northwest, each in longitude, latitude order. */
 function imageCorners(b: Bounds) {
   const [w, s, e, n] = b;
   return [
@@ -73,6 +77,7 @@ function imageCorners(b: Bounds) {
   ] as [[number, number], [number, number], [number, number], [number, number]];
 }
 
+// Points of interest (POIs) are basemap landmarks such as schools or hospitals.
 // Noto Sans glyphs shipped in the pack (OFL). Regular for streets and POI text, Medium for
 // places and shields, Italic for water. Detail stays muted so the route line and turn
 // banner remain the strongest elements.
@@ -81,6 +86,7 @@ const FONT_MEDIUM = ["Noto Sans Medium"];
 const FONT_ITALIC = ["Noto Sans Italic"];
 const LABEL_FONT = FONT_REGULAR[0];
 
+/** Point label glyphs come from the pack beside the tile archive, including offline. */
 function glyphsUrlForPack(pmtilesUrl: string | undefined): string | undefined {
   if (!pmtilesUrl) return undefined;
   const cut = pmtilesUrl.lastIndexOf("/");
@@ -99,6 +105,7 @@ function spriteUrlForPack(pmtilesUrl: string | undefined): string | undefined {
   return `${abs.href}sprites/light`;
 }
 
+// Use the tile's shield label when available and choose among the five shipped shield widths.
 const SHIELD_TEXT = ["coalesce", ["get", "shield_text"], ["get", "ref"]] as unknown as string;
 const SHIELD_CHARS = ["min", 5, ["max", 1, ["length", ["to-string", SHIELD_TEXT]]]];
 /** State routes: network "US:XX" (two letters), not interstate or US highway. */
@@ -130,6 +137,9 @@ export const POI_ICON_EXPR = [
 
 const TEXT = ["coalesce", ["get", "name:en"], ["get", "name"]] as unknown as string;
 
+/**
+ * Draw broad land and water shapes first, with road strokes and labels over them.
+ */
 function basemapLayers() {
   const font = FONT_REGULAR;
   return [
@@ -243,6 +253,7 @@ function basemapLayers() {
       },
       paint: { "text-color": "#3d4c58", "text-halo-color": "#ffffff", "text-halo-width": 1.3 },
     },
+    // Network-less road refs get plain text, leaving networked refs to the shield layers.
     {
       id: "road-refs",
       type: "symbol" as const,
@@ -353,6 +364,10 @@ function basemapLayers() {
   ];
 }
 
+/**
+ * Keep the wider outline below its road stroke so both use the same path and filter.
+ * @param width Two alternating zoom and stroke-width pairs. Widths are in pixels.
+ */
 function roadPair(
   id: string,
   kindFilter: unknown[],
@@ -391,6 +406,8 @@ function roadPair(
 }
 
 
+// An inundation zone is an area modeled to flood in a tsunami. An assembly area is a designated
+// gathering place. DOGAMI is Oregon's Department of Geology and Mineral Industries.
 /**
  * DOGAMI tsunami zones, drawn only when the user shows the danger zone (hidden by default).
  * Evacuation tiers (local/distant) get a translucent amber/orange fill with a clear outline.
@@ -422,6 +439,11 @@ export function mapZonePresentation(
     ?? areaSemanticsPresentation({ zoneSemantics: "evacuation-zone", disclaimerSet: "dogami-or" });
 }
 
+/**
+ * Paint the optional green tint only on features explicitly marked outside the hazard,
+ * then draw tsunami zone fills and outlines above it. The area profile controls the
+ * tint so the map uses the same interpretation as the legend (docs/PREP-SCRIPTS.md).
+ */
 export function addDangerZoneLayers(
   map: ZoneLayerMap,
   zones: unknown,
@@ -460,6 +482,10 @@ export function addDangerZoneLayers(
   applyDangerZoneVisibility(map, loadDangerZoneShown());
 }
 
+/**
+ * Use one source for both evacuation-point marker styles. The outlined marker distinguishes
+ * the approximate locations flagged by the adapter (see docs/REGIONS.md).
+ */
 export function addSafePointLayers(
   map: Pick<ZoneLayerMap, "addSource" | "addLayer">,
   safePoints: unknown,
@@ -481,6 +507,10 @@ export function addSafePointLayers(
   } as never);
 }
 
+/**
+ * Use the in-memory tile protocol for the basemap and pack-relative assets for labels and icons.
+ * @param pmtilesUrl Pack archive URL used to locate the companion fonts and sprites.
+ */
 export function offlineBaseStyle(bounds: Bounds, pmtilesUrl?: string) {
   const glyphs = glyphsUrlForPack(pmtilesUrl);
   const sprite = spriteUrlForPack(pmtilesUrl);
@@ -501,6 +531,7 @@ export function offlineBaseStyle(bounds: Bounds, pmtilesUrl?: string) {
   };
 }
 
+/** Copy route vertices into a local GeoJSON line in longitude, latitude order. */
 function line(coords: readonly LngLat[]) {
   return {
     type: "Feature" as const,
@@ -519,6 +550,7 @@ type TapMap = {
 };
 
 export interface MapTapOptions {
+  /** Zone geometry used for the local hazard check when a landmark is tapped. */
   zones?: MapLayerData["zones"];
   /** Called when an evacuation point (official or saved) is tapped. */
   onPointTap?: (id: string) => void;
@@ -536,11 +568,13 @@ const POI_TAP_LAYERS = ["poi-key", "poi-key-dot"];
 function attachPoiTap(map: TapMap, container: HTMLElement, tap: MapTapOptions): void {
   const host = container.parentElement ?? container;
   map.on("click", (e) => {
+    // Search around the tap in screen pixels so small markers can be selected at any zoom.
     const box = (r: number): [[number, number], [number, number]] => [
       [e.point.x - r, e.point.y - r],
       [e.point.x + r, e.point.y + r],
     ];
     const present = (ids: string[]) => ids.filter((id) => map.getLayer(id));
+    // Prefer an evacuation point card if a landmark and an evacuation point share the tap area.
     const pts = present(POINT_TAP_LAYERS);
     if (pts.length && tap.onPointTap) {
       const hit = map.queryRenderedFeatures(box(22), { layers: pts })[0];
@@ -557,6 +591,7 @@ function attachPoiTap(map: TapMap, container: HTMLElement, tap: MapTapOptions): 
     const props = f.properties ?? {};
     const name = String(props["name:en"] ?? props.name ?? "").trim();
     const kind = typeof props.kind === "string" ? props.kind : undefined;
+    // Classify the landmark itself when it has point geometry. The check stays in the browser.
     const coords = f.geometry.type === "Point" ? (f.geometry.coordinates as [number, number]) : [e.lngLat.lng, e.lngLat.lat];
     const here: [number, number] = [coords[0], coords[1]];
     host.querySelectorAll("[data-map-point-card]").forEach((el) => el.remove());
@@ -599,6 +634,7 @@ function addFocusLayers(map: { addSource: (id: string, s: never) => unknown; add
   } as never);
 }
 
+/** Make a local marker feature from geographic degrees in longitude, latitude order. */
 function point(c: LngLat) {
   return {
     type: "Feature" as const,
@@ -608,6 +644,10 @@ function point(c: LngLat) {
 }
 
 
+/**
+ * Prefer the pack's declared coverage. Geometry supplies a viewport extent for older
+ * data without bounds. An undefined result means there is nothing to frame.
+ */
 function boundsForMap(layers: MapLayerData | undefined, route: RouteView | undefined): PackBounds | undefined {
   if (isPackBounds(layers?.bounds)) return layers.bounds;
   const coords: unknown[] = route ? [route.start, route.end, ...(route.geometry ?? []), ...(route.trailGeometry ?? [])] : [];
@@ -616,8 +656,10 @@ function boundsForMap(layers: MapLayerData | undefined, route: RouteView | undef
 }
 
 export interface MountMapOptions {
+  /** Optional area center in longitude, latitude degrees for an unfocused Map view. */
   areaCenter?: LngLat;
   layers?: MapLayerData;
+  /** Initial layer settings, subject to the required layers and the separate hazard toggle. */
   visibility?: LayerVisibility;
   /** Saved (custom) points drawn on the Map screen. */
   customPoints?: GeoJsonFeatureCollection;
@@ -630,6 +672,7 @@ export interface MountMapOptions {
 /** Zoom used when the Map opens focused on a point (spec v4.2: about z16). */
 export const FOCUS_ZOOM = 16;
 
+// Camera padding and container dimensions below are in CSS pixels.
 /**
  * Camera for a focused point. The bottom padding is the height of the point card over the map (plus a
  * margin), so the point sits in the visible part above the card, not under it.
@@ -648,14 +691,21 @@ export function focusCamera(
 type MapRoute = Pick<RouteView, "geometry" | "start" | "end">;
 
 export interface MapHandle {
+  /** Release the renderer and its map resources when leaving the view. */
   destroy: () => void;
   setVisibility: (visibility: LayerVisibility) => void;
   resize?: () => void;
+  /** Set the map's clockwise rotation from north in degrees. */
   setBearing?: (bearing: number) => void;
+  /** Set the tilt from overhead in degrees. */
   setPitch?: (pitch: number) => void;
+  /** Move to longitude, latitude degrees with an optional duration in milliseconds. */
   easeToCenter?: (center: readonly [number, number], duration?: number) => void;
+  /** Update the overview location marker locally. Omit the fix to clear it. */
   showPosition?: (point?: LngLat) => void;
+  /** Suppress routes and evacuation points when the device is outside the available area. */
   setOutsideArea?: (outside: boolean) => void;
+  /** Bind map extensions after style load. The returned function detaches the binding. */
   onReady?: (bind: (map: import("maplibre-gl").Map, Marker: typeof import("maplibre-gl").Marker) => void | (() => void)) => () => void;
   /** Replace the drawn route and its endpoints after an on-device reroute. */
   setRoute?: (route: MapRoute) => void;
@@ -674,6 +724,7 @@ export function applyVisibility(
 ): LayerVisibility {
   const safe = enforceMustKeep(visibility);
   for (const [group, ids] of Object.entries(MAPLIBRE_LAYER_GROUPS) as [MapLayerId, readonly string[]][]) {
+    // Optional sources and the two screen modes can leave some group members absent.
     for (const id of ids) {
       if (!map.getLayer(id)) continue;
       // Danger zone display is controlled by the corner toggle (hidden by default),
@@ -699,6 +750,7 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
   if (!bounds) {
     throw new Error("Map has no pack bounds or geometry to frame");
   }
+  // Load archives before the renderer tries to resolve their protocol URLs.
   let baseOk = false;
   if (opts.layers?.pmtilesUrl) {
     try {
@@ -722,6 +774,7 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
       // Contours are helpful (H).
     }
   }
+  // A missing basemap still leaves a background for pack overlays and route geometry.
   const style = offlineBaseStyle(bounds, opts.layers?.pmtilesUrl);
   const map = new maplibre.Map({
     container,
@@ -736,9 +789,12 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
   let loaded = false;
   let userPosition: LngLat | undefined;
   let outsideArea = route?.outsideArea ?? false;
+  // Keep the location in a local source, including fixes arriving before style load.
+  // Updating the marker sends no coordinates or analytics.
   const userData = () => userPosition ? point(userPosition) : {
     type: "FeatureCollection" as const, features: [],
   };
+  /** Apply the layer preferences before masking guidance while outside coverage. */
   const applyMapVisibility = () => {
     visibility = applyVisibility(map, visibility);
     if (!outsideArea) return;
@@ -750,6 +806,7 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
   let pendingFocus: { location: LngLat; name: string } | null = opts.focus ?? null;
   const cardHeight = () =>
     container.parentElement?.querySelector<HTMLElement>("[data-map-point-card]")?.getBoundingClientRect().height ?? 0;
+  /** Update the existing highlight and frame it using the card's current footprint. */
   const applyFocus = (f: { location: LngLat; name: string }, animate: boolean) => {
     const source = map.getSource("focus-point") as { setData?: (data: unknown) => void } | undefined;
     source?.setData?.({ type: "Feature", properties: { name: f.name }, geometry: { type: "Point", coordinates: [f.location[0], f.location[1]] } });
@@ -760,6 +817,7 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
     container.dataset.mapFocus = "1";
   };
   container.dataset.basemap = baseOk ? "pmtiles" : "missing";
+  /** Let the view distinguish manual camera gestures from its own camera updates. */
   const onUserCamera = (e: { originalEvent?: unknown }) => {
     if (!e.originalEvent) return;
     container.dispatchEvent(new Event("evacup:map-user-gesture"));
@@ -768,10 +826,13 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
   map.on("zoomstart", onUserCamera);
   if (baseOk) attachPoiTap(map as never, container, { zones: opts.layers?.zones, onPointTap: opts.onPointTap });
 
+  // Add sources before their layers. Appended overlays draw above the base style in this
+  // order so terrain is background context and markers and directions sit above hazard shading.
   map.on("load", () => {
     const layers = opts.layers;
     if (layers) {
       // Topo (H): raster hillshade (image or PMTiles) + contours (GeoJSON or PMTiles).
+      // Packed hillshade uses raster tiles. The image variant needs its corners in map degrees.
       if (layers.hillshadePmtilesUrl) {
         map.addSource("hillshade", { type: "raster", url: `pmtiles://${HILLSHADE_ARCHIVE_KEY}`, tileSize: 256 });
         map.addLayer({ id: "topo-hillshade", type: "raster", source: "hillshade", paint: { "raster-opacity": 0.45 } });
@@ -779,6 +840,7 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         map.addSource("hillshade", { type: "image", url: layers.hillshadeUrl, coordinates: imageCorners(bounds) });
         map.addLayer({ id: "topo-hillshade", type: "raster", source: "hillshade", paint: { "raster-opacity": 0.45 } });
       }
+      // Both contour formats report elevations in metres under their own source field names.
       if (layers.topoPmtilesUrl) {
         map.addSource("contours", { type: "vector", url: `pmtiles://${TOPO_ARCHIVE_KEY}` });
         map.addLayer({
@@ -832,6 +894,7 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         });
       }
 
+      // Resolve the same hazard presentation used by the legend before installing the zone layers.
       addDangerZoneLayers(map, layers.zones, mapZonePresentation(layers));
 
       addSafePointLayers(map, layers.safePoints);
@@ -846,6 +909,8 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         paint: { "circle-radius": 7, "circle-color": "#0b2c4b", "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 },
       });
     }
+    // Place the route over the point and hazard layers. The white casing separates the
+    // route from detail underneath, and endpoint markers go above both strokes.
     if (latestRoute) {
       map.addSource("route", { type: "geojson", data: line(latestRoute.geometry) });
       map.addLayer({
@@ -876,6 +941,7 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         source: "end",
         paint: { "circle-radius": 10, "circle-color": "#2c5034", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
       });
+      // In navigation, frame the route's own extent to keep its geometry in view.
       const all = latestRoute.geometry;
       if (all.length) {
         const lons = all.map((c) => c[0]);
@@ -899,6 +965,7 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
       // fitBounds is contain: zoom until the pack rectangle covers the screen.
       const sw = map.project([bounds[0], bounds[1]]);
       const ne = map.project([bounds[2], bounds[3]]);
+      // Each zoom level doubles the pixel scale. Use the larger ratio to cover both dimensions.
       const scale = Math.max(
         container.clientWidth / Math.max(1, Math.abs(ne.x - sw.x)),
         container.clientHeight / Math.max(1, Math.abs(ne.y - sw.y)),
@@ -910,6 +977,7 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         pendingFocus = null;
       }
     }
+    // Add the live position last so the marker stays above the overview's other features.
     if (!latestRoute) {
       map.addSource("user-location", { type: "geojson", data: userData() });
       map.addLayer({ id: "user-location", source: "user-location", type: "circle",
@@ -940,6 +1008,7 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
       outsideArea = outside;
       if (loaded) applyMapVisibility();
     },
+    /** Allow callers to detach before load or clean up an extension that already bound. */
     onReady(bind) {
       let cleanup: void | (() => void);
       const ready = () => { cleanup = bind(map, maplibre.Marker); };
@@ -952,6 +1021,8 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
     },
     setRoute: route
       ? (next) => {
+          // Keep only the latest route during startup. Once loaded, reuse the sources so
+          // the camera and layer order survive a reroute.
           latestRoute = next;
           if (!loaded) return;
           map.getSource<GeoJSONSource>("route")?.setData(line(next.geometry));
@@ -960,6 +1031,7 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         }
       : undefined,
     focusPoint: (location, name) => {
+      // Defer the camera until after the initial area fit has run.
       if (!loaded) {
         pendingFocus = { location, name };
         return;

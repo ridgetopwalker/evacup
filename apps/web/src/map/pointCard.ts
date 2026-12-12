@@ -23,6 +23,8 @@ function stripAll(text: string, fragment: string | undefined): string {
  */
 export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?: boolean; warning?: boolean } = {}): string {
   const x = `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`;
+  // An assembly area is a designated gathering place. The distinct marker helps identify
+  // approximate locations, including points located from published local maps (docs/REGIONS.md).
   const tier2 = p.kind === "official"
     ? tier2PointPresentation({ tier: p.tier, kind: p.pointKind ?? "assembly-area", attribution: p.attribution })
     : undefined;
@@ -39,12 +41,14 @@ export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?
   const source = resolved?.sourceLine ?? "";
   const approx = resolved?.approximateLine ?? "";
   const agency = resolved?.agencyLine ?? "";
+  // Keep attribution and approximation copy in dedicated rows even when the incoming detail includes them.
   let detailText = p.detail;
   detailText = stripAll(detailText, approx);
   detailText = stripAll(detailText, source);
   detailText = stripAll(detailText, agency);
   detailText = detailText.replace(/\s{2,}/g, " ").trim();
   const locationNote = p.kind === "custom" && !p.location ? t("pointNoLocation") : "";
+  // Add sentence breaks between accessible label fragments for a pause when read aloud.
   const ariaParts = [p.name, detailText, approx, locationNote, source, agency].map((s) => s.trim()).filter(Boolean);
   const ariaLabel = ariaParts.map((s, i) => (i < ariaParts.length - 1 && !/[.!?]$/.test(s) ? `${s}.` : s)).join(" ");
   return `<aside class="poi-card map-point-card" data-map-point-card data-point-id="${esc(p.id)}"${

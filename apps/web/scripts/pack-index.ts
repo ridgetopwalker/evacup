@@ -3,6 +3,7 @@ import path from "node:path";
 import { loadEnv, type Plugin } from "vite";
 import { bundledDirFromEnv, packIndexFileContents } from "../src/adapter/packAssets";
 
+/** Read both supported variable prefixes, giving the process invocation precedence over the mode file. */
 function envForPackDir(mode: string, root: string): Record<string, string | undefined> {
   const fromFile = loadEnv(mode, root, "");
   return { ...fromFile, ...(process.env as Record<string, string | undefined>) };
@@ -25,9 +26,11 @@ export function packIndexPlugin(): Plugin {
       mode = c.mode;
       root = c.root;
     },
+    /** Use the copied index as-is unless this build selects a bundled pack. */
     closeBundle() {
       const dir = bundledDirFromEnv(envForPackDir(mode, root));
       if (!dir) return;
+      // Check the emitted path before writing a bundled index that would point there at runtime.
       const packPath = path.join(outDir, dir);
       if (!fs.existsSync(packPath)) {
         throw new Error(`VITE_PACK_DIR ${dir} is not in the build output`);

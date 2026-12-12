@@ -16,6 +16,11 @@ import { createFakeGeolocation, fakePosition } from "./fakeGeolocation";
 
 type Feeder = ReturnType<typeof createDriveFeeder>;
 
+/**
+ * Own the test-build location override, simulation timer, and their UI.
+ * Vite omits this controller from production when the test-tools flag is unset
+ * (see test/test-tools-build.test.ts). Simulated fixes stay on device, with no analytics.
+ */
 export function createPracticeTools(o: {
   core: EvacCoreAdapter;
   pack: AreaPack;
@@ -37,7 +42,9 @@ export function createPracticeTools(o: {
   let navigationPath = false;
   let actionVersion = 0;
   let updateDriveMap: (() => void) | undefined;
+  /** Read the current units preference so an open panel follows a settings change. */
   const metric = () => resolveUnits(readUnitsPreference()) === "metric";
+  /** Decode the approved labels in the same order as the feeder's speed presets. */
   const speedLabels = () => {
     const [imperial, other] = c.C62.split(" (metric: ");
     return (metric() ? other!.slice(0, -1) : imperial!).split(" · ");
@@ -45,6 +52,7 @@ export function createPracticeTools(o: {
   const speedLabel = () => speedLabels()[DRIVE_SPEEDS.indexOf(speed)]!;
   const speedButtonLabel = () => c.C61 + ", " + speedLabel();
 
+  /** Publish the fix to both geolocation watchers and consumers of the latest local position. */
   function move(fix: GeolocationPosition) {
     provider?.move(fix);
     o.location.acceptOverrideFix(fix);
@@ -52,6 +60,7 @@ export function createPracticeTools(o: {
     updateDriveMap?.();
   }
 
+  /** Restore the device location source and invalidate any pending demo start. */
   function demoOff() {
     actionVersion += 1;
     drive?.stop();
@@ -65,6 +74,7 @@ export function createPracticeTools(o: {
     updateDriveMap?.();
   }
 
+  /** Install a fake provider. A drive start can defer explicit fix publication to its feeder. */
   function useDemo(point: LngLat, source: "demo" | "sim", publish = true) {
     const fix = fakePosition(point, Date.now());
     provider = createFakeGeolocation(fix);
@@ -73,6 +83,7 @@ export function createPracticeTools(o: {
     if (publish) move(fix);
   }
 
+  /** Prefer the active route's origin, and discard a late result after an interruption. */
   async function turnOnDemo() {
     const version = ++actionVersion;
     const point = o.activeGeometry()?.[0] ?? await o.core.getDefaultLocation();
@@ -80,11 +91,13 @@ export function createPracticeTools(o: {
     useDemo(point, "demo");
   }
 
+  /** Start from active navigation geometry or build a local practice drive from the pack graph. */
   async function start() {
     const version = ++actionVersion;
     const navPath = o.activeGeometry();
     const point = await o.core.getDefaultLocation();
     const graph = navPath?.length ? undefined : await o.core.getPracticeGraph?.();
+    // Practice or the official-alert state can change while the pack reads are pending.
     if (version !== actionVersion || !allowed) return;
     const geometry = navPath ?? (graph ? practiceRoadLoop(graph, point, o.pack) : []);
     if (geometry.length < 2) return;
@@ -96,6 +109,7 @@ export function createPracticeTools(o: {
     o.showDrive(navigationPath);
   }
 
+  /** Replace the prior timer before starting a new path at the user's chosen speed. */
   function startFeeder(geometry: readonly LngLat[]) {
     drive?.stop();
     path = geometry;
@@ -104,6 +118,7 @@ export function createPracticeTools(o: {
     drive.start();
   }
 
+  /** Switch a running or paused practice drive onto the navigation route once. */
   function followNavigation(geometry: readonly LngLat[] | undefined) {
     if (!allowed || !drive || navigationPath || !geometry || geometry.length < 2 || drive.status() === "stopped") return;
     const paused = drive.status() === "paused";
@@ -112,6 +127,7 @@ export function createPracticeTools(o: {
     if (paused) drive.pause();
   }
 
+  /** Apply the December 5, 2026 GPS copy ruling by disabling overrides during official alerts. */
   function reconcile(practice: boolean, official: boolean) {
     if (official && !alertActive) message = drive && drive.status() !== "stopped" ? c.C66 : "";
     if (!official && alertActive && message === c.C66) message = "";
@@ -124,6 +140,7 @@ export function createPracticeTools(o: {
   const control = (action: string, label: string, disabled = false) =>
     `<button type="button" class="area-button" data-drive-action="${action}"${disabled ? ' disabled aria-disabled="true"' : ""}>${esc(label)}</button>`;
 
+  /** Keep the reason visible alongside the disabled controls during an official alert. */
   function card(official: boolean) {
     return `<section class="drive-tools-card" aria-labelledby="drive-tools-title"><h2 id="drive-tools-title">${esc(c.C47)}</h2>
       ${official ? `<p class="drive-tools-alert">${esc(c.C52)}</p>` : ""}
@@ -131,6 +148,7 @@ export function createPracticeTools(o: {
       <div class="drive-tools-row"${official ? ' aria-disabled="true"' : ""}><span>${esc(c.C49)}<small>${esc(c.C50)}</small></span>${control("start", c.C51, official)}</div></section>`;
   }
 
+  /** Use a single cycling speed control in the compact panel to fit the navigation layout. */
   function panel(compact: boolean) {
     if (!allowed || !drive) return "";
     const status = drive.status();
@@ -150,6 +168,7 @@ export function createPracticeTools(o: {
         `<label><input type="radio" name="drive-speed" value="${value}"${value === speed ? " checked" : ""}><span>${esc(labels[i]!)}</span></label>`).join("")}</fieldset>`}</section>`;
   }
 
+  /** Convert feeder metres to the chosen display units while keeping the physical speed preset. */
   function progressText(): string {
     if (!drive) return "";
     const { meters, total } = drive.progress();
@@ -159,6 +178,7 @@ export function createPracticeTools(o: {
     return drive.status() === "running" ? distance + " · " + speedLabels()[DRIVE_SPEEDS.indexOf(speed)] : distance;
   }
 
+  /** Accept dismissal even after an official alert has disabled the drive controls. */
   function action(action: string) {
     if (action === "dismiss-alert") {
       if (message === c.C66) message = "";
@@ -171,6 +191,7 @@ export function createPracticeTools(o: {
       case "start": void start(); break;
       case "pause": drive?.pause(); break;
       case "resume": drive?.resume(); break;
+      // Stopping the timer leaves the last demo fix active until the override is turned off.
       case "stop":
         drive?.stop();
         message = c.C65;
@@ -186,6 +207,7 @@ export function createPracticeTools(o: {
     updateDriveMap?.();
   }
 
+  /** Accept only preset speeds, expressed in miles per hour even for metric display. */
   function setSpeed(next: number) {
     if (!allowed || !DRIVE_SPEEDS.some((value) => value === next)) return;
     speed = next as DriveSpeed;
@@ -193,6 +215,7 @@ export function createPracticeTools(o: {
     o.refresh();
   }
 
+  /** Pause playback when the page is hidden so the exercise waits for the user. */
   function pauseInBackground() {
     if (document.hidden && drive?.status() === "running") action("pause");
   }
@@ -200,6 +223,7 @@ export function createPracticeTools(o: {
 
   return {
     reconcile, turnOnDemo, card, panel, action, setSpeed, followNavigation,
+    /** Refresh changing values in place so a fix does not rebuild the controls under focus. */
     syncPanel(panel: HTMLElement) {
       const progress = panel.querySelector("[data-drive-progress]");
       if (progress) progress.textContent = progressText();
@@ -211,10 +235,12 @@ export function createPracticeTools(o: {
     },
     active: () => Boolean(provider),
     driveState: () => drive?.status(),
+    /** End the drive timer when leaving the navigation view. */
     leaveNavigation() {
       if (drive && drive.status() !== "stopped") action("stop");
     },
     demoLine: () => provider ? demoLineHtml(true) : "",
+    /** Treat the alert interruption message as belonging to the screen where it appeared. */
     screenChanged() {
       if (message === c.C66) message = "";
     },
@@ -222,8 +248,10 @@ export function createPracticeTools(o: {
     stoppedToast: () => message === c.C65 ? message : "",
     alertToast: () => message === c.C66 ? message : "",
     legend: () => drive ? `<div class="drive-legend"><div>${esc(c.C63)}</div><div>${esc(c.C64)}</div></div>` : "",
+    /** Attach the local playback overlays after MapLibre, the browser map renderer, loads its style. */
     attachMap(handle: MapHandle) {
       return handle.onReady?.((map, Marker) => {
+        // A user drag suspends camera following for the remainder of this playback path.
         const onPan = () => { follow = false; };
         map.on("dragstart", onPan);
         const planId = "practice-drive-plan";
@@ -234,6 +262,7 @@ export function createPracticeTools(o: {
         const marker = new Marker({ element: markerElement, rotationAlignment: "map" });
         let markerMounted = false;
         const point = (position: GeolocationPosition) => [position.coords.longitude, position.coords.latitude] as LngLat;
+        /** Give the map an empty collection until there are enough vertices for a line. */
         const line = (coordinates: readonly LngLat[]) => ({
           type: "FeatureCollection" as const,
           features: coordinates.length < 2 ? [] : [{
@@ -242,9 +271,11 @@ export function createPracticeTools(o: {
         });
         map.addSource(planId, { type: "geojson", data: line([]) });
         map.addSource(doneId, { type: "geojson", data: line([]) });
+        // Draw the solid driven path above the dashed plan to reveal progress at a glance.
         map.addLayer({ id: planId, source: planId, type: "line", paint: { "line-color": "#472679", "line-width": 5, "line-dasharray": [0.4, 1.5] } });
         map.addLayer({ id: doneId, source: doneId, type: "line", paint: { "line-color": "#472679", "line-width": 6 } });
         let drawn: readonly LngLat[] | undefined;
+        /** Update the driven trace and marker per fix. Refresh the plan only when its path changes. */
         const update = () => {
           const pos = drive && provider?.current();
           if (drawn !== path) {
@@ -272,10 +303,12 @@ export function createPracticeTools(o: {
         return () => {
           map.off("dragstart", onPan);
           marker.remove();
+          // An older map's detacher must leave the current map's callback in place.
           if (updateDriveMap === update) updateDriveMap = undefined;
         };
       });
     },
+    /** Release the page listener and timer, and invalidate asynchronous starts. */
     destroy() {
       document.removeEventListener("visibilitychange", pauseInBackground);
       drive?.stop();

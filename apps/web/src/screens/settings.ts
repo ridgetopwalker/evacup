@@ -10,6 +10,10 @@ import {
   type UnitsPreference,
 } from "../nav/units";
 
+/**
+ * Show the saved unit policy and preview the locale-derived units for Automatic.
+ * The choice stays distinct from the units it currently resolves to.
+ */
 export function settingsScreen(frame: FrameOpts, backHref = "#/nav"): string {
   const pref: UnitsPreference = readUnitsPreference();
   const detected = detectUnitsFromLocale(deviceLocales()).units;

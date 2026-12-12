@@ -43,6 +43,10 @@ const screens = [
 
 const browser = await chromium.launch({ channel: "chrome", args: ["--font-render-hinting=none", "--disable-lcd-text"] });
 
+/**
+ * Capture the stage at twice the requested viewport resolution, with fresh page state.
+ * A navigation shot allows extra time for the browser map renderer to paint.
+ */
 async function shot(url, w, h, path, waitMap) {
   const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 2 });
   await page.goto(url, { waitUntil: "load" });
@@ -58,6 +62,7 @@ async function shot(url, w, h, path, waitMap) {
   await page.close();
 }
 
+// Use identical viewport sizes for each pair so the comparison preserves layout differences.
 for (const s of screens) {
   const appUrl = `${appBase}?frame=1${s.app}`;
   const isMap = s.id.includes("nav");
@@ -70,6 +75,7 @@ for (const s of screens) {
 
 // Extra states used in the review package.
 {
+  // Open the review accordions before capturing the expanded state.
   const stayUrl = `${appBase}?frame=1#/stay`;
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   await page.goto(stayUrl, { waitUntil: "load" });
@@ -86,6 +92,7 @@ for (const s of screens) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   await page.goto(url, { waitUntil: "load" });
   await page.evaluate(() => document.fonts.ready);
+  // The navigation sheet is captured over the rendered map.
   await page.waitForSelector('[data-map][data-map-ready="1"]', { timeout: 20000 }).catch(() => {});
   await page.waitForTimeout(1500);
   await page.click("[data-sheet-toggle]");
@@ -96,6 +103,7 @@ for (const s of screens) {
   console.log("shot 03-nav-sheet-open");
 }
 {
+  // Exercise the practice layout without the phone-frame query.
   const url = `${appBase}#/go-now?practice=1`;
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   await page.goto(url, { waitUntil: "load" });
@@ -114,6 +122,7 @@ for (const s of screens) {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(200);
   await page.evaluate(() => {
+    // Credits below the fold need the inner content region scrolled to its end.
     const body = document.querySelector(".credits-body") || document.querySelector(".phone .body");
     if (body) body.scrollTop = body.scrollHeight;
   });
@@ -139,6 +148,7 @@ for (const s of screens) {
 }
 {
   const url = `${appBase}?frame=1#/alert?scenario=no-data`;
+  // The no-data scenario query depends on the target app's test-build setting.
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   await page.goto(url, { waitUntil: "load" });
   await page.evaluate(() => document.fonts.ready);
@@ -152,6 +162,7 @@ for (const s of screens) {
 if (mockDir) {
   const comp = await browser.newPage({ deviceScaleFactor: 1 });
   for (const s of screens.filter((s) => s.mock)) {
+    // Inline both captures so the comparison page can render without fetching the images.
     const m = readFileSync(join(outDir, `${s.id}-mockup.png`)).toString("base64");
     const a = readFileSync(join(outDir, `${s.id}-app.png`)).toString("base64");
     await comp.setViewportSize({ width: s.w * 2 + 60, height: s.h + 70 });

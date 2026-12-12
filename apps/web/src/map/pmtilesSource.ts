@@ -1,5 +1,7 @@
 import { PMTiles, Protocol, type RangeResponse, type Source } from "pmtiles";
 
+// PMTiles is a file format that holds many map tiles. MapLibre, the browser renderer,
+// uses these keys to look up archives through its registered tile protocol.
 /** Named archive registered with the pmtiles protocol. Style source url: pmtiles://evacup-basemap/{z}/{x}/{y} */
 export const BASEMAP_ARCHIVE_KEY = "evacup-basemap";
 export const HILLSHADE_ARCHIVE_KEY = "evacup-hillshade";
@@ -12,15 +14,18 @@ export const TOPO_ARCHIVE_KEY = "evacup-topo";
  * with a plain GET and slicing it here works online and offline alike.
  */
 export class MemorySource implements Source {
+  /** Use the protocol key as the identity of this complete archive buffer. */
   constructor(
     private readonly key: string,
     private readonly buffer: ArrayBuffer,
   ) {}
 
+  /** Match the identity used by the protocol registry for lookups. */
   getKey(): string {
     return this.key;
   }
 
+  /** Serve a decoder byte range from memory, bounded by the end of the archive. */
   async getBytes(offset: number, length: number): Promise<RangeResponse> {
     const end = Math.min(offset + length, this.buffer.byteLength);
     return { data: this.buffer.slice(offset, Math.max(offset, end)) };
@@ -44,8 +49,10 @@ export async function ensurePmtilesProtocol(): Promise<Protocol> {
 /** Download a same-origin PMTiles archive and register it under `key`. */
 export async function loadPmtilesArchive(key: string, url: string): Promise<PMTiles> {
   const p = await ensurePmtilesProtocol();
+  // The registry identity is the supplied key. A matching key reuses the registered bytes.
   const existing = p.get(key);
   if (existing) return existing;
+  // The request reads the whole pack asset. Tile offsets are resolved locally from those bytes.
   const res = await fetch(url);
   if (!res.ok) throw new Error("PMTiles archive failed: " + res.status + " " + key);
   const buffer = await res.arrayBuffer();

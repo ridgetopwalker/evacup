@@ -4,11 +4,15 @@ import path from "node:path";
 import type { Plugin } from "vite";
 import { testToolsEnabled } from "../src/testing/testBuild";
 
+// A service worker is a browser request handler. Its precache is the asset list
+// downloaded at installation so the web app can open offline.
 export const PRECACHE_START = "/* __EVACUP_PRECACHE__ */";
 export const PRECACHE_END = "/* __EVACUP_PRECACHE_END__ */";
 
+/** Inventory the finished build, including public files and chunks loaded on demand. */
 export function listDistAssets(outDir: string): string[] {
   const out: string[] = [];
+  /** Recurse only into directory entries, so links are not followed as directories. */
   function walk(dir: string) {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, ent.name);
@@ -28,15 +32,18 @@ export function toShell(outDir: string, files: string[]): string[] {
       if (r === "sw.js" || r.endsWith(".map")) return false;
       return true;
     })
+    // Resolve assets relative to the worker's URL so a deployment under a subpath works offline.
     .map((f) => "./" + path.relative(outDir, f).split(path.sep).join("/"))
     .sort();
   return [...new Set(["./", "./index.html", ...rel.filter((x) => x !== "./index.html")])];
 }
 
+/** Serialize the cache identity and asset manifest together for the worker template. */
 export function renderPrecacheBlock(cacheName: string, shell: string[]): string {
   return `${PRECACHE_START}\nconst CACHE = ${JSON.stringify(cacheName)};\nconst SHELL = ${JSON.stringify(shell, null, 2)};\n${PRECACHE_END}`;
 }
 
+/** Replace the generated section while leaving the worker's request handling intact. */
 export function injectPrecache(swSource: string, cacheName: string, shell: string[]): string {
   const start = swSource.indexOf(PRECACHE_START);
   const end = swSource.indexOf(PRECACHE_END);
@@ -56,6 +63,7 @@ export function digestAssets(outDir: string, files: string[]): string {
       path.relative(outDir, a).split(path.sep).join("/").localeCompare(path.relative(outDir, b).split(path.sep).join("/")),
     );
   for (const f of usable) {
+    // Feed both the normalized path and the bytes into the version digest.
     hash.update(path.relative(outDir, f).split(path.sep).join("/"));
     hash.update("\0");
     hash.update(fs.readFileSync(f));
@@ -75,6 +83,8 @@ export function cacheNameFor(shell: string[], contentDigest = ""): string {
   return `evacup-shell-${h}`;
 }
 
+// CSP (Content Security Policy) restricts what the page can load.
+// MapLibre is the browser renderer that applies inline styles to its canvas and controls.
 /**
  * Production CSP. `style-src` includes 'unsafe-inline' because MapLibre sets inline styles
  * on the map canvas and controls. Tightened at build time only so Vite's dev server is unaffected.
@@ -82,6 +92,7 @@ export function cacheNameFor(shell: string[], contentDigest = ""): string {
 export const CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'";
 
+/** Insert the policy after the charset declaration, or keep an existing policy. */
 export function injectCsp(html: string): string {
   if (html.includes("Content-Security-Policy")) return html;
   const needle = '<meta charset="UTF-8" />';
@@ -98,6 +109,10 @@ export function injectCsp(html: string): string {
   return out;
 }
 
+/**
+ * Finalize the offline asset list after output and public files are written.
+ * The pack index plugin must run first so the precache hash covers its output.
+ */
 export function evacupSwPlugin(): Plugin {
   let outDir = "dist";
   let includeAlertFixtures = false;
@@ -108,7 +123,9 @@ export function evacupSwPlugin(): Plugin {
       outDir = path.resolve(c.root, c.build.outDir);
       includeAlertFixtures = testToolsEnabled(c.env);
     },
+    /** Rewrite the generated worker and page entry once the build output is available. */
     closeBundle() {
+      // Use the shared test-build gate so fixture alerts stay out of the production precache.
       const files = listDistAssets(outDir).filter((file) =>
         includeAlertFixtures || !path.relative(outDir, file).startsWith(`packs${path.sep}alerts${path.sep}`),
       );

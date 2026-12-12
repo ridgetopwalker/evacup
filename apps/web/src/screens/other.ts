@@ -8,11 +8,13 @@ import { rowHtml } from "../ui/rows";
 import { scenarioQuery } from "../tabs/shellChrome";
 import { backHeader, phoneShell, type FrameOpts } from "./shell";
 
+/** Distinguish a missing feed timestamp from a known update rendered in Pacific time. */
 function lastHeardHtml(iso: string | undefined): string {
   const text = iso ? `${t("lastHeard")}${formatPtHm(iso)}` : t("lastUpdateUnknown");
   return `<p class="last-heard" data-last-heard>${esc(text)}</p>`;
 }
 
+/** Pair a stale-feed notice with the last heard time so cached text has context. */
 function staleHtml(detail: AlertDetailView): string {
   if (!detail.feedStale) return "";
   return `<div class="stale-feed" role="status" data-stale-feed><p>${esc(t("alertFeedStale"))}</p>${lastHeardHtml(
@@ -36,7 +38,9 @@ function officialAlertHtml(o: OfficialAlertText | undefined): string {
   )}${part(t("officialInstruction"), o.instruction)}</section>`;
 }
 
+/** Give the feed status and issuing agency's text their own space above the app's guidance. */
 export function alertDetailScreen(detail: AlertDetailView, frame: FrameOpts, backHref = "#/go-now"): string {
+  // The agency link is optional. Validate the URL before interpolating the escaped value.
   const officialHref = safeHref(detail.officialUrl);
   const heading = detail.feedStale
     ? esc(t("copyWeDonTHaveEnoughData"))
@@ -59,6 +63,10 @@ export function alertDetailScreen(detail: AlertDetailView, frame: FrameOpts, bac
   });
 }
 
+/**
+ * Render the practice entry point. The caller supplies the optional test-build controls
+ * and the start link appropriate to the current alert state.
+ */
 export function practiceScreen(frame: FrameOpts, tools?: string, startHref = "#/go-now?practice=1"): string {
   const start = `<a class="btn primary" href="${esc(startHref)}">${icon("waves")} ${t("startTsunamiPractice")}</a>`;
   return phoneShell({
@@ -94,11 +102,16 @@ function pointRowHtml(p: EvacPoint, distanceText: string, flags: CreditFlags | u
 }
 
 export interface PointsScreenOpts {
+  /** Use tab navigation and omit the standalone back header. */
   tab?: boolean;
   /** Distance and direction per point id ("0.4 mi northeast"); present only with a location fix. */
   distances?: Record<string, string>;
 }
 
+/**
+ * Open evacuation points through a focused map link. Assembly areas are designated
+ * gathering places. Users can also save their own points on this device.
+ */
 export function pointsScreen(points: EvacPoint[], frame: FrameOpts, flags?: CreditFlags, opts: PointsScreenOpts = {}): string {
   const rows = points.map((p) => pointRowHtml(p, opts.distances?.[p.id] ?? "", flags)).join("");
   return phoneShell({
@@ -109,6 +122,7 @@ export function pointsScreen(points: EvacPoint[], frame: FrameOpts, flags?: Cred
   });
 }
 
+/** Surface the current pack's offline status and pass through context to its About link. */
 export function mapsScreen(pack: MapPackStatus, frame: FrameOpts, flags?: CreditFlags, backHref = "#/home"): string {
   const on = pack.autoDownloadOnAlert;
   return phoneShell({
