@@ -9,6 +9,7 @@ npm run build
 calibration_dir=$(mktemp -d)
 node packages/pack-builder/dist/cli.js calibrate \
   --pack fixtures/packs/seaside-sample \
+  --allow-unsigned \
   --design fixtures/walk-time-calibration/design.json \
   --reference fixtures/walk-time-calibration/reference.json \
   --oracle fixtures/walk-time-calibration/oracle.json \
@@ -17,7 +18,7 @@ node packages/pack-builder/dist/cli.js calibrate \
 
 All inputs in the example are invented, including the comparison results labeled Valhalla. The bridge closure exercises a detour. The time cutoffs exercise reachability changes between the two paces.
 
-The CLI accepts a local schema-v1 or schema-v2 pack directory and uses the core pack reader to validate the graph, zones and safe points against the recorded file sizes and hashes. It accepts unsigned development fixtures for this analysis. Give `--out` a new directory whose parent exists and is outside the pack. It receives `calibration.md` and `calibration.json`. Pack files are opened for reading.
+The CLI accepts a local schema-v1 or schema-v2 pack directory and verifies the manifest signature against the bundled trusted keys by default. Pass `--allow-unsigned` to skip signature verification for an unsigned development fixture. The core pack reader still checks the recorded file sizes and hashes for the files it reads. Give `--out` a new directory whose parent exists and is outside the pack. It receives `calibration.md` and `calibration.json`. Pack files are opened for reading.
 
 ## Prepare the design and observations
 

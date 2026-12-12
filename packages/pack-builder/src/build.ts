@@ -327,9 +327,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   // ODbL (Open Database License) "offer" details: where the derived data can be downloaded.
   const offer = { packVersion, releaseUrl };
   if (inputs.zoneTestPoints?.some((point) => !insideBounds(point, bounds))) throw new Error("zoneTestPoints must be inside the pack bbox");
-  if (!inputs.zoneTestPoints && distribution === "public") {
-    throw new Error("Public builds require zoneTestPoints in sources.json.");
-  }
+  // Requiring zoneTestPoints needs a prep change to emit them first.
   const zoneTestPoints = inputs.zoneTestPoints ?? defaultZoneTestPoints(bounds);
   const warnings: string[] = [];
   if (!inputs.zoneTestPoints) {

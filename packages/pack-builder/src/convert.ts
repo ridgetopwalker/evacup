@@ -19,7 +19,7 @@ import type {
   ZoneSemantics,
 } from "@evacup/core";
 import { areaTouchesBounds, clipArea, clipSegment, insideBounds, lineGeometry, mergeSegments, positionKey } from "./geometry.js";
-import { assertIndependentFeature, featureId, hasDogamiPropertyKey, hasDogamiReference, readFeatures, requiredText } from "./inputs.js";
+import { assertIndependentFeature, featureId, hasDogamiReference, readFeatures, requiredText } from "./inputs.js";
 import type { Feature, InputArtifact } from "./inputs.js";
 import { isOdblDerivative, publishedLocalAttributionKey, waNoticePlaceholders } from "./licenses.js";
 
@@ -109,8 +109,8 @@ function convertLayer<T>(
  */
 function hasDogamiMarker(feature: Feature): boolean {
   return hasDogamiReference(feature.id) || Object.entries(feature.properties).some(([key, value]) =>
-    hasDogamiPropertyKey(key) || (/source|provider|agency|dataset|licen[cs]e|citation|reference/i.test(key)
-      && hasDogamiReference(JSON.stringify(value))));
+    hasDogamiReference(key) || (/source|provider|agency|dataset|licen[cs]e|citation|reference/i.test(key)
+      && hasDogamiReference(JSON.stringify(value) ?? "")));
 }
 
 const hazards = new Set<HazardType>(["tsunami", "earthquake", "tornado", "flood", "hurricane", "volcano"]);
@@ -469,6 +469,7 @@ function directionalModes(modes: RouteMode[], tags: Record<string, unknown>, rev
  * closure explicitly with `closed=yes`, `closed=true` or `closed=1` (boolean
  * true also works). `access=no` is evaluated by travel mode, and construction
  * highways are outside the default supported road and path classes.
+ * Broader closure semantics are a routing-policy decision parked for Sean.
  */
 function edgeFlags(tags: Record<string, unknown>): EdgeFlag[] {
   const flags: EdgeFlag[] = [];
@@ -518,14 +519,13 @@ export function convertGraph(
       });
     }
     if (!intersects) return outside;
-    skippedDegenerateSegments += repeatedPositions;
     const degenerateWay = { intersects: true, reason: "All intersecting routing segments are degenerate" };
-    if (!hasLine) {
-      return repeatedPositions ? degenerateWay : { intersects: true, reason: "Only touches the bbox at a point" };
-    }
+    if (!hasLine && !repeatedPositions) return { intersects: true, reason: "Only touches the bbox at a point" };
     const tags = properties.tags ?? properties;
     if (!isRecord(tags)) throw new Error("Expected OSM tags object");
     const modes = travelModes(tags);
+    if (modes.length) skippedDegenerateSegments += repeatedPositions;
+    if (!hasLine) return degenerateWay;
     if (!modes.length) return { intersects: true, reason: "No supported walk or drive access in the source tags" };
     const flags = edgeFlags(tags);
     const name = tags.name === undefined ? undefined : requiredText(tags.name, "way name");
@@ -560,11 +560,11 @@ export function convertGraph(
         const from = nodes.get(fromId);
         const to = nodes.get(toId);
         const evidence: [LngLat, LngLat] = [from?.coordinates ?? segment[0], to?.coordinates ?? segment[1]];
-        if (fromId !== toId && evidence.some((point, end) => positionKey(point) !== positionKey(segment[end]))) {
+        if (fromId === toId || evidence.some((point, end) => positionKey(point) !== positionKey(segment[end]))) {
           throw new Error("OSM node ID has conflicting coordinates");
         }
         const lengthM = haversineDistance(evidence[0], evidence[1]);
-        if (fromId === toId || lengthM <= 0) {
+        if (lengthM <= 0) {
           skippedDegenerateSegments++;
           // Exclude this segment from both paths used by the fidelity check.
           sourceSegments[part][index] = null;

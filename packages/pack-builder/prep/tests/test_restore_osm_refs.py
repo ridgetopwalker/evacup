@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 class RestoreOsmRefsTest(unittest.TestCase):
     def test_refreshes_refs_and_counts_removed_stale_values(self):
-        script = Path(__file__).with_name("restore-osm-refs.py")
+        script = Path(__file__).resolve().parents[2] / "scripts" / "restore-osm-refs.py"
         extract = [
             SimpleNamespace(id=1, tags={"ref": " US 101 "}),
             SimpleNamespace(id=2, tags={}),

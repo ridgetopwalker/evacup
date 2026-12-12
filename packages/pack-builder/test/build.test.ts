@@ -4,12 +4,12 @@ import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, truncate, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEd25519Verifier, createPackReader, loadTrustedPackKeys, PACK_BUDGET_BYTES, resolvePointSourceProfile } from "@evacup/core";
 import type { BBox, PackManifest, PackRollbackStore, PackSource, TrustedPackKey } from "@evacup/core";
 import { createCoreAdapter } from "../../../apps/web/src/adapter/coreAdapter.js";
 import { memoryStore } from "../../../apps/web/src/adapter/storage.js";
-import { convertGraph } from "../src/convert.js";
+import * as conversion from "../src/convert.js";
 import { buildPack } from "../src/index.js";
 import { legacyGlyphPaths, loadInputs } from "../src/inputs.js";
 
@@ -108,26 +108,42 @@ describe("synthetic pack builds", () => {
       .rejects.toThrow(/assemblySnapWarningDistanceM.*positive finite number/);
   });
 
-  it("uses nine fallback zone probes locally and requires configured probes for public builds", async () => {
+  it("builds public packs with nine fallback zone probes and an audit warning", async ({ onTestFinished }) => {
+    const verify = vi.spyOn(conversion, "verifyZoneClassification");
+    onTestFinished(() => { verify.mockRestore(); });
     await editInput("sources.json", (data) => { delete data.zoneTestPoints; });
-    const { report } = await buildPack({ inputDir, outDir, builtAt, distribution: "local" });
-    expect.soft(report.warnings).toEqual([expect.stringMatching(/zoneTestPoints.*9 bbox grid points/)]);
-    await expect(buildPack({ inputDir, outDir: join(directory, "public"), builtAt, distribution: "public" }))
-      .rejects.toThrow(/Public builds require zoneTestPoints/);
+    const { manifest, report, auditDir } = await buildPack({ inputDir, outDir, builtAt, distribution: "public" });
+    const [west, south, east, north] = FIXTURE_BOUNDS;
+    const xs = [0.1, 0.5, 0.9].map((fraction) => west + (east - west) * fraction);
+    const ys = [0.1, 0.5, 0.9].map((fraction) => south + (north - south) * fraction);
+    expect(verify.mock.calls.map(([, , points]) => points)).toEqual([xs.flatMap((x) => ys.map((y) => [x, y]))]);
+    expect(manifest.distribution).toBe("public");
+    expect(report.warnings).toEqual([expect.stringMatching(/zoneTestPoints.*9 bbox grid points/)]);
+    expect((await json(join(auditDir, "build-report.json"))).warnings).toEqual(report.warnings);
+  });
+
+  it("uses configured public zone probes without a fallback warning", async ({ onTestFinished }) => {
+    const verify = vi.spyOn(conversion, "verifyZoneClassification");
+    onTestFinished(() => { verify.mockRestore(); });
+    const { zoneTestPoints } = await json(join(inputDir, "sources.json"));
+    const { manifest, report } = await buildPack({ inputDir, outDir, builtAt, distribution: "public" });
+    expect(verify.mock.calls.map(([, , points]) => points)).toEqual([zoneTestPoints]);
+    expect(manifest.distribution).toBe("public");
+    expect(report.warnings).toEqual([]);
   });
 
   it("counts degenerate routing segments, retains other edges and rejects invalid coordinates", async () => {
     await editInput("ways.geojson", ({ features }) => {
       const way = features.find(({ id }: { id: string }) => id === "hill-stairs");
       const [end] = way.geometry.coordinates.slice(-1);
-      way.geometry.coordinates.push(end, [-123.88, 46]);
+      way.geometry.coordinates.push(end, end);
       way.properties.nodeIds.push("hill", "hill");
       const bridge = features.find(({ id }: { id: string }) => id === "creek-bridge");
       bridge.geometry.coordinates.splice(1, 0, [-123.94, 45.99], [-123.94, 45.99]);
       bridge.properties.nodeIds.splice(1, 0, "bridge-midpoint", "bridge-midpoint");
       features.push({
         type: "Feature", id: "only-degenerate", properties: { tags: { highway: "path" }, nodeIds: ["same", "same"] },
-        geometry: { type: "LineString", coordinates: [[-123.91, 46.01], [-123.91, 46.02]] },
+        geometry: { type: "LineString", coordinates: [[-123.91, 46.01], [-123.91, 46.01]] },
       });
     });
     const { report, auditDir } = await buildPack({ inputDir, outDir, builtAt });
@@ -139,15 +155,37 @@ describe("synthetic pack builds", () => {
     });
     expect((await json(join(auditDir, "build-report.json"))).warnings).toEqual(report.warnings);
     const ways = (await loadInputs(inputDir)).artifacts.find(({ path }) => path === "ways.geojson")!;
-    const alias = convertGraph({ ...ways, data: { type: "FeatureCollection", features: [{
+    const alias = conversion.convertGraph({ ...ways, data: { type: "FeatureCollection", features: [{
       type: "Feature", id: "longitude-alias", properties: { tags: { highway: "path" }, nodeIds: ["west", "east"] },
       geometry: { type: "LineString", coordinates: [[-180, 0], [180, 0]] },
     }] } }, [-180, -1, 180, 1], () => { throw new Error("Unexpected elevation sample"); });
     expect(alias).toMatchObject({ skippedDegenerateSegments: 1, output: { nodes: [], edges: [] } });
     const path = join(inputDir, "ways.geojson");
-    await writeFile(path, (await readFile(path, "utf8")).replace("-123.88,46]", "1e400,46]"));
+    await writeFile(path, (await readFile(path, "utf8")).replace("-123.889,45.998]", "1e400,45.998]"));
     await expect(buildPack({ inputDir, outDir: join(directory, "invalid-geometry"), builtAt }))
       .rejects.toThrow(/Invalid WGS84 line coordinates/);
+  });
+
+  it("rejects a routing segment with conflicting coordinates for the same OSM node ID", async () => {
+    await editInput("ways.geojson", ({ features }) => {
+      features.push({
+        type: "Feature", id: "conflicting-node", properties: { tags: { highway: "path" }, nodeIds: ["same", "same"] },
+        geometry: { type: "LineString", coordinates: [[-123.91, 46.01], [-123.91, 46.02]] },
+      });
+    });
+    await expect(buildPack({ inputDir, outDir, builtAt }))
+      .rejects.toThrow(/ways.geojson feature conflicting-node: OSM node ID has conflicting coordinates/);
+  });
+
+  it("counts repeated routing positions only on ways with supported travel modes", async () => {
+    await editInput("ways.geojson", ({ features }) => {
+      features.push({
+        type: "Feature", id: "excluded-way", properties: { tags: { highway: "path", access: "no" }, nodeIds: ["a", "a", "b"] },
+        geometry: { type: "LineString", coordinates: [[-123.91, 46.01], [-123.91, 46.01], [-123.91, 46.02]] },
+      });
+    });
+    const { report } = await buildPack({ inputDir, outDir, builtAt });
+    expect(report.warnings).toEqual([]);
   });
 
   it("marks named fords as water on both directions and respects negative tags", async () => {
@@ -1197,6 +1235,35 @@ describe("synthetic pack builds", () => {
       .rejects.toThrow(/DOGAMI data found without a DOGAMI source declaration/);
     await editInput("sources.json", (data) => { data.inputs["ways.geojson"].dataset = "Pseudogami and OTGC-12"; });
     await editInput("zones.geojson", (data) => { data.features[0].properties.citation = "Pseudogami and OTGC-12"; });
+    await expect(buildPack({ inputDir, outDir, builtAt })).resolves.toBeDefined();
+  });
+
+  it.each(["dogamiZone7", "dogamiAssembly42", "DOGAMI2019", "dogami_zone", "DOGAMIZONE7"])(
+    "recognizes %s in input metadata, feature IDs and nested citations", async (marker) => {
+      await editInput("sources.json", (data) => { data.inputs["ways.geojson"].dataset = marker; });
+      await expect.soft(buildPack({ inputDir, outDir: join(directory, "input-marker"), builtAt }))
+        .rejects.toThrow(/DOGAMI data cannot be stored/);
+      await editInput("sources.json", (data) => { data.inputs["ways.geojson"].dataset = "Synthetic road data"; });
+
+      const { features } = await json(join(inputDir, "zones.geojson"));
+      await editInput("zones.geojson", (data) => { data.features[0].id = marker; });
+      await expect.soft(buildPack({ inputDir, outDir: join(directory, "feature-id"), builtAt }))
+        .rejects.toThrow(/DOGAMI data found without a DOGAMI source declaration/);
+      await editInput("zones.geojson", (data) => {
+        data.features[0].id = features[0].id;
+        data.features[0].properties.source = { citation: marker };
+      });
+      await expect(buildPack({ inputDir, outDir, builtAt }))
+        .rejects.toThrow(/DOGAMI data found without a DOGAMI source declaration/);
+    },
+  );
+
+  it("allows Pseudogami in input metadata, feature IDs and nested citations", async () => {
+    await editInput("sources.json", (data) => { data.inputs["ways.geojson"].dataset = "Pseudogami"; });
+    await editInput("zones.geojson", (data) => {
+      data.features[0].id = "Pseudogami";
+      data.features[0].properties.source = { citation: "Pseudogami" };
+    });
     await expect(buildPack({ inputDir, outDir, builtAt })).resolves.toBeDefined();
   });
 

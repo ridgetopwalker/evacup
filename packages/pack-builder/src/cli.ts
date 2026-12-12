@@ -5,6 +5,7 @@
  * appears on the command line.
  */
 import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { isRecord } from "@evacup/core";
@@ -90,7 +91,20 @@ export async function runCli(args: string[]): Promise<void> {
   console.log("Build audit " + result.auditDir);
 }
 
-if (process.argv[1] && realpathSync(process.argv[1], { encoding: "utf8" }) === fileURLToPath(import.meta.url)) {
+function entryPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    // Node can resolve an extensionless CLI argument to the compiled .js file.
+    try {
+      return realpathSync.native(path + ".js");
+    } catch {
+      return resolve(path);
+    }
+  }
+}
+
+if (process.argv[1] && entryPath(process.argv[1]) === entryPath(fileURLToPath(import.meta.url))) {
   runCli(process.argv.slice(2)).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : "Pack build failed");
     process.exitCode = 1;

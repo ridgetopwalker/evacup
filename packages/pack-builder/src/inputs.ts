@@ -152,16 +152,16 @@ export function readFeatures(input: InputArtifact): Feature[] {
 }
 
 const origins = new Set<unknown>(["dogami", "wadnr", "osm", "elevation", "census", "gnis", "synthetic", "other"]);
+const dogamiName = /(?<![\p{L}\p{N}])[dD][oO][gG][aA][mM][iI](?=$|[^\p{L}]|\p{Lu})/u;
+const dogamiCitation = /(?<![\p{L}\p{N}])(?:department of geology and mineral industries|otgc[-_. ]?1|o[-_. ]?(?:13[-_. ]?19|15[-_. ]?02))(?![\p{L}\p{N}])/iu;
 
 /** Recognizes agency names and publication codes, including in paths and source IDs. */
 export function hasDogamiReference(text: string): boolean {
-  return /(?<![\p{L}\p{N}])(?:dogami|department of geology and mineral industries|otgc[-_. ]?1|o[-_. ]?(?:13[-_. ]?19|15[-_. ]?02))(?![\p{L}\p{N}])/iu.test(text);
-}
-
-/** Prepared GeoJSON also uses camel-case keys, such as dogamiAssemblyId. */
-export function hasDogamiPropertyKey(key: string): boolean {
-  const words = key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
-  return hasDogamiReference(key) || hasDogamiReference(words);
+  if (dogamiName.test(text) || dogamiCitation.test(text)) return true;
+  const words = text.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
+  // Preserve letter-digit boundaries in publication codes.
+  const splitDigits = words.replace(/(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/gu, " ");
+  return dogamiName.test(splitDigits) || dogamiCitation.test(words);
 }
 
 /** Guard against explicit DOGAMI references in inputs that must remain independent of DOGAMI. */
@@ -179,7 +179,7 @@ export function referencesDogami({ origin, source, layers, archiveLayers }: Inpu
 export function assertIndependentFeature(feature: Feature, foreign: "dogami" | "osm"): void {
   const idMatches = foreign === "dogami" ? hasDogamiReference
     : (text: string) => /^(?:osm(?:[\W_]|id\b|way|node|relation|\d)|openstreetmap)/i.test(text);
-  const keyMatches = foreign === "dogami" ? hasDogamiPropertyKey
+  const keyMatches = foreign === "dogami" ? hasDogamiReference
     : (text: string) => /(?:^|[\W_])osm|openstreetmap/i.test(text);
   function hasReference(value: unknown): boolean {
     if (typeof value === "string") return idMatches(value);
