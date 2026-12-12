@@ -13,8 +13,8 @@ function stripAll(text: string, fragment: string | undefined): string {
 }
 
 /**
- * Compact point card over the full-screen Map (spec v3 section 6). Only a close button:
- * no directions button, no Go. `distanceText` is "0.4 mi northeast" and is shown only with a fix.
+ * Compact point card over the full-screen Map with a close button. Go appears when
+ * `opts.canGo` is enabled and the point has a location. The distance row needs nonempty `distanceText`.
  *
  * Official point source/agency lines are keyed strictly by point source ID via
  * core's POINT_SOURCE_PROFILES (never by state, never falling back to DOGAMI).

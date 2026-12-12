@@ -127,7 +127,7 @@ export function createPracticeTools(o: {
     if (paused) drive.pause();
   }
 
-  /** Apply the December 5, 2026 GPS copy ruling by disabling overrides during official alerts. */
+  /** Allow location overrides only in Practice without an official alert. See C52 and C66 in driveCopy.ts. */
   function reconcile(practice: boolean, official: boolean) {
     if (official && !alertActive) message = drive && drive.status() !== "stopped" ? c.C66 : "";
     if (!official && alertActive && message === c.C66) message = "";
@@ -251,7 +251,7 @@ export function createPracticeTools(o: {
     /** Attach the local playback overlays after MapLibre, the browser map renderer, loads its style. */
     attachMap(handle: MapHandle) {
       return handle.onReady?.((map, Marker) => {
-        // A user drag suspends camera following for the remainder of this playback path.
+        // Camera following stays off after a user drag until the next Start begins playback.
         const onPan = () => { follow = false; };
         map.on("dragstart", onPan);
         const planId = "practice-drive-plan";
@@ -308,7 +308,10 @@ export function createPracticeTools(o: {
         };
       });
     },
-    /** Release the page listener and timer, and invalidate asynchronous starts. */
+    /**
+     * Release the page listener and timer, and invalidate asynchronous starts.
+     * Any installed location override stays in place.
+     */
     destroy() {
       document.removeEventListener("visibilitychange", pauseInBackground);
       drive?.stop();

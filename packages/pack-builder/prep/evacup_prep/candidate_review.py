@@ -476,7 +476,11 @@ def polygons_intersect_bounds(
     polygons: Sequence[PolygonRings],
     bounds: Sequence[float],
 ) -> bool:
-    """Check polygon coverage of a [west, south, east, north] box in degrees."""
+    """Return True if any polygon overlaps or touches the box.
+
+    A vertex in the box, a box corner in a polygon, or edge contact counts.
+    Bounds are [west, south, east, north] in degrees.
+    """
     west, south, east, north = (
         float(bounds[0]),
         float(bounds[1]),
@@ -849,7 +853,11 @@ def _compute_max_slope_pct_within_radius(
 
 
 def _extract_osm_geom_for_way(way: OsmWay, dataset: OsmDataset) -> tuple[str, Any] | None:
-    """Require every referenced node to measure against the original way geometry."""
+    """Build measurement geometry only if all referenced nodes are present.
+
+    Closed ways with at least four nodes including the repeated endpoint are
+    filled polygons, so a point inside a closed road loop measures 0 m away.
+    """
     coords: list[tuple[float, float]] = []
     for nid in way.node_ids:
         node = dataset.nodes.get(nid)
@@ -1083,8 +1091,9 @@ def evaluate_candidate_review(
     )
     below_15m = (point_elev < cfg.below_asl_m) if point_elev is not None else None
 
-    # A2.1 requires a known point elevation to qualify on elevation. The check
-    # also reports when the edge comparison is unavailable.
+    # A2.1 requires a known point elevation to qualify on elevation. The edge
+    # reason requires a known point elevation with no below-threshold flag (15 m
+    # by default) and a nearest edge with a missing DEM sample (nodata or out of raster).
     if point_elev is None:
         elev_status = "unknown"
         unknowns.add("elevation-unknown: DEM returned nodata/out-of-raster at point (never qualifies on elevation per A2.1)")

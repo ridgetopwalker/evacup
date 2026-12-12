@@ -158,8 +158,8 @@ class PackSettings:
     def pack_path(self, relative: str) -> Path:
         """Resolve ``relative`` via the most specific configured ``paths`` prefix, else under ``root``."""
         default = Path(relative)
-        # An exact output override wins over a parent directory override. The
-        # parent walk ends at the filesystem root and preserves the unmatched tail.
+        # Use the most specific override and preserve the unmatched tail. For a
+        # relative path, skip the final "." and fall back to root/relative if no override matches.
         for prefix in (default, *default.parents):
             prefix_key = prefix.as_posix()
             if prefix_key == ".":

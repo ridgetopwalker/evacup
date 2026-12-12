@@ -343,7 +343,7 @@ def build_oregon_sources(
 
 
 def _read_geojson_file(path: Path) -> dict[str, Any]:
-    """Read prepared WGS84 inputs through the standard library."""
+    """Read raw GeoJSON with the standard library, assuming WGS84 without checking ``crs``."""
     with path.open("r", encoding="utf-8") as stream:
         return json.load(stream)
 
@@ -357,8 +357,8 @@ def _read_oregon_points_file(path: Path) -> dict[str, Any]:
     import fiona  # type: ignore[import-not-found]
     from pyproj import Transformer  # type: ignore[import-not-found]
 
-    # Use the O-13-19 State Plane coordinates in x/y order and emit WGS84
-    # longitude and latitude in degrees for clipping against the pack domain.
+    # Assume EPSG:2994 (O-13-19 State Plane) without checking the layer's .prj or CRS.
+    # Emit WGS84 longitude and latitude in degrees for clipping against the pack domain.
     transformer = Transformer.from_crs("EPSG:2994", "EPSG:4326", always_xy=True)
     features: list[dict[str, Any]] = []
     with fiona.open(str(path)) as src:

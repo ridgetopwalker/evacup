@@ -49,7 +49,9 @@ export async function ensurePmtilesProtocol(): Promise<Protocol> {
 /** Download a same-origin PMTiles archive and register it under `key`. */
 export async function loadPmtilesArchive(key: string, url: string): Promise<PMTiles> {
   const p = await ensurePmtilesProtocol();
-  // The registry identity is the supplied key. A matching key reuses the registered bytes.
+  // The map's archive keys are module constants, one per layer type, shared by every pack and area.
+  // Registered archives stay in the protocol. Once a key is registered, tiles still come
+  // from the earlier archive without fetching the new pack URL, even after an area switch.
   const existing = p.get(key);
   if (existing) return existing;
   // The request reads the whole pack asset. Tile offsets are resolved locally from those bytes.

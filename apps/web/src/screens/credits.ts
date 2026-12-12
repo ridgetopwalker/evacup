@@ -7,8 +7,6 @@ import { backHeader, phoneShell, type FrameOpts } from "./shell";
 import { TEST_BUILD_BANNER_TEXT } from "../ui/testBanner";
 import { licenceCopy, mapStyleLineHtml } from "./licences";
 
-// DOGAMI is the Oregon Department of Geology and Mineral Industries. Modeled
-// inundation means predicted flooding from a tsunami scenario (docs/REGIONS.md).
 /**
  * About screen. Data-licence and attribution lines come from the loaded pack
  * (attribution.json or the manifest). EvacUp identity/contact is app-level.
@@ -29,6 +27,8 @@ function urlsHtml(urls: string[] | undefined): string {
 }
 
 
+// DOGAMI is the Oregon Department of Geology and Mineral Industries. Modeled
+// inundation means predicted flooding from a tsunami scenario.
 /**
  * Whether an area lets an unprofiled (legacy) section's DOGAMI disclaimer be quoted:
  * not for WA areas (WA profile or modeled-inundation semantics), as in 3bc5b92.
@@ -51,6 +51,8 @@ function areaFineprint(s: PackCreditSection, legacyQuoteAllowed: boolean): strin
   const fineprint = s.fineprint;
   if (!fineprint) return "";
   const profile = s.unverified ? undefined : getSourceProfile(s.disclaimerSet);
+  // /dogami/i matches any mention of DOGAMI. A verified section without a profile uses
+  // legacyQuoteAllowed, so a third-party note that mentions DOGAMI can appear as a DOGAMI quote.
   const quote = !s.unverified
     && /dogami/i.test(fineprint)
     && (profile ? profile.prefixAgencyDisclaimer : legacyQuoteAllowed);

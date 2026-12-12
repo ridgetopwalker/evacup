@@ -579,7 +579,8 @@ def compute_wa_5m_grid_spec(
 
     step = float(step_deg)
     # Include the first center as well as the intervals across the domain, then
-    # pad both ends. See docs/PREP-SCRIPTS.md, Washington raster grid notes.
+    # pad both ends. See the WA_South 3 m -> 5 m resample bullet under
+    # "Washington example (A2)" in docs/PREP-SCRIPTS.md.
     ncols = int(round((east - west) / step)) + 1 + 2 * pad
     nrows = int(round((north - south) / step)) + 1 + 2 * pad
     lon0 = round(west - pad * step, 7)

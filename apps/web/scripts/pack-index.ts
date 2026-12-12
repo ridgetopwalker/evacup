@@ -3,7 +3,10 @@ import path from "node:path";
 import { loadEnv, type Plugin } from "vite";
 import { bundledDirFromEnv, packIndexFileContents } from "../src/adapter/packAssets";
 
-/** Read both supported variable prefixes, giving the process invocation precedence over the mode file. */
+/**
+ * Load all variables so both pack directory variables are available. Process values win over
+ * env file values for the same name. Selection checks VITE_PACK_DIR before EVACUP_PACK_DIR.
+ */
 function envForPackDir(mode: string, root: string): Record<string, string | undefined> {
   const fromFile = loadEnv(mode, root, "");
   return { ...fromFile, ...(process.env as Record<string, string | undefined>) };

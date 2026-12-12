@@ -86,7 +86,7 @@ const FONT_MEDIUM = ["Noto Sans Medium"];
 const FONT_ITALIC = ["Noto Sans Italic"];
 const LABEL_FONT = FONT_REGULAR[0];
 
-/** Point label glyphs come from the pack beside the tile archive, including offline. */
+/** Glyphs for every text layer come from the pack beside the tile archive, including offline. */
 function glyphsUrlForPack(pmtilesUrl: string | undefined): string | undefined {
   if (!pmtilesUrl) return undefined;
   const cut = pmtilesUrl.lastIndexOf("/");
@@ -253,7 +253,8 @@ function basemapLayers() {
       },
       paint: { "text-color": "#3d4c58", "text-halo-color": "#ffffff", "text-halo-width": 1.3 },
     },
-    // Network-less road refs get plain text, leaving networked refs to the shield layers.
+    // Refs without a network get plain text. State networks (`US:XX`, matched by prefix and
+    // length) and U.S. highways (`US:US`) get shields. Other networks such as `US:I` get no ref label.
     {
       id: "road-refs",
       type: "symbol" as const,
@@ -440,9 +441,10 @@ export function mapZonePresentation(
 }
 
 /**
- * Paint the optional green tint only on features explicitly marked outside the hazard,
- * then draw tsunami zone fills and outlines above it. The area profile controls the
- * tint so the map uses the same interpretation as the legend (docs/PREP-SCRIPTS.md).
+ * The profile flag controls whether the green layer and the legend's green row appear.
+ * Translucent green fills each outside-hazard polygon in full. The translucent amber fill
+ * draws above it, blending into a color absent from the legend where evacuation zones overlap.
+ * Points in the overlap classify as inside (docs/RULES.md).
  */
 export function addDangerZoneLayers(
   map: ZoneLayerMap,
@@ -683,7 +685,8 @@ export function focusCamera(
   mapHeight: number,
 ): { center: [number, number]; zoom: number; padding: { top: number; bottom: number; left: number; right: number } } {
   const top = 72; // Back chip and eye row
-  // Never pad more than leaves 120px of map visible.
+  // Cap bottom padding at the space left after top padding and a 120 px allowance.
+  // If that space is zero or negative, bottom padding is zero.
   const bottom = Math.max(0, Math.min(cardHeight > 0 ? cardHeight + 24 : 0, Math.max(0, mapHeight - top - 120)));
   return { center: [location[0], location[1]], zoom: FOCUS_ZOOM, padding: { top, bottom, left: 0, right: 0 } };
 }
@@ -894,7 +897,7 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         });
       }
 
-      // Resolve the same hazard presentation used by the legend before installing the zone layers.
+      // Use the same profile flag as the legend to decide whether to add the green layer.
       addDangerZoneLayers(map, layers.zones, mapZonePresentation(layers));
 
       addSafePointLayers(map, layers.safePoints);
@@ -1031,7 +1034,9 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         }
       : undefined,
     focusPoint: (location, name) => {
-      // Defer the camera until after the initial area fit has run.
+      // Store focus during load. The Map screen applies it after fitting the area, then
+      // jumps to opts.areaCenter if supplied and the map was opened without opts.focus.
+      // The route view skips the stored focus on load.
       if (!loaded) {
         pendingFocus = { location, name };
         return;

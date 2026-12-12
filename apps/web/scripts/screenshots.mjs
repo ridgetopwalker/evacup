@@ -62,7 +62,7 @@ async function shot(url, w, h, path, waitMap) {
   await page.close();
 }
 
-// Use identical viewport sizes for each pair so the comparison preserves layout differences.
+// Use identical viewport sizes for each pair so differences reflect layout rather than viewport size.
 for (const s of screens) {
   const appUrl = `${appBase}?frame=1${s.app}`;
   const isMap = s.id.includes("nav");
@@ -75,7 +75,7 @@ for (const s of screens) {
 
 // Extra states used in the review package.
 {
-  // Open the review accordions before capturing the expanded state.
+  // Expand the Home tab accordions at #/stay before capturing the Stay preview.
   const stayUrl = `${appBase}?frame=1#/stay`;
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   await page.goto(stayUrl, { waitUntil: "load" });
