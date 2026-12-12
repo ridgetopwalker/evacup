@@ -1,6 +1,6 @@
-import { getSourceProfile, type DisclaimerSet, type ZoneSemantics } from "@evacup/core";
+import { getSourceProfile } from "@evacup/core";
 import { t } from "../i18n/en";
-import type { AreaCreditsEntry } from "../adapter/packCredits";
+import { areaAllowsLegacyQuote, type AreaCreditsEntry } from "../adapter/packCredits";
 import type { MapPackStatus, PackCreditSection } from "../adapter/types";
 import { esc } from "../ui/html";
 import { backHeader, phoneShell, type FrameOpts } from "./shell";
@@ -23,17 +23,6 @@ function section(heading: string | undefined, paragraphs: string[], extra = ""):
 function urlsHtml(urls: string[] | undefined): string {
   if (!urls?.length) return "";
   return `<p class="body-text credits-urls">${urls.map((u) => `<span>${esc(u)}</span>`).join(" · ")}</p>`;
-}
-
-
-/**
- * Whether an area lets an unprofiled (legacy) section's DOGAMI disclaimer be quoted:
- * not for WA areas (WA profile or modeled-inundation semantics), as in 3bc5b92.
- */
-function areaAllowsLegacyQuote(disclaimerSet?: DisclaimerSet, zoneSemantics?: ZoneSemantics): boolean {
-  if (zoneSemantics === "modeled-inundation") return false;
-  const profile = getSourceProfile(disclaimerSet);
-  return profile ? profile.prefixAgencyDisclaimer : true;
 }
 
 /**
@@ -60,7 +49,7 @@ function areaFineprint(s: PackCreditSection, legacyQuoteAllowed: boolean): strin
 function downloadedAreaCreditsHtml(entries: readonly AreaCreditsEntry[]): string {
   return entries
     .map((entry) => {
-      const legacyQuote = areaAllowsLegacyQuote(entry.disclaimerSet, entry.zoneSemantics);
+      const legacyQuote = !entry.legacyQuoteVetoed && areaAllowsLegacyQuote(entry.disclaimerSet, entry.zoneSemantics);
       const sections = entry.credits
         .map((s) => section(s.heading, s.paragraphs, urlsHtml(s.urls) + areaFineprint(s, legacyQuote)))
         .join("");
@@ -83,7 +72,7 @@ export function aboutScreen(
   const activePackIncluded = Boolean(
     pack && downloadedAreaCredits?.some((entry) => entry.areaId === pack.name),
   );
-  const activeLegacyQuote = areaAllowsLegacyQuote(pack?.disclaimerSet, pack?.zoneSemantics);
+  const activeLegacyQuote = !pack?.legacyQuoteVetoed && areaAllowsLegacyQuote(pack?.disclaimerSet, pack?.zoneSemantics);
   const activePackSections =
     !activePackIncluded && pack?.credits?.length
       ? pack.credits

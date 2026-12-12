@@ -177,7 +177,7 @@ export function createSpokenDirections() {
       // Give a busy engine time to start. Clear an idle engine's queue before retrying.
       if (!synthesis.speaking && !synthesis.pending) finish(true);
     }, SPEECH_START_TIMEOUT_MS);
-    watchdog = setTimeout(checkWatchdog, bound);
+    watchdog = setTimeout(checkWatchdog, SPEECH_WATCHDOG_MIN_MS);
 
     try {
       synthesis.speak(utterance);

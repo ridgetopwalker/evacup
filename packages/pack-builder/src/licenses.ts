@@ -10,10 +10,10 @@
  */
 import type { PackLicenseMetadata, SafePointKind } from "@evacup/core";
 import type { InputArtifact } from "./inputs.js";
-import { licenseOf, lightSpriteLicense } from "./inputs.js";
 
 const odblUrl = "https://opendatacommons.org/licenses/odbl/1-0/";
 const copyrightUrl = "https://www.openstreetmap.org/copyright";
+export const lightSpriteLicense = "MIT AND Apache-2.0";
 export const dogamiDisclaimer = "DOGAMI data is for informational purposes and may not have been prepared for or be suitable for legal, engineering, surveying, or site-specific purposes. DOGAMI reserves the right to update data without notification as new information becomes available. EvacUp is not an official emergency information source. Follow Wireless Emergency Alerts, sirens, and instructions from emergency officials. EvacUp is an independent project of RidgetopWalker LLC and is not affiliated with or endorsed by DOGAMI or the State of Oregon.";
 const assemblyAreaLimits = "Assembly areas were determined for emergency planning and preparedness. There is no guarantee of safety at temporary assembly areas, and some are on private property where access may not be granted outside a disaster.";
 
@@ -94,6 +94,16 @@ const standardLicenseUrls: ReadonlyMap<string, string> = new Map([
   ["OFL-1.1", "https://openfontlicense.org/"],
   ["MIT", "https://spdx.org/licenses/MIT.html"],
 ]);
+
+export function resolvedLicenseUrl({ license, licenseUrl }: Pick<PackLicenseMetadata, "license" | "licenseUrl">): string | undefined {
+  return licenseUrl ?? standardLicenseUrls.get(license);
+}
+
+/** Copies only the license fields from a larger record. */
+function licenseOf(entry: PackLicenseMetadata): PackLicenseMetadata {
+  const { license, licenseUrl, attribution, offer, databaseType, disclaimer } = entry;
+  return { license, licenseUrl, attribution, offer, databaseType, disclaimer };
+}
 
 /**
  * For DOGAMI OTGC-1 data, appends the source layer numbers named in the dataset
@@ -201,7 +211,7 @@ export function sourceLicense(
     };
   }
   const license = licenseOf(input.source);
-  const licenseUrl = license.licenseUrl ?? standardLicenseUrls.get(license.license);
+  const licenseUrl = resolvedLicenseUrl(license);
   if (!licenseUrl && license.license !== lightSpriteLicense) {
     throw new Error(input.path + " requires a licenseUrl for " + license.license);
   }

@@ -18,7 +18,8 @@ import {
   isDisclaimerSet, isLngLat, isRecord, isTimestamp, isZoneSemantics, POINT_SOURCE_PROFILES,
   sourceProfileByOrigin, sourceProfileForCreditSource,
 } from "@evacup/core";
-import type { BBox, LngLat, PackDatasetSource, PackInputProvenance, PackLicenseMetadata } from "@evacup/core";
+import type { BBox, LngLat, PackDatasetSource, PackInputProvenance } from "@evacup/core";
+import { lightSpriteLicense, resolvedLicenseUrl } from "./licenses.js";
 import { readPmtilesMetadata } from "./pmtiles.js";
 
 // Map label fonts in MapLibre's glyph format (.pbf files of 256 code points each),
@@ -43,7 +44,6 @@ export const notoGlyphPaths = [
 export const spritePaths = [
   "sprites/light.json", "sprites/light.png", "sprites/light@2x.json", "sprites/light@2x.png",
 ] as const;
-export const lightSpriteLicense = "MIT AND Apache-2.0";
 // Icons the app's map style uses. "US:S-Nchar" are state-route shields for N-character route numbers.
 const requiredSpriteIds = [
   "school", "hospital", "fire", "police",
@@ -349,20 +349,22 @@ function readSource(entry: unknown, path: InputPath) {
 
 /** Declares additional datasets in the points input, with optional references from the prep output. */
 function readPointSources(
-  entries: unknown, input: InputArtifact, primaryOffer: unknown, seenIds: Set<string>,
+  entries: unknown, input: InputArtifact, seenIds: Set<string>,
 ): Map<string, InputArtifact> {
   const sources = new Map([[input.source.id, input]]);
   if (entries === undefined) return sources;
   if (!Array.isArray(entries)) throw new Error("pointSources in sources.json must be an array");
-  const { bytes, sha256 } = input.source.input;
+  const primary = input.source;
+  const primaryLicenseUrl = resolvedLicenseUrl(primary);
+  const { bytes, sha256 } = primary.input;
   for (const entry of entries) {
     const { source, provenance, origin } = readSource(entry, input.path);
     if (origin === "census" || origin === "gnis") throw new Error("Invalid origin for point source " + source.id);
-    const primary = input.source;
-    const mismatches: string[] = (["license", "licenseUrl", "disclaimerSet"] as const)
-      .filter((field) => source[field] !== primary[field]);
+    const mismatches: string[] = [];
+    if (source.license !== primary.license) mismatches.push("license");
+    if (resolvedLicenseUrl(source) !== primaryLicenseUrl) mismatches.push("licenseUrl");
+    if (source.disclaimerSet !== primary.disclaimerSet) mismatches.push("disclaimerSet");
     if (origin !== input.origin) mismatches.push("origin");
-    if (entry.offer !== primaryOffer) mismatches.push("offer");
     if (mismatches.length) {
       throw new Error(`Point source ${source.id} differs from ${primary.id} in ${mismatches.join(", ")}`);
     }
@@ -506,8 +508,7 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     throw new Error("featureSourceIds is only allowed on additional pointSources entries in sources.json");
   }
   return {
-    artifacts, pointSources: readPointSources(config.pointSources, pointsInput,
-      isRecord(pointsEntry) ? pointsEntry.offer : undefined, seenIds),
+    artifacts, pointSources: readPointSources(config.pointSources, pointsInput, seenIds),
     config: { path: "sources.json", bytes, sha256 },
     bounds: config.bounds === undefined ? undefined : parseBounds(config.bounds),
     zoneTestPoints: testPoints,
@@ -517,10 +518,4 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     releaseUrl: config.releaseUrl,
     protomapsStyleVersion: styleVersion,
   };
-}
-
-/** Copies only the license fields from a larger record. */
-export function licenseOf(entry: PackLicenseMetadata): PackLicenseMetadata {
-  const { license, licenseUrl, attribution, offer, databaseType, disclaimer } = entry;
-  return { license, licenseUrl, attribution, offer, databaseType, disclaimer };
 }

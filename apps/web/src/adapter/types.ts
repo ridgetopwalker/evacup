@@ -275,6 +275,8 @@ export interface MapPackStatus {
   disclaimerSet?: DisclaimerSet;
   /** Zone semantics for credits, from the zone layer or signed manifest source metadata. */
   zoneSemantics?: ZoneSemantics;
+  /** Unsigned manifest metadata vetoes the unprofiled legacy quote. */
+  legacyQuoteVetoed?: boolean;
 }
 
 /** One licence or notice file shipped in the pack (THIRD-PARTY-NOTICES, LICENSE, font OFL). */

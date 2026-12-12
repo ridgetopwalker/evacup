@@ -831,7 +831,6 @@ describe("synthetic pack builds", () => {
   it.each([
     ["license", "CC0-1.0"],
     ["licenseUrl", "https://example.invalid/other-terms"],
-    ["offer", "Additional source offer"],
     ["origin", "other"],
   ])("MINOR-A: rejects a mixed point dataset with different %s", async (field, value) => {
     const id = "wadnr-oceanpark-2014";
@@ -844,6 +843,20 @@ describe("synthetic pack builds", () => {
     await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(
       `Point source ${id} differs from wadnr-ds22-l26 in ${field}`,
     );
+  });
+
+  it("MINOR-A-URL: accepts the same default and explicit license URLs for a shared point file", async () => {
+    const id = "other-points";
+    const licenseUrl = "https://www.apache.org/licenses/LICENSE-2.0";
+    await editInput("sources.json", (config) => {
+      const primary = config.inputs["safe-points.geojson"];
+      delete primary.licenseUrl;
+      config.pointSources = [{ ...primary, id, licenseUrl }];
+    });
+    await editInput("safe-points.geojson", ({ features }) => { features[0].properties.sourceId = id; });
+    const { manifest } = await buildPack({ inputDir, outDir, builtAt });
+    expect(manifest.files.find(({ path }) => path === "safe-points.json")?.licenseUrl).toBe(licenseUrl);
+    expect(manifest.sources.find((source) => source.id === id)?.licenseUrl).toBe(licenseUrl);
   });
 
   it("MINOR-A: rejects different generated offers for a shared point file", async () => {

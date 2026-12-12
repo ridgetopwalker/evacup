@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { PackManifest } from "@evacup/core";
 import { createCoreAdapter } from "../src/adapter/coreAdapter";
-import { loadDownloadedAreasCredits, loadPackAttribution } from "../src/adapter/packCredits";
+import { loadDownloadedAreasCredits, loadPackAttribution, resolvePackCredits } from "../src/adapter/packCredits";
 import { memoryPackSource } from "../src/adapter/packSource";
 import { memoryStore } from "../src/adapter/storage";
 import type { AreaDownloads } from "../src/offline/areaDownloads";
@@ -262,15 +262,54 @@ describe("CRED-3: attribution.json enrichment only for bytes verified against th
     expect(headings(host)).not.toContain("Tsunami evacuation data");
   });
 
-  it("CRED-5: unsigned schema-v1 area fields cannot change the quote rule for a verified note", async () => {
-    const legacySources: PackManifest["sources"] = [
-      { ...sources[0], disclaimerSet: "wadnr-wa", zoneSemantics: "modeled-inundation" },
-    ];
+  it.each([
+    { disclaimerSet: "wadnr-wa" },
+    { zoneSemantics: "modeled-inundation" },
+  ] as const)("CRED5-VETO: unsigned schema-v1 %j suppresses the legacy quote for a verified note", async (veto) => {
+    const legacySources: PackManifest["sources"] = [{ ...sources[0], disclaimerSet: undefined, ...veto }];
     const sidecar = { sources: [{ id: "zones-src", note: FILE_DOGAMI_NOTE }] };
-    for (const render of [activeAbout, downloadedAbout]) {
-      const host = await render(legacySources, sidecar, "verified", { schemaVersion: 1 });
-      expect(quoted(host)).toEqual([`DOGAMI: "${FILE_DOGAMI_NOTE}"`]);
-      expect(headings(host)).not.toContain("Tsunami hazard data");
-    }
+    const active = await activeAbout(legacySources, sidecar, "verified", { schemaVersion: 1 });
+    const downloaded = await downloadedAbout(legacySources, sidecar, "verified", { schemaVersion: 1 });
+    expect([quoted(active), quoted(downloaded)]).toEqual([[], []]);
+    expect([plain(active), plain(downloaded)]).toEqual([[FILE_DOGAMI_NOTE], [FILE_DOGAMI_NOTE]]);
+    expect([...headings(active), ...headings(downloaded)]).not.toContain("Tsunami hazard data");
+    expect(downloaded.querySelector("[data-disclaimer-set]")).toBeNull();
   });
+
+  it("CRED5-VETO: unsigned schema-v1 Oregon fields cannot enable a quote, heading, profile, or enrichment", async () => {
+    const legacySources: PackManifest["sources"] = [
+      { ...sources[0], zoneSemantics: "evacuation-zone", licenseUrl: "https://example.invalid/license" },
+      { ...sources[0], id: "other-zones", disclaimerSet: undefined, zoneSemantics: "modeled-inundation" },
+    ];
+    const sidecar = { sources: [{ id: "zones-src", attribution: "File credit for zones.", note: FILE_DOGAMI_NOTE }] };
+    const overrides = { schemaVersion: 1 } as const;
+    const { files, manifest } = packFiles(legacySources, sidecar, "verified", true, overrides);
+    const attribution = await loadPackAttribution(memoryPackSource(files), manifest);
+    expect(resolvePackCredits(manifest, attribution).sections).toEqual([
+      { paragraphs: ["File credit for zones."], fineprint: FILE_DOGAMI_NOTE, urls: [] },
+    ]);
+    const active = await activeAbout(legacySources, sidecar, "verified", overrides);
+    const downloaded = await downloadedAbout(legacySources, sidecar, "verified", overrides);
+    expect([quoted(active), quoted(downloaded)]).toEqual([[], []]);
+    expect([plain(active), plain(downloaded)]).toEqual([[FILE_DOGAMI_NOTE], [FILE_DOGAMI_NOTE]]);
+  });
+
+  it.each(["hash-mismatch", "unlisted"] as const)(
+    "CRED5-V1-UNLISTED: keeps uncovered signed source attribution with a %s sidecar", async (mode) => {
+      const legacySources: PackManifest["sources"] = [
+        ...sources,
+        { ...sources[0], id: "dogami-unlisted", attribution: "Additional signed source credit." },
+      ];
+      for (const render of [activeAbout, downloadedAbout]) {
+        const host = await render(legacySources, attribution, mode, { schemaVersion: 1 });
+        const paragraphs = [...host.querySelectorAll(".credits-section .body-text")].map((p) => p.textContent);
+        expect(paragraphs).toContain("File credit for zones.");
+        expect(paragraphs).not.toContain("Manifest credit: DOGAMI.");
+        expect(paragraphs).toContain("Additional signed source credit.");
+        expect(quoted(host)).toEqual([]);
+        expect(plain(host)).toEqual([FILE_DOGAMI_NOTE, FILE_OTHER_NOTE]);
+        expect(headings(host)).not.toContain("Tsunami evacuation data");
+      }
+    },
+  );
 });

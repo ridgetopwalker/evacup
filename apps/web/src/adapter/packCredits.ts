@@ -1,5 +1,6 @@
 import {
   createPackReader,
+  getSourceProfile,
   sourceProfileForCreditSource,
   type DisclaimerSet,
   type PackManifest,
@@ -208,10 +209,10 @@ export async function loadPackAttribution(pack: PackSource, manifest: PackManife
 }
 
 /**
- * Resolves About credits. Sections from a VERIFIED attribution.json take their agency
- * profile (heading, quote rule) from their own ID and the manifest source with that ID.
- * An unverified or unlisted attribution.json never does: sources the manifest profiles
- * use the manifest's own credits, and the file's other sections are plain text.
+ * Resolves About credits. Verified attribution.json sections can use their own ID
+ * and signed schema-v2 source metadata for agency headings and quotes. Unverified
+ * sidecar sections render as plain credits. Schema v2 uses manifest credits for
+ * profiled IDs, and schema v1 includes uncovered signed source attribution.
  */
 export function resolvePackCredits(manifest: PackManifest, attribution?: PackAttributionLoad): ResolvedPackCredits {
   const file = parseAttributionFile(attribution?.data);
@@ -225,6 +226,12 @@ export function resolvePackCredits(manifest: PackManifest, attribution?: PackAtt
       const disclaimerSet = s.id ? manifestById.get(s.id)?.disclaimerSet : undefined;
       return disclaimerSet ? { ...s, disclaimerSet } : s;
     });
+  } else if (manifest.schemaVersion === 1) {
+    const sidecarIds = new Set(file.sources.map(({ id }) => id));
+    sources = [
+      ...file.sources.map((s) => ({ ...s, unverified: true })),
+      ...fallbackFromManifest(manifest).filter(({ id }) => !sidecarIds.has(id)),
+    ];
   } else {
     const profiled = fallbackFromManifest(manifest).filter((s) => !s.unverified && sourceProfileForCreditSource(s.id, s.disclaimerSet));
     const profiledById = new Map(profiled.map((s) => [s.id, s]));
@@ -268,6 +275,7 @@ export interface AreaCreditsEntry {
   readonly regionName: string;
   readonly disclaimerSet?: DisclaimerSet;
   readonly zoneSemantics?: ZoneSemantics;
+  readonly legacyQuoteVetoed?: boolean;
   readonly credits: readonly PackCreditSection[];
   readonly nonAffiliation?: string;
   readonly contact?: string;
@@ -288,6 +296,18 @@ function detectZoneSemantics(manifest: PackManifest): ZoneSemantics | undefined 
     if (s.zoneSemantics) return s.zoneSemantics;
   }
   return undefined;
+}
+
+/** Whether an area's metadata permits quoting an unprofiled DOGAMI note. */
+export function areaAllowsLegacyQuote(disclaimerSet?: DisclaimerSet, zoneSemantics?: ZoneSemantics): boolean {
+  if (zoneSemantics === "modeled-inundation") return false;
+  return getSourceProfile(disclaimerSet)?.prefixAgencyDisclaimer ?? true;
+}
+
+/** Unsigned schema-v1 area metadata can only suppress the legacy quote. */
+export function legacyQuoteVetoedByManifest(manifest: PackManifest): boolean {
+  return manifest.schemaVersion === 1 && manifest.sources.some(({ disclaimerSet, zoneSemantics }) =>
+    !areaAllowsLegacyQuote(disclaimerSet, zoneSemantics));
 }
 
 /**
@@ -317,6 +337,7 @@ export async function loadDownloadedAreasCredits(
         regionName: resolved.regionName,
         disclaimerSet: meta?.disclaimerSet ?? detectDisclaimerSet(manifest),
         zoneSemantics: meta?.zoneSemantics ?? detectZoneSemantics(manifest),
+        legacyQuoteVetoed: legacyQuoteVetoedByManifest(manifest),
         credits: resolved.sections,
         nonAffiliation: resolved.nonAffiliation,
         contact: resolved.contact,

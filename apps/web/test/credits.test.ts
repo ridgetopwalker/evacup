@@ -73,6 +73,7 @@ describe("About screen (Lawyer memo drop-in text)", () => {
     expect(html).toContain("NOAA Office for Coastal Management (formerly NOAA Coastal Services Center), coastal DEM.");
   });
   it("carries the full DOGAMI disclaimer", () => {
+    expect(html).toContain('data-dogami-disclaimer>DOGAMI: &quot;');
     expect(html).toContain("DOGAMI data is for informational purposes and may not have been prepared for or be suitable for legal, engineering, surveying, or site-specific purposes.");
     expect(html).toContain("There is no guarantee of safety at temporary assembly areas, and some are on private property where access may not be granted outside a disaster.");
   });

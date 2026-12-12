@@ -25,6 +25,7 @@ import { officialSourceLabel } from "./sourceLabel";
 import { arrivalWindowInfo, DISTANT_WINDOW_MINUTES, presentDistantTsunami, presentFlashFlood } from "./floodDistant";
 import {
   detectDisclaimerSet,
+  legacyQuoteVetoedByManifest,
   loadPackAttribution,
   packSizeLabel,
   resolvePackCredits,
@@ -906,6 +907,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         syntheticNote: pack.credits.syntheticNote,
         disclaimerSet: detectDisclaimerSet(pack.manifest),
         ...(creditZoneSemantics ? { zoneSemantics: creditZoneSemantics } : {}),
+        legacyQuoteVetoed: legacyQuoteVetoedByManifest(pack.manifest),
       };
     },
 

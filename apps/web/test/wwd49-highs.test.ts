@@ -468,7 +468,7 @@ describe("H3 spoken navigation", () => {
     directions.stop();
   });
 
-  it("H3-CUTOFF: recovers a long utterance with no events at its length-based bound", async () => {
+  it("H3-PRESTART: recovers a long pending utterance after 12 seconds", async () => {
     vi.useFakeTimers();
     const speech = mockSpeech(undefined, ["stuck-pending"]);
     enableVoice();
@@ -479,7 +479,7 @@ describe("H3 spoken navigation", () => {
     directions.announce(2, "Second", "Second");
     directions.announce(3, "Third", "Third");
 
-    await vi.advanceTimersByTimeAsync(23_999);
+    await vi.advanceTimersByTimeAsync(11_999);
     expect(speech.pending).toBe(true);
     expect(speech.cancel).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
