@@ -1,3 +1,9 @@
+# The Washington Department of Natural Resources (WA DNR) publishes the
+# Washington Geological Survey (WGS) layers used here. An inundation zone is
+# the area a tsunami scenario projects will flood. An assembly area is a
+# place designated for people to gather after evacuation. A digital elevation
+# model (DEM) is a grid of terrain heights.
+# An Esri file geodatabase (FileGDB) can hold several named vector layers.
 """Washington DNR / WGS Digital Data Series 22 pack input preparation (Chunk A2).
 
 SPECIAL CASE: DOGAMI / WA DNR source adapter (Washington DNR DS-22 data format).
@@ -65,6 +71,8 @@ WA_5M_STEP_DEG = 0.00005
 OR_ELEV_STEP_DEG = 0.0001
 DEFAULT_GRID_PAD = 3
 
+# Keep the series or layer credit and the Washington disclaimer associated
+# with each source. See docs/DATA-LICENSES.md, Sources for later packs.
 WA_ATTRIBUTION_KEYS: dict[str, str] = {
     "zones": "wa.attribution.ds22.hazardAreas",
     "safePoints": "wa.attribution.ds22.assemblyAreas",
@@ -72,6 +80,8 @@ WA_ATTRIBUTION_KEYS: dict[str, str] = {
     "elevation": "wa.attribution.noaaDem",
 }
 
+# The layer and its schema identify which scenario or site data the reader
+# opened. See docs/PREP-SCRIPTS.md, Washington example.
 WA_LAYER_SPECS: dict[str, dict[str, Any]] = {
     "l29": {
         "geometry_types": frozenset({"Polygon", "MultiPolygon"}),
@@ -102,6 +112,7 @@ WA_FILEGDB_DRIVERS = frozenset({"OpenFileGDB", "FileGDB"})
 
 
 def _is_geojson_path(path: Path) -> bool:
+    """Select the plain GeoJSON reader by filename suffix."""
     return path.suffix.lower() in _GEOJSON_SUFFIXES
 
 
@@ -122,6 +133,7 @@ def assert_no_wa_forbidden_terms(value: Any, *, context: str = "WA output") -> N
         if _FORBIDDEN_WA_PHRASE in value.lower():
             raise ValueError(f"Forbidden WA term '{_FORBIDDEN_WA_PHRASE}' found in {context}: {value!r}")
         return
+    # Check metadata keys as well as values because both appear in prepared outputs.
     if isinstance(value, Mapping):
         for key, item in value.items():
             assert_no_wa_forbidden_terms(str(key), context=context)
@@ -161,6 +173,7 @@ def resolve_wa_layer_selectors(
     resolved: dict[str, str | None] = {}
     by_archive: dict[Path, dict[str, str]] = {}
 
+    # Resolve in a stable order so duplicate-selector errors name the same datasets.
     for dataset_key in sorted(dataset_paths):
         if dataset_key not in WA_LAYER_SPECS:
             raise ConfigError(f"Unknown WA dataset key {dataset_key!r}")
@@ -178,6 +191,7 @@ def resolve_wa_layer_selectors(
                     f"WA GDB input for {dataset_key!r} ({path.name}) requires an explicit layer selector "
                     f"in 'waLayers.{dataset_key}'"
                 )
+            # Compare resolved paths so aliases of a shared archive cannot reuse the same layer.
             archive_key = path.resolve()
             seen = by_archive.setdefault(archive_key, {})
             if selector in seen:
@@ -217,6 +231,7 @@ def validate_gdb_layer_metadata(
             f"expected one of {sorted(spec['geometry_types'])}"
         )
 
+    # A site layer needs a type for filtering and at least one name field for output.
     field_set = set(property_fields)
     for req_field in spec["required_fields"]:
         if req_field not in field_set:
@@ -254,6 +269,8 @@ def validate_wa_l28_gdb_provenance(
             "extraction provenance ('waL28GdbProvenance') is supplied and hash-verified"
         )
 
+    # L28 uses FileGDB geometry to retain the original layer detail.
+    # See docs/PREP-SCRIPTS.md, Washington example, for the ingestion rule.
     source_format = provenance.get("sourceFormat")
     if source_format != "filegdb":
         raise ConfigError(
@@ -266,6 +283,8 @@ def validate_wa_l28_gdb_provenance(
         if not isinstance(val, str) or not val.strip():
             raise ConfigError(f"waL28GdbProvenance.{req_field} must be a non-empty string")
 
+    # The archive pin identifies an upstream ZIP artifact. The extracted dataset
+    # gets its own digest below.
     gdb_archive_path = str(provenance["gdbArchivePath"]).strip()
     if gdb_archive_path.lower().endswith(".gdb") or not gdb_archive_path.lower().endswith(".zip"):
         raise ConfigError(
@@ -285,6 +304,7 @@ def validate_wa_l28_gdb_provenance(
     ):
         raise ConfigError("waL28GdbProvenance.gdbArchiveBytes must be a non-negative integer")
 
+    # Verify one extracted file as a unit. A shapefile spans multiple companion files.
     if not target_path.is_file():
         raise ConfigError(f"WA L28 pre-extracted file not found or not a regular file: {target_path}")
     if is_shapefile_path(target_path):
@@ -303,6 +323,7 @@ def validate_wa_l28_gdb_provenance(
             f"waL28GdbProvenance.{sha_field} must be a valid 64-character hex SHA-256"
         )
 
+    # Check the local extracted bytes against the extraction record before using it.
     actual_sha, actual_bytes = sha256_file(target_path)
     if actual_sha != str(expected_sha).lower():
         raise ConfigError(
@@ -310,6 +331,7 @@ def validate_wa_l28_gdb_provenance(
             f"expected {str(expected_sha).lower()}, actual {actual_sha}"
         )
 
+    # Record the actual extracted size and digest alongside the declared archive pin.
     normalized: dict[str, Any] = {
         "sourceFormat": "filegdb",
         "gdbArchivePath": gdb_archive_path,
@@ -354,6 +376,8 @@ def prepare_wa_zones(
         ("l29", l29_collection, "local", "ds22-l29-cascadia-l1", l29_input_mode),
         ("l28", l28_collection, "distant", "ds22-l28-alaska-m92", "gdb"),
     )
+    # Keep Cascadia and Alaska scenario identifiers on the clipped polygons so
+    # consumers can distinguish the two modeled extents.
     for layer_tag, collection, tsunami_source, source_layer, input_mode in specs:
         features = collection.get("features")
         if not isinstance(features, Sequence):
@@ -365,6 +389,7 @@ def prepare_wa_zones(
             clipped = clip_area_to_bounds(geom, bounds, use_shapely_repair=use_shapely_repair)
             if clipped is None:
                 continue
+            # Namespace upstream IDs by layer because object IDs can repeat across layers.
             oid = extract_object_id(feat)
             feat_id = make_source_id(f"wadnr-{layer_tag}", oid)
             out.append(
@@ -398,6 +423,8 @@ def prepare_wa_safe_points(
         raise ValueError("WA L26 input must be a GeoJSON FeatureCollection with 'features'")
 
     emitted: list[dict[str, Any]] = []
+    # L26 also catalogs other site types such as hospitals and sirens. Only the
+    # agency's gathering-site classification becomes an assembly point.
     for feat in features:
         geom = feat.get("geometry")
         if not isinstance(geom, Mapping) or geom.get("type") != "Point":
@@ -416,6 +443,7 @@ def prepare_wa_safe_points(
             continue
         oid = extract_object_id(feat)
         source_id = make_source_id("wadnr-l26", oid)
+        # Honor the alternate name column allowed by the layer schema.
         raw_name = props.get("SITE_NAME") or props.get("NAME")
         if not isinstance(raw_name, str) or not raw_name.strip():
             raise ValueError(f"WA L26 assembly area {source_id} is missing SITE_NAME")
@@ -445,6 +473,7 @@ def prepare_wa_routes(
     bounds: Bounds,
 ) -> dict[str, Any] | None:
     """Clip and quantize optional WA DS-22 L20 routes. Returns ``None`` when omitted."""
+    # An omitted routes layer produces no route artifact.
     if l20_collection is None:
         return None
     features = l20_collection.get("features")
@@ -452,6 +481,7 @@ def prepare_wa_routes(
         raise ValueError("WA L20 routes input must be a GeoJSON FeatureCollection with 'features'")
 
     emitted: list[dict[str, Any]] = []
+    # Keep only the route segments in the pack domain and retain their source IDs.
     for feat in features:
         geom = feat.get("geometry")
         if not isinstance(geom, Mapping):
@@ -487,6 +517,8 @@ def prepare_wa_routes(
 class RasterGridSpec:
     """Pure-math specification for a north-up WGS84 raster grid using the OR pixel-center convention."""
 
+    # Grid spacings and origins are in degrees. Transforms use pixel corners.
+    # The lon0, lat0, and lat_top fields locate pixel centers.
     crs: str
     resampling: str
     step_deg: float
@@ -504,6 +536,7 @@ class RasterGridSpec:
     affine: tuple[float, float, float, float, float, float]
 
     def to_metadata(self) -> dict[str, Any]:
+        """Expose the grid origin and both transform orders for downstream tools."""
         return {
             "crs": self.crs,
             "resampling": self.resampling,
@@ -545,11 +578,14 @@ def compute_wa_5m_grid_spec(
         raise ValueError("pad must be a non-negative integer")
 
     step = float(step_deg)
+    # Include the first center as well as the intervals across the domain, then
+    # pad both ends. See docs/PREP-SCRIPTS.md, Washington raster grid notes.
     ncols = int(round((east - west) / step)) + 1 + 2 * pad
     nrows = int(round((north - south) / step)) + 1 + 2 * pad
     lon0 = round(west - pad * step, 7)
     lat_top = round(north + pad * step, 7)
     lat0 = round(lat_top - step * (nrows - 1), 7)
+    # Raster transforms start at the upper-left corner, half a cell from its center.
     origin_x = round(lon0 - step / 2.0, 7)
     origin_y = round(lat_top + step / 2.0, 7)
 
@@ -581,11 +617,14 @@ def resample_wa_dem_3m_to_5m(
     """Warp WA_South 3 m GeoTIFF to 5 m bilinear grid (lazy rasterio + numpy import)."""
     spec = compute_wa_5m_grid_spec(bounds, step_deg=step_deg, pad=pad)
 
+    # Keep grid inspection usable without loading the optional raster libraries.
     import numpy as np  # type: ignore[import-not-found]
     import rasterio  # type: ignore[import-not-found]
     from rasterio.transform import from_origin  # type: ignore[import-not-found]
     from rasterio.warp import Resampling, reproject  # type: ignore[import-not-found]
 
+    # Use NaN for uncovered terrain so missing elevations remain distinguishable
+    # from zero elevation after resampling.
     dst_transform = from_origin(spec.origin_x, spec.origin_y, spec.step_deg, spec.step_deg)
     dst_array = np.full((spec.nrows, spec.ncols), np.nan, dtype="float32")
     with rasterio.open(str(src_path)) as src:
@@ -626,6 +665,7 @@ def resample_wa_dem_3m_to_5m(
 
 
 def _validate_wa_source_meta(meta: Any, label: str) -> dict[str, Any]:
+    """Require source identity and archive fields for the Washington attribution profile."""
     if not isinstance(meta, Mapping):
         raise ConfigError(f"Washington prep requires pinned source metadata object 'sources.{label}'")
     if "attribution" in meta and meta["attribution"] is not None:
@@ -665,6 +705,8 @@ def build_wa_sources(
     if l29_input_mode not in _VALID_L29_INPUT_MODES:
         raise ValueError(f"Invalid WA L29 input_mode {l29_input_mode!r}")
 
+    # Record distinct input provenance for the two scenarios even though they share
+    # an output file and its digest.
     zones_extra: dict[str, Any] = {}
     if l28_gdb_provenance is not None:
         zones_extra["l28GdbProvenance"] = dict(l28_gdb_provenance)
@@ -750,6 +792,8 @@ def _read_geojson_or_gdb_layer(
     verifies ``src.driver`` is an authentic FileGDB driver before validating schema or reading
     any records.
     """
+    # Plain GeoJSON inputs bypass the GIS libraries. The caller handles any
+    # required extraction provenance for those inputs.
     if _is_geojson_path(path):
         with path.open("r", encoding="utf-8") as stream:
             return json.load(stream), "GeoJSON"
@@ -785,6 +829,8 @@ def _read_geojson_or_gdb_layer(
             property_fields=prop_fields,
         )
 
+        # When a transform is needed, keep x and y in the order used by GeoJSON.
+        # Prepared geometry uses WGS84 longitude and latitude in degrees.
         raw_crs = getattr(src, "crs_wkt", None) or getattr(src, "crs", None)
         transformer = None
         if raw_crs:
@@ -794,6 +840,7 @@ def _read_geojson_or_gdb_layer(
             if src_crs != CRS.from_epsg(4326):
                 transformer = Transformer.from_crs(src_crs, "EPSG:4326", always_xy=True)
 
+        # Convert the driver records to GeoJSON features for the shared clipping code.
         for record in src:
             raw_geom = record["geometry"] if isinstance(record, Mapping) else record.geometry
             raw_props = record["properties"] if isinstance(record, Mapping) else record.properties
@@ -825,6 +872,7 @@ def _read_geojson_or_gdb_layer(
 
 
 def _resolve_required_path(settings: PackSettings, keys: Iterable[str], label: str) -> Path:
+    """Resolve the first configured path, preferring dataset-specific aliases when listed first."""
     for key in keys:
         resolved = settings.get_path(key)
         if resolved is not None:
@@ -837,6 +885,7 @@ def _require_wa_sources_config(
     *,
     has_routes: bool,
 ) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any] | None]:
+    """Require provenance for every configured layer, including routes when enabled."""
     sources_cfg = settings.sources
     if not isinstance(sources_cfg, Mapping):
         raise ConfigError(
@@ -857,6 +906,7 @@ def run_washington_prep(settings: PackSettings, *, output_dir: Path | None = Non
     """Execute end-to-end Washington prep using paths, GDB selectors, and pinned source metadata."""
     out_dir = output_dir if output_dir is not None else settings.pack_path("work/prepared")
 
+    # Enforce the L28 source mode even when L29 uses a service export.
     extra = settings.extra or {}
     l29_mode = str(extra.get("waL29InputMode", "gdb"))
     l28_mode = str(extra.get("waL28InputMode", "gdb"))
@@ -869,6 +919,7 @@ def run_washington_prep(settings: PackSettings, *, output_dir: Path | None = Non
             "WA DS-22 L28 must be extracted from the FileGDB (waL28InputMode='gdb'), not REST"
         )
 
+    # A dataset-specific path takes precedence over the shared geodatabase.
     l29_path = _resolve_required_path(settings, ("wa_l29", "wa_gdb"), "WA L29")
     l28_path = _resolve_required_path(settings, ("wa_l28_gdb", "wa_gdb"), "WA L28 (GDB)")
     l26_path = _resolve_required_path(settings, ("wa_l26", "wa_gdb"), "WA L26")
@@ -923,6 +974,8 @@ def run_washington_prep(settings: PackSettings, *, output_dir: Path | None = Non
             driver="GeoJSON",
         )
 
+    # Use geometry repair by default when either scenario is read through a GIS
+    # container. Paired GeoJSON inputs default to the standard-library path.
     use_shapely_repair = bool(
         extra.get("useShapelyRepair", not (_is_geojson_path(l29_path) and _is_geojson_path(l28_path)))
     )
@@ -936,6 +989,7 @@ def run_washington_prep(settings: PackSettings, *, output_dir: Path | None = Non
         layer=selectors["l28"],
         require_filegdb_driver=(not _is_geojson_path(l28_path) and raw_l28_prov is None),
     )
+    # A non-FileGDB driver requires a verified extraction record before use.
     if not _is_geojson_path(l28_path) and l28_driver not in WA_FILEGDB_DRIVERS:
         l28_gdb_provenance = validate_wa_l28_gdb_provenance(
             raw_l28_prov,
@@ -943,6 +997,7 @@ def run_washington_prep(settings: PackSettings, *, output_dir: Path | None = Non
             driver=l28_driver,
         )
 
+    # If both records name the same archive, its digest and size must agree.
     if l28_gdb_provenance is not None and (
         l28_gdb_provenance["gdbArchivePath"] == zones_meta["archivePath"]
     ):
@@ -994,6 +1049,7 @@ def run_washington_prep(settings: PackSettings, *, output_dir: Path | None = Non
         if l28_gdb_provenance is not None
         else int(zones_meta["archiveBytes"])
     )
+    # Give each scenario its own archive and layer lineage in the combined output.
     zones_pinned_inputs: dict[str, dict[str, Any]] = {
         "l29": build_extracted_input_pin(
             l29_path,
@@ -1054,6 +1110,7 @@ def run_washington_prep(settings: PackSettings, *, output_dir: Path | None = Non
             "sha256": routes_sha,
         }
 
+    # Use the canonical emitted bytes to identify the artifacts in provenance.
     sources_inputs = build_wa_sources(
         zones_bytes=zones_bytes,
         safe_points_bytes=points_bytes,

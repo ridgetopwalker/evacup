@@ -1,3 +1,8 @@
+# A published local assembly area is a gathering place named in an agency
+# brochure. The Washington Department of Natural Resources (WA DNR) provides
+# the inundation zones, the areas projected to flood in each tsunami scenario.
+# OpenStreetMap (OSM) supplies map geometry. A way is an ordered list of map nodes.
+# A digital elevation model (DEM) supplies terrain heights.
 """Published local assembly areas pipeline: source validation, public gate, and outputs (Chunk A3).
 
 Produces a deterministic PROPOSAL for Sean:
@@ -67,6 +72,8 @@ SOURCE_PROFILES_BY_STATE: dict[str, dict[str, str]] = {
     "WA": {"disclaimerSet": "wadnr-wa", "zoneSemantics": "modeled-inundation"},
 }
 
+# Carry the map extract's credit and Open Database License (ODbL) metadata
+# alongside the brochure credit. See docs/PUBLISHED-LOCAL-POINTS.md, CLI Usage & Outputs.
 OSM_ATTRIBUTION = "© OpenStreetMap contributors"
 OSM_LICENSE = "ODbL 1.0"
 OSM_COPYRIGHT_URL = "https://www.openstreetmap.org/copyright"
@@ -101,6 +108,8 @@ class HazardDataError(RuntimeError):
 
 def _assert_no_forbidden_coordinate_keys(value: Any, *, path: str = "$") -> None:
     """Recursively reject any coordinate/lat/lon/bbox keys anywhere in a source document."""
+    # Scan every nested field, including fields outside the normalized schema, so
+    # a source entry cannot supply its own coordinates through an unchecked object.
     if isinstance(value, Mapping):
         for key, child in value.items():
             key_str = str(key)
@@ -116,6 +125,7 @@ def _assert_no_forbidden_coordinate_keys(value: Any, *, path: str = "$") -> None
 
 
 def _is_valid_json_value(value: Any) -> bool:
+    """Check score components recursively for JSON values with finite numbers."""
     if value is None or isinstance(value, (str, bool)):
         return True
     if isinstance(value, (int, float)):
@@ -133,6 +143,7 @@ def validate_point_score(score: Any, *, context: str) -> dict[str, Any] | None:
         return None
     if not isinstance(score, Mapping):
         raise SourceDocumentError(f"{context}.score must be null or a PointScore object")
+    # The score is supplied by a rubric. Validate its shape for passthrough.
     required = {"rubricId", "rubricVersion", "value", "components"}
     missing = sorted(required - set(score.keys()))
     if missing:
@@ -169,8 +180,13 @@ def validate_point_score(score: Any, *, context: str) -> dict[str, Any] | None:
 
 
 def _validate_osm_query(method: str, query: Any, *, context: str) -> dict[str, Any]:
+    """Require the named map features needed by the selected geocoding method.
+
+    The offline geocoder resolves the coordinates from the pinned map extract.
+    """
     if not isinstance(query, Mapping) or not query:
         raise SourceDocumentError(f"{context}.osmQuery must be a non-empty object")
+    # Intersections need both street names to identify a shared street node.
     if method == "osm-intersection":
         way_names = query.get("wayNames")
         if (
@@ -182,6 +198,8 @@ def _validate_osm_query(method: str, query: Any, *, context: str) -> dict[str, A
             raise SourceDocumentError(
                 f"{context}.osmQuery.wayNames must contain exactly 2 non-empty street names"
             )
+    # A road stretch can cover the entire named way or be limited by a crossing
+    # and a direction, as described in docs/PUBLISHED-LOCAL-POINTS.md.
     elif method == "osm-way-extent":
         way_name = query.get("wayName")
         if not isinstance(way_name, str) or not way_name.strip():
@@ -198,6 +216,7 @@ def _validate_osm_query(method: str, query: Any, *, context: str) -> dict[str, A
                     raise SourceDocumentError(f"{context}.osmQuery.limit.fromWayName is required")
                 if limit.get("direction") not in {"north", "south", "east", "west"}:
                     raise SourceDocumentError(f"{context}.osmQuery.limit.direction is invalid")
+    # A named anchor guides the parking search for a brochure entry.
     elif method == "osm-feature-centroid":
         anchors = query.get("anchors")
         if not isinstance(anchors, Sequence) or isinstance(anchors, (str, bytes)) or not anchors:
@@ -213,6 +232,7 @@ def validate_source_document(doc: Any) -> dict[str, Any]:
     if not isinstance(doc, Mapping):
         raise SourceDocumentError("Source document must be a JSON object")
 
+    # Reject coordinate fields before selecting the fields the pipeline knows about.
     _assert_no_forbidden_coordinate_keys(doc)
 
     required_str_fields = ("docId", "state", "title", "agency", "date", "url", "attributionKey")
@@ -227,6 +247,8 @@ def validate_source_document(doc: Any) -> dict[str, Any]:
             f"Source document 'pdfSha256' must be a valid 64-character hex SHA-256, got {pdf_sha!r}"
         )
 
+    # Keep the reference to legal attribution wording in the configured key family.
+    # See docs/PUBLISHED-LOCAL-POINTS.md, Ground Rules.
     attr_key = str(doc["attributionKey"]).strip()
     if any(ch.isspace() for ch in attr_key) or not attr_key.startswith("published-local.attribution."):
         raise SourceDocumentError(
@@ -234,6 +256,7 @@ def validate_source_document(doc: Any) -> dict[str, Any]:
             f"'published-local.attribution.*' family (not prose), got {attr_key!r}"
         )
 
+    # Derive the search box from named places when the pinned extract is read.
     search_bounds = doc.get("searchBounds")
     if not isinstance(search_bounds, Mapping):
         raise SourceDocumentError("Source document requires a 'searchBounds' object of named OSM features")
@@ -252,6 +275,7 @@ def validate_source_document(doc: Any) -> dict[str, Any]:
     if not isinstance(raw_entries, Sequence) or isinstance(raw_entries, (str, bytes)) or not raw_entries:
         raise SourceDocumentError("Source document requires a non-empty 'entries' list")
 
+    # Use the trimmed IDs as the join between source, map feature, and audit records.
     seen_ids: set[str] = set()
     validated_entries: list[dict[str, Any]] = []
     for idx, entry in enumerate(raw_entries):
@@ -290,6 +314,7 @@ def validate_source_document(doc: Any) -> dict[str, Any]:
 
         confirmed_by = entry.get("confirmedBy")
         confirmed_at = entry.get("confirmedAt")
+        # An owner-confirmed status requires a record of who confirmed it and when.
         if ver_status.strip() == "owner-confirmed-current":
             if not isinstance(confirmed_by, str) or not confirmed_by.strip():
                 raise SourceDocumentError(f"{ctx} ({source_id}): confirmedBy is required when owner-confirmed")
@@ -301,6 +326,7 @@ def validate_source_document(doc: Any) -> dict[str, Any]:
             if confirmed_at is not None and (not isinstance(confirmed_at, str) or not confirmed_at.strip()):
                 raise SourceDocumentError(f"{ctx} ({source_id}): confirmedAt must be a non-empty string or null")
 
+        # Require an explicit boolean because public distribution depends on it.
         lawyer_cleared = entry.get("lawyerCleared")
         if not isinstance(lawyer_cleared, bool):
             raise SourceDocumentError(f"{ctx} ({source_id}): lawyerCleared must be a boolean")
@@ -309,6 +335,7 @@ def validate_source_document(doc: Any) -> dict[str, Any]:
             raise SourceDocumentError(f"{ctx} ({source_id}): 'score' field is required (null or PointScore)")
         score = validate_point_score(entry.get("score"), context=f"{ctx} ({source_id})")
 
+        # Keep the brochure map cross-check and the geocoding query as separate evidence.
         checked = entry.get("checkedAgainstBrochureMap")
         if not isinstance(checked, Mapping) or not isinstance(checked.get("value"), bool):
             raise SourceDocumentError(
@@ -325,6 +352,7 @@ def validate_source_document(doc: Any) -> dict[str, Any]:
                 f"{ctx} ({source_id}): checkedAgainstBrochureMap.note must be a string or null"
             )
 
+        # Preserve the brochure label as written for comparison against the publication.
         validated_entries.append(
             {
                 "brochureLabel": brochure_label,
@@ -381,6 +409,7 @@ def enforce_distribution_gate(doc: Mapping[str, Any], distribution: str) -> None
         raise ConfigError(
             f"Invalid --distribution {distribution!r}; expected one of {sorted(VALID_DISTRIBUTIONS)}"
         )
+    # Local and preview modes allow uncleared proposals for review.
     if distribution != "public":
         return
     uncleared = sorted(
@@ -397,6 +426,7 @@ def enforce_distribution_gate(doc: Mapping[str, Any], distribution: str) -> None
 
 
 def _extract_expected_pin(raw_pin: Any, *, key: str) -> tuple[str, int | None, dict[str, str]]:
+    """Normalize a digest-only or structured pin for comparison with local bytes."""
     if isinstance(raw_pin, str):
         if not is_valid_sha256_hex(raw_pin):
             raise PinMismatchError(f"Pin {key!r} is not a valid 64-character hex SHA-256")
@@ -411,6 +441,7 @@ def _extract_expected_pin(raw_pin: Any, *, key: str) -> tuple[str, int | None, d
             if isinstance(raw_bytes, bool) or not isinstance(raw_bytes, int) or raw_bytes < 0:
                 raise PinMismatchError(f"Pin {key!r}.bytes must be a non-negative integer")
             exp_bytes = int(raw_bytes)
+        # Accept the first supplied spelling in each metadata alias list.
         meta: dict[str, str] = {}
         for src_key in ("source", "sourceUrl", "url"):
             val = raw_pin.get(src_key)
@@ -446,6 +477,7 @@ def verify_input_pins(
             "for all production inputs (pbf, hz, dem, doc, and hzL28 when provided)."
         )
 
+    # Hash inputs in a stable order so the first missing file is reproducible.
     hashed: dict[str, dict[str, Any]] = {}
     for key in sorted(input_files):
         fpath = input_files[key]
@@ -468,6 +500,8 @@ def verify_input_pins(
     if not isinstance(raw_pins, Mapping):
         raise PinMismatchError("Pins file must be a JSON object")
 
+    # Aliases let pin files use more than one name for the same input. The order
+    # selects which digest to check when the file supplies multiple spellings.
     pin_aliases: dict[str, tuple[str, ...]] = {
         "pbf": ("pbf", "osmPbf", "osm_pbf"),
         "hz": ("hz", "hzL29", "hz_l29", "l29"),
@@ -476,10 +510,13 @@ def verify_input_pins(
         "doc": ("doc", "sourceDoc", "source_doc"),
         "params": ("params", "candidateChecksParams"),
     }
+    # Supplying L28 makes its pin mandatory. Parameters are always hashed and are
+    # compared against an expected digest when a parameter pin is present.
     required_pin_keys = {"pbf", "hz", "dem", "doc"}
     if "hzL28" in hashed:
         required_pin_keys.add("hzL28")
 
+    # Compare each supplied file with its selected pin before processing its data.
     for key, info in hashed.items():
         aliases = pin_aliases.get(key, (key,))
         matched_pin_key = next((a for a in aliases if a in raw_pins), None)
@@ -502,6 +539,7 @@ def verify_input_pins(
                 f"Pin byte-length mismatch for {key!r} ({info['path']}): "
                 f"expected {exp_bytes}, actual {info['bytes']}"
             )
+        # Attach pin-supplied provenance only after its digest and optional size match.
         info["pinVerified"] = True
         for meta_key, meta_val in sorted(pin_meta.items()):
             info[meta_key] = meta_val
@@ -517,6 +555,8 @@ def build_osm_provenance(
 ) -> dict[str, Any]:
     """Build deterministic OSM ODbL licence and extract provenance metadata."""
     hdr = header_meta or {}
+    # Use the pin's extract source first and the extract header's timestamp first.
+    # Missing metadata falls back to recorded input facts without adding a run time.
     extract_source = (
         pbf_input_meta.get("extractSource")
         or hdr.get("replicationBaseUrl")
@@ -552,6 +592,7 @@ def _load_hazard_polygons(path: Path, *, label: str) -> list[PolygonRings]:
         raise HazardDataError(f"Failed to read {label} hazard GeoJSON {path}: {exc}") from exc
     if not isinstance(raw, Mapping):
         raise HazardDataError(f"{label} hazard GeoJSON {path} must be a JSON object")
+    # Check declared coordinates before comparing the polygons to an OSM search box.
     crs_err = validate_geojson_wgs84_crs(raw)
     if crs_err is not None:
         raise HazardDataError(f"{label} hazard GeoJSON {path.name}: {crs_err}")
@@ -574,6 +615,7 @@ def _assert_hazard_overlaps_bounds(
     label: str,
     path: Path,
 ) -> None:
+    """Require some geometric overlap to catch a hazard file for the wrong area."""
     if not polygons_intersect_bounds(polygons, bounds):
         raise HazardDataError(
             f"No {label} hazard polygon from {path.name} intersects resolved search bounds {list(bounds)}; "
@@ -595,6 +637,7 @@ def assert_clean_wording(text: str, *, context: str) -> None:
 
 
 def _md_escape(value: Any) -> str:
+    """Keep embedded separators and line breaks from splitting an audit table cell."""
     return str(value).replace("|", "\\|").replace("\n", " ")
 
 
@@ -647,6 +690,7 @@ def render_candidate_review_markdown(review_doc: Mapping[str, Any]) -> str:
             "| --- | --- | --- | --- |",
         ]
     )
+    # List the resolved place matches so a reviewer can audit the derived search area.
     for mp in sb["matchedPlaces"]:
         lines.append(
             f"| `{_md_escape(mp['id'])}` | {_md_escape(mp['name'])} | {_md_escape(mp['queryName'])} | `{mp['point']}` |"
@@ -677,6 +721,7 @@ def render_candidate_review_markdown(review_doc: Mapping[str, Any]) -> str:
         ea = checks["emergencyAccess"]
         wa = checks["walkAccess"]
 
+        # Distinguish unknown flooding coverage from a point classified outside it.
         if oh["insideModeledHazard"] is True:
             in_out = "INSIDE"
         elif oh["insideModeledHazard"] is False:
@@ -819,6 +864,7 @@ def execute_published_local_pipeline(
     enforce_distribution_gate(validated_doc, distribution)
     cfg = params or load_candidate_check_params()
 
+    # Use stable source IDs to order the audit, including entries with no geometry.
     sorted_entries = sorted(validated_doc["entries"], key=lambda e: str(e["sourceId"]))
     geojson_features: list[dict[str, Any]] = []
     audit_entries: list[dict[str, Any]] = []
@@ -847,6 +893,7 @@ def execute_published_local_pipeline(
                 params=cfg.geocode,
             )
         except GeocodeError as exc:
+            # Keep a failed match in the audit and leave it out of the map features.
             err_msg = str(exc)
             rejected_review = build_rejected_geocode_review(err_msg)
             verdict_counts["reject"] += 1
@@ -866,6 +913,7 @@ def execute_published_local_pipeline(
         )
         verdict_counts[review["verdict"]] += 1
 
+        # Keep geocoded entries available for human review regardless of verdict.
         props: dict[str, Any] = {
             "attributionKey": validated_doc["attributionKey"],
             "brochureLabel": entry["brochureLabel"],
@@ -978,6 +1026,7 @@ def write_published_local_outputs(
     review_md_path.write_bytes(md_raw)
     md_sha = sha256_bytes(md_raw)
 
+    # Record digests of the bytes actually written so the audit can be tied to its artifacts.
     state = str(review_doc.get("state") or "").upper()
     sources_doc: dict[str, Any] = {
         "attributionKey": review_doc["attributionKey"],
@@ -1082,12 +1131,14 @@ def run_published_local_cli(
             raise ConfigError(
                 f"Production published-local run requires a pinned .osm.pbf file, got {pbf_path.name!r}"
             )
+        # Find the place cluster before loading the map elements for its search box.
         pbf_header_meta = read_pbf_header_metadata(pbf_path)
         resolved_bounds = resolve_search_bounds_from_pbf(
             pbf_path, doc["searchBounds"], params=params.geocode
         )
         osm_dataset = load_osm_elements(pbf_path, resolved_bounds.bounds)
 
+    # Check each supplied scenario against the same derived region before review.
     _assert_hazard_overlaps_bounds(
         hz_l29_polygons, resolved_bounds.bounds, label="L29", path=hz_path
     )

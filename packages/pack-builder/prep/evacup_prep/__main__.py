@@ -1,3 +1,9 @@
+# DOGAMI is the Oregon Department of Geology and Mineral Industries. WA DNR
+# is the Washington Department of Natural Resources, whose Digital Data
+# Series 22 (DS-22) layers supply the Washington vector inputs here.
+# A digital elevation model (DEM) is a grid of terrain heights. An assembly
+# area is a gathering place after evacuation. OpenStreetMap (OSM) supplies
+# map data for geocoding through a local PBF extract, a compact binary file.
 """CLI entrypoint for ``python -m evacup_prep``."""
 
 from __future__ import annotations
@@ -23,12 +29,14 @@ from .washington import compute_wa_5m_grid_spec, resample_wa_dem_3m_to_5m, run_w
 
 
 def _build_parser() -> argparse.ArgumentParser:
+    """Expose file-based commands for use by the offline pack build."""
     parser = argparse.ArgumentParser(
         prog="python -m evacup_prep",
         description="Prepare Oregon (DOGAMI) or Washington (WA DNR DS-22) EvacUp pack inputs.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    # Both agency vector adapters accept the same pack configuration and output flags.
     for cmd in ("oregon", "washington"):
         p = sub.add_parser(cmd, help=f"Run {cmd} input preparation from EVACUP_PACK_CONFIG.")
         p.add_argument("--config", type=Path, default=None, help="Path to pack config JSON.")
@@ -64,6 +72,8 @@ def _build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Distribution mode; 'public' fails if any entry has lawyerCleared=false.",
     )
+    # The runner requires pins so it can report a missing pin file after
+    # checking the source document and its public distribution clearance.
     p_pub.add_argument(
         "--pins",
         type=Path,
@@ -76,9 +86,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the selected preparation command and return its process status."""
     parser = _build_parser()
     args = parser.parse_args(argv)
 
+    # The brochure workflow takes explicit local inputs and a distribution mode
+    # independent of regional settings.
     if args.command == "published-local":
         try:
             summary = run_published_local_cli(
@@ -92,6 +105,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 pins_path=args.pins,
                 params_path=args.params,
             )
+        # Send expected input and release-gate failures to stderr so stdout remains
+        # available for a machine-readable build summary.
         except (
             DistributionGateError,
             PinMismatchError,
@@ -112,6 +127,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         summary = run_oregon_prep(settings, output_dir=args.out)
     elif args.command == "washington":
         summary = run_washington_prep(settings, output_dir=args.out)
+    # Inspect grid placement without reading or writing a digital elevation model.
     elif args.command == "wa-dem-grid":
         summary = compute_wa_5m_grid_spec(settings.bounds).to_metadata()
     elif args.command == "wa-dem-resample":

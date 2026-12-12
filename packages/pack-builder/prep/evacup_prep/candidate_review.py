@@ -1,3 +1,9 @@
+# An assembly area is a designated gathering place after evacuation. A tsunami
+# hazard zone here is an inundation zone, the area a model projects will flood.
+# A digital elevation model (DEM) is a grid of terrain heights. Samples here are
+# in metres relative to the North American Vertical Datum of 1988 (NAVD88).
+# In OpenStreetMap (OSM), a node is a point, a way is an ordered list of nodes,
+# and a relation groups features, for example to form an area with holes.
 """Objective candidate-review checks for published local assembly areas (v3 §9 + A1/A2).
 
 Pure Python standard library at import time. Real GeoTIFF DEM access lazily
@@ -50,6 +56,7 @@ class DemReadError(RuntimeError):
 class DemAccessor(Protocol):
     """Protocol for bilinear NAVD88 metre DEM sampling (out-of-raster / nodata -> None)."""
 
+    # Sample at WGS84 longitude and latitude in degrees.
     def sample(self, lon: float, lat: float) -> float | None: ...
 
 
@@ -60,6 +67,7 @@ class CallableDemAccessor:
     fn: Callable[[float, float], float | None]
 
     def sample(self, lon: float, lat: float) -> float | None:
+        """Treat a non-finite test elevation as missing terrain data."""
         val = self.fn(lon, lat)
         if val is None:
             return None
@@ -78,6 +86,7 @@ class GridDemAccessor:
     rows: tuple[tuple[float | None, ...], ...]
 
     def sample(self, lon: float, lat: float) -> float | None:
+        """Interpolate around pixel centers without extrapolating at grid edges."""
         nrows = len(self.rows)
         if nrows == 0:
             return None
@@ -93,6 +102,7 @@ class GridDemAccessor:
         r0 = min(int(math.floor(fr)), nrows - 1)
         dc = fc - c0
         dr = fr - r0
+        # Reuse the same cell on an aligned axis so an unused neighbor cannot mask it.
         c1 = c0 if abs(dc) <= 1e-12 else min(c0 + 1, ncols - 1)
         r1 = r0 if abs(dr) <= 1e-12 else min(r0 + 1, nrows - 1)
 
@@ -115,12 +125,14 @@ class RasterioDemAccessor:
     """
 
     def __init__(self, tif_path: Path) -> None:
+        """Defer opening the local terrain raster until the first sample."""
         self._path = Path(tif_path)
         self._src: Any = None
         self._transformer: Any = None
         self._nodata: float | None = None
 
     def _ensure_open(self) -> Any:
+        """Cache the reader only after its coordinate transform is ready."""
         if self._src is not None:
             return self._src
         if not self._path.is_file():
@@ -148,6 +160,7 @@ class RasterioDemAccessor:
                         raise DemReadError(
                             "pyproj is required to transform non-EPSG:4326 DEM coordinates"
                         ) from exc
+                    # Keep the caller's longitude-first order across coordinate systems.
                     self._transformer = Transformer.from_crs(
                         "EPSG:4326", src.crs, always_xy=True
                     )
@@ -164,17 +177,21 @@ class RasterioDemAccessor:
         return src
 
     def close(self) -> None:
+        """Release the raster handle so a later sample can reopen it."""
         if self._src is not None:
             self._src.close()
             self._src = None
 
     def __enter__(self) -> RasterioDemAccessor:
+        """Enter the sampling context without opening the raster."""
         return self
 
     def __exit__(self, *_exc: object) -> None:
+        """Release the raster even if candidate evaluation raises."""
         self.close()
 
     def _is_nodata(self, value: float) -> bool:
+        """Compare against the raster's finite missing-data sentinel with an absolute tolerance."""
         if not math.isfinite(value):
             return True
         if self._nodata is not None and math.isfinite(self._nodata):
@@ -183,6 +200,7 @@ class RasterioDemAccessor:
         return False
 
     def sample(self, lon: float, lat: float) -> float | None:
+        """Interpolate elevation in metres at a WGS84 longitude and latitude."""
         src = self._ensure_open()
         x, y = (self._transformer.transform(lon, lat) if self._transformer is not None else (lon, lat))
         inv = ~src.transform
@@ -207,6 +225,7 @@ class RasterioDemAccessor:
                 "rasterio.windows is required to read local GeoTIFF DEM files"
             ) from exc
 
+        # Read only the intersecting pixel neighborhood for each query.
         try:
             win = Window(c0, r0, c1 - c0 + 1, r1 - r0 + 1)
             arr = src.read(1, window=win)
@@ -216,6 +235,7 @@ class RasterioDemAccessor:
             v11 = float(arr[r1 - r0, c1 - c0])
         except Exception as exc:
             raise DemReadError(f"Failed to sample DEM GeoTIFF {self._path}: {exc}") from exc
+        # Interpolation needs every contributing corner to have terrain data.
         if any(self._is_nodata(v) for v in (v00, v10, v01, v11)):
             return None
         top = v00 * (1.0 - dc) + v10 * dc
@@ -224,6 +244,8 @@ class RasterioDemAccessor:
         return val if math.isfinite(val) else None
 
 
+# See docs/PUBLISHED-LOCAL-POINTS.md, Candidate Review Checks. The parameter
+# file records each proposed value, unit, and rule citation.
 @dataclass(frozen=True)
 class CandidateCheckParams:
     """Loaded thresholds from ``params/candidate-checks.v1.json``."""
@@ -247,12 +269,14 @@ def load_candidate_check_params(path: Path | None = None) -> CandidateCheckParam
     """Load and validate ``K.candidateChecks`` thresholds from JSON."""
     params_path = path or DEFAULT_CANDIDATE_CHECKS_PATH
     raw = json.loads(params_path.read_text(encoding="utf-8"))
+    # Record the parameter file's digest so the review can identify its thresholds.
     digest, _ = sha256_file(params_path)
     checks = raw.get("candidateChecks")
     if not isinstance(checks, Mapping):
         raise ValueError(f"Missing 'candidateChecks' object in {params_path}")
 
     def _get(key: str) -> Any:
+        """Require an explicit value for every threshold used by the review."""
         entry = checks.get(key)
         if not isinstance(entry, Mapping) or "value" not in entry:
             raise ValueError(f"Missing parameter {key!r} in {params_path}")
@@ -297,6 +321,7 @@ def extract_polygons_from_geojson(collection: Mapping[str, Any] | None) -> list[
     if collection is None:
         return []
     gtype = collection.get("type")
+    # Unwrap the supported container types before collecting individual polygons.
     if gtype == "FeatureCollection":
         polys: list[PolygonRings] = []
         for feat in collection.get("features") or ():
@@ -305,6 +330,8 @@ def extract_polygons_from_geojson(collection: Mapping[str, Any] | None) -> list[
     if gtype == "Feature":
         geom = collection.get("geometry")
         return extract_polygons_from_geojson(geom) if isinstance(geom, Mapping) else []
+    # Keep longitude and latitude in that order and preserve ring order.
+    # Edge calculations expect each ring to repeat its first point at the end.
     if gtype == "Polygon":
         coords = collection.get("coordinates") or ()
         rings = [
@@ -316,6 +343,7 @@ def extract_polygons_from_geojson(collection: Mapping[str, Any] | None) -> list[
     if gtype == "MultiPolygon":
         coords = collection.get("coordinates") or ()
         out: list[PolygonRings] = []
+        # Keep each component's rings together so holes stay with their exterior.
         for poly in coords:
             if not isinstance(poly, Sequence):
                 continue
@@ -345,6 +373,7 @@ _ALLOWED_WGS84_CRS_NAMES = frozenset(
 
 
 def _check_single_crs_member(crs: Any) -> str | None:
+    """Recognize the coordinate system declarations used for WGS84 GeoJSON."""
     if crs is None:
         return None
     if isinstance(crs, str):
@@ -366,12 +395,17 @@ def _check_single_crs_member(crs: Any) -> str | None:
 
 
 def validate_geojson_wgs84_crs(collection: Mapping[str, Any] | None) -> str | None:
+    """Return the first incompatible declared coordinate system, if any.
+
+    GeoJSON without a declaration uses WGS84 longitude and latitude in degrees.
+    """
     if collection is None:
         return None
     if "crs" in collection:
         err = _check_single_crs_member(collection.get("crs"))
         if err is not None:
             return err
+    # Check nested declarations as well as the collection header.
     gtype = collection.get("type")
     if gtype == "FeatureCollection":
         for feat in collection.get("features") or ():
@@ -387,6 +421,7 @@ def validate_geojson_wgs84_crs(collection: Mapping[str, Any] | None) -> str | No
 
 
 def validate_wgs84_polygons(polygons: Sequence[PolygonRings]) -> str | None:
+    """Report the first non-finite or out-of-range longitude or latitude."""
     for poly in polygons:
         for ring in poly:
             for lon, lat in ring:
@@ -406,10 +441,13 @@ def _segments_intersect(
     c: tuple[float, float],
     d: tuple[float, float],
 ) -> bool:
+    """Count touching and collinear overlap for the bounds coverage check."""
     def orient(p: tuple[float, float], q: tuple[float, float], r: tuple[float, float]) -> float:
+        """Use the signed cross product to tell which side of the line contains r."""
         return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
 
     def on_seg(p: tuple[float, float], q: tuple[float, float], r: tuple[float, float]) -> bool:
+        """Check the span once the caller has established collinearity."""
         return (
             min(p[0], r[0]) - _EPS <= q[0] <= max(p[0], r[0]) + _EPS
             and min(p[1], r[1]) - _EPS <= q[1] <= max(p[1], r[1]) + _EPS
@@ -438,6 +476,7 @@ def polygons_intersect_bounds(
     polygons: Sequence[PolygonRings],
     bounds: Sequence[float],
 ) -> bool:
+    """Check polygon coverage of a [west, south, east, north] box in degrees."""
     west, south, east, north = (
         float(bounds[0]),
         float(bounds[1]),
@@ -456,6 +495,8 @@ def polygons_intersect_bounds(
         (box_corners[2], box_corners[3]),
         (box_corners[3], box_corners[0]),
     ]
+    # Reject by bounding box first. Overlap can then come from containment in
+    # either direction or edge crossings with no vertices inside the other shape.
     for poly in polygons:
         if not poly:
             continue
@@ -484,6 +525,7 @@ def polygons_intersect_bounds(
 
 
 def _point_in_any_polygon(lon: float, lat: float, polygons: Sequence[PolygonRings]) -> bool:
+    """Test membership across modeled scenarios, respecting polygon holes."""
     for poly in polygons:
         if point_in_polygon_lonlat(lon, lat, poly):
             return True
@@ -508,6 +550,8 @@ def signed_distance_to_hz_edge(
     best_dist = math.inf
     best_xy: tuple[float, float] | None = None
 
+    # Include hole edges in the search and break equal-distance ties by local
+    # coordinates so input ring order does not decide which edge gets sampled.
     for poly in polygons:
         for ring in poly:
             if len(ring) < 2:
@@ -547,6 +591,7 @@ def _segment_ring_cross_params(
         ex = d[0] - c[0]
         ey = d[1] - c[1]
         denom = dx * ey - dy * ex
+        # Parallel edges have no isolated crossing to use as a cut.
         if abs(denom) <= _EPS:
             continue
         t = ((c[0] - a[0]) * ey - (c[1] - a[1]) * ex) / denom
@@ -574,11 +619,13 @@ def _linestring_fraction_outside_hz(
         if seg_len <= _EPS:
             continue
         total_len += seg_len
+        # Cut at scenario and hole boundaries so one midpoint can classify each interval.
         cuts = [0.0, 1.0]
         for poly in polygons:
             for ring in poly:
                 cuts.extend(_segment_ring_cross_params(a, b, ring))
         cuts.sort()
+        # A shared vertex or coincident scenario edge can contribute the same cut.
         deduped: list[float] = [cuts[0]]
         for t in cuts[1:]:
             if t - deduped[-1] > 1e-9:
@@ -620,6 +667,8 @@ def _multipolygon_fraction_outside_hz(
         mid_lon = 0.5 * (west + east)
         w_m = haversine_m(west, mid_lat, east, mid_lat)
         h_m = haversine_m(mid_lon, south, mid_lon, north)
+        # Bound the work per lot while keeping a minimum grid resolution. Sample
+        # cell centers without randomness and count only centers in the lot.
         nx = min(40, max(6, int(math.ceil(w_m / max(1.0, sample_step_m * 0.5)))))
         ny = min(40, max(6, int(math.ceil(h_m / max(1.0, sample_step_m * 0.5)))))
         for ix in range(nx):
@@ -632,6 +681,7 @@ def _multipolygon_fraction_outside_hz(
                     total_inside_lot += 1
                     if not _point_in_any_polygon(lon, lat, polygons):
                         outside_hz += 1
+    # An empty sample cannot estimate coverage, even if a lot was supplied.
     if total_inside_lot == 0:
         return None
     return round(outside_hz / total_inside_lot, 4)
@@ -648,6 +698,7 @@ def _sample_points_along_extent(
     samples: list[tuple[float, float]] = []
 
     def _sample_path(path: Sequence[Sequence[float]]) -> None:
+        """Keep endpoints and subdivide long segments by the requested metre spacing."""
         if not path:
             return
         for i in range(len(path) - 1):
@@ -662,6 +713,7 @@ def _sample_points_along_extent(
                     samples.append((a[0] + frac * (b[0] - a[0]), a[1] + frac * (b[1] - a[1])))
         samples.append((float(path[-1][0]), float(path[-1][1])))
 
+    # For lots, sample the exterior perimeter for the reported elevation range.
     if gtype == "LineString":
         _sample_path(extent.get("coordinates") or ())
     elif gtype == "Polygon":
@@ -676,6 +728,7 @@ def _sample_points_along_extent(
 
 
 def _geocode_to_simple_geom(geocode: GeocodeResult) -> tuple[str, Any]:
+    """Adapt the mapped extent or point to the geometry distance helpers."""
     if geocode.extent is None:
         return ("point", (float(geocode.point[0]), float(geocode.point[1])))
     etype = geocode.extent.get("type")
@@ -706,12 +759,14 @@ def _geocode_to_simple_geom(geocode: GeocodeResult) -> tuple[str, Any]:
 
 
 def _way_allows_foot(way: OsmWay) -> bool:
+    """Infer walking access from road class and mode-specific OSM tags."""
     highway = (way.tags.get("highway") or "").strip().lower()
     if highway in {"motorway", "motorway_link"}:
         return False
     foot = (way.tags.get("foot") or "").strip().lower()
     if foot in {"no", "private"}:
         return False
+    # A specific walking permission can override a general access restriction.
     access = (way.tags.get("access") or "").strip().lower()
     if access in {"no", "private"} and foot not in {"yes", "designated", "permissive"}:
         return False
@@ -759,6 +814,8 @@ def _compute_max_slope_pct_within_radius(
     radius_m: float,
 ) -> float | None:
     """Compute maximum DEM slope (%) within ``radius_m`` using deterministic central differences."""
+    # Use 10 m central differences on each axis. Set the center limit 5 m
+    # inside the search radius, or at the origin for radii below 5 m.
     h = 5.0
     step = 10.0
     max_center_r = max(0.0, radius_m - h)
@@ -779,6 +836,7 @@ def _compute_max_slope_pct_within_radius(
             z_mx = dem.sample(lon_mx, lat_mx)
             z_py = dem.sample(lon_py, lat_py)
             z_my = dem.sample(lon_my, lat_my)
+            # Skip an incomplete stencil because both grades need a pair of heights.
             if z_px is None or z_mx is None or z_py is None or z_my is None:
                 continue
             dz_dx = (z_px - z_mx) / (2.0 * h)
@@ -791,6 +849,7 @@ def _compute_max_slope_pct_within_radius(
 
 
 def _extract_osm_geom_for_way(way: OsmWay, dataset: OsmDataset) -> tuple[str, Any] | None:
+    """Require every referenced node to measure against the original way geometry."""
     coords: list[tuple[float, float]] = []
     for nid in way.node_ids:
         node = dataset.nodes.get(nid)
@@ -823,6 +882,8 @@ def _compute_highest_out_of_extent_proposal(
             "point": None,
             "proposalOnly": True,
         }
+    # Consider only mapped stretch nodes outside the modeled flooding areas with
+    # known elevations. Use the smallest node ID to resolve elevation ties.
     best: tuple[float, int, tuple[float, float]] | None = None
     for nid in geocode.stretch_node_ids:
         node = osm_dataset.nodes.get(nid)
@@ -909,6 +970,8 @@ def evaluate_candidate_review(
         else (() if hz_l28_polygons is not None else None)
     )
 
+    # L29 is the required local Cascadia model. L28 is the optional distant
+    # Alaska model and only contributes to the combined result alongside L29.
     combined_hz: list[PolygonRings] = list(usable_l29)
     if usable_l29 and usable_l28:
         combined_hz.extend(usable_l28)
@@ -919,6 +982,7 @@ def evaluate_candidate_review(
     else:
         inside_hz, signed_dist, nearest_edge = signed_distance_to_hz_edge(lon, lat, combined_hz)
 
+    # Distinguish an omitted distant scenario from a supplied but unusable one.
     l28_record: Any
     if hz_l28_polygons is None:
         l28_record = "not-provided"
@@ -938,6 +1002,8 @@ def evaluate_candidate_review(
             "signedDistanceToEdgeM": round(signed_l28, 2) if signed_l28 is not None else None,
         }
 
+    # A point can lie outside flooding while the named road stretch or lot
+    # still overlaps it. Review the mapped extent separately where available.
     extent_frac_outside: float | None = None
     if geocode.extent is not None and usable_l29 and combined_hz:
         etype = geocode.extent.get("type")
@@ -962,6 +1028,7 @@ def evaluate_candidate_review(
             "hazard-data-unknown: no usable WGS84 L29 modeled flooding area polygons loaded (treated as unknown, not outside hazard)"
         )
     else:
+        # Compare horizontal geocoding uncertainty with the edge distance before rounding.
         edge_ambiguous = (
             signed_dist is not None and abs(signed_dist) < geocode.uncertainty_m
         )
@@ -1000,6 +1067,7 @@ def evaluate_candidate_review(
     extent_samples = _sample_points_along_extent(geocode.extent, cfg.extent_sample_m)
     extent_elevs: list[float] = []
     extent_unknown_count = 0
+    # Keep missing samples visible in the audit without pulling the range toward zero.
     for slon, slat in extent_samples:
         ev = dem.sample(slon, slat)
         if ev is None:
@@ -1015,6 +1083,8 @@ def evaluate_candidate_review(
     )
     below_15m = (point_elev < cfg.below_asl_m) if point_elev is not None else None
 
+    # A2.1 requires a known point elevation to qualify on elevation. The check
+    # also reports when the edge comparison is unavailable.
     if point_elev is None:
         elev_status = "unknown"
         unknowns.add("elevation-unknown: DEM returned nodata/out-of-raster at point (never qualifies on elevation per A2.1)")
@@ -1049,6 +1119,8 @@ def evaluate_candidate_review(
         if wid in osm_dataset.ways
     ]
     extent_nearby_highways: list[OsmWay] = []
+    # Keep the nearby roads for the emergency access count even when there is
+    # a snapped road for the foot and vehicle access check.
     if geocode.geocode_method == "osm-feature-centroid":
         for way in osm_dataset.sorted_ways():
             if not is_highway_way(way):
@@ -1064,6 +1136,7 @@ def evaluate_candidate_review(
     snapped_allows_foot: bool | None
     snapped_allows_vehicle: bool | None
 
+    # Prefer roads at the resolved node. Proximity is the fallback for lots.
     if snapped_ways:
         access_ways = snapped_ways
         access_source = "snapped-way"
@@ -1076,6 +1149,8 @@ def evaluate_candidate_review(
         snapped_allows_vehicle = any(_way_allows_vehicle(w) for w in access_ways)
     else:
         access_ways = []
+        # Without road evidence, require an explicit prohibition on both modes.
+        # Missing road or feature tags leave access unknown.
         matched_feature_tags: list[Mapping[str, str]] = []
         for fid in geocode.matched_feature_ids:
             if fid.startswith("w") and int(fid[1:]) in osm_dataset.ways:
@@ -1097,6 +1172,8 @@ def evaluate_candidate_review(
                 "of feature; foot/vehicle access cannot be confirmed from OSM"
             )
 
+    # A1 permits rejection on access only when both travel modes are ruled out.
+    # Routing graph coverage and walking times are assessed downstream.
     if snapped_allows_foot is False and snapped_allows_vehicle is False:
         reject_reasons.add(
             "no-walk-or-vehicle-access: access permits neither foot nor vehicle travel (Amendment A1)"
@@ -1120,6 +1197,7 @@ def evaluate_candidate_review(
     # 4. groundHazards
     max_slope_pct = _compute_max_slope_pct_within_radius(lon, lat, dem, cfg.slope_radius_m)
     slope_flag: bool | None
+    # Unknown terrain remains an audit reason even if another ground hazard flags the check.
     if max_slope_pct is None:
         slope_flag = None
         unknowns.add("slope-unknown: insufficient DEM coverage within 50 m for slope estimate")
@@ -1130,12 +1208,15 @@ def evaluate_candidate_review(
                 f"steep-slope: max slope {max_slope_pct:.2f}% within {cfg.slope_radius_m:.0f} m > {cfg.max_slope_pct:.0f}%"
             )
 
+    # Check both the routing point and the wider gathering footprint against
+    # mapped features. The nearest distance can be useful beyond the flag threshold.
     water_ids: list[str] = []
     nearest_water_m: float | None = None
     power_ids: list[str] = []
     nearest_power_m: float | None = None
 
     def _consider_water(tid: str, feat_geom: tuple[str, Any]) -> None:
+        """Track both the closest water and the feature IDs that trigger a flag."""
         nonlocal nearest_water_m
         d = min(
             _geometries_distance_m(point_geom, feat_geom),
@@ -1147,6 +1228,7 @@ def evaluate_candidate_review(
             water_ids.append(tid)
 
     def _consider_power(tid: str, feat_geom: tuple[str, Any]) -> None:
+        """Track both the closest power line and the feature IDs that trigger a flag."""
         nonlocal nearest_power_m
         d = min(
             _geometries_distance_m(point_geom, feat_geom),
@@ -1164,6 +1246,7 @@ def evaluate_candidate_review(
         if (node.tags.get("power") or "").strip().lower() == "line":
             _consider_power(f"n{node.id}", ("point", (node.lon, node.lat)))
 
+    # Resolve each relevant way once even if it matches both hazard categories.
     for way in osm_dataset.sorted_ways():
         nat = (way.tags.get("natural") or "").strip().lower()
         is_water = nat in {"water", "wetland"} or "waterway" in way.tags
@@ -1178,6 +1261,7 @@ def evaluate_candidate_review(
         if is_power:
             _consider_power(f"w{way.id}", wgeom)
 
+    # Water bodies can be mapped as relations whose member ways form an area.
     for rel in osm_dataset.sorted_relations():
         nat = (rel.tags.get("natural") or "").strip().lower()
         if nat in {"water", "wetland"}:
@@ -1185,6 +1269,7 @@ def evaluate_candidate_review(
             if polys:
                 _consider_water(f"r{rel.id}", ("polygons", polys))
 
+    # Sort the IDs so the audit text and arrays have reproducible ordering.
     water_ids.sort()
     power_ids.sort()
     water_flag = bool(water_ids)
@@ -1221,6 +1306,8 @@ def evaluate_candidate_review(
     }
 
     # 5. capacity
+    # Keep the measured lot area in square metres or road length in metres.
+    # Per-person capacity needs population cells and is deferred to B2.
     capacity_check: dict[str, Any] = {
         "areaM2": round(geocode.parking_area_m2, 2) if geocode.parking_area_m2 is not None else None,
         "minAreaPerEvacueeM2": cfg.min_area_per_evacuee_m2,
@@ -1233,6 +1320,7 @@ def evaluate_candidate_review(
     inspected_access_ids: set[str] = set()
 
     def _inspect_access(tid: str, tags: Mapping[str, str]) -> None:
+        """Record a restricted feature once even if several checks reference it."""
         if tid in inspected_access_ids:
             return
         inspected_access_ids.add(tid)
@@ -1241,6 +1329,7 @@ def evaluate_candidate_review(
             note = "permission may be needed" if val == "customers" else "restricted access"
             flagged_access_items.append({"access": val, "id": tid, "note": note})
 
+    # Permission flags cover the matched gathering site and mapped approaches.
     for fid in geocode.matched_feature_ids:
         if fid.startswith("w") and int(fid[1:]) in osm_dataset.ways:
             _inspect_access(fid, osm_dataset.ways[int(fid[1:])].tags)
@@ -1249,6 +1338,7 @@ def evaluate_candidate_review(
     for wid in geocode.snapped_way_ids:
         if wid in osm_dataset.ways:
             _inspect_access(f"w{wid}", osm_dataset.ways[wid].tags)
+    # Nearby roads alone raise a permission flag only if every candidate road is restricted.
     if access_source == "extent-nearby-way" and access_ways and all(
         (w.tags.get("access") or "").strip().lower() in {"private", "no", "customers"}
         for w in access_ways
@@ -1285,6 +1375,8 @@ def evaluate_candidate_review(
             else ()
         )
         dead_end_node_ids: list[str] = []
+        # Check both ends for a connecting highway and stop searching each end as
+        # soon as one connection is found. A continuation of the same way counts.
         for end_nid in end_nodes:
             connected_other_highway = False
             for way in osm_dataset.sorted_ways():
@@ -1322,6 +1414,7 @@ def evaluate_candidate_review(
             "status": "flag" if is_dead_end else "pass",
         }
     elif geocode.geocode_method == "osm-feature-centroid":
+        # Count distinct nearby mapped ways as the lot's access proxy.
         nearby_highways = sorted(f"w{way.id}" for way in extent_nearby_highways)
         hw_count = len(nearby_highways)
         low_access_flag = hw_count < cfg.min_parking_access_ways
@@ -1346,6 +1439,8 @@ def evaluate_candidate_review(
         }
 
     # Verdict (v3 §9 + Amendment A1)
+    # Under A1, a rejection takes precedence. Flags and unknowns require review.
+    # Work deferred to the graph or population cells does not affect this verdict.
     if reject_reasons:
         verdict = "reject"
     elif flags or unknowns:
@@ -1353,6 +1448,7 @@ def evaluate_candidate_review(
     else:
         verdict = "accept"
 
+    # Keep audit reasons independent of set iteration order.
     reasons = sorted(reject_reasons | flags | unknowns)
 
     review: dict[str, Any] = {
@@ -1370,6 +1466,8 @@ def evaluate_candidate_review(
         "verdict": verdict,
     }
 
+    # Return the alternative stretch node as a separate proposal and retain
+    # the original routing point.
     proposal_node: dict[str, Any] | None = None
     if geocode.geocode_method == "osm-way-extent":
         proposal_node = _compute_highest_out_of_extent_proposal(

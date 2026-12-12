@@ -1,3 +1,7 @@
+# The Oregon Department of Geology and Mineral Industries (DOGAMI) publishes
+# the evacuation layers used here. An evacuation zone is an area identified
+# for evacuation. An assembly area is a designated gathering place after
+# evacuation. WA DNR is the Washington Department of Natural Resources.
 """Oregon DOGAMI pack input preparation (Chunk A1).
 
 SPECIAL CASE: DOGAMI / WA DNR source adapter (Oregon DOGAMI data format).
@@ -41,10 +45,13 @@ from .common import (
 )
 from .settings import AssemblyMapFilter, Bounds, ConfigError, PackSettings, normalize_assembly_map
 
+# Keep agency credit, disclaimer, and zone meaning with the source layer.
+# See docs/DATA-LICENSES.md, Sources for later packs.
 OREGON_ORIGIN = "dogami"
 OREGON_DISCLAIMER_SET = "dogami-or"
 OREGON_ZONE_SEMANTICS = "evacuation-zone"
 
+# Keep both O-15-02 bridge assumptions identifiable in the published routes.
 DOGAMI_ROUTE_LAYERS: tuple[tuple[str, str], ...] = (
     ("EvacuationRoutes_XXL1_AllBridgesIntact_LowResolution", "XXL1-all-bridges-intact-low-res"),
     (
@@ -53,6 +60,9 @@ DOGAMI_ROUTE_LAYERS: tuple[tuple[str, str], ...] = (
     ),
 )
 
+# The layer defines the outside-hazard category explicitly. Translate known
+# agency labels so the category stays distinct from missing coverage.
+# See docs/PREP-SCRIPTS.md, Oregon example.
 _REGION_TO_PROPS: dict[str, dict[str, Any]] = {
     "Local Tsunami Evacuation Zone": {
         "hazard": "tsunami",
@@ -101,6 +111,8 @@ def prepare_oregon_zones(
         clipped = clip_area_to_bounds(geom, bounds, use_shapely_repair=use_shapely_repair)
         if clipped is None:
             continue
+        # Reject unrecognized categories so retained geometry cannot lose its
+        # meaning for downstream evacuation checks.
         props = feat.get("properties") or {}
         region_label = props.get("Tsunami_Region")
         if region_label not in _REGION_TO_PROPS:
@@ -117,12 +129,14 @@ def prepare_oregon_zones(
             }
         )
 
+    # The feature IDs and category counts have canonical order for repeatable output.
     sorted_out = sort_features(out)
     sorted_stats = dict(sorted(stats.items()))
     return {"type": "FeatureCollection", "features": sorted_out}, sorted_stats
 
 
 def _matches_assembly_map(evac_map: Any, assembly_map: AssemblyMapFilter) -> bool:
+    """Match a selected map name within the source label, or accept all maps in generator mode."""
     if assembly_map == "*":
         return True
     text = str(evac_map or "")
@@ -149,6 +163,8 @@ def prepare_oregon_safe_points(
 
     emitted: list[dict[str, Any]] = []
     notes: dict[str, Any] = {}
+    # The map filter selects the agency publications of interest. The domain
+    # then limits the points to this pack's geographic coverage.
     for feat in features:
         props = feat.get("properties") or {}
         if not _matches_assembly_map(props.get("Evac_Map"), normalized_filter):
@@ -182,6 +198,7 @@ def prepare_oregon_safe_points(
                 },
             }
         )
+        # Key the source notes by the same ID for a separate lookup alongside the map.
         notes[source_id] = props.get("notes")
 
     sorted_points = sort_features(emitted)
@@ -201,6 +218,8 @@ def prepare_oregon_routes(
         return None
 
     emitted: list[dict[str, Any]] = []
+    # Retain both bridge scenarios even where their routes overlap. The scenario
+    # in the ID also distinguishes repeated source object IDs across layers.
     for scenario in sorted(scenario_collections):
         collection = scenario_collections[scenario]
         features = collection.get("features")
@@ -230,6 +249,7 @@ def prepare_oregon_routes(
 
 
 def _validate_source_meta(meta: Any, label: str) -> dict[str, Any]:
+    """Require the pinned source identity and a form of agency credit."""
     if not isinstance(meta, Mapping):
         raise ConfigError(f"Oregon prep requires pinned source metadata object 'sources.{label}'")
     required_str_fields = ("id", "dataset", "version", "pinnedUrl", "archivePath")
@@ -237,6 +257,7 @@ def _validate_source_meta(meta: Any, label: str) -> dict[str, Any]:
         val = meta.get(field)
         if not isinstance(val, str) or not val.strip():
             raise ConfigError(f"sources.{label}.{field} must be a non-empty string")
+    # Permit a configured attribution text or a downstream lookup key.
     has_attr = isinstance(meta.get("attribution"), str) and bool(meta["attribution"].strip())
     has_key = isinstance(meta.get("attributionKey"), str) and bool(meta["attributionKey"].strip())
     if not has_attr and not has_key:
@@ -258,6 +279,8 @@ def build_oregon_sources(
     routes_extracted_input: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build deterministic ``sources.json`` input entries for prepared Oregon outputs."""
+    # Keep the upstream archive pin, the read dataset, and the emitted byte hash
+    # distinct so the prepared artifact can be traced to the agency release.
     inputs: dict[str, dict[str, Any]] = {
         "zones.geojson": build_source_entry(
             source_id=str(zones_meta["id"]),
@@ -320,6 +343,7 @@ def build_oregon_sources(
 
 
 def _read_geojson_file(path: Path) -> dict[str, Any]:
+    """Read prepared WGS84 inputs through the standard library."""
     with path.open("r", encoding="utf-8") as stream:
         return json.load(stream)
 
@@ -333,6 +357,8 @@ def _read_oregon_points_file(path: Path) -> dict[str, Any]:
     import fiona  # type: ignore[import-not-found]
     from pyproj import Transformer  # type: ignore[import-not-found]
 
+    # Use the O-13-19 State Plane coordinates in x/y order and emit WGS84
+    # longitude and latitude in degrees for clipping against the pack domain.
     transformer = Transformer.from_crs("EPSG:2994", "EPSG:4326", always_xy=True)
     features: list[dict[str, Any]] = []
     with fiona.open(str(path)) as src:
@@ -355,6 +381,7 @@ def _read_oregon_points_file(path: Path) -> dict[str, Any]:
 
 def _read_oregon_routes_gdb(path: Path) -> dict[str, dict[str, Any]]:
     """Read O-15-02 routes from JSON (for stdlib tests) or FileGDB (lazy fiona+pyproj+shapely)."""
+    # The JSON path also accepts a single collection for tests without a geodatabase.
     if path.suffix.lower() in {".geojson", ".json"}:
         data = _read_geojson_file(path)
         if "scenarios" in data and isinstance(data["scenarios"], Mapping):
@@ -367,6 +394,7 @@ def _read_oregon_routes_gdb(path: Path) -> dict[str, dict[str, Any]]:
     from shapely.ops import transform as shp_transform  # type: ignore[import-not-found]
 
     available_layers = list(fiona.listlayers(str(path)))
+    # Check for both bridge scenarios before reading either archive layer.
     for layer_name, _ in DOGAMI_ROUTE_LAYERS:
         if layer_name not in available_layers:
             raise ConfigError(
@@ -376,6 +404,7 @@ def _read_oregon_routes_gdb(path: Path) -> dict[str, dict[str, Any]]:
 
     transformer = Transformer.from_crs("EPSG:2994", "EPSG:4326", always_xy=True)
     scenarios: dict[str, dict[str, Any]] = {}
+    # Preserve scenario names across the State Plane to WGS84 transformation.
     for layer_name, scenario in DOGAMI_ROUTE_LAYERS:
         features: list[dict[str, Any]] = []
         with fiona.open(str(path), layer=layer_name) as src:
@@ -408,6 +437,7 @@ def _resolve_routes_path(settings: PackSettings) -> Path | None:
 
 
 def _resolve_required_path(settings: PackSettings, keys: Iterable[str], label: str) -> Path:
+    """Use the first configured path alias for the required layer."""
     for key in keys:
         resolved = settings.get_path(key)
         if resolved is not None:
@@ -420,6 +450,7 @@ def _require_oregon_sources_config(
     *,
     has_routes: bool,
 ) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any] | None]:
+    """Require source credit for the mandatory layers and any enabled routes."""
     sources_cfg = settings.sources
     if not isinstance(sources_cfg, Mapping):
         raise ConfigError(
@@ -466,6 +497,8 @@ def run_oregon_prep(settings: PackSettings, *, output_dir: Path | None = None) -
             raw_routes_meta, root=settings.root, label="routes", src_path=routes_path
         )
 
+    # Record the read dataset by file digest, shapefile components, or selected
+    # geodatabase layers as appropriate.
     zones_extracted = build_extracted_input_pin(
         zones_src_path,
         root=settings.root,
@@ -496,6 +529,8 @@ def run_oregon_prep(settings: PackSettings, *, output_dir: Path | None = None) -
         )
 
     extra = settings.extra or {}
+    # Opt into polygon repair for inputs that require it. In-memory validation
+    # is the default and does not load the optional geometry library.
     use_shapely_repair = bool(extra.get("useShapelyRepair", False))
 
     zones_fc, zone_stats = prepare_oregon_zones(
@@ -513,6 +548,7 @@ def run_oregon_prep(settings: PackSettings, *, output_dir: Path | None = None) -
         routes_fc = prepare_oregon_routes(_read_oregon_routes_gdb(routes_path), settings.bounds)
         assert routes_fc is not None
 
+    # All configured geometry is prepared before the first output is written.
     out_dir.mkdir(parents=True, exist_ok=True)
     zones_bytes, zones_sha = write_geojson(out_dir / "zones.geojson", zones_fc["features"])
     points_bytes, points_sha = write_geojson(out_dir / "safe-points.geojson", points_fc["features"])

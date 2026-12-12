@@ -20,6 +20,8 @@ ENV_PACK_CONFIG = "EVACUP_PACK_CONFIG"
 ENV_REAL_PUBLISHED_LOCAL_CONFIG = "EVACUP_REAL_PUBLISHED_LOCAL_CONFIG"
 
 Bounds = tuple[float, float, float, float]
+# An assembly area is a designated gathering place after evacuation. The
+# filter selects which agency evacuation maps supply those points.
 AssemblyMapFilter = tuple[str, ...] | Literal["*"]
 
 
@@ -32,6 +34,8 @@ def parse_bounds(raw: Any, *, field: str = "domain") -> Bounds:
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)) or len(raw) != 4:
         raise ConfigError(f"{field} must be a 4-element [west, south, east, north] sequence")
     values: list[float] = []
+    # Bounding boxes use WGS84 degrees. Reject boolean and non-finite values
+    # before checking the edges so clipping gets an ordered numeric box.
     for item in raw:
         if isinstance(item, bool) or not isinstance(item, (int, float)):
             raise ConfigError(f"{field} entries must be finite numbers")
@@ -40,6 +44,8 @@ def parse_bounds(raw: Any, *, field: str = "domain") -> Bounds:
             raise ConfigError(f"{field} entries must be finite numbers")
         values.append(val)
     west, south, east, north = values
+    # Only a single longitude interval is supported. A box crossing the
+    # antimeridian would need to be split before passing through this parser.
     if not (-180.0 <= west < east <= 180.0):
         raise ConfigError(f"{field} longitude bounds must satisfy -180 <= west < east <= 180")
     if not (-90.0 <= south < north <= 90.0):
@@ -62,6 +68,7 @@ def normalize_assembly_map(raw: Any) -> AssemblyMapFilter | None:
         return (cleaned,)
     if isinstance(raw, Sequence) and not isinstance(raw, (bytes, bytearray)):
         names: list[str] = []
+        # Use one wildcard for all maps and keep the first occurrence of each name.
         for entry in raw:
             if not isinstance(entry, str) or not entry.strip():
                 raise ConfigError("assemblyMap list entries must be non-empty strings")
@@ -77,7 +84,9 @@ def normalize_assembly_map(raw: Any) -> AssemblyMapFilter | None:
 
 
 def _extract_domain(config: Mapping[str, Any]) -> tuple[Bounds, dict[str, Any]]:
+    """Normalize the pack's coverage box while retaining domain metadata for callers."""
     raw_domain = config.get("domain")
+    # Accept the legacy top-level bounds key when no domain is specified.
     if raw_domain is None:
         raw_bounds = config.get("bounds")
         if raw_bounds is None:
@@ -95,7 +104,9 @@ def _extract_domain(config: Mapping[str, Any]) -> tuple[Bounds, dict[str, Any]]:
     return bounds, {"bounds": list(bounds)}
 
 
+# Path lookup and filesystem checks happen when the caller needs an input.
 def _parse_paths(raw: Any) -> dict[str, str]:
+    """Normalize configured path strings, leaving null entries out of lookup."""
     if raw is None:
         return {}
     if not isinstance(raw, Mapping):
@@ -116,6 +127,7 @@ def _parse_paths(raw: Any) -> dict[str, str]:
 class PackSettings:
     """Validated, region-neutral settings for pack input preparation."""
 
+    # Relative paths use the pack root for both config loading and preparation.
     root: Path
     region: str
     bounds: Bounds
@@ -146,6 +158,8 @@ class PackSettings:
     def pack_path(self, relative: str) -> Path:
         """Resolve ``relative`` via the most specific configured ``paths`` prefix, else under ``root``."""
         default = Path(relative)
+        # An exact output override wins over a parent directory override. The
+        # parent walk ends at the filesystem root and preserves the unmatched tail.
         for prefix in (default, *default.parents):
             prefix_key = prefix.as_posix()
             if prefix_key == ".":
@@ -193,6 +207,8 @@ def settings_from_dict(config: Mapping[str, Any], *, root: str | Path | None = N
             raise ConfigError("'routesArchiveUrl' must be a non-empty string when provided")
         routes_archive_url = routes_url_raw.strip()
 
+    # The state-specific runner checks source fields once it knows which layers
+    # will be prepared.
     sources_raw = config.get("sources")
     sources: dict[str, Any] | None = None
     if sources_raw is not None:
@@ -213,6 +229,7 @@ def settings_from_dict(config: Mapping[str, Any], *, root: str | Path | None = N
         "routesArchiveUrl",
         "sources",
     }
+    # Keep adapter-specific options available without introducing region defaults here.
     extra = {str(k): v for k, v in sorted(config.items()) if k not in known}
 
     return PackSettings(
@@ -241,6 +258,8 @@ def load_settings(
     is provided, or if the file is missing or invalid.
     """
     environ = os.environ if env is None else env
+    # See docs/PREP-SCRIPTS.md, Environment variables. Relative config and data
+    # paths share the pack root, even when the config lives in a subdirectory.
     raw_root = environ.get(ENV_PACK_ROOT)
     root = Path(raw_root).expanduser() if raw_root else Path.cwd()
 

@@ -1,3 +1,6 @@
+# An assembly area is a designated gathering place after evacuation. A digital
+# elevation model (DEM) is a grid of terrain heights. OpenStreetMap (OSM)
+# supplies map features for offline geocoding from local snapshots.
 """Shared EvacUp offline pack preparation package for Oregon (A1) and Washington (A2).
 
 All transformation, clipping, filtering, grid-math, and provenance logic uses the
@@ -39,6 +42,8 @@ from .oregon import (
     prepare_oregon_zones,
     run_oregon_prep,
 )
+# Expose in-memory elevation samplers alongside the file-backed reader so
+# candidate review can run without optional GIS packages.
 from .candidate_review import (
     DEFAULT_CANDIDATE_CHECKS_PATH,
     CallableDemAccessor,
@@ -78,6 +83,7 @@ from .osm_geocode import (
     resolve_search_bounds,
     resolve_search_bounds_from_pbf,
 )
+# Brochure-derived points add release checks and a review audit to geocoding.
 from .published_local import (
     OSM_ATTRIBUTION,
     OSM_COPYRIGHT_URL,
@@ -136,6 +142,8 @@ from .washington import (
     validate_wa_l28_gdb_provenance,
 )
 
+# Keep the public import surface explicit so callers can use the preparation
+# helpers directly without going through the command line.
 __all__ = [
     "Bounds",
     "COORD_PRECISION",
