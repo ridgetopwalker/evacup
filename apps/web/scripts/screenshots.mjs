@@ -75,7 +75,7 @@ for (const s of screens) {
 
 // Extra states used in the review package.
 {
-  // Expand the Home tab accordions at #/stay before capturing the Stay preview.
+  // Expand the Home tab accordions before capturing the #/stay screenshot.
   const stayUrl = `${appBase}?frame=1#/stay`;
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   await page.goto(stayUrl, { waitUntil: "load" });

@@ -357,7 +357,8 @@ def _read_oregon_points_file(path: Path) -> dict[str, Any]:
     import fiona  # type: ignore[import-not-found]
     from pyproj import Transformer  # type: ignore[import-not-found]
 
-    # Assume EPSG:2994 (O-13-19 State Plane) without checking the layer's .prj or CRS.
+    # Assume EPSG:2994 (NAD83(HARN) / Oregon GIC Lambert (ft)) without checking
+    # the layer's .prj or CRS.
     # Emit WGS84 longitude and latitude in degrees for clipping against the pack domain.
     transformer = Transformer.from_crs("EPSG:2994", "EPSG:4326", always_xy=True)
     features: list[dict[str, Any]] = []
@@ -404,7 +405,7 @@ def _read_oregon_routes_gdb(path: Path) -> dict[str, dict[str, Any]]:
 
     transformer = Transformer.from_crs("EPSG:2994", "EPSG:4326", always_xy=True)
     scenarios: dict[str, dict[str, Any]] = {}
-    # Preserve scenario names across the State Plane to WGS84 transformation.
+    # Keep the bridge scenarios separate when collecting the reprojected features.
     for layer_name, scenario in DOGAMI_ROUTE_LAYERS:
         features: list[dict[str, Any]] = []
         with fiona.open(str(path), layer=layer_name) as src:

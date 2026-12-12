@@ -855,8 +855,8 @@ def _compute_max_slope_pct_within_radius(
 def _extract_osm_geom_for_way(way: OsmWay, dataset: OsmDataset) -> tuple[str, Any] | None:
     """Build measurement geometry only if all referenced nodes are present.
 
-    Closed ways with at least four nodes including the repeated endpoint are
-    filled polygons, so a point inside a closed road loop measures 0 m away.
+    Treat closed ways with at least four nodes, counting the repeated endpoint,
+    as filled polygons. The distance to a point inside one of these polygons is 0 m.
     """
     coords: list[tuple[float, float]] = []
     for nid in way.node_ids:
@@ -1091,9 +1091,10 @@ def evaluate_candidate_review(
     )
     below_15m = (point_elev < cfg.below_asl_m) if point_elev is not None else None
 
-    # A2.1 requires a known point elevation to qualify on elevation. The edge
-    # reason requires a known point elevation with no below-threshold flag (15 m
-    # by default) and a nearest edge with a missing DEM sample (nodata or out of raster).
+    # A2.1 requires a known point elevation to qualify on elevation. Report unknown
+    # edge elevation when the point meets the threshold (15 m by default) and the
+    # nearest edge's DEM sample returns None, including for nodata, an out-of-raster
+    # location, or a non-finite interpolated value.
     if point_elev is None:
         elev_status = "unknown"
         unknowns.add("elevation-unknown: DEM returned nodata/out-of-raster at point (never qualifies on elevation per A2.1)")

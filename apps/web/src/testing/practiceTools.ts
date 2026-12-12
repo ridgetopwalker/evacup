@@ -127,7 +127,10 @@ export function createPracticeTools(o: {
     if (paused) drive.pause();
   }
 
-  /** Allow location overrides only in Practice without an official alert. See C52 and C66 in driveCopy.ts. */
+  /**
+   * Allow location overrides only in Practice without an official alert.
+   * C66 in driveCopy.ts explains why an official alert stopped the drive and disabled the override.
+   */
   function reconcile(practice: boolean, official: boolean) {
     if (official && !alertActive) message = drive && drive.status() !== "stopped" ? c.C66 : "";
     if (!official && alertActive && message === c.C66) message = "";

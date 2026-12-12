@@ -442,8 +442,9 @@ export function mapZonePresentation(
 
 /**
  * The profile flag controls whether the green layer and the legend's green row appear.
- * Translucent green fills each outside-hazard polygon in full. The translucent amber fill
- * draws above it, blending into a color absent from the legend where evacuation zones overlap.
+ * Translucent green covers each outside-hazard polygon in full. Where an outside-hazard
+ * polygon overlaps a hazard zone, the translucent amber fill draws over the green,
+ * producing a blended color absent from the legend.
  * Points in the overlap classify as inside (docs/RULES.md).
  */
 export function addDangerZoneLayers(
@@ -685,8 +686,8 @@ export function focusCamera(
   mapHeight: number,
 ): { center: [number, number]; zoom: number; padding: { top: number; bottom: number; left: number; right: number } } {
   const top = 72; // Back chip and eye row
-  // Cap bottom padding at the space left after top padding and a 120 px allowance.
-  // If that space is zero or negative, bottom padding is zero.
+  // Start with card height plus 24 px, or zero when cardHeight is nonpositive.
+  // Cap bottom padding at map height minus top padding and 120 px, with a zero floor.
   const bottom = Math.max(0, Math.min(cardHeight > 0 ? cardHeight + 24 : 0, Math.max(0, mapHeight - top - 120)));
   return { center: [location[0], location[1]], zoom: FOCUS_ZOOM, padding: { top, bottom, left: 0, right: 0 } };
 }

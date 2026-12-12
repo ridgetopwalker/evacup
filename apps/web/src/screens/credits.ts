@@ -51,8 +51,9 @@ function areaFineprint(s: PackCreditSection, legacyQuoteAllowed: boolean): strin
   const fineprint = s.fineprint;
   if (!fineprint) return "";
   const profile = s.unverified ? undefined : getSourceProfile(s.disclaimerSet);
-  // /dogami/i matches any mention of DOGAMI. A verified section without a profile uses
-  // legacyQuoteAllowed, so a third-party note that mentions DOGAMI can appear as a DOGAMI quote.
+  // Both paths use the substring match /dogami/i, which also matches words like "DOGAMITE".
+  // The legacy fallback can quote third-party fineprint as DOGAMI when a verified section
+  // has no profile and the area allows legacy quotes.
   const quote = !s.unverified
     && /dogami/i.test(fineprint)
     && (profile ? profile.prefixAgencyDisclaimer : legacyQuoteAllowed);
