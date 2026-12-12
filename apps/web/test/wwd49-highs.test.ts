@@ -158,11 +158,11 @@ describe("H3 spoken navigation", () => {
         queueMicrotask(() => interrupted?.onerror?.());
       }),
       spoken,
-      finish(event: "onend" | "onerror" = "onend") {
+      finish(event: "onend" | "onerror" | null = "onend") {
         const finished = playing;
         playing = undefined;
         queueMicrotask(() => {
-          finished?.[event]?.();
+          if (event) finished?.[event]?.();
           start();
         });
       },
@@ -445,6 +445,67 @@ describe("H3 spoken navigation", () => {
         pendingBeforeStart ? ["Third", "Fourth"] : ["First", "Third", "Fourth"],
       );
       expect(speech.cancel).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("H3-CUTOFF: lets a long started arrival finish after 12 seconds with a newer step waiting", async () => {
+    vi.useFakeTimers();
+    const speech = mockSpeech();
+    enableVoice();
+    const directions = createSpokenDirections();
+    const arrival = `Arrived at ${"A".repeat(80)}. Follow official instructions. This place is in the hazard zone.`;
+    directions.announce("arrived", arrival, arrival);
+    await vi.advanceTimersByTimeAsync(0);
+    directions.announce(2, "Next", "Next");
+
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(speech.cancel).not.toHaveBeenCalled();
+    expect(speech.spoken.map(({ text }) => text)).toEqual([arrival]);
+    speech.finish();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(speech.spoken.map(({ text }) => text)).toEqual([arrival, "Next"]);
+    expect(speech.cancel).not.toHaveBeenCalled();
+    directions.stop();
+  });
+
+  it("H3-CUTOFF: recovers a long utterance with no events at its length-based bound", async () => {
+    vi.useFakeTimers();
+    const speech = mockSpeech(undefined, ["stuck-pending"]);
+    enableVoice();
+    const directions = createSpokenDirections();
+    const stalled = "A".repeat(200);
+    directions.announce(1, "First", stalled);
+    await vi.advanceTimersByTimeAsync(0);
+    directions.announce(2, "Second", "Second");
+    directions.announce(3, "Third", "Third");
+
+    await vi.advanceTimersByTimeAsync(23_999);
+    expect(speech.pending).toBe(true);
+    expect(speech.cancel).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(speech.cancel).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(speech.spoken.map(({ text }) => text)).toEqual(["Third"]);
+    directions.stop();
+  });
+
+  it.each(["newer step", "engine idle"] as const)(
+    "H3-CUTOFF: keeps overdue speech until %s", async (recovery) => {
+      vi.useFakeTimers();
+      const speech = mockSpeech();
+      enableVoice();
+      const directions = createSpokenDirections();
+      directions.announce(1, "First", "First");
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(speech.speaking).toBe(true);
+      expect(speech.cancel).not.toHaveBeenCalled();
+
+      if (recovery === "engine idle") speech.finish(null);
+      else directions.announce(2, "Second", "Second");
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(speech.cancel).toHaveBeenCalledOnce();
+      expect(speech.spoken.map(({ text }) => text)).toEqual(recovery === "engine idle" ? ["First"] : ["First", "Second"]);
+      directions.stop();
     },
   );
 

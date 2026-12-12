@@ -185,22 +185,34 @@ export function verifyZoneClassification(
 export function convertSafePoints(input: InputArtifact, bounds: BBox, sources: ReadonlyMap<string, InputArtifact>) {
   const features = readFeatures(input);
   const grouped = new Map<InputArtifact, Feature[]>([[input, []]]);
+  const usedReferences = new Set<string>();
   for (const feature of features) {
-    const source = pointSource(input, feature, sources);
+    const source = pointSource(input, feature, sources, usedReferences);
     const group = grouped.get(source) ?? [];
     group.push(feature);
     grouped.set(source, group);
+  }
+  for (const [reference, source] of sources) {
+    if (!grouped.has(source)) throw new Error(`Unused point source dataset ${source.source.id}`);
+    if (reference !== source.source.id && !usedReferences.has(reference)) {
+      throw new Error(`Unused featureSourceIds reference ${reference} for point source ${source.source.id}`);
+    }
   }
   const groups = [...grouped].map(([source, group]) => ({ input: source, ...convertPointLayer(source, bounds, group) }));
   const pointsById = new Map(groups.flatMap(({ output }) => output.map((point) => [point.id, point] as const)));
   return { output: features.flatMap(({ id }) => pointsById.get(id) ?? []), groups };
 }
 
-function pointSource(input: InputArtifact, { id, properties }: Feature, sources: ReadonlyMap<string, InputArtifact>): InputArtifact {
+function pointSource(
+  input: InputArtifact, { id, properties }: Feature, sources: ReadonlyMap<string, InputArtifact>, usedReferences: Set<string>,
+): InputArtifact {
   if (properties.sourceId === undefined) return input;
   const reference = requiredText(properties.sourceId, input.path + " feature " + id + " sourceId");
   const declared = sources.get(reference);
-  if (declared) return declared;
+  if (declared) {
+    usedReferences.add(reference);
+    return declared;
+  }
 
   // Oregon and Washington prep also use sourceId for stable feature references.
   // Map those references back to the file dataset when its profile confirms them.

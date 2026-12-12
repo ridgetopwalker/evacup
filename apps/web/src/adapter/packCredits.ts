@@ -1,6 +1,5 @@
 import {
   createPackReader,
-  SOURCE_PROFILES,
   sourceProfileForCreditSource,
   type DisclaimerSet,
   type PackManifest,
@@ -35,7 +34,7 @@ export interface PackAttributionSourceJson {
   paragraphs?: string[];
   upstream?: string;
   disclaimerSet?: DisclaimerSet;
-  /** Read from an attribution.json NOT verified against the manifest: plain text, no agency profile. */
+  /** Render without agency decoration when credit data does not establish an agency profile. */
   unverified?: boolean;
 }
 
@@ -46,6 +45,7 @@ export interface ResolvedPackCredits {
   nonAffiliation?: string;
   contact?: string;
   syntheticNote?: string;
+  verifiedSample: boolean;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -60,8 +60,6 @@ function asStringList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => v.trim());
 }
-
-const AGENCY_HEADINGS: ReadonlySet<string> = new Set(Object.values(SOURCE_PROFILES).map((p) => p.creditHeading));
 
 function headingFor(id: string | undefined, disclaimerSet?: DisclaimerSet): string | undefined {
   if (!id && !disclaimerSet) return undefined;
@@ -94,9 +92,7 @@ function sectionFromSource(raw: PackAttributionSourceJson): PackCreditSection | 
     urls,
   };
   if (raw.unverified) {
-    // Unverified attribution.json text: plain and unattributed. No agency profile, no
-    // agency heading (derived or copied), and the note is never quoted (credits.ts).
-    const plainHeading = raw.heading && !AGENCY_HEADINGS.has(raw.heading) ? raw.heading : nonAgencyHeadingFor(raw.id);
+    const plainHeading = nonAgencyHeadingFor(raw.id);
     if (plainHeading) section.heading = plainHeading;
     if (raw.note) section.fineprint = raw.note;
     section.unverified = true;
@@ -141,7 +137,11 @@ function parseAttributionFile(raw: unknown): PackAttributionFile {
 }
 
 function fallbackFromManifest(manifest: PackManifest): PackAttributionSourceJson[] {
-  const byId = new Map((manifest.sources ?? []).map((s) => [s.id, s]));
+  // Schema v1 signs the source attribution text but omits the expanded credit metadata.
+  if (manifest.schemaVersion === 1) {
+    return manifest.sources.map((s) => ({ id: s.id, attribution: s.attribution, unverified: true }));
+  }
+  const byId = new Map(manifest.sources.map((s) => [s.id, s]));
   const fromAttr = (manifest.attribution ?? []).map((s) => ({
     id: s.id,
     attribution: s.attribution,
@@ -152,16 +152,19 @@ function fallbackFromManifest(manifest: PackManifest): PackAttributionSourceJson
     files: [...(s.files ?? [])],
     disclaimerSet: byId.get(s.id)?.disclaimerSet,
   }));
-  if (fromAttr.length) return fromAttr;
-  return (manifest.sources ?? []).map((s) => ({
-    id: s.id,
-    attribution: s.attribution,
-    license: s.license,
-    licenseUrl: s.licenseUrl,
-    offer: s.offer,
-    note: s.disclaimer,
-    disclaimerSet: s.disclaimerSet,
-  }));
+  for (const { id } of fromAttr) byId.delete(id);
+  const fromSources = [...byId.values()]
+    .filter((s) => !fromAttr.length || sourceProfileForCreditSource(s.id, s.disclaimerSet))
+    .map((s) => ({
+      id: s.id,
+      attribution: s.attribution,
+      license: s.license,
+      licenseUrl: s.licenseUrl,
+      offer: s.offer,
+      note: s.disclaimer,
+      disclaimerSet: s.disclaimerSet,
+    }));
+  return [...fromAttr, ...fromSources];
 }
 
 function mapMarkFrom(file: PackAttributionFile, sources: PackAttributionSourceJson[]): string {
@@ -212,19 +215,18 @@ export async function loadPackAttribution(pack: PackSource, manifest: PackManife
  */
 export function resolvePackCredits(manifest: PackManifest, attribution?: PackAttributionLoad): ResolvedPackCredits {
   const file = parseAttributionFile(attribution?.data);
-  const manifestById = new Map((manifest.sources ?? []).map((s) => [s.id, s]));
   let sources: PackAttributionSourceJson[];
   if (!file.sources?.length) {
     sources = fallbackFromManifest(manifest);
   } else if (attribution?.verified) {
-    // Verified attribution.json sections take their source metadata (disclaimerSet)
-    // from the manifest source with the same ID.
+    // Schema v2 also signs the disclaimerSet used to enrich a verified section.
+    const manifestById = new Map((manifest.schemaVersion === 2 ? manifest.sources : []).map((s) => [s.id, s]));
     sources = file.sources.map((s) => {
       const disclaimerSet = s.id ? manifestById.get(s.id)?.disclaimerSet : undefined;
       return disclaimerSet ? { ...s, disclaimerSet } : s;
     });
   } else {
-    const profiled = fallbackFromManifest(manifest).filter((s) => sourceProfileForCreditSource(s.id, s.disclaimerSet));
+    const profiled = fallbackFromManifest(manifest).filter((s) => !s.unverified && sourceProfileForCreditSource(s.id, s.disclaimerSet));
     const profiledById = new Map(profiled.map((s) => [s.id, s]));
     const used = new Set<string | undefined>();
     sources = file.sources.flatMap((s): PackAttributionSourceJson[] => {
@@ -244,6 +246,7 @@ export function resolvePackCredits(manifest: PackManifest, attribution?: PackAtt
     nonAffiliation: file.nonAffiliation,
     contact: file.contact,
     syntheticNote: file.syntheticNote,
+    verifiedSample: Boolean(attribution?.verified && file.syntheticNote),
   };
 }
 
@@ -272,6 +275,7 @@ export interface AreaCreditsEntry {
 }
 
 export function detectDisclaimerSet(manifest: PackManifest): DisclaimerSet | undefined {
+  if (manifest.schemaVersion !== 2) return undefined;
   for (const s of manifest.sources ?? []) {
     if (s.disclaimerSet) return s.disclaimerSet;
   }
@@ -279,6 +283,7 @@ export function detectDisclaimerSet(manifest: PackManifest): DisclaimerSet | und
 }
 
 function detectZoneSemantics(manifest: PackManifest): ZoneSemantics | undefined {
+  if (manifest.schemaVersion !== 2) return undefined;
   for (const s of manifest.sources ?? []) {
     if (s.zoneSemantics) return s.zoneSemantics;
   }

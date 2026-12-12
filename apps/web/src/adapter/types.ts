@@ -249,8 +249,8 @@ export interface PackCreditSection {
   /** This section's own agency profile, from its source ID or source metadata (never the pack's). */
   disclaimerSet?: DisclaimerSet;
   /**
-   * True when the text comes from an attribution.json whose bytes were not verified against
-   * the manifest: shown as plain text, never with an agency heading or quoted as an agency's words.
+   * Plain text without agency decoration, such as text from an unverified sidecar
+   * or legacy manifest attribution without signed agency metadata.
    */
   unverified?: boolean;
 }
@@ -273,7 +273,7 @@ export interface MapPackStatus {
   contact?: string;
   syntheticNote?: string;
   disclaimerSet?: DisclaimerSet;
-  /** The pack's effective zone semantics (zones first, then manifest sources), as on the map. */
+  /** Zone semantics for credits, from the zone layer or signed manifest source metadata. */
   zoneSemantics?: ZoneSemantics;
 }
 

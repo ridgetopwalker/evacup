@@ -103,7 +103,7 @@ export interface CoreAdapterOptions {
 function officialPointDetail(
   lines: OfficialPointLines | undefined,
   tier: SafePoint["tier"],
-  credits: Pick<ResolvedPackCredits, "syntheticNote">,
+  credits: Pick<ResolvedPackCredits, "verifiedSample">,
 ): string {
   // Do not show the raw pack kind slug (e.g. "assembly-area"). Source/agency lines
   // are keyed strictly by source ID, with no DOGAMI fallback for unknown or synthetic
@@ -123,7 +123,7 @@ function officialPointDetail(
   // From here on, lines is set: a profiled point, or a tier-2 point with no profile.
   const resolved = lines as OfficialPointLines;
   const base = `${t("officialSafePoint")}.`;
-  if (credits.syntheticNote && !resolved.sourceLine) {
+  if (credits.verifiedSample && !resolved.sourceLine) {
     return [base, resolved.approximateLine, `${t("fromSamplePack")}.`].filter(Boolean).join(" ");
   }
   return [base, resolved.approximateLine, resolved.sourceLine, resolved.agencyLine]
@@ -888,6 +888,9 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     async getMapPack(): Promise<MapPackStatus> {
       const pack = await loadPack();
       const auto = readBoolean(store, AUTO_DL_KEY, true);
+      const creditZoneSemantics = pack.manifest.schemaVersion === 2
+        ? pack.zoneSemantics
+        : pack.zones.find((z) => z.zoneSemantics)?.zoneSemantics;
       return {
         name: pack.packId,
         regionName: pack.credits.regionName,
@@ -902,7 +905,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         contact: pack.credits.contact,
         syntheticNote: pack.credits.syntheticNote,
         disclaimerSet: detectDisclaimerSet(pack.manifest),
-        ...(pack.zoneSemantics ? { zoneSemantics: pack.zoneSemantics } : {}),
+        ...(creditZoneSemantics ? { zoneSemantics: creditZoneSemantics } : {}),
       };
     },
 

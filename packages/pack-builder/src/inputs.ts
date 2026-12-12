@@ -273,7 +273,8 @@ async function readInput(path: string, format: "json" | "pmtiles" | "binary" | "
  * provenance. Rules:
  * - The disclaimer set defaults from the origin (DOGAMI -> "dogami-or",
  *   WA DNR -> "wadnr-wa"). DOGAMI must use "dogami-or" and nothing else may;
- *   Census and GNIS take none.
+ *   Census and GNIS take none. Washington point IDs require the WA DNR origin
+ *   or an explicit "wadnr-wa" disclaimer set.
  * - A Washington source with an attribution key but no attribution text gets
  *   a "[TEST ONLY: <key>]" placeholder.
  * - Zone semantics may be set only on zone layers.
@@ -295,8 +296,10 @@ function readSource(entry: unknown, path: InputPath) {
   const originProfile = sourceProfileByOrigin(origin);
   const idProfile = sourceProfileForCreditSource(id)?.id;
   const pointInput = path === "safe-points.geojson";
-  const disclaimerSet = entry.disclaimerSet ?? originProfile?.id
-    ?? (pointInput && idProfile === "wadnr-wa" ? idProfile : undefined);
+  const disclaimerSet = entry.disclaimerSet ?? originProfile?.id;
+  if (pointInput && idProfile === "wadnr-wa" && disclaimerSet === undefined) {
+    throw new Error(`${path}: Washington point source ID ${id} requires origin wadnr or explicit disclaimerSet wadnr-wa`);
+  }
   if ((disclaimerSet === "dogami-or" && origin !== "dogami")
     || (origin === "dogami" && disclaimerSet !== "dogami-or")
     || (disclaimerSet !== undefined && (origin === "census" || origin === "gnis"))) {
@@ -345,7 +348,9 @@ function readSource(entry: unknown, path: InputPath) {
 }
 
 /** Declares additional datasets in the points input, with optional references from the prep output. */
-function readPointSources(entries: unknown, input: InputArtifact, seenIds: Set<string>): Map<string, InputArtifact> {
+function readPointSources(
+  entries: unknown, input: InputArtifact, primaryOffer: unknown, seenIds: Set<string>,
+): Map<string, InputArtifact> {
   const sources = new Map([[input.source.id, input]]);
   if (entries === undefined) return sources;
   if (!Array.isArray(entries)) throw new Error("pointSources in sources.json must be an array");
@@ -353,6 +358,14 @@ function readPointSources(entries: unknown, input: InputArtifact, seenIds: Set<s
   for (const entry of entries) {
     const { source, provenance, origin } = readSource(entry, input.path);
     if (origin === "census" || origin === "gnis") throw new Error("Invalid origin for point source " + source.id);
+    const primary = input.source;
+    const mismatches: string[] = (["license", "licenseUrl", "disclaimerSet"] as const)
+      .filter((field) => source[field] !== primary[field]);
+    if (origin !== input.origin) mismatches.push("origin");
+    if (entry.offer !== primaryOffer) mismatches.push("offer");
+    if (mismatches.length) {
+      throw new Error(`Point source ${source.id} differs from ${primary.id} in ${mismatches.join(", ")}`);
+    }
     const references = entry.featureSourceIds === undefined ? [] : entry.featureSourceIds;
     if (!Array.isArray(references)) throw new Error("featureSourceIds for " + source.id + " must be an array");
     const artifact: InputArtifact = { path: input.path, filePath: input.filePath, origin,
@@ -488,8 +501,13 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     throw new Error("Expected releaseUrl to be a string");
   }
   const pointsInput = artifacts.find(({ path }) => path === "safe-points.geojson")!;
+  const pointsEntry = sources[pointsInput.path];
+  if (isRecord(pointsEntry) && Object.hasOwn(pointsEntry, "featureSourceIds")) {
+    throw new Error("featureSourceIds is only allowed on additional pointSources entries in sources.json");
+  }
   return {
-    artifacts, pointSources: readPointSources(config.pointSources, pointsInput, seenIds),
+    artifacts, pointSources: readPointSources(config.pointSources, pointsInput,
+      isRecord(pointsEntry) ? pointsEntry.offer : undefined, seenIds),
     config: { path: "sources.json", bytes, sha256 },
     bounds: config.bounds === undefined ? undefined : parseBounds(config.bounds),
     zoneTestPoints: testPoints,

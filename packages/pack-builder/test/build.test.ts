@@ -818,13 +818,93 @@ describe("synthetic pack builds", () => {
     await editInput("sources.json", (config) => {
       const primary = config.inputs["safe-points.geojson"];
       if (entry === "file") Object.assign(primary, { origin: "wadnr", id });
-      else config.pointSources = [{ ...primary, id }];
+      else config.pointSources = [{ ...primary, id, origin: "wadnr" }];
     });
     if (entry === "additional") await editInput("safe-points.geojson", ({ features }) => {
       features[0].properties.sourceId = id;
     });
     await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(
       `Washington point source ID ${id} matches no point source profile`,
+    );
+  });
+
+  it.each([
+    ["license", "CC0-1.0"],
+    ["licenseUrl", "https://example.invalid/other-terms"],
+    ["offer", "Additional source offer"],
+    ["origin", "other"],
+  ])("MINOR-A: rejects a mixed point dataset with different %s", async (field, value) => {
+    const id = "wadnr-oceanpark-2014";
+    await editInput("sources.json", (config) => {
+      const primary = config.inputs["safe-points.geojson"];
+      Object.assign(primary, { id: "wadnr-ds22-l26", origin: "wadnr", disclaimerSet: "wadnr-wa" });
+      config.pointSources = [{ ...primary, id, [field]: value }];
+    });
+    await editInput("safe-points.geojson", ({ features }) => { features[0].properties.sourceId = id; });
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(
+      `Point source ${id} differs from wadnr-ds22-l26 in ${field}`,
+    );
+  });
+
+  it("MINOR-A: rejects different generated offers for a shared point file", async () => {
+    await editInput("sources.json", (config) => {
+      const primary = config.inputs["safe-points.geojson"];
+      Object.assign(primary, { origin: "other", license: "ODbL-1.0" });
+      config.pointSources = [{ ...primary, id: "other-points", dataset: "Another derivative database" }];
+    });
+    await editInput("safe-points.geojson", ({ features }) => { features[0].properties.sourceId = "other-points"; });
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(/Point source other-points differs from .* in offer/);
+  });
+
+  it("MINOR-A: rejects a mixed point dataset with a different disclaimerSet", async () => {
+    const id = "wadnr-oceanpark-2014";
+    await editInput("sources.json", (config) => {
+      const primary = config.inputs["safe-points.geojson"];
+      primary.origin = "other";
+      config.pointSources = [{ ...primary, id, disclaimerSet: "wadnr-wa" }];
+    });
+    await editInput("safe-points.geojson", ({ features }) => { features[0].properties.sourceId = id; });
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(
+      /Point source wadnr-oceanpark-2014 differs from .* in disclaimerSet/,
+    );
+  });
+
+  it("MINOR-A: rejects different generated non-WA disclaimers for a shared point file", async () => {
+    await editInput("sources.json", (config) => {
+      const primary = config.inputs["safe-points.geojson"];
+      Object.assign(primary, { origin: "dogami", id: "dogami-primary-points" });
+      config.pointSources = [{ ...primary, id: "dogami-o-13-19", dataset: "DOGAMI O-13-19" }];
+    });
+    await editInput("safe-points.geojson", ({ features }) => { features[0].properties.sourceId = "dogami-o-13-19"; });
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(
+      "Point source dogami-o-13-19 differs from dogami-primary-points in disclaimer",
+    );
+  });
+
+  it.each(["wadnr-oceanpark-2014", "wa-points", "published-local-points"])(
+    "NIT-A: requires a WA origin or explicit disclaimerSet for %s", async (id) => {
+      await editInput("sources.json", ({ inputs }) => { Object.assign(inputs["safe-points.geojson"], { id, origin: "other" }); });
+      await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(
+        `Washington point source ID ${id} requires origin wadnr or explicit disclaimerSet wadnr-wa`,
+      );
+    },
+  );
+
+  it("NIT-B: rejects featureSourceIds on the file-level point entry", async () => {
+    await editInput("sources.json", ({ inputs }) => { inputs["safe-points.geojson"].featureSourceIds = []; });
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(/featureSourceIds.*only allowed.*pointSources/);
+  });
+
+  it.each(["dataset", "reference"])("NIT-B: rejects an unused point-source %s", async (kind) => {
+    await editInput("sources.json", (config) => {
+      const primary = config.inputs["safe-points.geojson"];
+      config.pointSources = [{ ...primary, id: "extra-dataset", featureSourceIds: ["extra-reference"] }];
+    });
+    if (kind === "reference") {
+      await editInput("safe-points.geojson", ({ features }) => { features[0].properties.sourceId = "extra-dataset"; });
+    }
+    await expect(buildPack({ inputDir, outDir, builtAt })).rejects.toThrow(
+      kind === "dataset" ? "Unused point source dataset extra-dataset" : "Unused featureSourceIds reference extra-reference",
     );
   });
 

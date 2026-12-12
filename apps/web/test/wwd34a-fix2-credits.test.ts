@@ -38,11 +38,15 @@ const FILE_DOGAMI_NOTE = "Stale file text: DOGAMI says this map is final.";
 const FILE_OTHER_NOTE = "Unlisted note that names DOGAMI.";
 
 type AttributionMode = "none" | "verified" | "hash-mismatch" | "unlisted";
+type ManifestOverrides = Pick<Partial<PackManifest>, "schemaVersion" | "attribution">;
 
-function packFiles(sources: PackManifest["sources"], attribution: unknown, mode: AttributionMode, signed = false) {
+function packFiles(
+  sources: PackManifest["sources"], attribution: unknown, mode: AttributionMode, signed = false,
+  manifestOverrides: ManifestOverrides = {},
+) {
   const files: Record<string, Uint8Array> = {
     "zones.json": encode({ zones: [] }),
-    "safe-points.json": encode({ safePoints: [] }),
+    "safe-points.json": encode(manifestOverrides.schemaVersion === 1 ? [] : { safePoints: [] }),
     "graph.json": encode({
       nodes: [
         { id: "n1", coordinates: [-123.95, 46.0], elevationM: 5 },
@@ -75,13 +79,16 @@ function packFiles(sources: PackManifest["sources"], attribution: unknown, mode:
     signature: signed
       ? { algorithm: "Ed25519", keyId: "fixture", value: "c2lnbmVk" }
       : { algorithm: "Ed25519", keyId: "unsigned", value: "" },
+    ...manifestOverrides,
   };
   files["manifest.json"] = encode(manifest);
   return { files, manifest };
 }
 
-async function activeAbout(sources: PackManifest["sources"], attribution: unknown, mode: AttributionMode): Promise<HTMLElement> {
-  const { files } = packFiles(sources, attribution, mode);
+async function activeAbout(
+  sources: PackManifest["sources"], attribution: unknown, mode: AttributionMode, manifestOverrides?: ManifestOverrides,
+): Promise<HTMLElement> {
+  const { files } = packFiles(sources, attribution, mode, false, manifestOverrides);
   const adapter = createCoreAdapter({
     pack: memoryPackSource(files),
     alerts: alertFixtures,
@@ -94,8 +101,11 @@ async function activeAbout(sources: PackManifest["sources"], attribution: unknow
   return host;
 }
 
-async function downloadedAbout(sources: PackManifest["sources"], attribution: unknown, mode: AttributionMode): Promise<HTMLElement> {
-  const { files } = packFiles(sources, attribution, mode, true);
+async function downloadedAbout(
+  sources: PackManifest["sources"], attribution: unknown, mode: AttributionMode,
+  manifestOverrides?: ManifestOverrides,
+): Promise<HTMLElement> {
+  const { files } = packFiles(sources, attribution, mode, true, manifestOverrides);
   const downloads = {
     list: async () => [{ areaId: "cred-888888888888", name: "Credits test area" }],
     packSource: () => memoryPackSource(files),
@@ -199,6 +209,68 @@ describe("CRED-3: attribution.json enrichment only for bytes verified against th
       const otherSection = [...host.querySelectorAll<HTMLElement>(".credits-section")]
         .find((s) => (s.textContent ?? "").includes("Other file credit."))!;
       expect(otherSection.querySelector(".credits-h")).toBeNull();
+    }
+  });
+
+  it("CRED-3: ignores an agency-like unverified heading and derives known non-agency headings", async () => {
+    const host = await downloadedAbout(sources, {
+      sources: [
+        { id: "other-src", heading: "Oregon DOGAMI official data", note: FILE_OTHER_NOTE },
+        { id: "osm-local", heading: "Washington DNR official data", attribution: "Local map credit." },
+      ],
+    }, "unlisted");
+    expect(headings(host.querySelector<HTMLElement>("[data-area-credits]")!))
+      .toEqual(["Map and routing data", "Tsunami evacuation data"]);
+    expect(plain(host)).toEqual([FILE_OTHER_NOTE]);
+  });
+
+  it.each(["none", "unlisted"] as const)("CRED-4: fills missing profiled IDs from manifest sources with %s attribution.json", async (mode) => {
+    const host = await downloadedAbout(sources, attribution, mode, {
+      attribution: [{ id: "osm-local", license: "ODbL-1.0", attribution: "Manifest map credit.", files: [] }],
+    });
+    expect(host.textContent).toContain("Manifest credit: DOGAMI.");
+    expect(host.textContent).not.toContain("File credit for zones.");
+    expect(quoted(host)).toEqual([`DOGAMI: "${MANIFEST_DOGAMI_NOTE}"`]);
+  });
+
+  it.each(["none", "unlisted"] as const)("CRED-5: schema v1 omits unsigned manifest credit fields with %s attribution.json", async (mode) => {
+    const host = await downloadedAbout(sources, attribution, mode, {
+      schemaVersion: 1,
+      attribution: [{ id: "zones-src", license: "Public Domain", attribution: "Unsigned manifest credit.",
+        disclaimer: "DOGAMI unsigned manifest note.", files: [] }],
+    });
+    expect(host.textContent).not.toContain("Unsigned manifest credit.");
+    expect(host.textContent).not.toContain("DOGAMI unsigned manifest note.");
+    expect(host.textContent).not.toContain(MANIFEST_DOGAMI_NOTE);
+    expect(quoted(host)).toEqual([]);
+    expect(headings(host)).not.toContain("Tsunami evacuation data");
+  });
+
+  it("CRED-5: schema v1 keeps signed source attribution as plain text and drops the source disclaimer", async () => {
+    const host = await downloadedAbout(sources, undefined, "none", { schemaVersion: 1 });
+    expect(host.textContent).toContain("Manifest credit: DOGAMI.");
+    expect(host.textContent).not.toContain(MANIFEST_DOGAMI_NOTE);
+    expect(quoted(host)).toEqual([]);
+    expect(headings(host)).not.toContain("Tsunami evacuation data");
+  });
+
+  it("CRED-5: schema v1 cannot enrich a verified sidecar from an unsigned manifest disclaimerSet", async () => {
+    const host = await downloadedAbout(sources, {
+      sources: [{ id: "zones-src", attribution: "File credit for zones." }],
+    }, "verified", { schemaVersion: 1 });
+    expect(host.textContent).toContain("File credit for zones.");
+    expect(headings(host)).not.toContain("Tsunami evacuation data");
+  });
+
+  it("CRED-5: unsigned schema-v1 area fields cannot change the quote rule for a verified note", async () => {
+    const legacySources: PackManifest["sources"] = [
+      { ...sources[0], disclaimerSet: "wadnr-wa", zoneSemantics: "modeled-inundation" },
+    ];
+    const sidecar = { sources: [{ id: "zones-src", note: FILE_DOGAMI_NOTE }] };
+    for (const render of [activeAbout, downloadedAbout]) {
+      const host = await render(legacySources, sidecar, "verified", { schemaVersion: 1 });
+      expect(quoted(host)).toEqual([`DOGAMI: "${FILE_DOGAMI_NOTE}"`]);
+      expect(headings(host)).not.toContain("Tsunami hazard data");
     }
   });
 });

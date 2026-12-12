@@ -370,11 +370,23 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     sourceOutputs.set(input.source.id, { path: pointPath, license });
     return license;
   });
+  const primaryPointLicense = pointLicenses[0];
+  for (const [index, { input }] of points.groups.entries()) {
+    const license = pointLicenses[index];
+    const mismatches: string[] = [];
+    if (license.offer !== primaryPointLicense.offer) mismatches.push("offer");
+    if (input.source.disclaimerSet !== "wadnr-wa" && license.disclaimer !== primaryPointLicense.disclaimer) {
+      mismatches.push("disclaimer");
+    }
+    if (mismatches.length) {
+      throw new Error(`Point source ${input.source.id} differs from ${pointsInput.source.id} in ${mismatches.join(", ")}`);
+    }
+  }
   const inventoryPath = "safety-inventory.json";
   // Evacuation-critical outputs. These are never trimmed.
   const outputs: OutputArtifact[] = [
     outputFor(zonesInput, "zones.json", { zones: zones.output }),
-    jsonOutput(pointPath, pointsInput.source.id, pointFileLicense(pointLicenses[0], pointLicenses), { safePoints: points.output }),
+    jsonOutput(pointPath, pointsInput.source.id, pointFileLicense(primaryPointLicense, pointLicenses), { safePoints: points.output }),
     outputFor(ways, "graph.json", graph.output),
     jsonOutput(inventoryPath, metadataId, metadataLicense, inventory),
   ];

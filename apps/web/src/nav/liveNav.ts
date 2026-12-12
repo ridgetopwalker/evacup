@@ -5,7 +5,11 @@ import { navProgress, type NavProgress } from "./navProgress";
 
 const VOICE_KEY = "evacup.nav.voice.v1";
 const SPEECH_START_TIMEOUT_MS = 1000;
-const SPEECH_WATCHDOG_MS = 12_000;
+const SPEECH_WATCHDOG_BASE_MS = 6_000;
+const SPEECH_WATCHDOG_MS_PER_CHARACTER = 90;
+const SPEECH_WATCHDOG_MIN_MS = 12_000;
+const SPEECH_WATCHDOG_MAX_MS = 45_000;
+const SPEECH_WATCHDOG_RECHECK_MS = 1_000;
 
 type SpokenInstruction = { spoken: string; attempts: number; started: boolean };
 
@@ -126,12 +130,16 @@ export function createSpokenDirections() {
 
   function speak(voice: SpeechSynthesisVoice, instruction?: SpokenInstruction) {
     const synthesis = speechSynthesis;
-    const utterance = new SpeechSynthesisUtterance(instruction?.spoken ?? "");
+    const text = instruction?.spoken ?? "";
+    const utterance = new SpeechSynthesisUtterance(text);
     utterance.voice = voice;
     utterance.lang = voice.lang;
     if (instruction) instruction.attempts++;
     else utterance.volume = 0;
     active = utterance;
+    let started = false;
+    const bound = Math.min(SPEECH_WATCHDOG_MAX_MS, Math.max(SPEECH_WATCHDOG_MIN_MS,
+      SPEECH_WATCHDOG_BASE_MS + SPEECH_WATCHDOG_MS_PER_CHARACTER * text.length));
 
     const finish = (cancel = false) => {
       if (active !== utterance) return;
@@ -140,10 +148,23 @@ export function createSpokenDirections() {
       scheduleSpeech();
     };
     const fail = () => finish(instruction !== undefined && nextInstruction() === instruction);
-    utterance.onstart = () => {
+    const checkWatchdog = () => {
       if (active !== utterance) return;
+      if (started && !nextInstruction() && (synthesis.speaking || synthesis.pending)) {
+        // A voice can run past the estimate. Keep checking for a missing end event or a waiting step.
+        watchdog = setTimeout(checkWatchdog, SPEECH_WATCHDOG_RECHECK_MS);
+        return;
+      }
+      if (latest === instruction) latest = undefined;
+      finish(true);
+    };
+    utterance.onstart = () => {
+      if (active !== utterance || started) return;
+      started = true;
       if (instruction) instruction.started = true;
       clearSpeechTimer();
+      clearTimeout(watchdog);
+      watchdog = setTimeout(checkWatchdog, bound);
     };
     utterance.onend = () => {
       if (active !== utterance) return;
@@ -156,11 +177,7 @@ export function createSpokenDirections() {
       // Give a busy engine time to start. Clear an idle engine's queue before retrying.
       if (!synthesis.speaking && !synthesis.pending) finish(true);
     }, SPEECH_START_TIMEOUT_MS);
-    watchdog = setTimeout(() => {
-      // Drop the stalled submission and keep the newest waiting step.
-      if (latest === instruction) latest = undefined;
-      finish(true);
-    }, SPEECH_WATCHDOG_MS);
+    watchdog = setTimeout(checkWatchdog, bound);
 
     try {
       synthesis.speak(utterance);

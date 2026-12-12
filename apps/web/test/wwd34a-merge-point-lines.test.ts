@@ -39,7 +39,10 @@ const UNCONFIRMED_LINE = "Assembly area. Source not confirmed. Check with local 
 const OCEAN_PARK_ATTRIBUTION = "Washington DNR, Tsunami Evacuation, Ocean Park and Vicinity (2014)";
 
 /** `unlisted` files are added to the pack but not to the manifest (unverified, e.g. attribution.json). */
-function buildPack(sources: PackManifest["sources"], safePoints: SafePoint[], unlisted: Record<string, unknown> = {}) {
+function buildPack(
+  sources: PackManifest["sources"], safePoints: SafePoint[], unlisted: Record<string, unknown> = {},
+  listed: Record<string, unknown> = {},
+) {
   const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
   const files: Record<string, Uint8Array> = {
     "zones.json": encode({ zones: [] }),
@@ -55,6 +58,7 @@ function buildPack(sources: PackManifest["sources"], safePoints: SafePoint[], un
       ],
     }),
   };
+  for (const [p, value] of Object.entries(listed)) files[p] = encode(value);
   const manifest: PackManifest = {
     schemaVersion: 2,
     packId: "wa-444444444444",
@@ -757,10 +761,26 @@ describe("WWD-34a merge: one source-ID keyed code path for official point lines,
     expect(t1Card.getAttribute("aria-label")).toBe(`Tier-1 local area. ${UNCONFIRMED_LINE} Approximate location.`);
     expect(t1Card.textContent ?? "").not.toMatch(NOT_OFFICIAL);
 
-    // Unchanged: tier-2 keeps its sample-pack copy and marker; DOGAMI keeps its source line.
+    // The unverified note does not add a suffix to the tier-2 fallback either.
     const local = listed.find((x) => x.id === "law4b-local")!;
-    expect(local.detail).toBe("Official assembly area. Approximate location. from the synthetic sample pack.");
+    expect(listHost.querySelector('[data-point-row="law4b-local"] .point-row-detail')?.textContent)
+      .toBe("Official assembly area. Approximate location.");
+    const localCard = renderCard(local);
+    expect(localCard.getAttribute("data-point-tier")).toBe("tier-2");
+    expect(localCard.getAttribute("aria-label")).toBe("Local area. Official assembly area. Approximate location.");
     const oregon = listed.find((x) => x.id === "o1319-asm-11")!;
     expect(oregon.detail).toBe(`Official assembly area. ${DOGAMI_LINE}`);
+  });
+
+  it("tier-2 detail keeps the sample suffix for verified attribution.json", async () => {
+    const adapter = buildPack(
+      [{ id: "unknown-agency", dataset: "Unknown dataset", version: "1", license: "Public Domain", attribution: "Unknown Agency" }],
+      [{ id: "local", name: "Local area", kind: "published-local-assembly-area", sourceId: "unknown-agency",
+        tier: 2, coordinates: [-124.05, 46.36] }],
+      {},
+      { "attribution.json": { syntheticNote: "Synthetic sample pack (test)." } },
+    );
+    const [point] = await adapter.listPoints();
+    expect(point?.detail).toBe("Official assembly area. Approximate location. from the synthetic sample pack.");
   });
 });
