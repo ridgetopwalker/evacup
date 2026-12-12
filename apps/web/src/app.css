@@ -625,7 +625,8 @@ button.handle::before {
   gap: 8px;
   z-index: 3;
 }
-.route-view .mapbtn {
+:is(.route-view, [data-nav-route]) .route-map-buttons { align-items: flex-end; }
+:is(.route-view, [data-nav-route]) .mapbtn {
   width: 48px;
   height: 48px;
   border-radius: 50%;
@@ -637,7 +638,18 @@ button.handle::before {
   box-shadow: 0 2px 0 rgba(11, 44, 75, 0.35);
   padding: 0;
 }
-.route-view .mapbtn[hidden] { display: none; }
+:is(.route-view, [data-nav-route]) .mapbtn[hidden] { display: none; }
+.route-compass-prompt {
+  max-width: min(17rem, calc(100vw - 24px));
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #0b2c4b;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #0b2c4b;
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
 .map-legal.route-credit {
   position: absolute;
   left: 8px;

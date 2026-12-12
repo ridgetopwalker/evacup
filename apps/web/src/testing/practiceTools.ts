@@ -33,7 +33,7 @@ export function createPracticeTools(o: {
   let message = "";
   let alertActive = false;
   let allowed = false;
-  let follow = true;
+  let followDriveMap = true;
   let navigationPath = false;
   let actionVersion = 0;
   let updateDriveMap: (() => void) | undefined;
@@ -88,7 +88,7 @@ export function createPracticeTools(o: {
     if (version !== actionVersion || !allowed) return;
     const geometry = navPath ?? (graph ? practiceRoadLoop(graph, point, o.pack) : []);
     if (geometry.length < 2) return;
-    follow = true;
+    followDriveMap = true;
     message = "";
     navigationPath = Boolean(navPath);
     useDemo(geometry[0]!, "sim", false);
@@ -222,10 +222,11 @@ export function createPracticeTools(o: {
     stoppedToast: () => message === c.C65 ? message : "",
     alertToast: () => message === c.C66 ? message : "",
     legend: () => drive ? `<div class="drive-legend"><div>${esc(c.C63)}</div><div>${esc(c.C64)}</div></div>` : "",
-    attachMap(handle: MapHandle) {
+    attachMap(handle: MapHandle, { navigation = false } = {}) {
       return handle.onReady?.((map, Marker) => {
-        const onPan = () => { follow = false; };
-        map.on("dragstart", onPan);
+        // Live navigation owns the nav camera. The standalone drive map follows here.
+        const onPan = () => { followDriveMap = false; };
+        if (!navigation) map.on("dragstart", onPan);
         const planId = "practice-drive-plan";
         const doneId = "practice-drive-done";
         const markerElement = document.createElement("span");
@@ -262,7 +263,7 @@ export function createPracticeTools(o: {
             marker.remove();
             markerMounted = false;
           }
-          if (pos && follow) {
+          if (!navigation && pos && followDriveMap) {
             const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
             handle.easeToCenter?.(point(pos), reduce ? 0 : 400);
           }
@@ -270,7 +271,7 @@ export function createPracticeTools(o: {
         updateDriveMap = update;
         update();
         return () => {
-          map.off("dragstart", onPan);
+          if (!navigation) map.off("dragstart", onPan);
           marker.remove();
           if (updateDriveMap === update) updateDriveMap = undefined;
         };

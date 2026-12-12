@@ -345,6 +345,10 @@ export function weatherSectionHtml(w?: WeatherView): string {
   return `<details class="more-disclosure" data-more-weather><summary class="row"><span>${esc(t("weatherTitle"))}</span><span class="r">${icon("chevron")}</span></summary>${weatherStripHtml(w)}</details>`;
 }
 
+function routeMapControlsHtml(): string {
+  return `<div class="route-map-buttons"><p class="route-compass-prompt" data-compass-prompt hidden>${esc(navCopy.compassPrompt)}</p><button type="button" class="mapbtn" data-recenter hidden aria-label="${esc(navCopy.recenter)}">${icon("pin")}</button><button type="button" class="mapbtn" data-compass-toggle hidden aria-pressed="false" aria-label="${esc(navCopy.compass)}">${COMPASS_ICON}</button></div>`;
+}
+
 // Layout, top to bottom: practice bar, optional demo-location line (test builds only), the
 // turn card, then the map area with the Map | Directions switch, no-route chip and
 // outside-area notice, and a bottom slot. The bottom slot is the start card (disclaimer and
@@ -391,7 +395,7 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
     noRoute && collapsed ? "1" : "0"
   }" data-outside-area="0">${status}${practice}${demoAllowed && opts.testTools === undefined ? demoLineHtml(demoOn) : ""}<div class="instr-slot" data-instr-slot><a class="instr-card${card.state === "navigating" ? "" : " msg"}" data-instr-card data-details-link href="${esc(detailsHref)}" aria-label="${esc(instructionCardLabel(card))}">${instructionCardContentHtml(card)}</a><div class="sr-only" aria-live="polite" data-nav-live>${esc(card.spoken)}</div>${
     noRoute ? noRouteDismissHtml() : ""
-  }</div><div class="map-wrap route-map">${hasSteps ? viewSwitchHtml(view) : ""}${noRoute ? noRouteChipHtml(collapsed, alertActive) : ""}${outsideAreaNoticeHtml(r.placeName, demoAllowed)}<div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml(false, opts.zoneSemantics)}<div class="route-map-buttons"><button type="button" class="mapbtn" data-recenter hidden aria-label="${esc(navCopy.recenter)}">${icon("pin")}</button><button type="button" class="mapbtn" data-compass-toggle aria-pressed="false" aria-label="${esc(navCopy.compass)}">${COMPASS_ICON}</button></div><div class="map-legal route-credit">${mapCreditHtml("nav", flags, t("osmCredit"))}</div>${hasSteps ? directionsViewHtml(r, opts, detailsHref) : ""}${toastHtml(opts.toast)}</div>${guideLine}${bottomSlot}${indicator}</div>`;
+  }</div><div class="map-wrap route-map">${hasSteps ? viewSwitchHtml(view) : ""}${noRoute ? noRouteChipHtml(collapsed, alertActive) : ""}${outsideAreaNoticeHtml(r.placeName, demoAllowed)}<div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml(false, opts.zoneSemantics)}${routeMapControlsHtml()}<div class="map-legal route-credit">${mapCreditHtml("nav", flags, t("osmCredit"))}</div>${hasSteps ? directionsViewHtml(r, opts, detailsHref) : ""}${toastHtml(opts.toast)}</div>${guideLine}${bottomSlot}${indicator}</div>`;
 }
 
 // Desktop layout is the same data in a wide frame: next turn, walk minutes, "I've arrived",
@@ -411,7 +415,7 @@ export function navDesktopScreen(r: RouteView, frame: FrameOpts, opts: NavScreen
     r.nextStep.instruction,
   )}</div></div><div class="mins">${esc(String(r.walkMinutes))} min ${t("walk").toLowerCase()}</div><button type="button" class="btn safe" data-arrived>${CHECK(
     20,
-  )} ${t("imSafe")}</button></div><div class="desk-map-full">${outsideAreaNoticeHtml(r.placeName, false)}<div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml(false, opts.zoneSemantics)}<div class="map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a></div><div class="desk-details"><div class="acc acc-route"><button class="acc-row" type="button" aria-expanded="false"><div class="icon-bubble warn">${icon(
+  )} ${t("imSafe")}</button></div><div class="desk-map-full">${outsideAreaNoticeHtml(r.placeName, false)}<div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml(false, opts.zoneSemantics)}${routeMapControlsHtml()}<div class="map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a></div><div class="desk-details"><div class="acc acc-route"><button class="acc-row" type="button" aria-expanded="false"><div class="icon-bubble warn">${icon(
     "warning",
   )}</div><span class="label">${t("routeDetails")}</span>${icon(
     "chevron",

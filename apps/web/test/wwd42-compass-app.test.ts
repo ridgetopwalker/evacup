@@ -3,6 +3,7 @@ import { createApp, type AppHandle } from "../src/app";
 import { AREA_STORAGE_KEY } from "../src/area/areaState";
 import { navCopy } from "../src/nav/navCopy";
 import { noticeCopy } from "../src/nav/navNotices";
+import { CoreNavProgress } from "../src/nav/navProgress";
 import { geoStub } from "./area-geo-stub";
 import { course, fixtureAdapter, packId } from "./area-test-pack";
 
@@ -12,11 +13,21 @@ const map = vi.hoisted(() => ({
   bearing: vi.fn(),
   pitch: vi.fn(),
   center: vi.fn(),
+  source: { setData: vi.fn() },
+  enableReady: false,
 }));
 vi.mock("../src/ui/map", () => ({
   mountMap: async () => ({
     destroy() {}, setVisibility() {}, setRoute() {}, showPosition() {},
     setBearing: map.bearing, setPitch: map.pitch, easeToCenter: map.center,
+    onReady: map.enableReady ? (bind: (map: unknown, Marker: unknown) => (() => void) | undefined) => bind({
+      on: vi.fn(), off: vi.fn(), addSource: vi.fn(), addLayer: vi.fn(), getSource: () => map.source,
+    }, class {
+      setLngLat() { return this; }
+      setRotation() { return this; }
+      addTo() { return this; }
+      remove() {}
+    }) : undefined,
   }),
 }));
 
@@ -28,6 +39,20 @@ const click = (selector: string) => {
   expect(node, selector).toBeTruthy();
   node!.click();
 };
+const recenter = () => root.querySelector<HTMLButtonElement>("[data-recenter]")!;
+const pan = () => {
+  const target = root.querySelector("[data-map]")!;
+  for (const [type, clientX] of [["pointerdown", 0], ["pointermove", 25], ["pointerup", 25]] as const) {
+    target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { clientX, clientY: 0, pointerId: 1 }));
+  }
+};
+
+function mountApp() {
+  localStorage.setItem(AREA_STORAGE_KEY, JSON.stringify({ packId, kind: "town", id: "4165950", name: "Seaside", source: "chosen" }));
+  root = document.createElement("div");
+  document.body.appendChild(root);
+  app = createApp(root, fixtureAdapter(), { desktopMinWidth: 10_000 });
+}
 
 async function go(hash: string) {
   history.replaceState(null, "", hash);
@@ -41,6 +66,8 @@ beforeEach(() => {
   map.bearing.mockClear();
   map.pitch.mockClear();
   map.center.mockClear();
+  map.source.setData.mockClear();
+  map.enableReady = false;
 });
 
 afterEach(async () => {
@@ -66,10 +93,7 @@ describe("WWD-42 compass in the app during Simulate drive", () => {
       return (add as (...args: unknown[]) => void)(type, ...rest);
     }) as typeof window.addEventListener);
     geoStub("granted", course[0]!);
-    localStorage.setItem(AREA_STORAGE_KEY, JSON.stringify({ packId, kind: "town", id: "4165950", name: "Seaside", source: "chosen" }));
-    root = document.createElement("div");
-    document.body.appendChild(root);
-    app = createApp(root, fixtureAdapter(), { desktopMinWidth: 10_000 });
+    mountApp();
     await go("#/nav?scenario=safe&practice=1");
     await go("#/practice?practice=1");
     vi.useFakeTimers();
@@ -119,5 +143,60 @@ describe("WWD-42 compass in the app during Simulate drive", () => {
     expect(map.pitch).toHaveBeenLastCalledWith(0);
     expect(compass().getAttribute("aria-pressed")).toBe("false");
     expect(compass().getAttribute("aria-label")).toBe(navCopy.compassNorth);
+  });
+});
+
+describe("WWD-49 follow in the app", () => {
+  it("passes route data from the app and keeps north-up follow and Recenter through a re-render", async () => {
+    vi.stubEnv("VITE_TEST_TOOLS", "0");
+    const geo = geoStub("granted", course[0]!);
+    const progress = vi.spyOn(CoreNavProgress.prototype, "getProgress");
+    mountApp();
+    await go("#/nav");
+    geo.stream(course[0]!);
+    const inputs = progress.mock.calls.map(([input]) => input).filter((input) => input.position);
+    expect(inputs[0]!.steps.length).toBeGreaterThan(0);
+    expect(inputs[0]!.routeGeometry.length).toBeGreaterThan(1);
+    expect(map.center).toHaveBeenCalled();
+    await app?.render();
+    expect(recenter().hidden).toBe(true);
+    map.center.mockClear();
+    geo.stream(course[0]!);
+    expect(map.center).toHaveBeenCalled();
+    pan();
+    await app?.render();
+    expect(recenter().hidden).toBe(false);
+    map.center.mockClear();
+    geo.stream(course[0]!);
+    expect(map.center).not.toHaveBeenCalled();
+  });
+
+  it("uses one Practice nav camera so a pan stops drive follow and Recenter resumes it", async () => {
+    vi.stubEnv("VITE_TEST_TOOLS", "1");
+    map.enableReady = true;
+    geoStub("granted", course[0]!);
+    mountApp();
+    await go("#/nav?practice=1");
+    await go("#/practice?practice=1");
+    vi.useFakeTimers();
+    click("[data-drive-action=start]");
+    await vi.waitFor(() => expect(root.querySelector(".drive-panel-compact")).toBeTruthy());
+    await go("#/nav?practice=1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(map.center).toHaveBeenCalled();
+    expect(recenter().hidden).toBe(true);
+    pan();
+    expect(recenter().hidden).toBe(false);
+    map.center.mockClear();
+    map.source.setData.mockClear();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(map.source.setData).toHaveBeenCalled();
+    expect(map.center).not.toHaveBeenCalled();
+    recenter().click();
+    expect(recenter().hidden).toBe(true);
+    expect(map.center).toHaveBeenCalledTimes(1);
+    map.center.mockClear();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(map.center).toHaveBeenCalledTimes(1);
   });
 });

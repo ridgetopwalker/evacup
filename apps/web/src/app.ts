@@ -284,7 +284,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
   let downloadManager: DownloadManagerHandle | null = null;
   let deletedAreaNotice: string | undefined;
   let liveNav: LiveNavSession | null = null;
-  /** Compass mode of the current trip, carried across nav re-renders (in memory only). */
+  /** Compass and follow state of the current trip, carried across nav re-renders in memory. */
   let navCompass: LiveNavCompassState | undefined;
   let setMapVisibility: ((v: LayerVisibility) => void) | null = null;
   let renderSeq = 0;
@@ -906,7 +906,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
       unmountMap();
       unmountMap = null;
     }
-    // A nav re-render (start card closing, route found, reroute) keeps the compass mode (WWD-42).
+    // Keep compass and follow state when the nav screen is re-rendered.
     if (liveNav) navCompass = liveNav.compassState();
     liveNav?.destroy();
     liveNav = null;
@@ -1843,7 +1843,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
       const view = root.querySelector<HTMLElement>(".route-view, [data-nav-route]");
       if (view) {
         tools?.followNavigation(routeView.noRoute || routeView.outsideArea ? undefined : routeView.geometry);
-        const detachTools = tools?.attachMap(handle);
+        const detachTools = tools?.attachMap(handle, { navigation: true });
         const unbindSwitch = bindNavViewSwitch(root, () => handle.resize?.());
         let unbindToast = bindNavToast(root);
         const unbindNotices = bindNavNoticeControls(root, {
@@ -1991,8 +1991,9 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
         if (routeView.outsideArea) updateOutsideNotice(root, true);
         liveNav = bindLiveNav(root, handle, routeView.start, locationSource, navArrived, locationSource.subscribe, {
           // Practice position (demo location, Simulate drive): course from the simulated fixes only.
-          simulated: () => Boolean(tools?.active()),
+          simulated: () => practice && Boolean(tools?.active()),
           restore: navCompass,
+          route: () => routeView,
         });
         if (!stopNavigationWatch) {
           stopNavigationWatch = locationSource.startNavigationWatch(!navWatchBound && !interruptedDemo);

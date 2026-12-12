@@ -74,7 +74,7 @@ export function detailsScreen(r: RouteView, frame: FrameOpts, o: DetailsOpts): s
     navCopy.spokenDirections,
   )}</span><button type="button" class="toggle off" role="switch" aria-checked="false" aria-label="${esc(
     navCopy.spokenDirections,
-  )}" data-voice-toggle></button></div><p class="fine" data-compass-prompt hidden>${esc(navCopy.compassPrompt)}</p>${layersSectionHtml(
+  )}" data-voice-toggle></button></div>${layersSectionHtml(
     o.layers,
   )}<details class="more-disclosure" data-details-units><summary class="row"><span>Distance units</span><span class="r">${icon(
     "chevron",

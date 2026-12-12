@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LngLat, RouteView } from "../src/adapter/types";
-import { createLocationSource } from "../src/location/locationSource";
-import { bindLiveNav, type LiveNavSession } from "../src/nav/liveNav";
+import { createLocationSource, type LocationResult } from "../src/location/locationSource";
+import { bindLiveNav, type LiveNavOptions, type LiveNavSession } from "../src/nav/liveNav";
 import { navCopy } from "../src/nav/navCopy";
-import { navPhoneScreen } from "../src/screens/nav";
+import { navProgress, PlaceholderNavProgress, setNavProgressProvider } from "../src/nav/navProgress";
+import { navDesktopScreen, navPhoneScreen } from "../src/screens/nav";
 import { straightLine } from "../src/tabs/pointsFix";
 import { createDriveFeeder } from "../src/testing/driveFeeder";
 import { createFakeGeolocation, fakePosition } from "../src/testing/fakeGeolocation";
@@ -130,6 +131,7 @@ afterEach(() => {
   session = undefined;
   root.remove();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   delete (globalThis as { DeviceOrientationEvent?: unknown }).DeviceOrientationEvent;
   delete (window as { matchMedia?: unknown }).matchMedia;
@@ -310,7 +312,7 @@ describe("WWD-42 compass across nav re-renders", () => {
     }) as Handle;
     session = bindLiveNav(root, handle, route.start, createLocationSource(), false, () => () => undefined, {
       simulated: () => true,
-      restore: { headingUp: true, bearing: 120, follow: true },
+      restore: { headingUp: true, bearing: 120, follow: true, orientationGranted: true },
     });
     expect(handle.setBearing).toHaveBeenLastCalledWith(120);
     expect(compass().getAttribute("aria-pressed")).toBe("true");
@@ -318,7 +320,7 @@ describe("WWD-42 compass across nav re-renders", () => {
     handle.setBearing.mockClear();
     ready!();
     expect(handle.setBearing).toHaveBeenLastCalledWith(120);
-    expect(session.compassState()).toEqual({ headingUp: true, bearing: 120, follow: true });
+    expect(session.compassState()).toEqual({ headingUp: true, bearing: 120, follow: true, orientationGranted: true });
     expect(requestPermission).not.toHaveBeenCalled();
     expect(orientationAdds).toBe(0);
     session.northUp();
@@ -383,5 +385,291 @@ describe("WWD-42 compass in real navigation", () => {
     await flush();
     expect(requestPermission).toHaveBeenCalledTimes(1);
     expect(orientationAdds).toBe(1);
+  });
+});
+
+describe("WWD-49 live navigation", () => {
+  const recenter = () => root.querySelector<HTMLButtonElement>("[data-recenter]")!;
+  const prompt = () => root.querySelector<HTMLElement>("[data-compass-prompt]")!;
+  const pointer = (type: string, clientX = 0, pointerId = 1) => {
+    root.querySelector("[data-map]")!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), {
+      clientX, clientY: 0, pointerId,
+    }));
+  };
+  const pan = () => {
+    pointer("pointerdown");
+    pointer("pointermove", 20);
+    pointer("pointerup");
+  };
+  const orientationPermission = (requestPermission: () => Promise<string>) => {
+    vi.stubGlobal("DeviceOrientationEvent", Object.assign(class extends FakeOrientationEvent {}, { requestPermission }));
+  };
+  function bind(options?: LiveNavOptions, handle = fakeHandle()) {
+    let listener: ((result: LocationResult) => void) | undefined;
+    const location = createLocationSource();
+    const subscribe: typeof location.subscribe = (fn) => {
+      listener = fn;
+      return () => { listener = undefined; };
+    };
+    const nav = bindLiveNav(root, handle, route.start, location, false, subscribe, options);
+    session = nav;
+    return {
+      handle, nav,
+      fix(point: LngLat, status: "granted" | "outside" = "granted", heading: number | null = null,
+          source: "device" | "demo" | "sim" = "device") {
+        listener?.({ status, fix: { lon: point[0], lat: point[1], accuracyM: 5, timestamp: 1, heading, source } });
+      },
+    };
+  }
+
+  it("starts north-up follow on the first in-area device fix and lets Recenter resume it after a pan", () => {
+    const { handle, fix } = bind();
+    fix(path[0]!, "outside");
+    expect(handle.easeToCenter).not.toHaveBeenCalled();
+    expect(recenter().hidden).toBe(true);
+    fix(path[1]!);
+    expect(handle.easeToCenter).toHaveBeenLastCalledWith(path[1], undefined);
+    expect(compass().getAttribute("aria-pressed")).toBe("false");
+    pan();
+    expect(recenter().hidden).toBe(false);
+    handle.easeToCenter.mockClear();
+    fix(path[2]!);
+    expect(handle.easeToCenter).not.toHaveBeenCalled();
+    recenter().click();
+    expect(recenter().hidden).toBe(true);
+    expect(handle.easeToCenter).toHaveBeenLastCalledWith(path[2], undefined);
+    fix(path[3]!);
+    expect(handle.easeToCenter).toHaveBeenLastCalledWith(path[3], undefined);
+  });
+
+  it("keeps a pan before the first device fix across a rebind until Recenter", () => {
+    const { nav } = bind();
+    pan();
+    expect(recenter().hidden).toBe(false);
+    const restore = nav.compassState();
+    nav.destroy();
+    root.innerHTML = navPhoneScreen(route, { frame: false, mockPill: false });
+    const { handle, fix } = bind({ restore });
+    fix(path[1]!);
+    expect(handle.easeToCenter).not.toHaveBeenCalled();
+    expect(recenter().hidden).toBe(false);
+    recenter().click();
+    expect(handle.easeToCenter).toHaveBeenLastCalledWith(path[1], undefined);
+  });
+
+  it.each([
+    ["phone", navPhoneScreen],
+    ["desktop", navDesktopScreen],
+  ])("shows the existing permission prompt after refusal on %s and hides it on exit, grant, and destroy", async (_layout, screen) => {
+    const request = vi.fn<() => Promise<string>>().mockResolvedValueOnce("denied")
+      .mockResolvedValueOnce("granted").mockResolvedValueOnce("denied");
+    orientationPermission(request);
+    root.innerHTML = screen(route, { frame: false, mockPill: false });
+    const { nav } = bind();
+    expect(prompt().textContent).toBe(navCopy.compassPrompt);
+    expect(prompt().hidden).toBe(true);
+    compass().click();
+    await flush();
+    expect(prompt().hidden).toBe(false);
+    compass().click();
+    expect(prompt().hidden).toBe(true);
+    compass().click();
+    await flush();
+    expect(prompt().hidden).toBe(true);
+    expect(orientationAdds).toBe(1);
+    nav.northUp();
+    compass().click();
+    await flush();
+    expect(prompt().hidden).toBe(false);
+    nav.destroy();
+    expect(prompt().hidden).toBe(true);
+  });
+
+  it("passes the active route steps and geometry to live progress on each fix", () => {
+    const provider = navProgress;
+    const placeholder = new PlaceholderNavProgress();
+    const progress = vi.spyOn(placeholder, "getProgress");
+    let activeRoute = route;
+    const { fix } = bind({ route: () => activeRoute });
+    setNavProgressProvider(placeholder);
+    try {
+      fix(path[1]!);
+      expect(progress).toHaveBeenLastCalledWith({
+        steps: route.steps, routeGeometry: route.geometry, position: path[1], accuracyM: 5,
+      });
+      activeRoute = { ...route, geometry: path.slice(1), steps: undefined };
+      fix(path[2]!);
+      expect(progress).toHaveBeenLastCalledWith({
+        steps: [route.nextStep], routeGeometry: activeRoute.geometry, position: path[2], accuracyM: 5,
+      });
+    } finally {
+      setNavProgressProvider(provider);
+    }
+  });
+
+  it.each([false, true])("restores follow and Recenter through a rebind with headingUp=%s", async (headingUp) => {
+    orientationPermission(async () => "granted");
+    let current = bind();
+    if (headingUp) compass().click();
+    else recenter().click();
+    await flush();
+    const rebind = () => {
+      const restore = current.nav.compassState();
+      current.nav.destroy();
+      root.innerHTML = navPhoneScreen(route, { frame: false, mockPill: false });
+      current = bind({ restore });
+    };
+    rebind();
+    expect(compass().getAttribute("aria-pressed")).toBe(String(headingUp));
+    expect(recenter().hidden).toBe(true);
+    current.fix(path[1]!);
+    expect(current.handle.easeToCenter).toHaveBeenLastCalledWith(path[1], undefined);
+    pan();
+    rebind();
+    expect(compass().getAttribute("aria-pressed")).toBe(String(headingUp));
+    expect(recenter().hidden).toBe(false);
+    current.handle.easeToCenter.mockClear();
+    current.fix(path[2]!);
+    expect(current.handle.easeToCenter).not.toHaveBeenCalled();
+  });
+
+  it("hides the compass even with geolocation until a course is known when orientation is unavailable", () => {
+    vi.stubGlobal("navigator", { geolocation: {} });
+    const { fix } = bind();
+    expect(compass().hidden).toBe(true);
+    fix(path[1]!);
+    expect(compass().hidden).toBe(true);
+    fix(path[2]!, "granted", 0);
+    expect(compass().hidden).toBe(false);
+  });
+
+  it("ignores another pointer and clears a canceled pan before subsequent pointer moves", () => {
+    const { handle, fix } = bind();
+    recenter().click();
+    pointer("pointerdown");
+    pointer("pointerdown", 0, 2);
+    pointer("pointermove", 25, 2);
+    expect(recenter().hidden).toBe(true);
+    pointer("pointercancel", 0, 2);
+    pointer("pointermove", 25);
+    expect(recenter().hidden).toBe(false);
+    pointer("pointercancel");
+    recenter().click();
+    pointer("pointermove", 25);
+    expect(recenter().hidden).toBe(true);
+    fix(path[1]!);
+    expect(handle.easeToCenter).toHaveBeenLastCalledWith(path[1], undefined);
+    pointer("pointerdown");
+    pointer("lostpointercapture");
+    pointer("pointermove", 25);
+    expect(recenter().hidden).toBe(true);
+  });
+
+  it("reacquires a released wake lock on return to visibility and stops on release or destroy", async () => {
+    const lock = () => ({
+      released: false,
+      release: vi.fn(async function (this: { released: boolean }) { this.released = true; }),
+    });
+    const first = lock();
+    const second = lock();
+    const request = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValue(lock());
+    vi.stubGlobal("navigator", { wakeLock: { request } });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const showPage = (state: DocumentVisibilityState) => {
+      visibility.mockReturnValue(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    const { nav } = bind();
+    await flush();
+    expect(request).toHaveBeenCalledExactlyOnceWith("screen");
+    first.released = true;
+    showPage("hidden");
+    expect(request).toHaveBeenCalledTimes(1);
+    showPage("visible");
+    await flush();
+    expect(request).toHaveBeenCalledTimes(2);
+    nav.releaseWakeLock();
+    expect(second.release).toHaveBeenCalledTimes(1);
+    showPage("visible");
+    expect(request).toHaveBeenCalledTimes(2);
+    nav.destroy();
+    const next = bind();
+    await flush();
+    next.nav.destroy();
+    showPage("visible");
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it("releases a wake lock granted after releaseWakeLock while the request was pending", async () => {
+    const release = vi.fn(async () => {});
+    let grant!: (lock: { release: typeof release }) => void;
+    const request = vi.fn(() => new Promise<{ release: typeof release }>((resolve) => { grant = resolve; }));
+    vi.stubGlobal("navigator", { wakeLock: { request } });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const { nav } = bind();
+    nav.releaseWakeLock();
+    grant({ release });
+    await flush();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["denied", "granted"])("restores the orientation listener according to the previous %s permission result", async (result) => {
+    const request = vi.fn(async () => result);
+    orientationPermission(request);
+    const { nav } = bind();
+    compass().click();
+    await flush();
+    const restore = nav.compassState();
+    nav.destroy();
+    orientationAdds = 0;
+    const { fix, handle } = bind({ restore });
+    expect(request).toHaveBeenCalledTimes(1);
+    fix(path[1]!, "granted", 60);
+    expect(handle.setBearing).toHaveBeenLastCalledWith(60);
+    window.dispatchEvent(new FakeOrientationEvent("deviceorientation", { alpha: 120 }));
+    expect(orientationAdds).toBe(result === "granted" ? 1 : 0);
+    expect(handle.setBearing).toHaveBeenLastCalledWith(result === "granted" ? 240 : 60);
+  });
+
+  it("centers on the route start when the compass is tapped after rebind before a new fix", async () => {
+    orientationPermission(async () => "granted");
+    const previous = bind();
+    previous.nav.destroy();
+    const { handle } = bind({ restore: previous.nav.compassState() });
+    compass().click();
+    await flush();
+    expect(handle.easeToCenter).toHaveBeenLastCalledWith(route.start, undefined);
+  });
+
+  it("keeps an orientation refusal hidden when Practice starts during the request", async () => {
+    let answer!: (value: string) => void;
+    orientationPermission(() => new Promise((resolve) => { answer = resolve; }));
+    // Supply the element explicitly to isolate the async check from nav markup.
+    if (!prompt()) root.insertAdjacentHTML("beforeend", '<p data-compass-prompt hidden></p>');
+    let practice = false;
+    const { fix, handle } = bind({ simulated: () => practice });
+    compass().click();
+    practice = true;
+    fix(path[1]!, "granted", 75, "sim");
+    answer("denied");
+    await flush();
+    expect(prompt().hidden).toBe(true);
+    expect(handle.setBearing).toHaveBeenLastCalledWith(75);
+    expect(orientationAdds).toBe(0);
+  });
+
+  it("keeps the real map off simulated and demo fixes even if follow is enabled", () => {
+    const request = vi.fn(async () => "granted");
+    orientationPermission(request);
+    const { handle, fix } = bind();
+    recenter().click();
+    handle.easeToCenter.mockClear();
+    fix(path[1]!, "granted", 80, "sim");
+    compass().click();
+    fix(path[2]!, "granted", 90, "demo");
+    expect(request).not.toHaveBeenCalled();
+    expect(handle.easeToCenter.mock.calls.every(([center]) => center === route.start)).toBe(true);
+    fix(path[3]!);
+    expect(handle.easeToCenter).toHaveBeenLastCalledWith(path[3], undefined);
   });
 });
