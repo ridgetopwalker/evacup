@@ -71,10 +71,10 @@ async function go(hash: string) {
   await app?.render();
 }
 
-async function open(hash: string, core = fixtureAdapter()) {
+async function open(hash: string, core = fixtureAdapter(), desktopMinWidth = 10_000) {
   root = document.createElement("div");
   document.body.appendChild(root);
-  app = createApp(root, core, { desktopMinWidth: 10_000 });
+  app = createApp(root, core, { desktopMinWidth });
   await go(hash);
 }
 
@@ -537,6 +537,52 @@ describe("required picker, Home, Map and routing", () => {
     await go("#/nav?desktop=1&start=1");
     expect(root.querySelector("[data-outside-notice]")).toHaveProperty("hidden", false);
     expect(root.querySelector(".mins, .acc-route, [data-no-route-chip]")).toBeNull();
+  });
+
+  it.each(["desktop", "phone"])("keeps the changed destination route through two far fixes on %s", async (layout) => {
+    const desktop = layout === "desktop";
+    vi.stubGlobal("innerWidth", desktop ? 1280 : 390);
+    const geo = geoStub("granted", offGraph);
+    preselect();
+    await open("#/nav?start=1", fixtureAdapter(), 900);
+    expect(text('.phone[data-route-state="no-route"] [data-instr-text]')).toBe(navCopy.noRoute);
+    expect(getLastWalkRoute()).toBeNull();
+
+    click("[data-instr-card]");
+    await vi.waitFor(() => expect(root.querySelector("[data-dest-change]")).toBeTruthy());
+    click("[data-dest-change]");
+    await vi.waitFor(() => expect(root.querySelector('[data-choose-id="end"]')).toBeTruthy());
+    geo.stream(firstPoint);
+    click('[data-choose-id="end"]');
+    await vi.waitFor(() => expect(root.querySelector('[data-toast-kind="changed"]')).toBeTruthy());
+
+    const changedRoute = getLastWalkRoute();
+    expect(changedRoute?.coordinates[0]).toEqual(firstPoint);
+    expect(changedRoute?.coordinates.at(-1)).toEqual(gearhart);
+    if (desktop) {
+      expect(text(".desktop .mins") ?? "").toMatch(/^[1-9]\d* min walk$/);
+      expect(text(".desktop .acc-route p") ?? "").toMatch(/^Walk [1-9]\d* min .+\. Drive [1-9]\d* min /);
+    }
+
+    for (let fix = 0; fix < 2; fix += 1) {
+      geo.stream(offGraph);
+      await flush();
+      expect({
+        showsNoRoute: root.textContent?.includes(navCopy.noRoute),
+        keptRoute: getLastWalkRoute() === changedRoute,
+      }).toEqual({ showsNoRoute: false, keptRoute: true });
+    }
+
+    geo.stream(offGraph);
+    await vi.waitFor(() => expect(text('[data-route-state="no-route"] [data-instr-text]')).toBe(navCopy.noRoute));
+    expect(getLastWalkRoute()).toBe(changedRoute);
+
+    if (!desktop) {
+      geo.stream(course[1]!);
+      expect(root.querySelector('.phone[data-route-state="navigating"]')).toBeTruthy();
+      expect(getLastWalkRoute()?.coordinates[0]).toEqual(course[1]);
+      expect(getLastWalkRoute()?.coordinates.at(-1)).toEqual(gearhart);
+    }
   });
 
   it("keeps a different-area suggestion during official alerts and Keep suppresses it for the session", async () => {

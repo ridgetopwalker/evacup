@@ -2,6 +2,8 @@
 
 The Node-only harness in `@evacup/pack-builder` replays the core walking router from fixed starts inside the Local tsunami evacuation zone. It uses the default 1.12 m/s and repeats the routes at DOGAMI O-15-02's modeled 4 ft/s (rounded to 1.22 m/s). Both use the existing core grade factor and Local zone routing preference. The 1.22 m/s comparison pace is available for other regional reference data. The report recommends a setting for review. The harness is for local analysis.
 
+Calibration skips the router's 100 m start snap limit.
+
 ## Run the synthetic example
 
 ```sh

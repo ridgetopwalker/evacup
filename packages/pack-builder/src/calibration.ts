@@ -18,7 +18,7 @@ import { dogamiDisclaimer } from "./licenses.js";
 // 1.12 m/s is the core default; 1.22 m/s is DOGAMI O-15-02's modeled 4 ft/s,
 // rounded (docs/WALK-TIME-CALIBRATION.md). Both use the same core grade factor.
 const flatSpeedsMps = { default: 1.12, comparison: 1.22 } as const;
-// Calibration measures walking pace. A finite limit above any distance on Earth keeps start snapping unrestricted.
+// Calibration measures walking pace on the graph, so the snap limit exceeds any distance on Earth.
 const calibrationSnapOptions = { maxSnapDistanceM: 21_000_000 } as const;
 type Pace = keyof typeof flatSpeedsMps;
 type ByPace<T> = Readonly<Record<Pace, T>>;

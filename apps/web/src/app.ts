@@ -10,7 +10,7 @@ import { syncLayerToggles } from "./ui/mapOverlays";
 import { browserStore, type KeyValueStore } from "./adapter/storage";
 import { aboutBackHref, parseRoute, type ParsedRoute } from "./router";
 import { decisionScreen } from "./screens/decision";
-import { navDesktopScreen, navPhoneScreen } from "./screens/nav";
+import { navDesktopScreen, navPhoneScreen, toastHtml } from "./screens/nav";
 import { licencesScreen } from "./screens/licences";
 import { alertDetailScreen, mapsScreen, pointsScreen, practiceScreen } from "./screens/other";
 import { phoneShell, type FrameOpts } from "./screens/shell";
@@ -1035,7 +1035,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
     return core.getRoute(scenario, start);
   }
 
-  async function render(): Promise<void> {
+  async function render(desktopChangeToast?: NavToast): Promise<void> {
     if (destroyed) return;
     clearDestinationDialog();
     const seq = ++renderSeq;
@@ -1845,6 +1845,9 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
         tools?.followNavigation(routeView.noRoute || routeView.outsideArea ? undefined : routeView.geometry);
         const detachTools = tools?.attachMap(handle);
         const unbindSwitch = bindNavViewSwitch(root, () => handle.resize?.());
+        if (desktopChangeToast) {
+          view.querySelector(".desk-map-full")?.insertAdjacentHTML("beforeend", toastHtml(desktopChangeToast));
+        }
         let unbindToast = bindNavToast(root);
         const unbindNotices = bindNavNoticeControls(root, {
           onDemoLocation: () => {
@@ -1902,6 +1905,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
             } else {
               routeView = next;
               activeRoute = next;
+              activeRouteHasFix = true;
               setChosenId(target.id);
               handle.setRoute?.(next);
               setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
@@ -1914,11 +1918,13 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
                 destinationHazardLine: isHazard ? tabsCopy.toastHazard : undefined,
               });
               syncNoRouteControls(root, false, isOfficialAlert(alert.kind));
-              unbindToast = showNavToast(root, {
+              const toast: NavToast = {
                 kind: "changed",
                 text: fillTemplate(tabsCopy.toastChanged, { "point name": target.name }),
                 ...(isHazard ? { hazard: tabsCopy.toastHazard } : {}),
-              });
+              };
+              if (route.desktop || window.innerWidth >= desktopMin) void render(toast);
+              else unbindToast = showNavToast(root, toast);
             }
           }, 0);
         }
@@ -1948,6 +1954,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
             const wasOff = view?.getAttribute("data-route-state") === "off-route";
             showInstruction(routeView, detail, { announceNewRoute: wasOff && !routeView.noRoute, scrollTop: true });
             syncNoRouteControls(root, routeView.noRoute === true, isOfficialAlert(alert.kind));
+            // The synchronous reroute has committed before rebuilding the desktop layout.
             if (wasNoRoute !== Boolean(routeView.noRoute) && (route.desktop || window.innerWidth >= desktopMin)) void render();
           } finally {
             rerouteBusy = false;
@@ -1961,6 +1968,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
           updateOutsideNotice(root, outside);
           handle.setOutsideArea?.(outside);
           if (outside) return;
+          // Only one GPS retry can resolve a start at a time, even across renders.
           if (!activeRouteHasFix && !startingRoute && core.getAreaPack) {
             startingRoute = true;
             void (async () => {
