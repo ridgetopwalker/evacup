@@ -34,6 +34,7 @@ vi.mock("../src/ui/map", () => ({
 let root: HTMLElement;
 let app: AppHandle | undefined;
 const firstPoint = course[0]!;
+const offGraph: LngLat = [firstPoint[0] + 0.00194, firstPoint[1]];
 const gearhart = course.at(-1)!;
 const storedArea = () => JSON.parse(localStorage.getItem(AREA_STORAGE_KEY) ?? "null");
 const text = (selector: string) => root.querySelector(selector)?.textContent?.trim();
@@ -478,6 +479,64 @@ describe("required picker, Home, Map and routing", () => {
     expect(await adapter.getRoute("go-now", remote)).toMatchObject(noRoute);
     expect(await adapter.getRouteTo("end", remote)).toMatchObject(noRoute);
     expect(await adapter.getNearestPoint(remote)).toBeUndefined();
+  });
+
+  it("recovers from an off-graph first fix and keeps the existing reroute rules", async () => {
+    const geo = geoStub("granted", offGraph);
+    preselect();
+    const adapter = fixtureAdapter();
+    const resolve = vi.spyOn(adapter, "getRoute");
+    expect(haversineDistance(firstPoint, offGraph)).toBeCloseTo(150, 0);
+    await open("#/nav?start=1", adapter);
+    expect(text("[data-instr-text]")).toBe(navCopy.noRoute);
+    expect(getLastWalkRoute()).toBeNull();
+
+    geo.stream(firstPoint);
+    await vi.waitFor(() => expect(root.querySelector('[data-route-state="navigating"]')).toBeTruthy());
+    click('[data-nav-view-tab="directions"]');
+    expect(text(".dir-dest-sub")).toMatch(/Walk [1-9]\d* min/);
+    const route = getLastWalkRoute();
+    expect(route?.coordinates[0]).toEqual(firstPoint);
+    const routeAttempts = resolve.mock.calls.length;
+
+    geo.stream(offGraph);
+    expect(root.querySelector('[data-route-state="navigating"]')).toBeTruthy();
+    geo.stream(offGraph);
+    expect(root.querySelector('[data-route-state="navigating"]')).toBeTruthy();
+    geo.stream(offGraph);
+    expect(text("[data-instr-text]")).toBe(navCopy.noRoute);
+    expect(getLastWalkRoute()).toBe(route);
+    expect(resolve).toHaveBeenCalledTimes(routeAttempts);
+  });
+
+  it("shows the shared no-route state on desktop and keeps the routed desktop ETA", async () => {
+    const geo = geoStub("granted", offGraph);
+    preselect();
+    await open("#/nav?scenario=go-now&desktop=1&start=1");
+    expect(root.textContent).not.toMatch(/\b0 (?:min|miles|ft)\b/);
+    expect(text('[data-route-state="no-route"] [data-instr-text]')).toBe(navCopy.noRoute);
+    click("[data-no-route-dismiss]");
+    expect(text("[data-no-route-chip]")).toBe(noticeCopy.noRouteChipAlert);
+    expect(root.querySelector("[data-no-route-chip]")).toHaveProperty("hidden", false);
+
+    geo.stream(firstPoint);
+    await vi.waitFor(() => expect(text(".desktop .mins")).toMatch(/^[1-9]\d* min walk$/));
+    expect(text(".desktop .acc-route p")).toMatch(/^Walk [1-9]\d* min .+\. Drive [1-9]\d* min /);
+    expect(root.querySelector("[data-no-route-chip]")).toBeNull();
+
+    geo.stream(offGraph);
+    geo.stream(offGraph);
+    geo.stream(offGraph);
+    await vi.waitFor(() => expect(text('[data-route-state="no-route"] [data-instr-text]')).toBe(navCopy.noRoute));
+    expect(root.querySelector(".mins, .acc-route")).toBeNull();
+
+    geo.stream(course[1]!);
+    await vi.waitFor(() => expect(text(".desktop .mins")).toMatch(/^[1-9]\d* min walk$/));
+
+    geo.stream(outside);
+    await go("#/nav?desktop=1&start=1");
+    expect(root.querySelector("[data-outside-notice]")).toHaveProperty("hidden", false);
+    expect(root.querySelector(".mins, .acc-route, [data-no-route-chip]")).toBeNull();
   });
 
   it("keeps a different-area suggestion during official alerts and Keep suppresses it for the session", async () => {

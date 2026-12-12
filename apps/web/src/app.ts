@@ -1367,7 +1367,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
           const start = routingStart();
           routeView = await resolveRoute(route.scenario, start);
           if (seq !== renderSeq || destroyed) return;
-          activeRouteHasFix = Boolean(start) && !routeView.outsideArea;
+          activeRouteHasFix = Boolean(start) && !routeView.outsideArea && !routeView.noRoute;
           activeRoute = routeView;
           setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
         }
@@ -1931,6 +1931,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
           if (!activeRouteHasFix || isOutsidePackBounds(detail.lat, detail.lon, packBounds)) return;
           rerouteBusy = true;
           try {
+            const wasNoRoute = routeView.noRoute === true;
             const result = rerouteWalk({ lat: detail.lat, lon: detail.lon, accuracyM: detail.accuracyM });
             if (result === "no-route") {
               // A new route attempt that fails: re-expand the full fallback, once per failure
@@ -1947,6 +1948,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
             const wasOff = view?.getAttribute("data-route-state") === "off-route";
             showInstruction(routeView, detail, { announceNewRoute: wasOff && !routeView.noRoute, scrollTop: true });
             syncNoRouteControls(root, routeView.noRoute === true, isOfficialAlert(alert.kind));
+            if (wasNoRoute !== Boolean(routeView.noRoute) && (route.desktop || window.innerWidth >= desktopMin)) void render();
           } finally {
             rerouteBusy = false;
           }
@@ -1965,7 +1967,9 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
               try {
                 const next = await resolveRoute(route.scenario, [d.lon, d.lat]);
                 if (seq !== renderSeq || destroyed) return;
-                activeRouteHasFix = !next.outsideArea;
+                activeRouteHasFix = !next.outsideArea && !next.noRoute;
+                // Keep the current fallback in place while fixes still produce no route.
+                if (next.noRoute && routeView?.noRoute) return;
                 activeRoute = routeView = next;
                 setNavProgressProvider(new CoreNavProgress(getLastWalkRoute()));
                 spokenDirections.resetSteps();

@@ -401,13 +401,14 @@ export function selectEvacuationTarget(
     selectionReason = "only-in-extent-available";
   }
 
+  const insideModeledExtent = winner.candidate.insideModeledExtent;
   return {
     selected: winner.candidate,
     travelTimeSec: winner.travelTimeSec,
     qualifiedBy: winner.qualifiedBy,
     selectionReason,
-    showHazardWording: winner.candidate.insideModeledExtent,
-    requireConfirm: false,
+    showHazardWording: insideModeledExtent,
+    requireConfirm: mode === "manual" && insideModeledExtent,
     excluded,
   };
 }

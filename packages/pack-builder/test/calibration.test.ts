@@ -72,6 +72,22 @@ describe("walk-time calibration", () => {
     expect(report.distribution).toBe("local-only");
   });
 
+  it("calibrates both paces for a start more than 100 m from the graph", async () => {
+    const input = await uphillInput();
+    const report = calibrateWalkTime({
+      ...input,
+      design: { ...input.design, candidates: [{ id: "sample", coordinates: [-123.96, 45.982] }] },
+    });
+    const { routes } = report.scenarios[0].rows[0];
+    const uphillFactor = Math.exp(-0.35);
+    expect(routes.default).toMatchObject({ status: "ok", distanceM: 100, etaSeconds: expect.closeTo(100 / (1.12 * uphillFactor), 8) });
+    expect(routes.comparison).toMatchObject({ status: "ok", distanceM: 100, etaSeconds: expect.closeTo(100 / (1.22 * uphillFactor), 8) });
+    expect(routes.default.snapDistanceM).toBeGreaterThan(100);
+    expect(routes.comparison.snapDistanceM).toBe(routes.default.snapDistanceM);
+    expect(report.scenarios[0].reference?.summary.default.reachability.falseUnreachable).toBe(0);
+    expect(report.scenarios[0].reference?.summary.comparison.reachability.falseUnreachable).toBe(0);
+  });
+
   it("reroutes on bridge closure and compares timed area reachability separately for each pace", async () => {
     const [intact, out] = calibrateWalkTime(await fixtureInput()).scenarios;
     const west = intact.rows[0];

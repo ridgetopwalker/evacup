@@ -398,6 +398,7 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
 // the map, and a route details panel with walk and drive totals.
 /** Desktop navigation (1280x800 mockup): next turn + 12 min in the top bar; Route details row on the map. */
 export function navDesktopScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOpts = {}): string {
+  if (r.noRoute || r.outsideArea) return navPhoneScreen(r, frame, { ...opts, startCard: false });
   const d = detailsText(r);
   const pill = frame.mockPill ? `<span class="pill mock-light">${t("mockupExampleData")}</span>` : "";
   const practice = opts.practice ? PRACTICE_BANNER : "";

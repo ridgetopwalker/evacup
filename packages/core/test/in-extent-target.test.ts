@@ -466,11 +466,14 @@ describe("A2 condition 5: hazard wording and manual vs auto confirm flags", () =
     expect(manualOutsideStart.excluded).toEqual([{ sourceId: "in-qualifying", reason: "start-outside-extent" }]);
   });
 
-  it("reports the automatic selection and confirmation when no manual ID is supplied", () => {
+  it("uses automatic ranking and still confirms an in-extent winner when no manual ID is supplied", () => {
     const candidates = [inPt, outPt];
-    const result = selectEvacuationTarget(startIn, candidates, { mode: "manual" });
-    expect(result).toEqual(selectEvacuationTarget(startIn, candidates, { mode: "auto" }));
-    expect(result).toMatchObject({ selectionReason: "in-extent-significantly-closer", requireConfirm: false });
+    const automatic = selectEvacuationTarget(startIn, candidates, { mode: "auto" });
+    expect(automatic.selectionReason).toBe("in-extent-significantly-closer");
+    expect(selectEvacuationTarget(startIn, candidates, { mode: "manual" }))
+      .toEqual({ ...automatic, requireConfirm: true });
+    expect(selectEvacuationTarget(startIn, [outPt], { mode: "manual" }))
+      .toMatchObject({ selectionReason: "fastest-out-of-extent", requireConfirm: false });
   });
 });
 

@@ -32,6 +32,8 @@ const driveSpeedKmh = 30;
 const driveSpeedMps = driveSpeedKmh / 3.6;
 const turnThresholdDeg = 35;
 const uTurnThresholdDeg = 150;
+
+// Default maximum distance from a start or fix to the nearest graph node.
 const defaultMaxSnapDistanceM = 100;
 const radians = Math.PI / 180;
 // Slope multiplier on walking speed: Tobler's hiking function rescaled so flat
