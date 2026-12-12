@@ -1,10 +1,17 @@
 import { pointInPolygon } from "@evacup/core";
 import type { BBox, LngLat, Polygon } from "@evacup/core";
 import { expect, it } from "vitest";
-import { clipArea } from "../src/geometry.js";
+import { clipArea, signedArea } from "../src/geometry.js";
 
 const bbox: BBox = [0, 0, 10, 10];
 const polygon = (...coordinates: Polygon["coordinates"]): Polygon => ({ type: "Polygon", coordinates });
+
+it("computes shared signed ring area for both windings and collinear vertices", () => {
+  const ring: LngLat[] = [[120, 60], [121, 60], [122, 60], [122, 61], [120, 61], [120, 60]];
+  expect(signedArea(ring)).toBe(2);
+  expect(signedArea([...ring].reverse())).toBe(-2);
+  expect(signedArea([...ring.slice(0, 3), ring[0]])).toBe(0);
+});
 
 it("clips a concave region into separate polygon components", () => {
   const source = polygon([[1,-2], [9,-2], [9,4], [7,4], [7,-1], [3,-1], [3,4], [1,4], [1,-2]]);

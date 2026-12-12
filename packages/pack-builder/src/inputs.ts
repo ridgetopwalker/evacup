@@ -92,6 +92,7 @@ export interface BuildInputs {
   pointSources: ReadonlyMap<string, InputArtifact>;
   bounds?: BBox;
   zoneTestPoints?: readonly LngLat[];
+  assemblySnapWarningDistanceM?: number;
   packId?: string;
   packVersion?: string;
   region?: string;
@@ -152,12 +153,22 @@ export function readFeatures(input: InputArtifact): Feature[] {
 
 const origins = new Set<unknown>(["dogami", "wadnr", "osm", "elevation", "census", "gnis", "synthetic", "other"]);
 
+/** Recognizes agency names and publication codes, including in paths and source IDs. */
+export function hasDogamiReference(text: string): boolean {
+  return /(?<![\p{L}\p{N}])(?:dogami|department of geology and mineral industries|otgc[-_. ]?1|o[-_. ]?(?:13[-_. ]?19|15[-_. ]?02))(?![\p{L}\p{N}])/iu.test(text);
+}
+
+/** Prepared GeoJSON also uses camel-case keys, such as dogamiAssemblyId. */
+export function hasDogamiPropertyKey(key: string): boolean {
+  const words = key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
+  return hasDogamiReference(key) || hasDogamiReference(words);
+}
+
 /** Guard against explicit DOGAMI references in inputs that must remain independent of DOGAMI. */
 export function referencesDogami({ origin, source, layers, archiveLayers }: InputArtifact): boolean {
   const { id, dataset, version, license, attribution, input } = source;
-  const dogami = /dogami|department of geology and mineral industries|\botgc[-_. ]?1|\bo[-_. ]?(?:13[-_. ]?19|15[-_. ]?02)\b/i;
   return origin === "dogami" || [id, dataset, version, license, attribution, input.pinnedUrl, input.archivePath,
-    ...(layers ?? []), ...(archiveLayers ?? [])].some((field) => dogami.test(field));
+    ...(layers ?? []), ...(archiveLayers ?? [])].some(hasDogamiReference);
 }
 
 /**
@@ -166,15 +177,17 @@ export function referencesDogami({ origin, source, layers, archiveLayers }: Inpu
  * OSM-derived data may not be linked or merged.
  */
 export function assertIndependentFeature(feature: Feature, foreign: "dogami" | "osm"): void {
-  const idPattern = foreign === "dogami" ? /^dogami/i : /^(?:osm(?:[\W_]|id\b|way|node|relation|\d)|openstreetmap)/i;
-  const keyPattern = foreign === "dogami" ? /dogami/i : /(?:^|[\W_])osm|openstreetmap/i;
+  const idMatches = foreign === "dogami" ? hasDogamiReference
+    : (text: string) => /^(?:osm(?:[\W_]|id\b|way|node|relation|\d)|openstreetmap)/i.test(text);
+  const keyMatches = foreign === "dogami" ? hasDogamiPropertyKey
+    : (text: string) => /(?:^|[\W_])osm|openstreetmap/i.test(text);
   function hasReference(value: unknown): boolean {
-    if (typeof value === "string") return idPattern.test(value);
+    if (typeof value === "string") return idMatches(value);
     if (Array.isArray(value)) return value.some(hasReference);
     return isRecord(value) && Object.entries(value).some(([key, entry]) =>
-      keyPattern.test(key) || hasReference(entry));
+      keyMatches(key) || hasReference(entry));
   }
-  if (idPattern.test(feature.id) || hasReference(feature.properties)) {
+  if (idMatches(feature.id) || hasReference(feature.properties)) {
     throw new Error("Stored " + foreign.toUpperCase() + " cross-reference on feature " + feature.id);
   }
 }
@@ -434,6 +447,11 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
   if (testPoints !== undefined && (!Array.isArray(testPoints) || testPoints.length === 0 || !testPoints.every(isLngLat))) {
     throw new Error("zoneTestPoints must be a nonempty array of WGS84 positions");
   }
+  const snapWarningDistance = config.assemblySnapWarningDistanceM;
+  if (snapWarningDistance !== undefined && (typeof snapWarningDistance !== "number"
+    || !Number.isFinite(snapWarningDistance) || snapWarningDistance <= 0)) {
+    throw new Error("assemblySnapWarningDistanceM in sources.json must be a positive finite number");
+  }
   const styleVersion = config.protomapsStyleVersion !== undefined || spriteCount !== 0
     ? requiredText(config.protomapsStyleVersion, "protomapsStyleVersion in sources.json")
     : undefined;
@@ -512,6 +530,7 @@ export async function loadInputs(directory: string): Promise<BuildInputs> {
     config: { path: "sources.json", bytes, sha256 },
     bounds: config.bounds === undefined ? undefined : parseBounds(config.bounds),
     zoneTestPoints: testPoints,
+    assemblySnapWarningDistanceM: snapWarningDistance,
     packId: config.packId === undefined ? undefined : requiredText(config.packId, "packId"),
     packVersion: config.packVersion === undefined ? undefined : requiredText(config.packVersion, "packVersion"),
     region: config.region === undefined ? undefined : requiredText(config.region, "region"),

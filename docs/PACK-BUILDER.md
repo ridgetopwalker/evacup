@@ -132,6 +132,8 @@ The builder still emits schema-v2 pack manifests with optional source metadata. 
 
 ## Sign and verify
 
+The `calibrate` command verifies pack signatures against the bundled trusted keys by default. Pass `--allow-unsigned` to skip signature verification for a local development fixture. The command prints a notice and still checks the size and hash of the files it reads.
+
 The operator manages the Ed25519 private key outside the repository and build inputs. Give the signer the path to an unencrypted PKCS#8 PEM file. Set `EVACUP_PACK_SIGNING_KEY_FILE` or pass `--key-file` to override it. Give `--key-id` the identifier for the corresponding independently trusted public key.
 
 ```sh

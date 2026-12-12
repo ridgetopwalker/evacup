@@ -2,36 +2,28 @@
  * `calibrate` command: reads a built pack plus calibration inputs and writes
  * calibration.json and calibration.md to a new directory outside the pack.
  * Files are created owner-only (0700 directory, 0600 files) and never
- * overwritten. Note: the pack is read without a signature check.
+ * overwritten. The pack signature is verified against the bundled trusted keys by default.
  */
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { createPackReader } from "@evacup/core";
+import { createEd25519Verifier, createPackReader, loadTrustedPackKeys } from "@evacup/core";
 import { parseCalibrationDesign, parseCalibrationOracle, parseCalibrationReference } from "./calibration-input.js";
 import { formatWalkTimeCalibration } from "./calibration-markdown.js";
 import { calibrateWalkTime } from "./calibration.js";
+import { readJson } from "./read-json.js";
 
 export const calibrationUsage = [
   "       node packages/pack-builder/dist/cli.js calibrate --pack <dir> --design <json>",
-  "       --reference <json> [--oracle <json>] --out <new-local-dir>",
+  "       --reference <json> [--oracle <json>] [--allow-unsigned] --out <new-local-dir>",
 ].join("\n");
-
-async function readJson(path: string): Promise<unknown> {
-  const content = await readFile(path, "utf8");
-  try {
-    return JSON.parse(content);
-  } catch {
-    throw new Error("Invalid JSON in " + path);
-  }
-}
 
 export async function runCalibration(args: string[]): Promise<void> {
   const { values } = parseArgs({
     args,
     options: {
       pack: { type: "string" }, design: { type: "string" }, reference: { type: "string" },
-      oracle: { type: "string" }, out: { type: "string" },
+      oracle: { type: "string" }, out: { type: "string" }, "allow-unsigned": { type: "boolean" },
     },
   });
   if (!values.pack || !values.design || !values.reference || !values.out) {
@@ -46,10 +38,13 @@ export async function runCalibration(args: string[]): Promise<void> {
     throw new Error("Calibration output must be outside the pack");
   }
   const getBytes = (path: string) => readFile(join(packDir, path));
+  const skipSignature = values["allow-unsigned"] === true;
+  if (skipSignature) console.warn("Pack signature verification skipped (--allow-unsigned).");
+  const verifySignature = skipSignature ? undefined : createEd25519Verifier(await loadTrustedPackKeys());
   const reader = createPackReader({
     getBytes,
     getRange: async (path, start, end) => (await getBytes(path)).subarray(start, end),
-  });
+  }, { verifySignature });
   const [pack, graph, safePoints, zones, design, reference, oracle] = await Promise.all([
     reader.readManifest(), reader.loadGraph(), reader.loadSafePoints(), reader.loadZones(),
     readJson(values.design).then(parseCalibrationDesign),

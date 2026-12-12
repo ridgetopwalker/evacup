@@ -9,8 +9,9 @@ import { createEd25519Verifier, createPackReader, loadTrustedPackKeys, PACK_BUDG
 import type { BBox, PackManifest, PackRollbackStore, PackSource, TrustedPackKey } from "@evacup/core";
 import { createCoreAdapter } from "../../../apps/web/src/adapter/coreAdapter.js";
 import { memoryStore } from "../../../apps/web/src/adapter/storage.js";
+import { convertGraph } from "../src/convert.js";
 import { buildPack } from "../src/index.js";
-import { legacyGlyphPaths } from "../src/inputs.js";
+import { legacyGlyphPaths, loadInputs } from "../src/inputs.js";
 
 const fixture = fileURLToPath(new URL("../../../fixtures/pack-builder/", import.meta.url));
 const FIXTURE_BOUNDS: BBox = (JSON.parse(readFileSync(join(fixture, "sources.json"), "utf8")) as { bounds: BBox }).bounds;
@@ -87,6 +88,79 @@ describe("synthetic pack builds", () => {
     const bytes = await readFile(join(outDir, "manifest.json"));
     expect(createHash("sha256").update(bytes).digest("hex"))
       .toBe("4061518a68cad7b4dd0ff7918d3e6acea5aa2f6382729dbfde0da7f382c8c806");
+  });
+
+  it("reports assembly snap distances above the default or configured threshold only in the audit", async () => {
+    await editInput("safe-points.geojson", ({ features }) => {
+      features[0].geometry.coordinates[1] += 99 / 111195;
+      features[1].geometry.coordinates[1] += 101 / 111195;
+    });
+    const { report, auditDir, manifest } = await buildPack({ inputDir, outDir, builtAt });
+    expect(report.warnings).toEqual([expect.stringMatching(/assembly-island \(assembly-area\) is 101\.0 m.*threshold: 100 m/)]);
+    expect((await json(join(auditDir, "build-report.json"))).warnings).toEqual(report.warnings);
+    expect(manifest).not.toHaveProperty("warnings");
+    await editInput("sources.json", (data) => { data.assemblySnapWarningDistanceM = 200; });
+    const overridden = await buildPack({ inputDir, outDir: join(directory, "override"), builtAt });
+    expect(overridden.report.warnings).toEqual([]);
+    expect(overridden.manifest).toEqual(manifest);
+    await editInput("sources.json", (data) => { data.assemblySnapWarningDistanceM = "100"; });
+    await expect(buildPack({ inputDir, outDir: join(directory, "invalid-threshold"), builtAt }))
+      .rejects.toThrow(/assemblySnapWarningDistanceM.*positive finite number/);
+  });
+
+  it("uses nine fallback zone probes locally and requires configured probes for public builds", async () => {
+    await editInput("sources.json", (data) => { delete data.zoneTestPoints; });
+    const { report } = await buildPack({ inputDir, outDir, builtAt, distribution: "local" });
+    expect.soft(report.warnings).toEqual([expect.stringMatching(/zoneTestPoints.*9 bbox grid points/)]);
+    await expect(buildPack({ inputDir, outDir: join(directory, "public"), builtAt, distribution: "public" }))
+      .rejects.toThrow(/Public builds require zoneTestPoints/);
+  });
+
+  it("counts degenerate routing segments, retains other edges and rejects invalid coordinates", async () => {
+    await editInput("ways.geojson", ({ features }) => {
+      const way = features.find(({ id }: { id: string }) => id === "hill-stairs");
+      const [end] = way.geometry.coordinates.slice(-1);
+      way.geometry.coordinates.push(end, [-123.88, 46]);
+      way.properties.nodeIds.push("hill", "hill");
+      const bridge = features.find(({ id }: { id: string }) => id === "creek-bridge");
+      bridge.geometry.coordinates.splice(1, 0, [-123.94, 45.99], [-123.94, 45.99]);
+      bridge.properties.nodeIds.splice(1, 0, "bridge-midpoint", "bridge-midpoint");
+      features.push({
+        type: "Feature", id: "only-degenerate", properties: { tags: { highway: "path" }, nodeIds: ["same", "same"] },
+        geometry: { type: "LineString", coordinates: [[-123.91, 46.01], [-123.91, 46.02]] },
+      });
+    });
+    const { report, auditDir } = await buildPack({ inputDir, outDir, builtAt });
+    expect(report.warnings).toEqual(["Skipped degenerate routing segments in ways.geojson: 4."]);
+    expect(report.counts).toMatchObject({ graphNodes: 8, graphEdges: 12 });
+    const inventory = await json(join(outDir, "safety-inventory.json"));
+    expect(inventory.layers.flatMap(({ exclusions }: any) => exclusions)).toContainEqual({
+      featureId: "only-degenerate", reason: "All intersecting routing segments are degenerate",
+    });
+    expect((await json(join(auditDir, "build-report.json"))).warnings).toEqual(report.warnings);
+    const ways = (await loadInputs(inputDir)).artifacts.find(({ path }) => path === "ways.geojson")!;
+    const alias = convertGraph({ ...ways, data: { type: "FeatureCollection", features: [{
+      type: "Feature", id: "longitude-alias", properties: { tags: { highway: "path" }, nodeIds: ["west", "east"] },
+      geometry: { type: "LineString", coordinates: [[-180, 0], [180, 0]] },
+    }] } }, [-180, -1, 180, 1], () => { throw new Error("Unexpected elevation sample"); });
+    expect(alias).toMatchObject({ skippedDegenerateSegments: 1, output: { nodes: [], edges: [] } });
+    const path = join(inputDir, "ways.geojson");
+    await writeFile(path, (await readFile(path, "utf8")).replace("-123.88,46]", "1e400,46]"));
+    await expect(buildPack({ inputDir, outDir: join(directory, "invalid-geometry"), builtAt }))
+      .rejects.toThrow(/Invalid WGS84 line coordinates/);
+  });
+
+  it("marks named fords as water on both directions and respects negative tags", async () => {
+    await editInput("ways.geojson", ({ features }) => {
+      const values = ["stepping_stones", "stream", "no", false, 0];
+      const ids = ["shore-road", "creek-bridge", "east-drive", "hill-stairs", "island-trail"];
+      ids.forEach((id, index) => { features.find((way: any) => way.id === id).properties.tags.ford = values[index]; });
+    });
+    await buildPack({ inputDir, outDir, builtAt });
+    const { edges } = await createPackReader(source(outDir)).loadGraph();
+    expect(edges.filter(({ flags }) => flags.includes("water")).map(({ id }) => id)).toEqual([
+      "shore-road/0/0/f", "shore-road/0/0/r", "creek-bridge/0/0/f", "creek-bridge/0/0/r",
+    ]);
   });
 
   it("keeps name and ref on both directed edges and leaves untagged ways unnamed", async () => {
@@ -171,6 +245,13 @@ describe("synthetic pack builds", () => {
     await writeFile(sourcesPath, JSON.stringify(sources));
     const { entry, signing } = ephemeralSigner();
     const { manifest } = await buildPack({ inputDir, outDir, builtAt, signing });
+    const workspaceRoot = join(directory, "other-workspace");
+    await mkdir(workspaceRoot);
+    const licenseBuild = { inputDir, outDir: join(directory, "other-pack"), builtAt, workspaceRoot };
+    await expect.soft(buildPack(licenseBuild)).rejects.toThrow(/required license file.*THIRD-PARTY-NOTICES/);
+    await writeFile(join(workspaceRoot, "THIRD-PARTY-NOTICES"), notices);
+    await expect.soft(buildPack({ ...licenseBuild, outDir: join(directory, "missing-license") }))
+      .rejects.toThrow(/required license file.*[/\\]LICENSE/);
     const reader = createPackReader(source(outDir), { verifySignature: createEd25519Verifier(await loadTrustedPackKeys([entry])) });
     await expect(reader.verifyFiles(await reader.readManifest())).resolves.toEqual({ ok: true });
     const glyphFiles = manifest.files.filter(({ path }) => path.startsWith("glyphs/"));
@@ -367,6 +448,16 @@ describe("synthetic pack builds", () => {
     await editInput("sources.json", (data) => { data.releaseUrl = value; });
     await expect(buildPack({ inputDir, outDir })).rejects.toThrow(/Public builds require a release URL/);
     await expect(readdir(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("requires HTTPS for public release URLs and accepts HTTP for local builds", async () => {
+    const url = "http://example.invalid/packs/fixture";
+    await expect.soft(buildPack({ inputDir, outDir: join(directory, "public-option"), releaseUrl: url, builtAt }))
+      .rejects.toThrow(/Public builds require an HTTPS release URL/);
+    await editInput("sources.json", (data) => { data.releaseUrl = url; });
+    await expect.soft(buildPack({ inputDir, outDir: join(directory, "public-config"), builtAt }))
+      .rejects.toThrow(/Public builds require an HTTPS release URL/);
+    await expect(buildPack({ inputDir, outDir, distribution: "local", builtAt })).resolves.toBeDefined();
   });
 
   it("describes an unpublished local build when there is no release URL", async () => {
@@ -1086,6 +1177,27 @@ describe("synthetic pack builds", () => {
   it("fails an undeclared DOGAMI feature that would enter a public pack", async () => {
     await editInput("zones.geojson", (data) => { data.features[0].properties.source = "DOGAMI"; });
     await expect(buildPack({ inputDir, outDir })).rejects.toThrow(/DOGAMI data found without/);
+  });
+
+  it("recognizes all DOGAMI markers in input metadata and feature citations with word boundaries", async () => {
+    for (const [index, marker] of ["DOGAMI", "Department of Geology and Mineral Industries", "OTGC-1", "O-13-19", "O-15-02"].entries()) {
+      await editInput("sources.json", (data) => { data.inputs["ways.geojson"].dataset = `Road data (${marker})`; });
+      await expect.soft(buildPack({ inputDir, outDir: join(directory, `input-marker-${index}`) }))
+        .rejects.toThrow(/DOGAMI data cannot be stored/);
+      await editInput("sources.json", (data) => { data.inputs["ways.geojson"].dataset = "Synthetic road data"; });
+      await editInput("zones.geojson", (data) => { data.features[0].properties.source = { citation: marker }; });
+      await expect.soft(buildPack({ inputDir, outDir: join(directory, `feature-marker-${index}`) }))
+        .rejects.toThrow(/DOGAMI data found without a DOGAMI source declaration/);
+    }
+    await editInput("zones.geojson", (data) => {
+      delete data.features[0].properties.source;
+      data.features[0].properties.citation = "O-15-02";
+    });
+    await expect.soft(buildPack({ inputDir, outDir: join(directory, "feature-citation") }))
+      .rejects.toThrow(/DOGAMI data found without a DOGAMI source declaration/);
+    await editInput("sources.json", (data) => { data.inputs["ways.geojson"].dataset = "Pseudogami and OTGC-12"; });
+    await editInput("zones.geojson", (data) => { data.features[0].properties.citation = "Pseudogami and OTGC-12"; });
+    await expect(buildPack({ inputDir, outDir, builtAt })).resolves.toBeDefined();
   });
 
   it("rejects an origin:other ODbL-1.0 input with a nested DOGAMI reference (A13)", async () => {

@@ -132,6 +132,18 @@ function gnisText(...rows: string[]): Buffer {
   return Buffer.from("\uFEFF" + [gnisHeader, ...rows].join("\r\n") + "\r\n");
 }
 
+it("scales county simplification and sliver area at the county latitude", () => {
+  const bulge: LngLat = [-123.9624, 46];
+  const exterior: LinearRing = [
+    [-123.96, 45.97], bulge, [-123.96, 46.03], [-123.88, 46.03], [-123.88, 45.97], [-123.96, 45.97],
+  ];
+  const sliver = rectangle(-123.92, 45.99, -123.9185, 45.9915).reverse();
+  const inputs = [gazetteer(), ...shapefile([{ ...county, rings: [exterior, sliver] }])] as const;
+  const { counties: [result] } = buildCensusAreaNames(inputs, FIXTURE_BOUNDS);
+  expect.soft(result.geometry.coordinates).toHaveLength(1);
+  expect((result.geometry.coordinates[0] as LinearRing)).not.toContainEqual(bulge);
+});
+
 const syntheticGnis = [
   { path: "gnis/DomesticNames_OR.txt", bytes: gnisText(
     "10|Pine   Corner|Populated Place|Oregon|45.95|-123.95|1|2",

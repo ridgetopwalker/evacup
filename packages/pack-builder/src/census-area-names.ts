@@ -7,13 +7,14 @@
 import { AREA_RADIUS_M, boundingBox, haversineDistance, isAreaNameGeometry, parseAreaNames, pointInPolygon } from "@evacup/core";
 import type { AreaGeometry, AreaNameCounty, AreaNames, BBox, LinearRing, LngLat } from "@evacup/core";
 import { censusState, readGazetteer } from "./census-places.js";
-import { readCountyShapefile, ringArea } from "./census-shapefile.js";
-import { areaTouchesBounds, insideBounds } from "./geometry.js";
+import { readCountyShapefile } from "./census-shapefile.js";
+import { areaTouchesBounds, insideBounds, signedArea } from "./geometry.js";
 import { dedupeGnisPlaces, readGnisPlaces } from "./gnis-places.js";
 import { censusLicense } from "./licenses.js";
 
-// Simplification tolerance in degrees (about 220 m north-south). Rings smaller
-// than a tolerance-sized triangle are treated as slivers and dropped.
+// The tolerance of 0.002 latitude degrees is about 220 m. Longitude distances
+// are scaled at the county's midpoint latitude. Slivers are smaller than a
+// tolerance-sized triangle in those same units.
 const tolerance = 0.002;
 const sliverArea = tolerance * tolerance / 2;
 const radians = Math.PI / 180;
@@ -49,11 +50,11 @@ function countyIntersects(geometry: AreaGeometry, bounds: BBox): boolean {
     && (areaTouchesBounds(geometry, bounds) || pointInPolygon([west, south], geometry));
 }
 
-/** Squared planar distance from a point to segment a–b (in squared degrees). */
-function squaredSegmentDistance(point: LngLat, a: LngLat, b: LngLat): number {
-  const dx = b[0] - a[0];
+/** Squared distance from a point to segment a–b in locally scaled degree units. */
+function squaredSegmentDistance(point: LngLat, a: LngLat, b: LngLat, longitudeScale: number): number {
+  const dx = (b[0] - a[0]) * longitudeScale;
   const dy = b[1] - a[1];
-  const x = point[0] - a[0];
+  const x = (point[0] - a[0]) * longitudeScale;
   const y = point[1] - a[1];
   const length = dx * dx + dy * dy;
   const fraction = length === 0 ? 0 : Math.max(0, Math.min(1, (x * dx + y * dy) / length));
@@ -67,12 +68,13 @@ function squaredSegmentDistance(point: LngLat, a: LngLat, b: LngLat): number {
  * the chord. Uses an explicit stack instead of recursion. If fewer than four
  * points would remain, the ring is returned unchanged.
  */
-function simplifyRing(ring: LinearRing, epsilon: number): LinearRing {
+function simplifyRing(ring: LinearRing, epsilon: number, longitudeScale: number): LinearRing {
   const last = ring.length - 1;
   const anchor = ring[0];
   let split = 1;
   for (let i = 2; i < last; i++) {
-    if (squaredSegmentDistance(ring[i], anchor, anchor) > squaredSegmentDistance(ring[split], anchor, anchor)) split = i;
+    if (squaredSegmentDistance(ring[i], anchor, anchor, longitudeScale)
+      > squaredSegmentDistance(ring[split], anchor, anchor, longitudeScale)) split = i;
   }
   const kept = new Set([0, split, last]);
   const pending: [number, number][] = [[0, split], [split, last]];
@@ -81,7 +83,7 @@ function simplifyRing(ring: LinearRing, epsilon: number): LinearRing {
     let farthest = 0;
     let max = epsilon ** 2;
     for (let i = start + 1; i < end; i++) {
-      const distance = squaredSegmentDistance(ring[i], ring[start], ring[end]);
+      const distance = squaredSegmentDistance(ring[i], ring[start], ring[end], longitudeScale);
       if (distance > max) {
         max = distance;
         farthest = i;
@@ -113,15 +115,17 @@ function quantize(ring: LinearRing): LinearRing {
  * area-name geometry check.
  */
 function simplifyCounty(geometry: AreaGeometry, geoid: string): AreaGeometry {
+  const [, south, , north] = boundingBox(geometry)!;
+  const longitudeScale = Math.cos((south + north) * radians / 2);
   const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
-  const retained = polygons.filter(([shell]) => Math.abs(ringArea(shell)) >= sliverArea);
+  const retained = polygons.filter(([shell]) => Math.abs(signedArea(shell)) * longitudeScale >= sliverArea);
   // Keep at least one exterior for each county that intersects the pack.
-  const largest = polygons.reduce((a, b) => Math.abs(ringArea(a[0])) >= Math.abs(ringArea(b[0])) ? a : b);
+  const largest = polygons.reduce((a, b) => Math.abs(signedArea(a[0])) >= Math.abs(signedArea(b[0])) ? a : b);
   const filtered = (retained.length ? retained : [largest]).map(([shell, ...holes]) => [
-    shell, ...holes.filter((hole) => Math.abs(ringArea(hole)) >= sliverArea),
+    shell, ...holes.filter((hole) => Math.abs(signedArea(hole)) * longitudeScale >= sliverArea),
   ]);
   for (const epsilon of [tolerance, tolerance / 2, tolerance / 4, 0]) {
-    const simplified = filtered.map((rings) => rings.map((ring) => quantize(epsilon ? simplifyRing(ring, epsilon) : ring)));
+    const simplified = filtered.map((rings) => rings.map((ring) => quantize(epsilon ? simplifyRing(ring, epsilon, longitudeScale) : ring)));
     const result: AreaGeometry = simplified.length === 1 ? { type: "Polygon", coordinates: simplified[0] }
       : { type: "MultiPolygon", coordinates: simplified };
     if (isAreaNameGeometry(result)) return result;

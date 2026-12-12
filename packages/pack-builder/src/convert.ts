@@ -19,7 +19,7 @@ import type {
   ZoneSemantics,
 } from "@evacup/core";
 import { areaTouchesBounds, clipArea, clipSegment, insideBounds, lineGeometry, mergeSegments, positionKey } from "./geometry.js";
-import { assertIndependentFeature, featureId, readFeatures, requiredText } from "./inputs.js";
+import { assertIndependentFeature, featureId, hasDogamiPropertyKey, hasDogamiReference, readFeatures, requiredText } from "./inputs.js";
 import type { Feature, InputArtifact } from "./inputs.js";
 import { isOdblDerivative, publishedLocalAttributionKey, waNoticePlaceholders } from "./licenses.js";
 
@@ -105,14 +105,12 @@ function convertLayer<T>(
 
 /**
  * Looks for DOGAMI in the feature ID, any property key, or the value of a
- * source/provider/agency/dataset/license property. "OTGC-1" is a DOGAMI
- * dataset code.
+ * source, provider, agency, dataset, license or citation property.
  */
 function hasDogamiMarker(feature: Feature): boolean {
-  const dogamiReference = /\bdogami\b|^dogami|department of geology and mineral industries|\botgc[-_. ]?1/i;
-  return dogamiReference.test(feature.id) || Object.entries(feature.properties).some(([key, value]) =>
-    dogamiReference.test(key) || (/source|provider|agency|dataset|licen[cs]e/i.test(key)
-      && dogamiReference.test(JSON.stringify(value))));
+  return hasDogamiReference(feature.id) || Object.entries(feature.properties).some(([key, value]) =>
+    hasDogamiPropertyKey(key) || (/source|provider|agency|dataset|licen[cs]e|citation|reference/i.test(key)
+      && hasDogamiReference(JSON.stringify(value))));
 }
 
 const hazards = new Set<HazardType>(["tsunami", "earthquake", "tornado", "flood", "hurricane", "volcano"]);
@@ -467,8 +465,10 @@ function directionalModes(modes: RouteMode[], tags: Record<string, unknown>, rev
 /**
  * Hazard flags for an edge, from OSM tags. "bridge" covers a bridge tag, or a
  * raised `layer` with no bridge tag and no tunnel. Bridge flags are kept as
- * evacuation-critical data (docs/RELEVANCE.md). Also: closed, water (ford),
- * and unpaved surfaces.
+ * evacuation-critical data (docs/RELEVANCE.md). Prepared data can mark a
+ * closure explicitly with `closed=yes`, `closed=true` or `closed=1` (boolean
+ * true also works). `access=no` is evaluated by travel mode, and construction
+ * highways are outside the default supported road and path classes.
  */
 function edgeFlags(tags: Record<string, unknown>): EdgeFlag[] {
   const flags: EdgeFlag[] = [];
@@ -479,7 +479,7 @@ function edgeFlags(tags: Record<string, unknown>): EdgeFlag[] {
     flags.push("bridge");
   }
   if (isAffirmative(tags.closed)) flags.push("closed");
-  if (isAffirmative(tags.ford) || isAffirmative(tags.water)) flags.push("water");
+  if ((tags.ford !== undefined && !negative.includes(String(tags.ford))) || isAffirmative(tags.water)) flags.push("water");
   if (["unpaved", "gravel", "dirt", "ground", "sand"].includes(String(tags.surface))) flags.push("unpaved");
   return flags;
 }
@@ -497,17 +497,32 @@ function edgeFlags(tags: Record<string, unknown>): EdgeFlag[] {
  */
 export function convertGraph(
   input: InputArtifact, bounds: BBox, sampleElevation: (point: LngLat) => number,
-): LayerConversion<RoutingGraph> {
+): LayerConversion<RoutingGraph> & { skippedDegenerateSegments: number } {
   const nodes = new Map<string, RoutingNode>();
+  let skippedDegenerateSegments = 0;
   const result = convertLayer<RoutingEdge[]>(input, (feature) => {
     // The graph also accepts synthetic ways and preserves their source IDs.
     if (!isOdblDerivative(input)) assertIndependentFeature(feature, "dogami");
     const { id, geometry, properties } = feature;
     const paths = readPaths(geometry);
     const clipped = paths.map((path) => segments(path, bounds));
-    if (!clipped.some((parts) => parts.some(Boolean))) return outside;
-    const sourcePaths = clipped.flatMap(mergeSegments);
-    if (!sourcePaths.length) return { intersects: true, reason: "Only touches the bbox at a point" };
+    let intersects = false;
+    let hasLine = false;
+    let repeatedPositions = 0;
+    for (const [part, path] of paths.entries()) {
+      clipped[part].forEach((segment, index) => {
+        if (!segment) return;
+        intersects = true;
+        if (positionKey(segment[0]) !== positionKey(segment[1])) hasLine = true;
+        else if (positionKey(path[index]) === positionKey(path[index + 1])) repeatedPositions++;
+      });
+    }
+    if (!intersects) return outside;
+    skippedDegenerateSegments += repeatedPositions;
+    const degenerateWay = { intersects: true, reason: "All intersecting routing segments are degenerate" };
+    if (!hasLine) {
+      return repeatedPositions ? degenerateWay : { intersects: true, reason: "Only touches the bbox at a point" };
+    }
     const tags = properties.tags ?? properties;
     if (!isRecord(tags)) throw new Error("Expected OSM tags object");
     const modes = travelModes(tags);
@@ -527,45 +542,50 @@ export function convertGraph(
     }
 
     const edges: RoutingEdge[] = [];
+    const sourceSegments = clipped.map((parts) => [...parts]);
     const outputPaths = clipped.flatMap((parts, part) => {
       const path = paths[part];
       const nodeIds = ids?.[part];
       return mergeSegments(parts.map((segment, index) => {
-        if (!segment || positionKey(segment[0]) === positionKey(segment[1])) return null;
+        if (!segment || positionKey(segment[0]) === positionKey(segment[1])) return segment;
         const edgeId = encodeURIComponent(id) + "/" + part + "/" + index;
-        // Find or create the node at one end of this segment (end 0 = start, 1 = finish).
-        function getNode(point: LngLat, end: number): RoutingNode {
+        function getNodeId(point: LngLat, end: number): string {
           const originalIndex = index + end;
           const onSourceNode = positionKey(point) === positionKey(path[originalIndex]);
-          const nodeId = nodeIds === undefined ? "coord:" + positionKey(point)
+          return nodeIds === undefined ? "coord:" + positionKey(point)
             : onSourceNode ? "osm-node:" + featureId(nodeIds[originalIndex]) : "clip:" + edgeId + "/" + end;
-          const existing = nodes.get(nodeId);
-          if (existing) {
-            if (positionKey(existing.coordinates) !== positionKey(point)) throw new Error("OSM node ID has conflicting coordinates");
-            return existing;
-          }
-          const node = { id: nodeId, coordinates: point, elevationM: sampleElevation(point) };
-          nodes.set(nodeId, node);
-          return node;
         }
-        const from = getNode(segment[0], 0);
-        const to = getNode(segment[1], 1);
-        const lengthM = haversineDistance(from.coordinates, to.coordinates);
-        if (from === to || lengthM <= 0) throw new Error("Routing segment has zero length");
+        const fromId = getNodeId(segment[0], 0);
+        const toId = getNodeId(segment[1], 1);
+        const from = nodes.get(fromId);
+        const to = nodes.get(toId);
+        const evidence: [LngLat, LngLat] = [from?.coordinates ?? segment[0], to?.coordinates ?? segment[1]];
+        if (fromId !== toId && evidence.some((point, end) => positionKey(point) !== positionKey(segment[end]))) {
+          throw new Error("OSM node ID has conflicting coordinates");
+        }
+        const lengthM = haversineDistance(evidence[0], evidence[1]);
+        if (fromId === toId || lengthM <= 0) {
+          skippedDegenerateSegments++;
+          // Exclude this segment from both paths used by the fidelity check.
+          sourceSegments[part][index] = null;
+          return null;
+        }
+        if (!from) nodes.set(fromId, { id: fromId, coordinates: evidence[0], elevationM: sampleElevation(evidence[0]) });
+        if (!to) nodes.set(toId, { id: toId, coordinates: evidence[1], elevationM: sampleElevation(evidence[1]) });
         const forward = directionalModes(modes, tags, false);
         const reverse = directionalModes(modes, tags, true);
-        const evidence: [LngLat, LngLat] = [from.coordinates, to.coordinates];
-        if (forward.length) edges.push({ id: edgeId + "/f", wayId: id, from: from.id, to: to.id,
+        if (forward.length) edges.push({ id: edgeId + "/f", wayId: id, from: fromId, to: toId,
           coordinates: evidence, modes: forward, flags, name, ref, lengthM });
-        if (reverse.length) edges.push({ id: edgeId + "/r", wayId: id, from: to.id, to: from.id,
+        if (reverse.length) edges.push({ id: edgeId + "/r", wayId: id, from: toId, to: fromId,
           coordinates: [evidence[1], evidence[0]], modes: reverse, flags, name, ref, lengthM });
         return evidence;
       }));
     });
-    return { intersects: true, value: edges.length ? edges : undefined,
-      geometry: { source: lineGeometry(sourcePaths), output: lineGeometry(outputPaths) } };
+    if (!edges.length) return degenerateWay;
+    return { intersects: true, value: edges,
+      geometry: { source: lineGeometry(sourceSegments.flatMap(mergeSegments)), output: lineGeometry(outputPaths) } };
   });
-  return { ...result, output: { nodes: [...nodes.values()], edges: result.output.flat() } };
+  return { ...result, output: { nodes: [...nodes.values()], edges: result.output.flat() }, skippedDegenerateSegments };
 }
 
 /**
@@ -574,7 +594,7 @@ export function convertGraph(
  * maximum distance, so a point far from every road still gets a node.
  * Linear scan: O(points × nodes).
  */
-export function snapForSafety(graph: RoutingGraph, points: readonly SafePoint[]): SafePoint[] {
+export function snapForSafety(graph: RoutingGraph, points: readonly SafePoint[]) {
   const nodes = [...graph.nodes].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   return points.map((point) => {
     let closest: RoutingNode | undefined;
@@ -586,6 +606,6 @@ export function snapForSafety(graph: RoutingGraph, points: readonly SafePoint[])
         distance = next;
       }
     }
-    return { ...point, nodeId: closest?.id };
+    return { point: { ...point, nodeId: closest?.id }, distanceM: closest && distance };
   });
 }

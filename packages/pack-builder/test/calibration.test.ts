@@ -1,13 +1,16 @@
-import { mkdtemp, readFile, readdir, rm, symlink } from "node:fs/promises";
+import { generateKeyPairSync } from "node:crypto";
+import { cp, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as core from "@evacup/core";
 import { calibrateWalkTime, formatWalkTimeCalibration } from "../src/index.js";
 import type { WalkTimeCalibrationInput } from "../src/index.js";
 import { runCalibration } from "../src/calibration-cli.js";
 import { dogamiDisclaimer } from "../src/licenses.js";
 import { parseCalibrationDesign, parseCalibrationOracle, parseCalibrationReference } from "../src/calibration-input.js";
+import { signManifest } from "../src/signing.js";
 
 const fixtures = fileURLToPath(new URL("../../../fixtures/", import.meta.url));
 const packDir = join(fixtures, "packs", "seaside-sample");
@@ -185,17 +188,50 @@ describe("walk-time calibration", () => {
       .toThrow(/timeLimitSeconds for reachableArea/);
   });
 
-  it("writes both local reports outside the pack and preserves all pack files", async () => {
+  it("requires a trusted signature by default and rejects signed metadata changes", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "evacup-calibration-signature-"));
+    const localPack = join(directory, "pack");
+    const args = ["--pack", localPack, "--design", join(inputDir, "design.json"), "--reference", join(inputDir, "reference.json")];
+    try {
+      await cp(packDir, localPack, { recursive: true });
+      await expect.soft(runCalibration([...args, "--out", join(directory, "unsigned")])).rejects.toMatchObject({ reason: "unsigned" });
+      const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+      const manifestPath = join(localPack, "manifest.json");
+      const original = await json(manifestPath);
+      const signed = signManifest(original, "calibration-test", privateKey);
+      const trusted = await core.loadTrustedPackKeys([{
+        keyId: signed.signature.keyId, algorithm: "Ed25519", createdAt: original.builtAt,
+        publicKeySpkiBase64: publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+        purpose: "Calibration test pack",
+      }]);
+      await writeFile(manifestPath, JSON.stringify(signed));
+      await expect.soft(runCalibration([...args, "--out", join(directory, "untrusted")])).rejects.toMatchObject({ reason: "invalid" });
+      const loadKeys = vi.spyOn(core, "loadTrustedPackKeys").mockResolvedValue(trusted);
+      try {
+        await expect(runCalibration([...args, "--out", join(directory, "trusted")])).resolves.toBeUndefined();
+        await writeFile(manifestPath, JSON.stringify({ ...signed, region: "Modified test region" }));
+        await expect(runCalibration([...args, "--out", join(directory, "tampered")])).rejects.toMatchObject({ reason: "invalid" });
+      } finally {
+        loadKeys.mockRestore();
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("announces the unsigned override, writes both reports outside the pack and preserves pack files", async () => {
     const workDir = await mkdtemp(join(tmpdir(), "evacup-calibration-"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const snapshotPack = async () => Promise.all((await readdir(packDir)).sort().map((file) => readFile(join(packDir, file))));
       const originals = await snapshotPack();
       const outDir = join(workDir, "reports");
       const args = [
         "--pack", packDir, "--design", join(inputDir, "design.json"), "--reference", join(inputDir, "reference.json"),
-        "--oracle", join(inputDir, "oracle.json"),
+        "--oracle", join(inputDir, "oracle.json"), "--allow-unsigned",
       ];
       await runCalibration([...args, "--out", outDir]);
+      expect(warn).toHaveBeenCalledWith("Pack signature verification skipped (--allow-unsigned).");
       const report = await json(join(outDir, "calibration.json"));
       expect(report.pack.packId).toBe("seaside-sample");
       expect(report.oracle.engine).toBe("valhalla");
@@ -207,6 +243,7 @@ describe("walk-time calibration", () => {
       await expect(runCalibration([...args, "--out", join(alias, "reports")])).rejects.toThrow(/outside the pack/);
       expect(await snapshotPack()).toEqual(originals);
     } finally {
+      warn.mockRestore();
       await rm(workDir, { recursive: true, force: true });
     }
   });

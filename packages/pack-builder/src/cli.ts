@@ -4,13 +4,15 @@
  * the EVACUP_PACK_SIGNING_KEY_FILE environment variable; the key itself never
  * appears on the command line.
  */
-import { readFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { isRecord } from "@evacup/core";
 import type { PackManifest } from "@evacup/core";
 import { buildPack } from "./build.js";
 import { calibrationUsage, runCalibration } from "./calibration-cli.js";
 import { parseBounds, requiredText } from "./inputs.js";
+import { readJson } from "./read-json.js";
 import { loadSigningKey } from "./signing.js";
 
 const usage = [
@@ -23,20 +25,18 @@ const usage = [
 
 /** Reads just the file list (path, SHA-256, size) from an earlier manifest for the change report. */
 async function previousManifest(path: string): Promise<Pick<PackManifest, "files">> {
-  try {
-    const value: unknown = JSON.parse(await readFile(path, "utf8"));
-    if (!isRecord(value) || !Array.isArray(value.files) || !value.files.every((file) =>
-      isRecord(file) && typeof file.path === "string" && typeof file.sha256 === "string"
-      && /^[\da-f]{64}$/i.test(file.sha256) && typeof file.bytes === "number"
-      && Number.isSafeInteger(file.bytes) && file.bytes >= 0)) throw new Error();
-    return { files: value.files.map(({ path, sha256, bytes }) => ({ path, sha256, bytes })) };
-  } catch {
-    throw new Error("Could not read file metadata from the previous manifest");
+  const value = await readJson(path);
+  if (!isRecord(value) || !Array.isArray(value.files) || !value.files.every((file) =>
+    isRecord(file) && typeof file.path === "string" && typeof file.sha256 === "string"
+    && /^[\da-f]{64}$/i.test(file.sha256) && typeof file.bytes === "number"
+    && Number.isSafeInteger(file.bytes) && file.bytes >= 0)) {
+    throw new Error("Could not read file metadata from previous manifest " + path);
   }
+  return { files: value.files.map(({ path, sha256, bytes }) => ({ path, sha256, bytes })) };
 }
 
 /** Parses arguments; command-line values override the optional region config file. */
-async function main(args: string[]): Promise<void> {
+export async function runCli(args: string[]): Promise<void> {
   if (args.length === 1 && args[0] === "--help") {
     console.log(usage);
     return;
@@ -71,8 +71,8 @@ async function main(args: string[]): Promise<void> {
     throw new Error("--key-file and --key-id require --sign");
   }
   const configPath = values["region-config"];
-  const config: unknown = configPath === undefined ? {} : JSON.parse(await readFile(configPath, "utf8"));
-  if (!isRecord(config)) throw new Error("Expected a region config object");
+  const config = configPath === undefined ? {} : await readJson(configPath);
+  if (!isRecord(config)) throw new Error("Expected a region config object in " + configPath);
   const packId = values["pack-id"] ?? (configPath === undefined ? undefined : requiredText(config.packId, "region config packId"));
   const region = values.region ?? (configPath === undefined ? undefined : requiredText(config.region, "region config region"));
   const bbox = values.bbox?.split(",");
@@ -84,12 +84,15 @@ async function main(args: string[]): Promise<void> {
     signing: values.sign && keyFile && keyId ? { keyId, loadKey: () => loadSigningKey(keyFile) } : undefined,
     previousManifest: values["previous-manifest"] === undefined ? undefined : await previousManifest(values["previous-manifest"]),
   });
+  for (const warning of result.report.warnings) console.warn("Build warning: " + warning);
   console.log("Built " + result.manifest.distribution + " pack (" + result.report.budget.totalBytes + " bytes)");
   console.log("Pack " + result.outDir);
   console.log("Build audit " + result.auditDir);
 }
 
-main(process.argv.slice(2)).catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : "Pack build failed");
-  process.exitCode = 1;
-});
+if (process.argv[1] && realpathSync(process.argv[1], { encoding: "utf8" }) === fileURLToPath(import.meta.url)) {
+  runCli(process.argv.slice(2)).catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : "Pack build failed");
+    process.exitCode = 1;
+  });
+}

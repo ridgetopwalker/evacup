@@ -25,8 +25,9 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } fr
 import { basename, dirname, join, resolve } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { fileURLToPath } from "node:url";
 import {
-  AREA_NAMES_PATH, classifyTsunamiZoneLocation, checkSafetyInvariants, isTimestamp, PACK_BUDGET_BYTES,
+  AREA_NAMES_PATH, classifyTsunamiZoneLocation, checkSafetyInvariants, isRecord, isTimestamp, PACK_BUDGET_BYTES,
   PACK_ID_PATTERN, pointInPolygon,
 } from "@evacup/core";
 import type {
@@ -48,6 +49,7 @@ import {
   isOdblDerivative, metadataId, metadataLicense, pointFileLicense, protomapsStyleCredit, sourceLicense, thirdPartyNoticesPath,
   thirdPartyNoticesSource, waZoneSemanticsKey, worldCoverId, worldCoverLicense,
 } from "./licenses.js";
+import { readJson } from "./read-json.js";
 import { signManifest } from "./signing.js";
 
 /** One manifest file entry. Every file records its class and the source it came from. */
@@ -69,6 +71,8 @@ export interface BuildPackOptions {
   region?: string;
   distribution?: "public" | "local";
   releaseUrl?: string;
+  /** Override the workspace directory containing the license and notices files. */
+  workspaceRoot?: string;
   builtAt?: string;
   signing?: { keyId: string; loadKey: () => KeyObject | Promise<KeyObject> };
   previousManifest?: Pick<PackManifest, "files">;
@@ -83,6 +87,7 @@ export interface PackBuildReport {
   attribution: readonly PackAttributionSource[];
   excluded: readonly { path: string; sourceId: string; reason: string }[];
   trimmed: readonly PackOutput[];
+  warnings: readonly string[];
   pmtilesLayerChecks?: readonly ReturnType<typeof describePmtiles>[];
   counts: { zones: number; safePoints: number; graphNodes: number; graphEdges: number; routes: number; waveArrival: number };
   invariants: SafetyInvariantResult;
@@ -104,6 +109,35 @@ export interface BuildPackResult {
 // Pack files are compact JSON; audit files are indented for people to read.
 const json = (data: unknown): Buffer => Buffer.from(JSON.stringify(data) + "\n");
 const auditJson = (data: unknown): string => JSON.stringify(data, null, 2) + "\n";
+
+async function findWorkspaceRoot(): Promise<string | undefined> {
+  let directory = dirname(fileURLToPath(import.meta.url));
+  while (true) {
+    const path = join(directory, "package.json");
+    if ((await fileStatus(path))?.isFile()) {
+      const pkg = await readJson(path);
+      if (isRecord(pkg) && pkg.name === "evacup" && Array.isArray(pkg.workspaces)) return directory;
+    }
+    const parent = dirname(directory);
+    if (parent === directory) return undefined;
+    directory = parent;
+  }
+}
+
+async function readWorkspaceLicense(root: string | undefined, filename: string): Promise<Buffer> {
+  if (root === undefined) throw new Error("Could not locate " + filename + ": EvacUp workspace root was not found");
+  const path = join(root, filename);
+  try {
+    return await readFile(path);
+  } catch (error) {
+    throw new Error("Could not read required license file " + path, { cause: error });
+  }
+}
+
+function defaultZoneTestPoints([west, south, east, north]: BBox): LngLat[] {
+  const fractions = [0.1, 0.5, 0.9];
+  return fractions.flatMap((x) => fractions.map((y): LngLat => [west + (east - west) * x, south + (north - south) * y]));
+}
 
 /** Generated class-S JSON file with its license block embedded under `_license`. */
 function jsonOutput(path: string, sourceId: string, _license: PackLicenseMetadata, data: object): OutputArtifact {
@@ -286,13 +320,21 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     if (!/^https?:\/\//i.test(releaseUrl) || !url || url.username || url.password) {
       throw new Error("Release URL must be an absolute HTTP or HTTPS URL without credentials.");
     }
+    if (distribution === "public" && url.protocol !== "https:") {
+      throw new Error("Public builds require an HTTPS release URL.");
+    }
   }
   // ODbL (Open Database License) "offer" details: where the derived data can be downloaded.
   const offer = { packVersion, releaseUrl };
   if (inputs.zoneTestPoints?.some((point) => !insideBounds(point, bounds))) throw new Error("zoneTestPoints must be inside the pack bbox");
-  // Fixed points used to check that clipping did not change in/out classification.
-  // Without configured points, the bbox center is used.
-  const zoneTestPoints: readonly LngLat[] = inputs.zoneTestPoints ?? [[(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2]];
+  if (!inputs.zoneTestPoints && distribution === "public") {
+    throw new Error("Public builds require zoneTestPoints in sources.json.");
+  }
+  const zoneTestPoints = inputs.zoneTestPoints ?? defaultZoneTestPoints(bounds);
+  const warnings: string[] = [];
+  if (!inputs.zoneTestPoints) {
+    warnings.push(`No zoneTestPoints configured. Checking zone clipping at ${zoneTestPoints.length} bbox grid points.`);
+  }
   const byPath = new Map(inputs.artifacts.map((input) => [input.path, input]));
   const get = (path: InputPath) => byPath.get(path)!;
   const elevation = get("elevation.json");
@@ -315,6 +357,9 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   }
   verifyZoneClassification(zonesInput, zones.output, zoneTestPoints);
   const graph = convertGraph(ways, bounds, elevationSampler(elevation));
+  if (graph.skippedDegenerateSegments) {
+    warnings.push(`Skipped degenerate routing segments in ${ways.path}: ${graph.skippedDegenerateSegments}.`);
+  }
   const routesInput = byPath.get("routes.geojson");
   const waveInput = byPath.get("wave-arrival.geojson");
   const floodZonesInput = byPath.get("flood-zones.geojson");
@@ -329,7 +374,15 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const layers = [zones, ...points.groups, graph, routes, wave, floodZones, waterways].filter((layer) => layer !== undefined);
   const featureAudit = new Map(layers.map(({ audit, layer }) => [layer.sourceId, audit]));
   // Attach each assembly area to its nearest graph node for the reachability check.
-  const snapped = snapForSafety(graph.output, points.output);
+  // The default matches the router's reroute limit.
+  const snapWarningDistance = inputs.assemblySnapWarningDistanceM ?? 100;
+  const snapped = snapForSafety(graph.output, points.output).map(({ point, distanceM }) => {
+    if (distanceM !== undefined && distanceM > snapWarningDistance) {
+      warnings.push(`Evacuation point ${point.id} (${point.kind}) is ${distanceM.toFixed(1)} m from its nearest routing node `
+        + `(build warning threshold: ${snapWarningDistance} m). Reachability was checked at the node.`);
+    }
+    return point;
+  });
   const zoneSet = { zones: zones.output };
   // Evacuation starts: every graph node inside a tsunami zone (core classification)
   // or inside any other non-"outside hazard" zone. Reachability is checked from these.
@@ -447,9 +500,9 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     : undefined;
   // Third-party notices ship whenever Noto glyphs, sprites, or the Protomaps style are used.
   const includeNotices = byPath.has(notoGlyphPaths[0]) || includeSprites || styleSource !== undefined;
+  const workspaceRoot = includeNotices ? options.workspaceRoot ?? await findWorkspaceRoot() : undefined;
   if (includeNotices) {
-    // Three levels up from src/ or dist/ is the repository root.
-    const content = await readFile(new URL("../../../THIRD-PARTY-NOTICES", import.meta.url));
+    const content = await readWorkspaceLicense(workspaceRoot, thirdPartyNoticesPath);
     const { id: sourceId, license, attribution } = thirdPartyNoticesSource;
     outputs.push({
       file: {
@@ -460,7 +513,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     });
   }
   if (includeSprites) {
-    const content = await readFile(new URL("../../../LICENSE", import.meta.url));
+    const content = await readWorkspaceLicense(workspaceRoot, "LICENSE");
     outputs.push({
       file: {
         path: "LICENSE", class: "S", sourceId: metadataId, ...metadataLicense,
@@ -572,7 +625,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     manifest: { path: "manifest.json", class: "S", bytes: final.size.manifestBytes },
     files: final.manifest.files, attribution: final.manifest.attribution,
     excluded: [],
-    trimmed, pmtilesLayerChecks: pmtilesLayerChecks.length ? pmtilesLayerChecks : undefined,
+    trimmed, warnings, pmtilesLayerChecks: pmtilesLayerChecks.length ? pmtilesLayerChecks : undefined,
     counts: {
       zones: zones.output.length, safePoints: points.output.length, graphNodes: graph.output.nodes.length,
       graphEdges: graph.output.edges.length, routes: routes?.output.length ?? 0, waveArrival: wave?.output.length ?? 0,

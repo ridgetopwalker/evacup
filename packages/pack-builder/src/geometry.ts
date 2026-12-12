@@ -55,7 +55,7 @@ export function clipSegment([a, b]: Segment, [west, south, east, north]: BBox): 
 }
 
 /** Shoelace area of a closed ring: positive for counterclockwise, negative for clockwise. */
-function signedArea(ring: LinearRing): number {
+export function signedArea(ring: LinearRing): number {
   const [x, y] = ring[0];
   let area = 0;
   for (let i = 1; i < ring.length; i++) {

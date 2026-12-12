@@ -5,7 +5,7 @@
  */
 import { boundingBox, isLngLat, pointInPolygon } from "@evacup/core";
 import type { AreaGeometry, BBox, LinearRing, LngLat } from "@evacup/core";
-import { insideBounds } from "./geometry.js";
+import { insideBounds, signedArea } from "./geometry.js";
 
 // Shapefile header size, and shape type 5 (Polygon).
 const headerBytes = 100;
@@ -83,18 +83,6 @@ function readDbf(file: Buffer): CountyAttributes[] {
   return rows;
 }
 
-/** Signed shoelace area of a closed ring, in square degrees (counterclockwise positive). */
-export function ringArea(ring: LinearRing): number {
-  const [x, y] = ring[0];
-  let twiceArea = 0;
-  for (let i = 1; i < ring.length - 1; i++) {
-    const [ax, ay] = ring[i];
-    const [bx, by] = ring[i + 1];
-    twiceArea += (ax - x) * (by - y) - (ay - y) * (bx - x);
-  }
-  return twiceArea / 2;
-}
-
 /**
  * Groups shapefile rings into polygons. In shapefiles, outer rings are clockwise
  * (negative area here) and holes counterclockwise. Each hole goes to the smallest
@@ -104,7 +92,7 @@ function groupRings(rings: readonly LinearRing[], record: string): AreaGeometry 
   const shells = [];
   const holes = [];
   for (const ring of rings) {
-    const area = ringArea(ring);
+    const area = signedArea(ring);
     check(area !== 0, record + " contains a zero-area ring");
     if (area < 0) {
       const polygon = { type: "Polygon" as const, coordinates: [ring] };
