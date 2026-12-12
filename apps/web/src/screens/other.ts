@@ -1,7 +1,7 @@
 import { t } from "../i18n/en";
 import type { AlertDetailView, EvacPoint, MapPackStatus, OfficialAlertText } from "../adapter/types";
 import { aboutHref, type CreditFlags } from "../router";
-import { formatPtHm } from "../ui/time";
+import { formatLocalTime } from "../ui/time";
 import { esc, safeHref } from "../ui/html";
 import { icon } from "../ui/icons";
 import { rowHtml } from "../ui/rows";
@@ -9,7 +9,7 @@ import { scenarioQuery } from "../tabs/shellChrome";
 import { backHeader, phoneShell, type FrameOpts } from "./shell";
 
 function lastHeardHtml(iso: string | undefined): string {
-  const text = iso ? `${t("lastHeard")}${formatPtHm(iso)}` : t("lastUpdateUnknown");
+  const text = iso ? `${t("lastHeard")}${formatLocalTime(iso)}` : t("lastUpdateUnknown");
   return `<p class="last-heard" data-last-heard>${esc(text)}</p>`;
 }
 

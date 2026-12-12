@@ -13,7 +13,7 @@ type PreviewScript = {
 const markers = [
   driveCopy.C47, driveCopy.C48, driveCopy.C49, driveCopy.C50, driveCopy.C52, driveCopy.C53,
   driveCopy.C60, driveCopy.C62, driveCopy.C63, driveCopy.C64, driveCopy.C65, driveCopy.C66,
-  "practice-drive-marker", "data-drive-panel", ".drive-tools-card", ".drive-panel-compact",
+  "practice-drive-marker", "data-drive-panel", "data-practice-demo", ".drive-tools-card", ".drive-panel-compact",
 ];
 
 it("compiles drive UI, CSS, feeder and fake GPS out of production and includes them in a test build", async () => {

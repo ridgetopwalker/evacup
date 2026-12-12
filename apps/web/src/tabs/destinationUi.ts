@@ -142,9 +142,7 @@ export function chooseWithConfirm(
 
 export type RiskCase = "hazard" | "custom" | "farther";
 
-// Note: in this code base only the tests dispatch this event; no app code does yet, so the
-// "alert starts while a check is open" branch in confirmPick is reached only from tests.
-/** A document event an alert source can dispatch when an official alert starts. */
+/** Dispatched when a Warning starts, so an open destination check can collapse. */
 export const ALERT_START_EVENT = "evacup:alert-start";
 
 /**

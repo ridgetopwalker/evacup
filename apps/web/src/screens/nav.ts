@@ -1,3 +1,4 @@
+import { METERS_PER_MILE } from "../ui/units";
 import { dangerZoneLegendHtml, dangerZoneToggleInner } from "../ui/dangerZoneToggle";
 import type { AreaSemanticsPresentation } from "../area/areaRegistry";
 import type { RouteStep, RouteView, WeatherView } from "../adapter/types";
@@ -16,7 +17,7 @@ import { t } from "../i18n/en";
 import { icon } from "../ui/icons";
 import { PRACTICE_BANNER } from "../ui/rows";
 import { tabsCopy } from "../tabs/tabsCopy";
-import { demoLineHtml, isDemoLocation, isNoRouteCollapsed, noRouteChipHtml, noRouteDismissHtml, outsideAreaNoticeHtml } from "../nav/navNotices";
+import { isNoRouteCollapsed, noRouteChipHtml, noRouteDismissHtml, outsideAreaNoticeHtml } from "../nav/navNotices";
 import { HOME_INDICATOR, STATUS_BAR } from "../ui/frame";
 import type { FrameOpts } from "./shell";
 
@@ -68,8 +69,6 @@ export interface NavScreenOpts {
   noRouteCollapsed?: boolean;
   /** An official alert is active (chip wording; demo location is not offered). */
   alertActive?: boolean;
-  /** Demo location is on (tests / screenshots; defaults to the stored flag). */
-  demoLocation?: boolean;
   testTools?: boolean;
   /** Href for "I've arrived" (ends navigation, lands on Home). */
   arrivedHref?: string;
@@ -83,20 +82,6 @@ export interface NavScreenOpts {
   /** Short on-map attribution from the loaded pack. */
   mapAttribution?: string;
   zoneSemantics?: AreaSemanticsPresentation;
-}
-
-// The old-style credit markup that the desktop template below still contains. withMapOverlays
-// finds it by exact text and swaps it for the layer toggles, weather strip and credit link.
-// If either copy of the text changes, the swap silently does nothing.
-const OLD_CREDIT =
-  '<div class="map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a></div>';
-
-/** Replace the M0 credit with the multi-source credit and add layer toggles + weather strip inside the map area. */
-function withMapOverlays(html: string, opts: NavScreenOpts): string {
-  const overlays =
-    (opts.layers ? layerToggleHtml(opts.layers) : "") + (opts.weather ? weatherStripHtml(opts.weather) : "");
-  const flags: CreditFlags = { practice: opts.practice, scenario: opts.scenario, desktop: opts.desktop };
-  return html.replace(OLD_CREDIT, () => overlays + `<div class="map-legal">${mapCreditHtml("nav", flags, opts.mapAttribution)}</div>`);
 }
 
 // The arrow shapes the route UI can draw.
@@ -126,7 +111,6 @@ function maneuverIcon(kind: ManeuverKind, color = "#ffffff"): string {
 // Compass icon for the heading-up button.
 const COMPASS_ICON = `<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 L16 13 L12 11 L8 13 Z" fill="#c1121f"/><path d="M12 22 L8 11 L12 13 L16 11 Z" fill="#0b2c4b"/></svg>`;
 
-const METERS_PER_MILE = 1609.344;
 
 /** Route totals go through the one unit-aware formatter. */
 function formatMilesLabelLocal(milesValue: number): string {
@@ -276,15 +260,14 @@ export function routeHasSteps(r: RouteView): boolean {
 }
 
 // The Directions view: destination block (with walk time, tags and the Change link), then the
-// remaining steps. `detailsHref` is accepted but not used.
-function directionsViewHtml(r: RouteView, opts: NavScreenOpts, detailsHref: string): string {
+// remaining steps.
+function directionsViewHtml(r: RouteView, opts: NavScreenOpts): string {
   const walk = r.walkMinutes > 0 ? `${esc(t("walk"))} ${esc(String(r.walkMinutes))} min · ${esc(formatMilesLabelLocal(r.walkMiles))}` : "";
   const change = opts.canChange
     ? `<a class="dir-change" data-dest-change href="#/choose${esc(
         scenarioQueryLocal(opts.scenario ?? "safe", Boolean(opts.practice), { from: "nav" }),
       )}" aria-label="${esc(`${tabsCopy.change}. ${tabsCopy.changeDestination}`)}">${esc(tabsCopy.change)}</a>`
     : "";
-  void detailsHref;
   return `<section class="dir-view" data-dir-view aria-label="${esc(tabsCopy.viewDirections)}"><div class="dir-dest" data-dir-dest><span class="dir-dest-ico" aria-hidden="true">${icon(
     "pin",
     26,
@@ -349,8 +332,7 @@ function routeMapControlsHtml(): string {
   return `<div class="route-map-buttons"><p class="route-compass-prompt" data-compass-prompt hidden>${esc(navCopy.compassPrompt)}</p><button type="button" class="mapbtn" data-recenter hidden aria-label="${esc(navCopy.recenter)}">${icon("pin")}</button><button type="button" class="mapbtn" data-compass-toggle hidden aria-pressed="false" aria-label="${esc(navCopy.compass)}">${COMPASS_ICON}</button></div>`;
 }
 
-// Layout, top to bottom: practice bar, optional demo-location line (test builds only), the
-// turn card, then the map area with the Map | Directions switch, no-route chip and
+// Layout, top to bottom: practice bar, turn card, then the map area with the Map | Directions switch, no-route chip and
 // outside-area notice, and a bottom slot. The bottom slot is the start card (disclaimer and
 // "Got it") while it is open and the route is not arrived, otherwise the "I've arrived"
 // button, with the Details link before it unless the route is arrived.
@@ -359,11 +341,12 @@ function routeMapControlsHtml(): string {
 export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOpts = {}): string {
   const status = frame.frame ? STATUS_BAR : "";
   const indicator = frame.frame ? HOME_INDICATOR : "";
-  const practice = opts.practice ? PRACTICE_BANNER : "";
+  const practiceActive = testToolsEnabled() && Boolean(opts.practice);
+  const practice = practiceActive ? PRACTICE_BANNER : "";
   const dest = esc(r.destinationName);
   const card = instructionCardFor(r);
   const arrived = card.state === "arrived";
-  const flags: CreditFlags = { practice: opts.practice, scenario: opts.scenario, desktop: opts.desktop };
+  const flags: CreditFlags = { practice: practiceActive, scenario: opts.scenario, desktop: opts.desktop };
   const guideLine =
     SHOW_DEFAULT_VIEW_GUIDE_LINE && !arrived
       ? `<p class="route-guide-line" data-default-guide-line>${esc(navCopy.defaultViewGuideLine)}</p>`
@@ -376,9 +359,7 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
   const noRoute = card.state === "no-route";
   const collapsed = opts.noRouteCollapsed ?? isNoRouteCollapsed();
   const alertActive = Boolean(opts.alertActive);
-  const demoAllowed = testToolsEnabled()
-    && (opts.testTools ?? true) && Boolean(opts.practice) && !alertActive;
-  const demoOn = demoAllowed && (opts.demoLocation ?? isDemoLocation());
+  const demoAllowed = practiceActive && Boolean(opts.testTools) && !alertActive;
   const bottomSlot = startCard
     ? `<section class="nav-start-card" data-start-card aria-label="${esc(t("gotIt"))}"><p class="nsc-text" data-nav-disclaimer>${esc(
         navCopy.directionsDisclaimer,
@@ -393,9 +374,9 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
 
   return `<div class="phone nav route-view" id="stage" data-route-state="${card.state}" data-nav-view="${view}" data-start-card-open="${startCard ? "1" : "0"}" data-no-route-collapsed="${
     noRoute && collapsed ? "1" : "0"
-  }" data-outside-area="0">${status}${practice}${demoAllowed && opts.testTools === undefined ? demoLineHtml(demoOn) : ""}<div class="instr-slot" data-instr-slot><a class="instr-card${card.state === "navigating" ? "" : " msg"}" data-instr-card data-details-link href="${esc(detailsHref)}" aria-label="${esc(instructionCardLabel(card))}">${instructionCardContentHtml(card)}</a><div class="sr-only" aria-live="polite" data-nav-live>${esc(card.spoken)}</div>${
+  }" data-outside-area="0">${status}${practice}<div class="instr-slot" data-instr-slot><a class="instr-card${card.state === "navigating" ? "" : " msg"}" data-instr-card data-details-link href="${esc(detailsHref)}" aria-label="${esc(instructionCardLabel(card))}">${instructionCardContentHtml(card)}</a><div class="sr-only" aria-live="polite" data-nav-live>${esc(card.spoken)}</div>${
     noRoute ? noRouteDismissHtml() : ""
-  }</div><div class="map-wrap route-map">${hasSteps ? viewSwitchHtml(view) : ""}${noRoute ? noRouteChipHtml(collapsed, alertActive) : ""}${outsideAreaNoticeHtml(r.placeName, demoAllowed)}<div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml(false, opts.zoneSemantics)}${routeMapControlsHtml()}<div class="map-legal route-credit">${mapCreditHtml("nav", flags, t("osmCredit"))}</div>${hasSteps ? directionsViewHtml(r, opts, detailsHref) : ""}${toastHtml(opts.toast)}</div>${guideLine}${bottomSlot}${indicator}</div>`;
+  }</div><div class="map-wrap route-map">${hasSteps ? viewSwitchHtml(view) : ""}${noRoute ? noRouteChipHtml(collapsed, alertActive) : ""}${outsideAreaNoticeHtml(r.placeName, demoAllowed)}<div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml(false, opts.zoneSemantics)}${routeMapControlsHtml()}<div class="map-legal route-credit">${mapCreditHtml("nav", flags, t("osmCredit"))}</div>${hasSteps ? directionsViewHtml(r, opts) : ""}${toastHtml(opts.toast)}</div>${guideLine}${bottomSlot}${indicator}</div>`;
 }
 
 // Desktop layout is the same data in a wide frame: next turn, walk minutes, "I've arrived",
@@ -404,10 +385,14 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
 export function navDesktopScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOpts = {}): string {
   const d = detailsText(r);
   const pill = frame.mockPill ? `<span class="pill mock-light">${t("mockupExampleData")}</span>` : "";
-  const practice = opts.practice ? PRACTICE_BANNER : "";
+  const practiceActive = testToolsEnabled() && Boolean(opts.practice);
+  const practice = practiceActive ? PRACTICE_BANNER : "";
   const dest = esc(r.destinationName);
   const trail = r.usesTrail ? t("usesTrail") : "";
-  return withMapOverlays(`<div class="desktop" id="stage" data-nav-route>${practice}<header class="desk-header desk-header-bar"><img class="logo" src="${asset(
+  const flags: CreditFlags = { practice: practiceActive, scenario: opts.scenario, desktop: opts.desktop };
+  const overlays = (opts.layers ? layerToggleHtml(opts.layers) : "") + (opts.weather ? weatherStripHtml(opts.weather) : "");
+  const credit = mapCreditHtml("nav", flags, opts.mapAttribution?.trim() || t("osmCredit"));
+  return `<div class="desktop" id="stage" data-nav-route>${practice}<header class="desk-header desk-header-bar"><img class="logo" src="${asset(
     "img/evac-icon-c.png",
   )}" alt="" width="36" height="36" /><div class="wordmark">${t("appName")}</div><div class="dest">${t("toPrefix")}${dest} · ${esc(
     r.placeName,
@@ -415,11 +400,11 @@ export function navDesktopScreen(r: RouteView, frame: FrameOpts, opts: NavScreen
     r.nextStep.instruction,
   )}</div></div><div class="mins">${esc(String(r.walkMinutes))} min ${t("walk").toLowerCase()}</div><button type="button" class="btn safe" data-arrived>${CHECK(
     20,
-  )} ${t("imSafe")}</button></div><div class="desk-map-full">${outsideAreaNoticeHtml(r.placeName, false)}<div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml(false, opts.zoneSemantics)}${routeMapControlsHtml()}<div class="map-credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a></div><div class="desk-details"><div class="acc acc-route"><button class="acc-row" type="button" aria-expanded="false"><div class="icon-bubble warn">${icon(
+  )} ${t("imSafe")}</button></div><div class="desk-map-full">${outsideAreaNoticeHtml(r.placeName, false)}<div class="evac-map" data-map role="region" aria-label="${t("mapAriaPrefix")}${dest}"></div><button type="button" class="danger-zone-toggle" data-danger-zone-toggle aria-pressed="false" aria-label="${esc(t("showDangerZone"))}" title="${esc(t("showDangerZone"))}">${dangerZoneToggleInner(false)}</button>${dangerZoneLegendHtml(false, opts.zoneSemantics)}${routeMapControlsHtml()}${overlays}<div class="map-legal">${credit}</div><div class="desk-details"><div class="acc acc-route"><button class="acc-row" type="button" aria-expanded="false"><div class="icon-bubble warn">${icon(
     "warning",
   )}</div><span class="label">${t("routeDetails")}</span>${icon(
     "chevron",
   )}</button><div class="acc-panel"><p>Walk ${esc(String(r.walkMinutes))} min · ${esc(formatMilesLabel(r.walkMiles))}${esc(
     trail,
-  )}. Drive ${esc(String(r.driveMinutes))} min · ${esc(formatMilesLabel(r.driveMiles))}.</p>${d.b ? `<p>${esc(d.b)}</p>` : ""}</div></div></div></div></div>`, opts);
+  )}. Drive ${esc(String(r.driveMinutes))} min · ${esc(formatMilesLabel(r.driveMiles))}.</p>${d.b ? `<p>${esc(d.b)}</p>` : ""}</div></div></div></div></div>`;
 }

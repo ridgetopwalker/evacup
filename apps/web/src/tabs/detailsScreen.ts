@@ -1,3 +1,4 @@
+import { METERS_PER_MILE } from "../ui/units";
 import { esc } from "../ui/html";
 import { icon } from "../ui/icons";
 import { t } from "../i18n/en";
@@ -11,8 +12,6 @@ import { unitsOptionsHtml } from "./moreTab";
 import { scenarioQuery } from "./shellChrome";
 import { tabsCopy } from "./tabsCopy";
 import { isOfficialAlert, type AlertState } from "./alertState";
-
-const METERS_PER_MILE = 1609.344;
 
 // Inputs for the Details screen: the scenario and practice flag (kept in links), the layer
 // and weather views, the alert state, and whether the Stop confirmation is open.

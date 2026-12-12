@@ -28,7 +28,7 @@ import {
   setPendingChange,
   takeDestToast,
 } from "./tabs/destination";
-import { chooserScreen, confirmPick, type ChooserRow } from "./tabs/destinationUi";
+import { ALERT_START_EVENT, chooserScreen, confirmPick, type ChooserRow } from "./tabs/destinationUi";
 import { fillTemplate, tabsCopy } from "./tabs/tabsCopy";
 import { getNavView } from "./tabs/navSession";
 import type { NavToast } from "./screens/nav";
@@ -65,7 +65,7 @@ import { endNavSession, ensureNavSession, isNavActive, isStartCardOpen, startNav
 import { chromeBarsHtml, fitTabLabels, officialAlertBannerHtml, scenarioQuery, testBannerFlowHtml } from "./tabs/shellChrome";
 import { backHeaderHtml, bindTabsInteractions, loadAlertState, maybeCloseStartCardByDistance, previousTabHref, type ChromeSpec } from "./tabs/appTabs";
 import { bindNavNoticeControls, isOutsidePackBounds, reexpandNoRoute, setNoRouteCollapsed, syncNoRouteControls, updateOutsideNotice } from "./nav/navNotices";
-import { isOfficialAlert, isTsunamiAlert } from "./tabs/alertState";
+import { isCurrentOfficialAlert, isOfficialAlert, isTsunamiAlert } from "./tabs/alertState";
 
 const DESKTOP_MIN_WIDTH = 900;
 
@@ -293,6 +293,10 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
   let destroyed = false;
   let tabsCleanup: (() => void) | null = null;
   let disposeDestinationDialog: (() => void) | undefined;
+  let destinationDialogRoute: ParsedRoute | undefined;
+  let displayedRoute: ParsedRoute | undefined;
+  let hadActiveAlert: boolean | undefined;
+  let currentWarning = false;
   let packBounds: readonly [number, number, number, number] | undefined;
   /** Active route view held for the current navigation trip (including GPS-start reroutes). */
   let activeRoute: RouteView | null = null;
@@ -923,6 +927,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
   function clearDestinationDialog() {
     disposeDestinationDialog?.();
     disposeDestinationDialog = undefined;
+    destinationDialogRoute = undefined;
   }
 
   function pickDestination(
@@ -932,6 +937,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
   ) {
     if (root.querySelector("[data-risk-scrim], [data-hazard-scrim]")) return;
     disposeDestinationDialog = confirmPick(root, point, context, commit);
+    destinationDialogRoute = disposeDestinationDialog ? displayedRoute : undefined;
   }
 
   /** The one Map screen: area view, evacuation points, optional focus and the point card. */
@@ -968,10 +974,11 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
       if (!p) return;
       pickDestination(p, { alertActive: ctx.alertActive, nearestId: ctx.nearestId, currentId: getChosenId() ?? ctx.nearestId }, (usedHistory) => {
         setChosenId(p.id);
+        const scenario = displayedRoute?.scenario ?? ctx.scenario;
         navigateHash(
-          ctx.warning
-            ? `#/nav${scenarioQuery(ctx.scenario, ctx.practice, { start: "1" })}`
-            : `#/start${scenarioQuery(ctx.scenario, ctx.practice)}`,
+          currentWarning
+            ? `#/nav${scenarioQuery(scenario, ctx.practice, { start: "1" })}`
+            : `#/start${scenarioQuery(scenario, ctx.practice)}`,
           usedHistory,
         );
       });
@@ -1037,7 +1044,6 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
 
   async function render(): Promise<void> {
     if (destroyed) return;
-    clearDestinationDialog();
     const seq = ++renderSeq;
     let route = parseRoute(location.hash, location.search);
     if ((pendingCoreSwap || pendingActiveAreaRemoval) && !isNavigationBusyFor(route)) {
@@ -1079,8 +1085,8 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
     }
     if (import.meta.env.VITE_TEST_TOOLS === "1" && currentRoute?.name !== route.name) tools?.screenChanged();
     currentRoute = route;
-    const practice = route.practice;
     const testBuild = testToolsEnabled();
+    const practice = route.practice && (route.name !== "nav" || testBuild);
     const scenario: ScenarioId = testBuild && (route.name === "go" || route.name === "go-now" || route.name === "stay")
       ? route.name : route.scenario;
     // The existing go-now Practice link selects the exercise fixture. Other
@@ -1122,6 +1128,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
       interruptedDemo = tools.active() && official;
       tools.reconcile(practice || route.name === "practice", official);
     }
+    const demoToolsEnabled = import.meta.env.VITE_TEST_TOOLS === "1" && testBuild && Boolean(tools);
     const shouldAutoDetectArea = redirectedToArea && !deletedAreaNotice && !tools?.active() && !browseOutside && !pendingAutoDownload;
     const willQuietRead = (area.selected() && ["home", "go", "go-now", "stay", "no-data", "map"].includes(route.name)
       && quietHash !== location.hash && !tools?.active() && !browseOutside) || shouldAutoDetectArea;
@@ -1407,8 +1414,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
           startCard: isStartCardOpen(),
           detailsHref: `#/details${scenarioQuery(route.scenario, practice)}`,
           alertActive: isOfficialAlert(alert.kind),
-          demoLocation: tools?.active() ?? false,
-          testTools: Boolean(tools),
+          testTools: demoToolsEnabled,
           zoneSemantics: navSemantics,
         };
         html = desktop ? navDesktopScreen(routeView, frame, navOpts) : navPhoneScreen(routeView, frame, navOpts);
@@ -1543,7 +1549,25 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
         return;
     }
     if (seq !== renderSeq || destroyed) return;
-    clearDestinationDialog();
+    const observedAlert = reconciledAlert ?? alert;
+    // The current adapter exposes official alert scenarios only through test builds.
+    const activeAlert = testBuild && isCurrentOfficialAlert(observedAlert);
+    currentWarning = observedAlert.kind === "warning";
+    const warningStarted = hadActiveAlert === false && activeAlert && currentWarning
+      && !arrivalApplies(loadArrival(), observedAlert);
+    if (observedAlert.fresh || hadActiveAlert === undefined) hadActiveAlert = activeAlert;
+    const samePick = destinationDialogRoute?.name === route.name && destinationDialogRoute.from === route.from
+      && destinationDialogRoute.focus === route.focus && destinationDialogRoute.practice === route.practice;
+    if (!samePick) clearDestinationDialog();
+    displayedRoute = route;
+    const hashBeforeAlert = location.hash;
+    if (warningStarted) document.dispatchEvent(new Event(ALERT_START_EVENT));
+    if (seq !== renderSeq || destroyed || location.hash !== hashBeforeAlert) return;
+    // A collapsed hazard check keeps its existing controls and history entry across the redraw.
+    const hazardCheck = samePick && warningStarted
+      ? root.querySelector<HTMLElement>("[data-hazard-scrim]") : null;
+    const hazardFocus = hazardCheck?.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
+    if (!hazardCheck) clearDestinationDialog();
     clearMap();
     downloadManager?.destroy();
     downloadManager = null;
@@ -1561,8 +1585,12 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
     const officialBanner = route.name === "start"
       ? ""
       : officialAlertBannerHtml(alertState, route.scenario, practice, { compact: route.name === "nav" || route.name === "details" });
-    root.innerHTML = testBannerFlowHtml(showBanner) + (import.meta.env.VITE_TEST_TOOLS === "1" && tools ? '<div data-practice-demo></div>' : "") + officialBanner + html
+    root.innerHTML = testBannerFlowHtml(showBanner) + (demoToolsEnabled ? '<div data-practice-demo></div>' : "") + officialBanner + html
       + '<div class="sr-only" role="status" aria-live="polite" data-area-suggestion-status></div>';
+    if (hazardCheck) {
+      root.append(hazardCheck);
+      hazardFocus?.focus();
+    }
     if (isHomeRoute && opts?.getDownloadedAssemblyPoints) {
       const applyBanner = (downloadedLocations: readonly DownloadedAreaLocationInfo[]) => {
         if (seq !== renderSeq || destroyed) return;
@@ -1668,7 +1696,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
     };
     let alertToastPending = false;
     refreshToolsUi = () => {
-      if (import.meta.env.VITE_TEST_TOOLS !== "1" || !tools) return;
+      if (import.meta.env.VITE_TEST_TOOLS !== "1" || !demoToolsEnabled || !tools) return;
       setHtml("[data-practice-demo]", tools.demoLine());
       setText("[data-drive-stopped]", tools.stoppedToast());
       const alertToast = root.querySelector<HTMLElement>("[data-drive-alert]");
@@ -1786,18 +1814,20 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
           const p = c.points.find((x) => x.id === btn.dataset.chooseId);
           if (!p) return;
           pickDestination(p, { alertActive: c.alertActive, nearestId: c.nearestId, currentId: c.activeId }, (usedHistory) => {
+            const scenario = displayedRoute?.scenario ?? c.scenario;
             if (c.from === "start") {
               setChosenId(p.id);
-              navigateHash(`#/start${scenarioQuery(c.scenario, c.practice)}`, usedHistory);
+              navigateHash(currentWarning ? `#/nav${scenarioQuery(scenario, c.practice, { start: "1" })}`
+                : `#/start${scenarioQuery(scenario, c.practice)}`, usedHistory);
             } else {
               // During the trip: pick reroutes at once, no stop and no restart. Same point = just go back.
               if (p.id !== c.activeId) setPendingChange(p.id);
-              navigateHash(`#/nav${scenarioQuery(c.scenario, c.practice)}`, usedHistory);
+              navigateHash(`#/nav${scenarioQuery(scenario, c.practice)}`, usedHistory);
             }
           });
         });
       });
-      root.querySelector<HTMLElement>(`[data-choose-id="${c.activeId ?? ""}"]`)?.focus?.();
+      if (!hazardCheck) root.querySelector<HTMLElement>(`[data-choose-id="${c.activeId ?? ""}"]`)?.focus?.();
     }
     const screenMapEl = root.querySelector<HTMLElement>("[data-map-screen]");
     if (screenMapEl) {

@@ -1,3 +1,4 @@
+import { METERS_PER_MILE } from "../ui/units";
 import type { GeoJSONSource } from "maplibre-gl";
 import "./practiceTools.css";
 import type { EvacCoreAdapter, LngLat } from "../adapter/types";
@@ -153,7 +154,7 @@ export function createPracticeTools(o: {
   function progressText(): string {
     if (!drive) return "";
     const { meters, total } = drive.progress();
-    const unit = metric() ? 1000 : 1609.344;
+    const unit = metric() ? 1000 : METERS_PER_MILE;
     const text = fillTemplate(c.C56, { done: (meters / unit).toFixed(1), total: (total / unit).toFixed(1) });
     const distance = metric() ? text.replace(/ mi$/, " km") : text;
     return drive.status() === "running" ? distance + " · " + speedLabels()[DRIVE_SPEEDS.indexOf(speed)] : distance;

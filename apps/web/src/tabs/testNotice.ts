@@ -4,14 +4,15 @@ import { isOfficialAlert, type AlertKind } from "./alertState";
 /**
  * "Show test-build notice" switch (Lawyer L5, private Sean-only test).
  * Stored per device in localStorage `evacup.showTestNotice`; absent = On.
- * The switch exists only when the private-test build flag is on
- * (`VITE_ALLOW_HIDE_TEST_NOTICE=1`). Shared builds always show the banner.
+ * The switch is available in local development with the private test flag.
+ * Shared builds always show the banner.
  */
 export const TEST_NOTICE_PREF_KEY = "evacup.showTestNotice";
 
-/** True when this build was made with the "allow hiding" flag (`VITE_ALLOW_HIDE_TEST_NOTICE` is "1" or "true"). */
-export function allowHideTestNotice(env: Record<string, unknown> = import.meta.env as unknown as Record<string, unknown>): boolean {
-  return env.VITE_ALLOW_HIDE_TEST_NOTICE === "1" || env.VITE_ALLOW_HIDE_TEST_NOTICE === "true";
+/** A local development server can opt in with `VITE_ALLOW_HIDE_TEST_NOTICE`. */
+export function allowHideTestNotice(): boolean {
+  const flag = import.meta.env.VITE_ALLOW_HIDE_TEST_NOTICE;
+  return import.meta.env.DEV && (flag === "1" || flag === "true");
 }
 
 /** The saved switch value. Anything except "0" (including nothing saved) means the notice is shown. */

@@ -6,6 +6,7 @@
  *   "Got it" or after 50 m along the route. Never on a timer.
  */
 import { clearChosen } from "./destination";
+import { sessionStore } from "../adapter/storage";
 
 // sessionStorage keys: whether directions are running, whether the start card is open, the
 // along-route distance when the trip began, and the Map / Directions choice.
@@ -16,32 +17,7 @@ const NAV_VIEW_KEY = "evacup.nav.view.v1";
 
 export const START_CARD_CLOSE_M = 50;
 
-// sessionStorage, or null when it is missing or blocked. Every helper below is best effort:
-// a storage error is swallowed and the flag then reads as unset.
-function ss(): Storage | null {
-  try {
-    return globalThis.sessionStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function get(key: string): string | null {
-  try {
-    return ss()?.getItem(key) ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function set(key: string, value: string | null): void {
-  try {
-    if (value === null) ss()?.removeItem(key);
-    else ss()?.setItem(key, value);
-  } catch {
-    /* storage blocked: session flags are best effort */
-  }
-}
+const { get, set } = sessionStore;
 
 /** True while a navigation session is recorded for this browser tab. */
 export function isNavActive(): boolean {
@@ -81,9 +57,9 @@ export function ensureNavSession(): void {
   if (!isNavActive()) startNavSession();
 }
 
-/** The start card counts as open unless it was explicitly closed, so it is also "open" when no session exists. */
+/** The card starts open on each trip and can stay closed for the rest of that trip. */
 export function isStartCardOpen(): boolean {
-  return get(START_CARD_KEY) !== "closed";
+  return isNavActive() && get(START_CARD_KEY) !== "closed";
 }
 
 /** Record that the start card was closed (by "Got it" or by moving far enough along the route). */

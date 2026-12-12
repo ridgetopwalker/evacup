@@ -82,6 +82,31 @@ afterEach(async () => {
 });
 
 describe("WWD-42 compass in the app during Simulate drive", () => {
+  it("gates navigation Practice and demo markup with the app's test tools", async () => {
+    vi.stubEnv("MODE", "production");
+    const hash = "#/nav?scenario=safe&practice=1";
+    for (const enabled of [true, false]) {
+      vi.stubEnv("VITE_TEST_TOOLS", enabled ? "1" : "0");
+      geoStub("granted", course[0]!);
+      mountApp();
+      await go(hash);
+      expect(Boolean(root.querySelector("[data-use-demo-location]"))).toBe(enabled);
+      expect(Boolean(root.querySelector("[data-practice-demo]"))).toBe(enabled);
+      expect(root.querySelector("#stage")?.textContent?.includes("PRACTICE")).toBe(enabled);
+      if (enabled) {
+        click("[data-use-demo-location]");
+        expect(root.querySelectorAll("[data-demo-line]")).toHaveLength(1);
+        await app?.render();
+        const line = root.querySelector<HTMLElement>("[data-practice-demo] [data-demo-line]");
+        expect(line?.textContent).toBe("Demo location. This is not where you are.");
+        expect(line?.hidden).toBe(false);
+      }
+      app?.destroy();
+      app = undefined;
+      root.remove();
+    }
+  });
+
   it("turns heading up on the simulated course without orientation, and Stop returns to north up", async () => {
     vi.stubEnv("VITE_TEST_TOOLS", "1");
     const requestPermission = vi.fn(async () => "granted");

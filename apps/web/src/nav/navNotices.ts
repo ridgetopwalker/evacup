@@ -221,8 +221,6 @@ export function bindNavNoticeControls(root: HTMLElement, o: { onDemoLocation?: (
       const notice = root.querySelector<HTMLElement>("[data-outside-notice]");
       if (notice) notice.hidden = true;
       view?.setAttribute("data-outside-area", "0");
-      const line = root.querySelector<HTMLElement>("[data-demo-line]");
-      if (line) line.hidden = false;
       o.onDemoLocation?.();
     }
   };

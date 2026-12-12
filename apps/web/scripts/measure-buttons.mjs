@@ -2,7 +2,7 @@
 // Usage: node scripts/measure-buttons.mjs [base-url]   (default http://127.0.0.1:4179/, a running preview server)
 // It opens the main screens in a 430x900 phone-sized window with the screenshot frame on,
 // reads each element's rendered height, and compares it with the design value: an exact
-// height ("want") or a minimum tap size of 44 px ("wantMin"). It also expands the STAY
+// height ("want") or a minimum tap size of 44 px ("wantMin"). It also expands the guidance
 // rows and checks that the last panel can be scrolled to and is not cut off. It exits 1
 // on any mismatch. The expected heights are hard-coded here, so they need updating when the design changes.
 import { chromium } from "playwright";
@@ -13,7 +13,11 @@ const page = await browser.newPage({ viewport: { width: 430, height: 900 }, devi
 
 // Open one screen by its hash route and wait for the fonts and the phone container.
 async function goto(hash) {
-  await page.goto(`${base}?frame=1${hash}`, { waitUntil: "load", timeout: 30000 });
+  const url = new URL(base);
+  url.searchParams.set("frame", "1");
+  url.searchParams.set("measurement", hash.slice(2));
+  url.hash = hash;
+  await page.goto(url.href, { waitUntil: "load", timeout: 30000 });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForSelector("#stage", { timeout: 15000 });
 }
@@ -27,13 +31,9 @@ async function height(sel) {
 }
 
 const results = [];
-await goto("#/go");
-// After d0ec1f1, a distant warning with a time window is GO_NOW, so #/go follows core and uses the tall GO NOW button.
-results.push({ name: "#/go follows core GO NOW", sel: "a.btn.go", want: 150, got: await height("a.btn.go") });
-results.push({ name: "GO NOW row (What to take)", sel: ".acc-row", want: 128, got: await height(".acc-row") });
-
 await goto("#/go-now");
 results.push({ name: "GO NOW button", sel: "a.btn.go", want: 150, got: await height("a.btn.go") });
+results.push({ name: "GO NOW row (What to take)", sel: ".acc-row", want: 128, got: await height(".acc-row") });
 
 await goto("#/alert");
 results.push({ name: "official alert button", sel: "a.link-out-tall", want: 128, got: await height("a.link-out-tall") });
@@ -57,9 +57,10 @@ results.push({ name: "distant GO NOW", sel: "a.btn.go", want: 150, got: await he
 
 await goto("#/nav");
 await page.waitForSelector("[data-map]", { timeout: 15000 }).catch(() => {});
-// Note: this selector asks for an <a> element, but the nav screen draws the "I've arrived"
-// button as a <button> (see screens/nav.ts), so this check finds nothing and reports a mismatch.
-results.push({ name: "I'm safe", sel: "a.btn.safe", want: 56, got: await height("a.btn.safe") });
+await page.evaluate(() => document.querySelector("[data-start-card-gotit]")?.click());
+const arrivedButton = "button[data-arrived]";
+await page.waitForSelector(arrivedButton, { timeout: 15000 }).catch(() => {});
+results.push({ name: "arrived button", sel: arrivedButton, want: 64, got: await height(arrivedButton) });
 const osm = await page.evaluate(() => {
   const el = document.querySelector("[data-map-credit]");
   if (!el) return null;
@@ -68,34 +69,41 @@ const osm = await page.evaluate(() => {
 });
 results.push({ name: "map OSM About mark", sel: "[data-map-credit]", wantMin: 44, got: osm?.h ?? null, width: osm?.w ?? null });
 
-// The page-side function returns `ok` when the body can scroll and the last panel is not cut off.
-// Overflow: expand stay rows and check the last panel isn't clipped by .body
-await goto("#/stay");
+// Expand the Warning guidance rows and check that scrolling can reveal the whole last panel.
+await goto("#/go-now");
 await page.evaluate(() => {
   document.querySelectorAll(".acc-row").forEach((btn) => btn.click());
 });
 await page.waitForTimeout(200);
 const overflow = await page.evaluate(() => {
   const body = document.querySelector(".phone .body");
-  const panels = [...document.querySelectorAll(".acc.open .acc-panel")];
-  if (!body || !panels.length) return { ok: false, reason: "missing body or open panels" };
+  const panels = body?.querySelectorAll(".acc.open .acc-panel");
+  const last = panels?.[panels.length - 1];
+  if (!body || !last) return { ok: false, reason: "missing body or open panels" };
   const br = body.getBoundingClientRect();
-  const last = panels.at(-1).getBoundingClientRect();
+  const bodyTop = br.top + body.clientTop;
+  const bodyBottom = bodyTop + body.clientHeight;
   const style = getComputedStyle(body);
   const canScroll = body.scrollHeight > body.clientHeight + 1 && (style.overflowY === "auto" || style.overflowY === "scroll");
-  const clipped = last.bottom > br.bottom + 1 && body.scrollHeight <= body.clientHeight + 1;
+  body.scrollTop = 0;
+  const lastTop = last.getBoundingClientRect().top;
+  body.scrollTop = body.scrollHeight;
+  const lastBottom = last.getBoundingClientRect().bottom;
+  const clipped = lastTop < bodyTop - 1 || lastBottom > bodyBottom + 1;
   return {
     ok: canScroll && !clipped,
     overflowY: style.overflowY,
     scrollHeight: body.scrollHeight,
     clientHeight: body.clientHeight,
-    lastBottom: last.bottom,
-    bodyBottom: br.bottom,
+    lastTop,
+    bodyTop,
+    lastBottom,
+    bodyBottom,
     canScroll,
     clipped,
   };
 });
-results.push({ name: "stay expanded overflow", want: "scrollable, not clipped", got: overflow });
+results.push({ name: "expanded guidance overflow", want: "scrollable, not clipped", got: overflow });
 
 await browser.close();
 const badExact = results.filter((r) => typeof r.want === "number" && r.got !== r.want);

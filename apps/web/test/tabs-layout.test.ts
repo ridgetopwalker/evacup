@@ -1,5 +1,5 @@
 import { seedStoredArea } from "./area-setup";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockAdapter } from "../src/adapter/mockAdapter";
 import { memoryStore } from "../src/adapter/storage";
 import { createApp } from "../src/app";
@@ -7,7 +7,7 @@ import { navCopy } from "../src/nav/navCopy";
 import { tabsCopy } from "../src/tabs/tabsCopy";
 import { alertKindFor, buildAlertState } from "../src/tabs/alertState";
 import { arrivalApplies } from "../src/tabs/arrival";
-import { bannerVisible } from "../src/tabs/testNotice";
+import { bannerVisible, saveShowTestNotice } from "../src/tabs/testNotice";
 import { movedPastStartCard, START_CARD_CLOSE_M, startNavSession } from "../src/tabs/navSession";
 import { detailsScreen } from "../src/tabs/detailsScreen";
 
@@ -33,6 +33,8 @@ beforeEach(() => {
   seedStoredArea();
   sessionStorage.clear();
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("AC1/AC3 tabs and bars", () => {
   it("shows five tabs Home, Map, GO NOW, Points, More with aria-current on the active tab, never on GO NOW", async () => {
@@ -300,6 +302,23 @@ describe("AC9 arrival on Home (Lawyer 2:17 a)", () => {
 });
 
 describe("AC10 test-build notice switch (Lawyer L5)", () => {
+  it.each(["1", "true"])("keeps the notice in shared builds and honors the %s flag in local development", async (flag) => {
+    saveShowTestNotice(false);
+    vi.stubEnv("VITE_ALLOW_HIDE_TEST_NOTICE", flag);
+    for (const dev of [false, true]) {
+      vi.stubEnv("DEV", dev);
+      const { root, app } = await renderAt("#/more");
+      try {
+        expect(Boolean(root.querySelector("[data-notice-toggle]"))).toBe(dev);
+        expect(root.querySelector("[data-test-banner]")?.outerHTML).toBe(dev ? undefined :
+          '<div class="test-build-banner" role="status" data-test-banner="">Test build. Not for real emergency use. Follow official instructions.</div>');
+      } finally {
+        app.destroy();
+        root.remove();
+      }
+    }
+  });
+
   it("is forced on during official alerts, the start screen and the nav start card", () => {
     const off = { allowHide: true, showPref: false };
     expect(bannerVisible({ alertKind: "none-fresh" }, off)).toBe(false);

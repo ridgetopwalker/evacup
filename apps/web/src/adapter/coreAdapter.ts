@@ -1,3 +1,4 @@
+import { METERS_PER_MILE } from "../ui/units";
 import type { AreaNames } from "@evacup/core";
 import { isOutsidePackBounds } from "../nav/navNotices";
 import {
@@ -34,7 +35,7 @@ import {
 import { centerOfBounds, packViewBounds, type PackBounds } from "./packGeo";
 import { packSizePaths } from "./packAssets";
 import { testToolsEnabled } from "../testing/testBuild";
-import { formatPtAsOf } from "../ui/time";
+import { formatLocalTimeAndDate } from "../ui/time";
 import { parseCustomPoints } from "./customPoints";
 import { decisionTemplate } from "./decisionTemplates";
 import { officialPointLinesFor, type OfficialPointLines } from "./pointSourceLines";
@@ -71,8 +72,6 @@ function unionAreas(geoms: readonly AreaGeometry[]): AreaGeometry | undefined {
 const POINTS_KEY = "evacup.points.custom.v1";
 const AUTO_DL_KEY = "evacup.settings.autoDownload.v1";
 const MAPS_SAVED_KEY = "evacup.maps.saved.v1";
-
-const METERS_PER_MILE = 1609.344;
 
 export interface CoreAdapterOptions {
   pack: PackSource;
@@ -434,8 +433,10 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     const info = alert.info.find((i) => !i.language || i.language.toLowerCase().startsWith("en")) ?? alert.info[0];
     if (!info) return undefined;
     const text: OfficialAlertText = {
+      id: alert.id,
       sourceLabel: officialSourceLabel(alert),
-      asOfText: `${t("asOf")} ${formatPtAsOf(alert.sent)}`,
+      asOfText: `${t("asOf")} ${formatLocalTimeAndDate(alert.sent)}`,
+      expiresAt: info.expires,
       practice: alert.status === "Exercise" || alert.status === "Test",
     };
     if (info.event) text.event = info.event;
@@ -451,7 +452,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
   }
 
   function issuedTextFor(alert: CapAlert | undefined): string {
-    return alert ? `${t("issuedPrefix")}${formatPtAsOf(alert.sent)}.` : t("lastUpdateUnknown");
+    return alert ? `${t("issuedPrefix")}${formatLocalTimeAndDate(alert.sent)}.` : t("lastUpdateUnknown");
   }
 
   function hazardTextFor(alert: CapAlert | undefined, region: string): string {

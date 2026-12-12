@@ -380,10 +380,14 @@ export interface EvacCoreAdapter {
 
 /** Official alert text, verbatim from the parsed CAP alert (never paraphrased). */
 export interface OfficialAlertText {
+  /** The CAP message identifier, when available. */
+  id?: string;
   /** e.g. "National Tsunami Warning Center alert:" */
   sourceLabel: string;
-  /** "As of" time in local time (PT), from the CAP sent time. */
+  /** "As of" time in the device's time zone, from the CAP sent time. */
   asOfText: string;
+  /** The CAP info expiration time, when provided. */
+  expiresAt?: string;
   headline?: string;
   description?: string;
   instruction?: string;

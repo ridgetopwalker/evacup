@@ -1,3 +1,4 @@
+import { METERS_PER_MILE } from "../ui/units";
 import type { RouteView } from "../adapter/types";
 import { directionRowsHtml, instructionCardContentHtml, instructionCardFor, instructionCardLabel, routeHasSteps, toastHtml, type InstructionCard, type NavToast } from "../screens/nav";
 import { formatDistance, type NavProgress } from "./navProgress";
@@ -7,10 +8,6 @@ import { tabsCopy } from "../tabs/tabsCopy";
 import { t } from "../i18n/en";
 import { esc } from "../ui/html";
 import { icon } from "../ui/icons";
-
-// Metres in one mile. The same number is also declared separately in coreAdapter.ts,
-// navProgress.ts, detailsScreen.ts and screens/nav.ts.
-const METERS_PER_MILE = 1609.344;
 
 /**
  * Update the pinned turn card, the route state and the Directions list in place. Live fixes keep

@@ -1,6 +1,6 @@
 import { t } from "../i18n/en";
 import type { DecisionView } from "../adapter/types";
-import { formatPtHm } from "../ui/time";
+import { formatLocalTime } from "../ui/time";
 import { esc, escBr, navHref } from "../ui/html";
 import { icon } from "../ui/icons";
 import { PRACTICE_BANNER, rowsHtml } from "../ui/rows";
@@ -103,7 +103,7 @@ export function decisionScreen(d: DecisionView, frame: FrameOpts): string {
         body: `<div class="body">${practice}<div class="status-line"><div><h1 class="h-status h-status-nodata">${escBr(
           t("alertFeedStale"),
         )}</h1><p class="home-subline" data-earthquake-warning>${esc(t("earthquakeWarningSubline"))}</p></div></div><div class="stale-feed" role="status" data-stale-feed><p class="last-heard" data-last-heard>${esc(
-          d.lastHeardAt ? `${t("lastHeard")}${formatPtHm(d.lastHeardAt)}` : t("lastUpdateUnknown"),
+          d.lastHeardAt ? `${t("lastHeard")}${formatLocalTime(d.lastHeardAt)}` : t("lastUpdateUnknown"),
         )}</p><p>${esc(t("followLocalOfficials"))}</p></div>${guidanceLabel()}${rowsHtml(d.rows)}<div class="spacer"></div></div>`,
         bottom: `<a class="btn primary" href="#/practice">${t("practice")}</a>`,
       });

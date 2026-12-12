@@ -1,3 +1,4 @@
+import { METERS_PER_MILE } from "../ui/units";
 import {
   getSourceProfile,
   haversineDistance,
@@ -420,7 +421,6 @@ export function tier2PointPresentation(
 }
 
 const KEPT_MULTI_AREAS_KEY = "evacup.area.kept.v1";
-const ONE_MILE_M = 1609.344;
 
 export interface MultiAreaState extends AreaState {
   readonly areas: readonly CatalogArea[];
@@ -555,7 +555,7 @@ export function createMultiAreaState(
       clearSuggestion();
       return;
     }
-    if (fix.accuracyM > ONE_MILE_M && selected && match.area.areaId === selected.packId) {
+    if (fix.accuracyM > METERS_PER_MILE && selected && match.area.areaId === selected.packId) {
       live ??= current();
       next = undefined;
       streak = 0;

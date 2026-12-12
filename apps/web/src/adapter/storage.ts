@@ -18,27 +18,45 @@ class MemoryStore implements KeyValueStore {
   }
 }
 
-/**
- * The device's localStorage, or an in-memory store if localStorage is missing or throws
- * (private browsing, tests). A write-and-remove probe finds storage that exists but
- * refuses writes. Note that `set` on the localStorage path can still throw later (for
- * example when the storage is full); only the probe is guarded.
- */
-export function browserStore(): KeyValueStore {
-  try {
-    const ls = globalThis.localStorage;
-    if (!ls) return new MemoryStore();
-    const probe = "__evacup_probe__";
-    ls.setItem(probe, "1");
-    ls.removeItem(probe);
-    return {
-      get: (k) => ls.getItem(k),
-      set: (k, v) => ls.setItem(k, v),
-    };
-  } catch {
-    return new MemoryStore();
-  }
+function storageWithFallback(storage: () => Storage | undefined) {
+  // A rejected write (including removal) takes precedence over the stored value until
+  // a later write to that key succeeds. The overlay lasts for the life of the page.
+  const overlay = new Map<string, string | null>();
+  return {
+    get(key: string): string | null {
+      if (overlay.has(key)) return overlay.get(key) ?? null;
+      try {
+        return storage()?.getItem(key) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    set(key: string, value: string | null): void {
+      try {
+        const store = storage();
+        if (store) {
+          if (value === null) store.removeItem(key);
+          else store.setItem(key, value);
+          overlay.delete(key);
+          return;
+        }
+      } catch {
+        // Storage can reject writes even when reads still work.
+      }
+      overlay.set(key, value);
+    },
+  };
 }
+
+const localStore = storageWithFallback(() => globalThis.localStorage);
+
+/** Device preferences with a shared in-memory fallback. */
+export function browserStore(): KeyValueStore {
+  return localStore;
+}
+
+/** Trip flags for this tab with an in-memory fallback. */
+export const sessionStore = storageWithFallback(() => globalThis.sessionStorage);
 
 /** A fresh in-memory store, used by tests and as a stand-in when nothing should persist. */
 export function memoryStore(): KeyValueStore {

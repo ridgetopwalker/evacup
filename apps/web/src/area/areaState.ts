@@ -1,3 +1,4 @@
+import { METERS_PER_MILE } from "../ui/units";
 import { nameArea, nameAreaStable, pointInPolygon, type AreaNames, type AreaNameResult } from "@evacup/core";
 import type { LngLat } from "../adapter/types";
 import type { LocationFix, LocationResult } from "../location/locationSource";
@@ -5,7 +6,6 @@ import { isOutsidePackBounds, type Bounds } from "../nav/navNotices";
 
 export const AREA_STORAGE_KEY = "evacup.area.v1";
 const KEPT_AREAS_KEY = "evacup.area.kept.v1";
-const ONE_MILE_M = 1609.344;
 
 export interface AreaPack {
   packId: string;
@@ -122,7 +122,7 @@ export function createAreaState(pack: AreaPack) {
       streak = 0;
     }
     source = fix.source;
-    if (fix.accuracyM > ONE_MILE_M && selected) {
+    if (fix.accuracyM > METERS_PER_MILE && selected) {
       live ??= current();
       next = undefined;
       streak = 0;

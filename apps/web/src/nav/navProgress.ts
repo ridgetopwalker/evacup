@@ -1,15 +1,10 @@
+import { METERS_PER_MILE } from "../ui/units";
 import { readUnitsPreference, resolveUnits, type DistanceUnits } from "./units";
 import { createRouteProgressTracker, type LngLat, type RouteResult } from "@evacup/core";
 import type { RouteStep } from "../adapter/types";
 import { fillCopy, navCopy } from "./navCopy";
 
-/**
- * Progress along a route the core router already returned.
- *
- * TODO(Sol): replace PlaceholderNavProgress with the core nav-progress API
- * (current step from GPS, distance-to-turn, off-route, arrival, re-route).
- * The UI must not grow its own routing or geometry engine.
- */
+/** Progress along a route returned by core. */
 export interface NavProgress {
   /** Index into the step list for the maneuver the user is approaching. */
   currentStepIndex: number;
@@ -47,9 +42,8 @@ function firstManeuverIndex(steps: readonly RouteStep[]): number {
 }
 
 /**
- * Placeholder until Sol's progress API lands.
- * Uses the first non-start step already returned by core, and that step's distanceM.
- * Ignores live position.
+ * Initial guidance before live progress is available. Uses the first non-start step
+ * returned by core and its distance.
  */
 export class PlaceholderNavProgress implements NavProgressProvider {
   getProgress(input: NavProgressInput): NavProgress {
@@ -65,11 +59,14 @@ export class PlaceholderNavProgress implements NavProgressProvider {
 }
 
 /**
- * Wraps core createRouteProgressTracker (312b50d). Falls back to the placeholder
- * until a core route and a device fix are both available. Position stays on device.
+ * Tracks progress using core and the on-device fix. Retains the latest progress
+ * for this route if a fix is missing or a tracker update fails.
  */
 export class CoreNavProgress implements NavProgressProvider {
   private tracker: ReturnType<typeof createRouteProgressTracker> | null = null;
+  private readonly initialProgress = new PlaceholderNavProgress();
+  private lastProgress?: NavProgress;
+  private warned = false;
   constructor(route: Extract<RouteResult, { status: "ok" }> | null) {
     if (route) {
       try {
@@ -80,29 +77,34 @@ export class CoreNavProgress implements NavProgressProvider {
     }
   }
   getProgress(input: NavProgressInput): NavProgress {
-    if (!this.tracker || !input.position) return new PlaceholderNavProgress().getProgress(input);
-    try {
-      const snap = this.tracker.update({
-        lat: input.position[1],
-        lon: input.position[0],
-        accuracyM: input.accuracyM ?? 0,
-      });
-      return {
-        currentStepIndex: snap.stepIndex,
-        distanceToManeuverM: snap.distanceToNextManeuverM,
-        offRoute: snap.offRoute,
-        arrived: snap.arrived,
-        snappedPosition: snap.snappedPosition,
-        alongRouteDistanceM: snap.alongRouteDistanceM,
-        distanceRemainingM: snap.distanceRemainingM,
-      };
-    } catch {
-      return new PlaceholderNavProgress().getProgress(input);
+    if (this.tracker && input.position) {
+      try {
+        const snap = this.tracker.update({
+          lat: input.position[1],
+          lon: input.position[0],
+          accuracyM: input.accuracyM ?? 0,
+        });
+        this.lastProgress = {
+          currentStepIndex: snap.stepIndex,
+          distanceToManeuverM: snap.distanceToNextManeuverM,
+          offRoute: snap.offRoute,
+          arrived: snap.arrived,
+          snappedPosition: snap.snappedPosition,
+          alongRouteDistanceM: snap.alongRouteDistanceM,
+          distanceRemainingM: snap.distanceRemainingM,
+        };
+      } catch {
+        if (!this.warned) {
+          this.warned = true;
+          console.warn("Route progress tracker update failed");
+        }
+      }
     }
+    return this.lastProgress ?? this.initialProgress.getProgress(input);
   }
 }
 
-// The provider the UI reads. It starts as the placeholder; the app replaces it with a
+// The provider the UI reads. It starts with pre-route guidance and the app replaces it with a
 // CoreNavProgress when a route starts or changes (see app.ts).
 export let navProgress: NavProgressProvider = new PlaceholderNavProgress();
 
@@ -111,11 +113,9 @@ export function setNavProgressProvider(provider: NavProgressProvider): void {
   navProgress = provider;
 }
 
-
 export type { DistanceUnits };
 
 const FEET_PER_METER = 3.280839895;
-const METERS_PER_MILE = 1609.344;
 
 // Round to one decimal and drop a trailing ".0".
 function trimNumber(n: number): string {

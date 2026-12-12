@@ -12,7 +12,7 @@ import { alertDetailScreen, mapsScreen, pointsScreen } from "../src/screens/othe
 import { decisionScreen } from "../src/screens/decision";
 import { navDesktopScreen, navPhoneScreen } from "../src/screens/nav";
 import { mapCreditHtml } from "../src/ui/mapOverlays";
-import { formatPtAsOf, formatPtHm } from "../src/ui/time";
+import { formatLocalTimeAndDate } from "../src/ui/time";
 import { parseRoute } from "../src/router";
 import { DEFAULT_LAYER_VISIBILITY } from "../src/map/layers";
 
@@ -137,13 +137,13 @@ describe("map OSM mark and credits moved to About", () => {
 });
 
 describe("official alert text and EvacUp guidance", () => {
-  it("shows the CAP headline, description and instruction verbatim with source and as-of time (PT)", async () => {
+  it("shows the CAP headline, description and instruction verbatim with source and local as-of time", async () => {
     const d = await adapter().getAlertDetail("go-now");
     expect(d.officialAlert?.headline).toBe("SYNTHETIC warning & drill");
     expect(d.officialAlert?.description).toBe("SYNTHETIC <coastal> warning.");
     expect(d.officialAlert?.instruction).toBe("SYNTHETIC instructions");
     expect(d.officialAlert?.sourceLabel).toBe("National Tsunami Warning Center alert:");
-    expect(d.officialAlert?.asOfText).toBe("As of 7:04 PM PT, Jan 1, 2026");
+    expect(d.officialAlert?.asOfText).toBe(`As of ${formatLocalTimeAndDate("2026-01-02T03:04:05Z")}`);
     const html = alertDetailScreen(d, plain);
     expect(html).toContain("data-official-alert");
     expect(html).toContain("SYNTHETIC warning &amp; drill");
@@ -189,11 +189,6 @@ describe("official alert text and EvacUp guidance", () => {
     for (const s of ["go", "go-now", "stay"] as const) {
       expect(decisionScreen(await adapter().getDecision(s), plain)).toContain("EvacUp guidance");
     }
-  });
-  it("formats PT times", () => {
-    expect(formatPtAsOf("2026-07-01T19:00:00Z")).toBe("12:00 PM PT, Jul 1, 2026");
-    expect(formatPtAsOf("nope")).toBe("nope");
-    expect(formatPtHm("2026-01-02T03:04:05Z")).toBe("7:04 PM PT");
   });
   it("credits Back returns to the caller", async () => {
     const pack = await adapter().getMapPack();

@@ -58,6 +58,20 @@ describe("screens", () => {
     expect(detailsScreen({ ...r, usesTrail: false }, plain, d)).not.toContain("uses a trail");
   });
 
+  it("renders exactly one OpenStreetMap credit linking to About in each nav layout", async () => {
+    const r = await a.getRoute("go-now");
+    for (const screen of [navPhoneScreen, navDesktopScreen]) {
+      const root = document.createElement("div");
+      root.innerHTML = screen(r, plain);
+      const credits = root.querySelectorAll(".map-legal");
+      expect(credits).toHaveLength(1);
+      const creditLinks = credits[0]!.querySelectorAll("[data-map-credit]");
+      expect(creditLinks).toHaveLength(1);
+      expect(creditLinks[0]?.textContent).toContain(osmMark);
+      expect(creditLinks[0]?.getAttribute("href")).toMatch(/^#\/about\?from=nav/);
+    }
+  });
+
   it("practice mode stays on #/nav", async () => {
     const r = await a.getRoute("go-now");
     expect(navPhoneScreen(r, plain, { mapAttribution: osmMark, practice: true })).toContain("PRACTICE</strong> · This is not a real emergency");

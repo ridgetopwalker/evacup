@@ -87,11 +87,18 @@ export function buildAlertState(
   const issued = official?.asOfText ?? decision.source.issuedText;
   return {
     kind,
-    fresh: kind !== "none-stale",
-    alertId: active ? `${scenario}:${official?.asOfText ?? decision.source.issuedText}` : null,
+    fresh: kind !== "none-stale" && decision.level !== "no-data" && !detail?.feedStale,
+    alertId: active ? `${scenario}:${official?.id ?? official?.asOfText ?? decision.source.issuedText}` : null,
     eventName: active ? official?.event || eventFromHazardText(decision.source.hazardText) || decision.kicker : "",
     issuerLine: active ? [issuer, issued].filter(Boolean).join(" · ") : "",
     official,
     tsunami: active && scenario !== "flash-flood" && decision.hazard !== "flood",
   };
+}
+
+/** Whether an official alert is current enough to interrupt a destination check. */
+export function isCurrentOfficialAlert(alert: AlertState): boolean {
+  const expiresAt = alert.official?.expiresAt;
+  return alert.fresh && isOfficialAlert(alert.kind) && !alert.official?.practice
+    && (expiresAt === undefined || Date.parse(expiresAt) > Date.now());
 }
