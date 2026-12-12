@@ -16,7 +16,7 @@
  */
 import { distanceToLineString, pointInPolygon } from "../geo/index.js";
 import type {
-  LngLat, SafetyGeometry, SafetyInvariantFailure, SafetyInvariantInput, SafetyInvariantResult,
+  LngLat, SafetyGeometry, SafetyInvariantFailure, SafetyInvariantInput, SafetyInvariantResult, SafetyInvariantWarning,
   SafetyInventoryLayer, SafetyPackSize,
 } from "../types.js";
 import { isAreaGeometry, isLngLat } from "../validation.js";
@@ -135,10 +135,10 @@ function checkGeometry(input: SafetyInvariantInput, failures: SafetyInvariantFai
 /**
  * Breadth-first search along directed edges from the designated evacuation
  * start nodes (inside the zone), once for walking and once for driving.
- * Returns every node reachable by either mode. A start node counts as reachable
+ * Returns separate sets by mode. A start node counts as reachable
  * only if an edge from another reachable node leads back into it.
  */
-function reachableNodes(input: SafetyInvariantInput, failures: SafetyInvariantFailure[]): Set<string> {
+function reachableNodes(input: SafetyInvariantInput, failures: SafetyInvariantFailure[]) {
   const { graph, evacuationStartNodeIds } = input;
   const nodes = new Set(graph.nodes.filter((node) => isLngLat(node.coordinates)
     && Number.isFinite(node.elevationM)).map(({ id }) => id));
@@ -148,7 +148,7 @@ function reachableNodes(input: SafetyInvariantInput, failures: SafetyInvariantFa
   }
   const edges = graph.edges.filter(({ from, to, lengthM, flags }) =>
     nodes.has(from) && nodes.has(to) && Number.isFinite(lengthM) && lengthM > 0 && !flags.includes("closed"));
-  const reachable = new Set<string>();
+  const reachable = { walk: new Set<string>(), drive: new Set<string>() };
   for (const mode of ["walk", "drive"] as const) {
     const outgoing = new Map<string, string[]>();
     for (const { from, to, modes } of edges) {
@@ -162,7 +162,7 @@ function reachableNodes(input: SafetyInvariantInput, failures: SafetyInvariantFa
     // The array grows while iterating, which makes this loop a simple FIFO queue.
     for (const node of queue) {
       for (const to of outgoing.get(node) ?? []) {
-        if (to !== node) reachable.add(to);
+        if (to !== node) reachable[mode].add(to);
         if (visited.has(to)) continue;
         visited.add(to);
         queue.push(to);
@@ -178,9 +178,12 @@ function reachableNodes(input: SafetyInvariantInput, failures: SafetyInvariantFa
  *   exactly when its feature is in the output;
  * - each one is reachable by road or path from an evacuation start, or carries
  *   a written reason why not;
+ * - points reachable only by driving are reported as warnings;
  * - any VES point is backed by an official record saying it is built.
  */
-function checkSafePoints(input: SafetyInvariantInput, failures: SafetyInvariantFailure[]): void {
+function checkSafePoints(
+  input: SafetyInvariantInput, failures: SafetyInvariantFailure[], warnings: SafetyInvariantWarning[],
+): void {
   const reachable = reachableNodes(input, failures);
   const points = new Map(input.safePoints.map((point) => [point.id, point]));
   const officialIds = new Set<string>();
@@ -202,11 +205,19 @@ function checkSafePoints(input: SafetyInvariantInput, failures: SafetyInvariantF
         builtVes.set(safePointId, layer.sourceId);
       }
       officialIds.add(safePointId);
-      if ((!present || !isLngLat(point.coordinates) || !point.nodeId || !reachable.has(point.nodeId))
-        && !unreachableReason?.trim()) {
+      const nodeId = present && isLngLat(point.coordinates) && point.nodeId;
+      const canWalk = Boolean(nodeId && reachable.walk.has(nodeId));
+      const canDrive = Boolean(nodeId && reachable.drive.has(nodeId));
+      if (!canWalk && !canDrive && !unreachableReason?.trim()) {
         failures.push({
           code: "safe-point-reachability", sourceId: layer.sourceId, featureId,
           message: "Official safe point needs a route from an evacuation start or an unreachable reason",
+        });
+      }
+      if (canDrive && !canWalk) {
+        warnings.push({
+          code: "drive-only-reachability", sourceId: layer.sourceId, featureId,
+          message: "Official evacuation point is reachable from an evacuation start only by driving",
         });
       }
     }
@@ -274,6 +285,7 @@ function checkBudget({ pack, trimmedPack }: SafetyInvariantInput, failures: Safe
 /** Checks the builder's source inventory, final outputs, and optional H-only trim. */
 export function checkSafetyInvariants(input: SafetyInvariantInput): SafetyInvariantResult {
   const failures: SafetyInvariantFailure[] = [];
+  const warnings: SafetyInvariantWarning[] = [];
   const sources = new Set<string>();
   for (const layer of input.inventory.layers) {
     if (sources.has(layer.sourceId)) {
@@ -283,7 +295,8 @@ export function checkSafetyInvariants(input: SafetyInvariantInput): SafetyInvari
     checkConservation(layer, failures);
   }
   checkGeometry(input, failures);
-  checkSafePoints(input, failures);
+  checkSafePoints(input, failures, warnings);
   checkBudget(input, failures);
-  return failures.length ? { ok: false, failures } : { ok: true, failures: [] };
+  const report = warnings.length ? { warnings } : {};
+  return failures.length ? { ok: false, failures, ...report } : { ok: true, failures: [], ...report };
 }

@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as geo from "../src/geo/index.js";
+import { earthRadiusM, radians } from "../src/geo/path.js";
 import { indexPolygon } from "../src/geo/polygon-index.js";
 import type { AreaGeometry, LngLat, RoutingGraph, SafePoint } from "../src/index.js";
 import { createRouter, distanceToPolygonBoundary, pointInPolygon } from "../src/index.js";
@@ -40,6 +42,68 @@ function referenceDeeperM(shape: readonly LngLat[], hazardZone: AreaGeometry): n
 }
 
 describe("router", () => {
+  it("limits initial snaps to 100 m by default and validates overrides", () => {
+    const router = createRouter(graph, [point(2)]);
+    const requestAt = (distanceM: number) => ({ start: [0, -distanceM / earthRadiusM / radians] as LngLat, mode: "walk" as const });
+    expect(router.route(requestAt(99))).toMatchObject({ status: "ok", pathNodeIds: ["a", "b", "c"] });
+    const far = requestAt(101);
+    expect(router.route(far)).toEqual({ status: "unreachable", snapDistanceM: expect.closeTo(101, 6) });
+    expect(router.route(far, { maxSnapDistanceM: 101.1 }).status).toBe("ok");
+    expect(router.route({ start: [0, 0], mode: "walk" }, { maxSnapDistanceM: 0 }).status).toBe("ok");
+    for (const maxSnapDistanceM of [-1, NaN, Infinity]) {
+      expect(() => router.route(requestAt(0), { maxSnapDistanceM })).toThrow(RangeError);
+    }
+  });
+
+  it("matches a seeded linear snap for starts and targets while searching fewer nodes", () => {
+    let seed = 49613;
+    const offset = () => {
+      seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+      return seed / 2 ** 32 - 0.5;
+    };
+    const wrap = (lng: number) => ((lng + 540) % 360) - 180;
+    const clusters: LngLat[] = [[-123, 46], [179.999, 0], [30, 89.99], [18, -60]];
+    const samples = ([lng, lat]: LngLat): LngLat => [wrap(lng + offset() * 0.12), lat + offset() * 0.015];
+    const nodes = clusters.flatMap((center, cluster) => Array.from({ length: 350 }, (_, index) => ({
+      id: `${cluster}-${index}`, coordinates: samples(center), elevationM: 0,
+    })));
+    nodes.push(
+      { id: "z", coordinates: [0, 0.0002], elevationM: 0 },
+      { id: "a", coordinates: [0, -0.0002], elevationM: 0 },
+      { id: "aa", coordinates: [0, -0.0002], elevationM: 0 },
+    );
+    const localQueries = clusters.flatMap((center) => Array.from({ length: 20 }, () => samples(center)));
+    const queries: LngLat[] = [...localQueries, [0, 0], [180, 0], [-180, 0], [0, 90], [0, -90], [0, 45]];
+    const reference = queries.map((query) => {
+      let best = { id: "", distanceM: Infinity };
+      for (const { id, coordinates } of nodes) {
+        const distanceM = geo.haversineDistance(query, coordinates);
+        if (distanceM < best.distanceM || (distanceM === best.distanceM && id < best.id)) best = { id, distanceM };
+      }
+      return best;
+    });
+    const destination = (id: string, coordinates: LngLat): SafePoint => ({ id, coordinates, sourceId: "test", kind: "assembly-area" });
+    const distance = vi.spyOn(geo, "haversineDistance");
+    try {
+      const network = { nodes, edges: [] };
+      const router = createRouter(network, nodes.map(({ id, coordinates }) => ({ ...destination(id, coordinates), nodeId: id })));
+      for (const [index, start] of queries.entries()) {
+        const { id, distanceM } = reference[index];
+        expect(router.route({ start, mode: "walk" }, { maxSnapDistanceM: 21_000_000 }))
+          .toMatchObject({ pathNodeIds: [id], snapDistanceM: distanceM });
+      }
+      for (const [index, coordinates] of localQueries.entries()) {
+        const targetRouter = createRouter(network, [destination("target", coordinates)]);
+        const { id } = reference[index];
+        expect(targetRouter.route({ start: nodes.find((node) => node.id === id)!.coordinates, mode: "walk" }))
+          .toMatchObject({ status: "ok", targetSafePointId: "target" });
+      }
+      expect(distance.mock.calls.length).toBeLessThan(nodes.length * localQueries.length / 2);
+    } finally {
+      distance.mockRestore();
+    }
+  });
+
   it("respects edge direction and reports the snapped distance when unreachable", () => {
     const router = createRouter(graph, [point(0)]);
     expect(router.route({ start: graph.nodes[2].coordinates, mode: "walk" }))

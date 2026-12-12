@@ -639,16 +639,15 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         view.hazard = "tsunami";
       }
       if (level === "go-now") {
-        const walkMinutes = walk?.status === "ok" ? minutes(walk.etaSeconds) : 0;
-        const time = decisionRoute ? ` · ${t("about")} ${walkMinutes} ${t("min")}` : "";
+        const time = walk?.status === "ok" ? ` · ${t("about")} ${minutes(walk.etaSeconds)} ${t("min")}` : "";
         view.subline = `${t("withFamilyFriends")}${time} · ${place}`;
       }
-      const destLine = nearestHighGround(target?.name ?? t("highGround"), walk?.status === "ok" ? miles(walk.distanceM) : 0);
+      const destLine = walk?.status === "ok" ? ` ${nearestHighGround(target?.name ?? t("highGround"), miles(walk.distanceM))}` : "";
       view.rows = view.rows.map((row) => {
         if (row.tone === "people") {
           const lead = level === "go-now" ? t("leaveNowFamily") : t("leaveTogetherFamily");
           const para =
-            level === "go-now" ? `${lead} ${destLine} ${t("dontPack")}` : `${lead} ${destLine}`;
+            level === "go-now" ? `${lead}${destLine} ${t("dontPack")}` : `${lead}${destLine}`;
           return { ...row, paragraphs: [para] };
         }
         if (row.tone === "why") {
@@ -678,7 +677,6 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const { pack, router, walk, target } = await defaultWalkRoute(startAt);
       const place = pack.credits.regionName;
       const start = startAt ?? pack.defaultLocation;
-      const drive = router.route({ start, mode: "drive" });
       lastRouter = router;
       lastWalkRoute = walk.status === "ok" ? walk : null;
       if (walk.status !== "ok") {
@@ -698,6 +696,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           noRoute: true,
         };
       }
+      const drive = router.route({ start, mode: "drive" });
       const destinationStatus = target ? await zoneStatusAt(target.coordinates) : "unknown";
       const next = walk.steps.find((s) => s.maneuver !== "start") ?? walk.steps[0];
       const driveOk = drive.status === "ok" ? drive : null;
@@ -770,7 +769,6 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       });
       if (!target) return fail();
       const geometry = zoneGeometryUnion(pack.zones);
-      // Core `createRouter` takes any list of destinations: one point here. Core is unchanged.
       const router = createRouter(pack.graph, [target], geometry ? { hazardZone: geometry } : {});
       const start = startAt ?? pack.defaultLocation;
       const walk = router.route({ start, mode: "walk" });

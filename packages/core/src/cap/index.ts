@@ -346,8 +346,8 @@ function messageKey(status: CapAlert["status"], sender: string, id: string, sent
  * Messages are replayed in send order. An Update or Cancel removes every message
  * it references, and remembers them so a referenced message seen out of order
  * is not revived later. Only Alerts and Updates can be active. Info blocks at or
- * past their own expiry are dropped, and an alert whose info blocks have all
- * expired is dropped (one that arrived with no info blocks is kept).
+ * past their own expiry are dropped, and an alert with no remaining info blocks
+ * is dropped.
  * Messages "sent" after `now` are ignored.
  */
 export const getActiveAlerts: GetActiveAlerts = (alerts, now) => {
@@ -372,7 +372,7 @@ export const getActiveAlerts: GetActiveAlerts = (alerts, now) => {
   }
   return [...active.values()].flatMap((alert) => {
     const info = alert.info.filter((entry) => !entry.expires || Date.parse(entry.expires) > time);
-    if (info.length === alert.info.length) return [alert];
-    return info.length ? [{ ...alert, info }] : [];
+    if (info.length === 0) return [];
+    return [info.length === alert.info.length ? alert : { ...alert, info }];
   });
 };

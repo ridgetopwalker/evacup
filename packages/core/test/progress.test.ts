@@ -145,6 +145,19 @@ describe("route progress", () => {
     expect(() => createRouteProgressTracker(initialRoute(), { offRouteExitM: 31 })).toThrow(RangeError);
   });
 
+  it("clears off-route after two centered fixes with 40 m accuracy", () => {
+    const tracker = createRouteProgressTracker(initialRoute());
+    const far = fix(0.0005, 0.0005);
+    expect([far, far, far].map((position) => tracker.update(position).offRoute)).toEqual([false, false, true]);
+
+    const thirtyMetersOff = fix(0.00027, 0.0005, 40);
+    const centered = fix(0, 0.0005, 40);
+    expect(tracker.update(centered).offRoute).toBe(true);
+    expect(tracker.update(thirtyMetersOff).offRoute).toBe(true);
+    expect(tracker.update(thirtyMetersOff).offRoute).toBe(true);
+    expect([centered, centered].map((position) => tracker.update(position).offRoute)).toEqual([true, false]);
+  });
+
   it("confirms arrival with a later accurate fix and latches it for the route", () => {
     const tracker = createRouteProgressTracker(initialRoute());
     expect(tracker.update(fix(-0.001, 0.001, 100)).arrived).toBe(false);

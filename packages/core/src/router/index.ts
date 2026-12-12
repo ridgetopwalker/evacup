@@ -16,20 +16,23 @@
  *
  * Everything runs locally; no position leaves the device.
  */
-import { haversineDistance } from "../geo/index.js";
 import { indexPolygon } from "../geo/polygon-index.js";
 import type {
   LngLat, NavigationRouter, RouteManeuver, RouteRequest, RouteResult, RouteStep, RouterOptions, RoutingEdge, RoutingGraph,
   RoutingNode, SafePoint, WalkSpeedFactor,
 } from "../types.js";
 import { isLngLat } from "../validation.js";
+import { indexGraphNodes } from "./snap.js";
 
 // Flat-ground walking pace (m/s). Kept at 1.12 per docs/WALK-TIME-CALIBRATION.md;
 // DOGAMI's 4 ft/s (about 1.22 m/s) is the reviewed alternative, not yet adopted.
 const defaultWalkSpeedMps = 1.12;
-// 30 km/h as m/s. A fixed synthetic driving speed for comparison only (no road
-// speed limits or traffic); docs/ARCHITECTURE.md calls it a comparison profile.
-const driveSpeedMps = 30 / 3.6;
+// Synthetic, uncited defaults for driving comparisons and turn classification.
+const driveSpeedKmh = 30;
+const driveSpeedMps = driveSpeedKmh / 3.6;
+const turnThresholdDeg = 35;
+const uTurnThresholdDeg = 150;
+const defaultMaxSnapDistanceM = 100;
 const radians = Math.PI / 180;
 // Slope multiplier on walking speed: Tobler's hiking function rescaled so flat
 // ground gives 1.0. It peaks slightly downhill (grade -0.05) and slows on steeper
@@ -118,21 +121,8 @@ class Queue {
   }
 }
 
-/**
- * Finds the graph node nearest to `point` by great-circle distance, scanning
- * every node. Ties go to the smaller node ID. Returns undefined only when the
- * graph has no nodes. No distance limit is applied here; callers decide.
- */
-function snap(point: LngLat, nodes: readonly RoutingNode[]) {
-  let best: { node: RoutingNode; distanceM: number } | undefined;
-  for (const node of nodes) {
-    const distanceM = haversineDistance(point, node.coordinates);
-    if (!best || distanceM < best.distanceM
-      || (distanceM === best.distanceM && compareIds(node.id, best.node.id) < 0)) {
-      best = { node, distanceM };
-    }
-  }
-  return best;
+function validateSnapDistance(maxSnapDistanceM: number): void {
+  if (!Number.isFinite(maxSnapDistanceM) || maxSnapDistanceM < 0) throw new RangeError("Invalid graph snap distance");
 }
 
 /**
@@ -180,9 +170,9 @@ function incomingBearing(entry: Edge): number | undefined {
 function directions(before: number | undefined, after: number | undefined): RouteManeuver {
   if (before === undefined || after === undefined) return "continue";
   const turn = ((after - before + 540) % 360) - 180;
-  if (Math.abs(turn) >= 150) return "u-turn";
-  if (turn >= 35) return "turn-right";
-  if (turn <= -35) return "turn-left";
+  if (Math.abs(turn) >= uTurnThresholdDeg) return "u-turn";
+  if (turn >= turnThresholdDeg) return "turn-right";
+  if (turn <= -turnThresholdDeg) return "turn-left";
   return "continue";
 }
 
@@ -274,7 +264,7 @@ export function createRouter(
   graph: RoutingGraph, safePoints: readonly SafePoint[], options: RouterOptions = {},
 ): NavigationRouter {
   const nodes = new Map(graph.nodes.filter((node) => isLngLat(node.coordinates)).map((node) => [node.id, node]));
-  const allNodes = [...nodes.values()];
+  const snap = indexGraphNodes([...nodes.values()]);
   const hazard = options.hazardZone ? indexPolygon(options.hazardZone) : undefined;
   const speedFactor = options.walkSpeedFactor ?? defaultWalkSpeedFactor;
   // How far inside the hazard zone a point is (meters to its nearest edge); 0 when outside or with no zone.
@@ -326,7 +316,7 @@ export function createRouter(
   const targetsById = new Map<string, Label>();
   for (const point of safePoints) {
     if (!isLngLat(point.coordinates)) continue;
-    const node = point.nodeId === undefined ? snap(point.coordinates, allNodes)?.node : nodes.get(point.nodeId);
+    const node = point.nodeId === undefined ? snap(point.coordinates)?.node : nodes.get(point.nodeId);
     // Computed boundary points are only fallbacks generated at the zone edge. If
     // either the point or its snapped node lies inside the hazard zone, it would
     // not get the user out of the zone, so it is not offered as a target.
@@ -398,9 +388,12 @@ export function createRouter(
 
   return {
     /** Routes from a raw start coordinate to the best evacuation point. */
-    route(request) {
-      const start = isLngLat(request.start) && snap(request.start, allNodes);
-      return start ? routeFrom(start, request, targets) : { status: "unreachable" };
+    route(request, { maxSnapDistanceM = defaultMaxSnapDistanceM } = {}) {
+      validateSnapDistance(maxSnapDistanceM);
+      const start = isLngLat(request.start) && snap(request.start);
+      if (!start) return { status: "unreachable" };
+      if (start.distanceM > maxSnapDistanceM) return { status: "unreachable", snapDistanceM: start.distanceM };
+      return routeFrom(start, request, targets);
     },
     /**
      * Recomputes a route from a fresh GPS fix to the SAME evacuation point as
@@ -408,11 +401,11 @@ export function createRouter(
      * already moving. Fails with "off-graph" when the fix is more than
      * `maxSnapDistanceM` (default 100 m) from any graph node.
      */
-    reroute(previousRoute, fix, request, { maxSnapDistanceM = 100 } = {}) {
+    reroute(previousRoute, fix, request, { maxSnapDistanceM = defaultMaxSnapDistanceM } = {}) {
       const position: LngLat = [fix.lon, fix.lat];
       if (!isLngLat(position)) return { status: "unreachable", reason: "invalid-position" };
-      if (!Number.isFinite(maxSnapDistanceM) || maxSnapDistanceM < 0) throw new RangeError("Invalid graph snap distance");
-      const start = snap(position, allNodes);
+      validateSnapDistance(maxSnapDistanceM);
+      const start = snap(position);
       if (!start || start.distanceM > maxSnapDistanceM) {
         return { status: "unreachable", reason: "off-graph", snapDistanceM: start?.distanceM };
       }

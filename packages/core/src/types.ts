@@ -474,8 +474,18 @@ export interface SafetyInvariantFailure {
 }
 
 export type SafetyInvariantResult =
-  | { readonly ok: true; readonly failures: readonly [] }
-  | { readonly ok: false; readonly failures: readonly SafetyInvariantFailure[] };
+  ({ readonly ok: true; readonly failures: readonly [] }
+    | { readonly ok: false; readonly failures: readonly SafetyInvariantFailure[] }) & {
+      readonly warnings?: readonly SafetyInvariantWarning[];
+    };
+
+/** A build report finding that does not affect whether the build passes. */
+export interface SafetyInvariantWarning {
+  readonly code: "drive-only-reachability";
+  readonly message: string;
+  readonly sourceId: string;
+  readonly featureId: string;
+}
 
 /** One hazard polygon from an official source, with its hazard type and meaning. */
 export interface Zone {
@@ -701,13 +711,18 @@ export type RouteResult = AreaFlags & (
   }
   | {
     readonly status: "unreachable";
-    /** Present when the start snapped to a node but no eligible route was found. */
+    /** Distance to the nearest graph node, if any. */
     readonly snapDistanceM?: number;
   });
 
+export interface RouteSnapOptions {
+  /** Maximum distance from the start to the nearest graph node. Defaults to 100 m. */
+  readonly maxSnapDistanceM?: number;
+}
+
 /** Routes to the best evacuation point in the pack. */
 export interface Router {
-  route(request: RouteRequest): RouteResult;
+  route(request: RouteRequest, options?: RouteSnapOptions): RouteResult;
 }
 
 /** One GPS reading from the device. Used only on-device. */
@@ -723,7 +738,7 @@ export interface NavigationFix {
 export interface RouteProgressOptions {
   /** Enter when farther than this plus fix accuracy. Defaults to 30 m. */
   readonly offRouteEnterM?: number;
-  /** Clear when distance plus accuracy is at most this. Defaults to 20 m. */
+  /** Clear inside this distance with the GPS confidence check. Defaults to 20 m. */
   readonly offRouteExitM?: number;
   /** Consecutive fixes outside the entry threshold. Defaults to 3. */
   readonly offRouteEnterFixes?: number;
@@ -756,10 +771,7 @@ export interface RouteProgressTracker {
   update(fix: NavigationFix): RouteProgressSnapshot;
 }
 
-export interface RerouteOptions {
-  /** Maximum distance from the fix to the nearest graph node. Defaults to 100 m. */
-  readonly maxSnapDistanceM?: number;
-}
+export type RerouteOptions = RouteSnapOptions;
 
 export type RerouteResult = Extract<RouteResult, { status: "ok" }> | {
   readonly status: "unreachable";

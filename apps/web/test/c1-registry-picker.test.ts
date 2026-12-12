@@ -279,7 +279,8 @@ describe("C1 registry v3, picker, GPS->area, lineage migration (P1)", () => {
     expect(mapPack.name).toBe("or-111111111111");
     const points = await adapter.listPoints();
     expect(points.length).toBeGreaterThan(0);
-    const route = await adapter.getRoute("safe");
+    expect((await adapter.getRoute("go-now")).noRoute).toBe(true);
+    const route = await adapter.getRoute("go-now", [-123.98, 45.82]);
     expect(route.noRoute).toBe(false);
     expect(offlineFetch).not.toHaveBeenCalled();
 

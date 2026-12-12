@@ -366,6 +366,12 @@ export function createPackReader(
           }
         }
       }
+      if (manifest.schemaVersion === 1) {
+        // Schema 1 signatures omit bounds. Let readers derive extent from the
+        // verified geometry or handle it as unknown.
+        const { bounds: _bounds, ...legacy } = manifest;
+        return legacy;
+      }
       return manifest;
     }).catch((error: unknown) => {
       if (!(error instanceof PackSignatureError)) manifestRead = undefined;
@@ -459,7 +465,7 @@ export function createPackReader(
      * when the pack has no flood zones at all.
      */
     async loadFloodPack() {
-      const { bounds, files } = await readManifest();
+      const { schemaVersion, bounds, files } = await readManifest();
       const listed = (path: string) => files.some((file) => file.path === path);
       const [general, flood, graph, waterways] = await Promise.all([
         loadZones("zones.json"),
@@ -470,7 +476,7 @@ export function createPackReader(
           : undefined,
       ]);
       const generalFloodZones = general.zones.filter(({ hazard }) => hazard === "flood");
-      return { bounds, graph, waterways, zones: flood || generalFloodZones.length
+      return { ...(schemaVersion === 2 ? { bounds } : {}), graph, waterways, zones: flood || generalFloodZones.length
         ? { zones: [...generalFloodZones, ...(flood?.zones ?? [])] } : undefined };
     },
   };

@@ -8,12 +8,14 @@
  * fetches). This reader supports only what CAP needs: elements, text, CDATA,
  * comments, processing instructions, and the five predefined entities plus
  * numeric character references. Any `<!DOCTYPE` or other declaration is an
- * error. Attributes are syntax-checked but their values are not kept.
+ * error. Attributes are syntax-checked and namespace declarations are resolved.
  */
 import type { CapXmlParseOptions } from "../types.js";
 
 interface Element {
   readonly name: string;
+  readonly localName: string;
+  readonly namespace: string | undefined;
   readonly text: string[];
   readonly children: Element[];
 }
@@ -25,6 +27,7 @@ const startTag = new RegExp("<(" + xmlName + ")((?:\\s+" + xmlName
   + "\\s*=\\s*(?:\"[^\"<]*\"|'[^'<]*'))*)\\s*(/?)>", "y");
 const endTag = new RegExp("</(" + xmlName + ")\\s*>", "y");
 const attribute = new RegExp("(" + xmlName + ")\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", "g");
+const capNamespace = "urn:oasis:names:tc:emergency:cap:1.2";
 const entities = new Map([
   ["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", '"'], ["apos", "'"],
 ]);
@@ -70,15 +73,17 @@ export function parseXml(source: string, {
     if (!validXmlCodePoint(character.codePointAt(0)!)) throw new Error("Invalid XML character");
   }
 
-  const document: Element = { name: "", text: [], children: [] };
-  const stack = [document];
+  const document: Element = { name: "", localName: "", namespace: undefined, text: [], children: [] };
+  const stack: { element: Element; namespaces: ReadonlyMap<string, string> }[] = [
+    { element: document, namespaces: new Map([["xml", "http://www.w3.org/XML/1998/namespace"]]) },
+  ];
   let elementCount = 0;
   let cursor = 0;
   // Single forward pass. `stack` holds the open elements; its first entry is a
   // synthetic document node so the root element is just its only child.
   // Each branch consumes one construct and moves the cursor past it.
   while (cursor < xml.length) {
-    const parent = stack[stack.length - 1];
+    const { element: parent, namespaces } = stack[stack.length - 1];
     if (xml[cursor] !== "<") {
       const next = xml.indexOf("<", cursor);
       const end = next === -1 ? xml.length : next;
@@ -127,15 +132,24 @@ export function parseXml(source: string, {
     if (++elementCount > maxElements) throw new Error("XML element count limit exceeded");
     if (stack.length > maxDepth) throw new Error("XML nesting depth limit exceeded");
     const attributeNames = new Set<string>();
+    let declarations: Map<string, string> | undefined;
     for (const field of match[2].matchAll(attribute)) {
-      if (attributeNames.has(field[1])) throw new Error("Duplicate XML attribute");
-      attributeNames.add(field[1]);
-      decodeEntities(field[2] ?? field[3]);
+      const attributeName = field[1];
+      if (attributeNames.has(attributeName)) throw new Error("Duplicate XML attribute");
+      attributeNames.add(attributeName);
+      const value = decodeEntities(field[2] ?? field[3]);
+      if (attributeName === "xmlns" || attributeName.startsWith("xmlns:")) {
+        (declarations ??= new Map(namespaces)).set(attributeName.slice(6), value);
+      }
     }
-    const element: Element = { name: match[1], text: [], children: [] };
+    const name = match[1];
+    const separator = name.indexOf(":");
+    const scopedNamespaces = declarations ?? namespaces;
+    const namespace = scopedNamespaces.get(separator === -1 ? "" : name.slice(0, separator));
+    const element: Element = { name, localName: name.slice(separator + 1), namespace, text: [], children: [] };
     parent.children.push(element);
     // A self-closing tag ("/>") adds the element without opening it.
-    if (!match[3]) stack.push(element);
+    if (!match[3]) stack.push({ element, namespaces: scopedNamespaces });
     cursor = startTag.lastIndex;
   }
   if (stack.length !== 1 || document.children.length !== 1) {
@@ -144,12 +158,12 @@ export function parseXml(source: string, {
   return document.children[0];
 }
 
-/** Matches on the local name, ignoring any namespace prefix (the namespace URI itself is not checked). */
+/** Matches CAP 1.2 fields and legacy fields with no declared namespace. */
 export function hasName(element: Element, name: string): boolean {
-  return (element.name.split(":").at(-1) === name);
+  return element.localName === name && (!element.namespace || element.namespace === capNamespace);
 }
 
-/** Direct children with the given local name. */
+/** Direct CAP children with the given local name. */
 export function children(element: Element, name: string): Element[] {
   return element.children.filter((child) => hasName(child, name));
 }

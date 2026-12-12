@@ -465,6 +465,21 @@ describe("required picker, Home, Map and routing", () => {
     expect(await adapter.getNearestPoint(outside)).toBeUndefined();
   });
 
+  it("shows the existing no-route state for a start far from the pack roads", async () => {
+    const remote: LngLat = [-123.94, 45.981];
+    geoStub("granted", remote);
+    preselect();
+    const adapter = fixtureAdapter();
+    await open("#/nav?start=1", adapter);
+    expect(root.querySelector('[data-route-state="no-route"]')).toBeTruthy();
+    expect(text("[data-route-state]")).toContain(navCopy.noRoute);
+    expect(root.querySelector("[data-view-switch]")).toBeNull();
+    const noRoute = { noRoute: true, walkMinutes: 0, driveMinutes: 0, geometry: [remote] };
+    expect(await adapter.getRoute("go-now", remote)).toMatchObject(noRoute);
+    expect(await adapter.getRouteTo("end", remote)).toMatchObject(noRoute);
+    expect(await adapter.getNearestPoint(remote)).toBeUndefined();
+  });
+
   it("keeps a different-area suggestion during official alerts and Keep suppresses it for the session", async () => {
     const geo = geoStub("granted", gearhart);
     preselect("detected");

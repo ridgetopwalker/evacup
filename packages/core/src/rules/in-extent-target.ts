@@ -1,7 +1,7 @@
 /**
  * EvacUp Area Rules v3 — Amendment A2 (Lawyer W6 re-review) + Amendment A1.
  *
- * Pure, browser-safe target eligibility and selection rules for evacuation points
+ * Pure, browser-compatible target eligibility and selection rules for evacuation points
  * that lie inside a modeled tsunami flooding extent (e.g. WA DNR tier-2 published
  * local assembly areas).
  *
@@ -115,8 +115,8 @@ export interface SelectTargetOptions extends EvaluateTargetOptions {
   /**
    * Selection mode:
    * - `"auto"` (default, e.g. GO NOW): selects best eligible target; `requireConfirm` is always `false`.
-   * - `"manual"`: user manually picks a point (optionally specified by `manualSourceId`);
-   *   `requireConfirm` is `true` when the chosen target is inside the modeled extent.
+   * - `"manual"` with `manualSourceId`: evaluates the picked point and requires
+   *   confirmation when it is inside the modeled extent. Without an ID, selects automatically.
    */
   readonly mode?: SelectionMode;
   /**
@@ -401,17 +401,13 @@ export function selectEvacuationTarget(
     selectionReason = "only-in-extent-available";
   }
 
-  const targetInExtent = winner.candidate.insideModeledExtent;
-  // Condition 5: manual picks of a hazard point keep confirm; auto-selected GO NOW gets no confirm.
-  const requireConfirm = mode === "manual" && targetInExtent;
-
   return {
     selected: winner.candidate,
     travelTimeSec: winner.travelTimeSec,
     qualifiedBy: winner.qualifiedBy,
-    selectionReason: mode === "manual" ? "manual-pick" : selectionReason,
-    showHazardWording: targetInExtent,
-    requireConfirm,
+    selectionReason,
+    showHazardWording: winner.candidate.insideModeledExtent,
+    requireConfirm: false,
     excluded,
   };
 }

@@ -136,6 +136,15 @@ describe("core-backed UI adapter", () => {
     expect(r.nextStep.instruction.length).toBeGreaterThan(0);
   });
 
+  it("omits the route estimate from warning guidance when the fix is off the graph", async () => {
+    const decision = await adapter().getDecision("go-now", { location: [-123.96095, 45.97905] });
+    expect(decision).toMatchObject({ level: "go-now", inZone: true });
+    expect(decision.subline).toBe(`${t("withFamilyFriends")} · ${decision.placeName}`);
+    expect(decision.rows.find((row) => row.tone === "people")?.paragraphs).toEqual([
+      `${t("leaveNowFamily")} ${t("dontPack")}`,
+    ]);
+  });
+
   it("lists pack safe points without unbuilt vertical-evacuation structures", async () => {
     const a = adapter();
     const pts = await a.listPoints();
@@ -347,21 +356,18 @@ describe("core-backed UI adapter", () => {
 });
 
 describe("region-neutral pack wiring", () => {
-  it("takes packId, region, bounds, center and size from a second pack, not Seaside hard-coding", async () => {
+  it("sets the view bounds and center from a second pack's geometry", async () => {
     const a = adapterFrom(bayDir);
     const pack = await a.getMapPack();
     const layers = await a.getMapLayers();
     const home = await a.getDecision("safe");
     const loc = await a.getDefaultLocation();
-    const manifest = JSON.parse(readFileSync(path.join(bayDir, "manifest.json"), "utf8")) as PackManifest;
     expect(pack.name).toBe("bay-sample");
     expect(pack.regionName).toBe("Bay City, CA");
     expect(pack.sizeLabel).toBe(formatPackSize(packBytesFrom(bayDir)));
-    expect(layers.bounds).toEqual(manifest.bounds);
-    expect(loc).toEqual([
-      ((manifest.bounds?.[0] ?? 0) + (manifest.bounds?.[2] ?? 0)) / 2,
-      ((manifest.bounds?.[1] ?? 0) + (manifest.bounds?.[3] ?? 0)) / 2,
-    ]);
+    const bounds = [-122.46, 37.79, -122.441, 37.808] as const;
+    expect(layers.bounds).toEqual(bounds);
+    expect(loc).toEqual([(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2]);
     expect(home.placeName).toBe("Bay City, CA");
     expect(home.rows.find((r) => r.tone === "zone")?.label).toBe("Bay City, CA");
     const blob = `${home.placeName} ${home.rows.flatMap((r) => [r.label, r.sublabel, ...(r.paragraphs ?? [])]).join(" ")} ${pack.regionName} ${pack.name}`;

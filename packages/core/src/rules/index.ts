@@ -80,7 +80,8 @@ function matches(conditions: RuleConditions, situation: Situation, hasTimeWindow
  * - No match falls back to NO_DATA: "Follow official instructions."
  * - An evacuation time window (from an authoritative distant-tsunami estimate)
  *   is passed through only for GO/GO_NOW rows that ask for it, and fills the
- *   `{timeWindowMinutes}` placeholder in the first actions.
+ *   `{timeWindowMinutes}` placeholder in the first actions. For display, round
+ *   to the nearest whole minute (half up), with a minimum of one minute.
  * - Flood evacuations set `avoidWater` so the router avoids water-flagged edges.
  */
 export const evaluateRules: EvaluateRules = (table, situation) => {
@@ -105,7 +106,8 @@ export const evaluateRules: EvaluateRules = (table, situation) => {
     ...(forwardTimeWindow ? {
       timeWindowMinutes: minutes,
       ...(decision.firstActions && {
-        firstActions: decision.firstActions.map((action) => action.replaceAll("{timeWindowMinutes}", String(minutes))),
+        firstActions: decision.firstActions.map((action) =>
+          action.replaceAll("{timeWindowMinutes}", String(Math.max(1, Math.round(minutes))))),
       }),
     } : {}),
     ...(row.conditions.lowLying !== undefined && floodAssessment

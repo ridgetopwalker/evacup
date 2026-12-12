@@ -117,6 +117,16 @@ describe("official safe points", () => {
     }).ok).toBe(true);
   });
 
+  it("reports drive-only official points without failing the build check", () => {
+    const driveEdges = [approach, exit].map((edge) => ({ ...edge, modes: ["drive"] as const }));
+    const input = { ...connected, graph: { ...connected.graph, edges: driveEdges } };
+    expect(checkSafetyInvariants(input)).toMatchObject({
+      ok: true, failures: [], warnings: [{ code: "drive-only-reachability", sourceId, featureId: official.featureId }],
+    });
+    expect(checkSafetyInvariants({ ...input, graph: { ...input.graph, edges: [...driveEdges, approach, exit] } }))
+      .not.toHaveProperty("warnings");
+  });
+
   it("requires official built status before including a VES", () => {
     const ves = { ...connected, safePoints: [{ ...safePoint, kind: "ves" as const }] };
     expect(checkSafetyInvariants(ves).failures).toMatchObject([{ code: "unbuilt-ves", featureId: safePoint.id }]);

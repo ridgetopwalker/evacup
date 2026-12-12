@@ -23,6 +23,20 @@ describe("CAP", () => {
     expect(result).toEqual({ ok: true, alert: fixtureAlert("warning") });
   });
 
+  it("accepts CAP and undeclared namespaces while rejecting foreign alert roots", () => {
+    const cap = "urn:oasis:names:tc:emergency:cap:1.2";
+    const xml = fixtureText("cap/warning.xml");
+    expect(parseCapXml(xml.replace(` xmlns:cap="${cap}"`, ""))).toEqual(parseCapXml(xml));
+    const defaultNamespace = xml.replace(/(<\/?)(cap:)/g, "$1").replace("xmlns:cap=", "xmlns=");
+    expect(parseCapXml(defaultNamespace)).toEqual(parseCapXml(xml));
+    for (const document of [xml, defaultNamespace]) {
+      expect(parseCapXml(document.replace(cap, "urn:example:other")))
+        .toMatchObject({ ok: false, errors: [{ path: "alert" }] });
+    }
+    const foreignField = xml.replace("</cap:alert>", '<other:info xmlns:other="urn:example:other"/></cap:alert>');
+    expect(parseCapXml(foreignField)).toEqual(parseCapXml(xml));
+  });
+
   it("folds an out-of-order update by exact reference", () => {
     const warning = fixtureAlert("warning");
     const update = fixtureAlert("update");
@@ -61,6 +75,13 @@ describe("CAP", () => {
     expect(getActiveAlerts([fixtureAlert("watch")], time)).toEqual([]);
     const active = getActiveAlerts([fixtureAlert("warning")], time);
     expect(active[0].info.map(({ language }) => language)).toEqual(["es-US"]);
+  });
+
+  it("drops Alerts and Updates with empty info while applying update references", () => {
+    const warning = fixtureAlert("warning");
+    const update = { ...fixtureAlert("update"), info: [] };
+    expect(getActiveAlerts([{ ...warning, info: [] }], afterWarning)).toEqual([]);
+    expect(getActiveAlerts([warning, update], afterUpdate)).toEqual([]);
   });
 
   it("rejects DTDs and unresolved entities without throwing", () => {

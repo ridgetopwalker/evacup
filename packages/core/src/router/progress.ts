@@ -69,7 +69,8 @@ function measureRoute(route: Extract<RouteResult, { status: "ok" }>) {
  * @param route A successful route from the router.
  * @param options Off-route and arrival thresholds in meters and fix counts.
  *   Defaults: off-route after 3 fixes more than 30 m (plus GPS accuracy) away;
- *   back on route after 2 fixes within 20 m (accuracy included); arrival radius 25 m.
+ *   back on route after 2 fixes within 20 m including accuracy, or within 10 m
+ *   with accuracy up to 40 m; arrival radius 25 m.
  *   Requiring several fixes in a row stops one noisy GPS reading from flipping
  *   the state. Exit must be tighter than enter so the state does not flicker.
  */
@@ -128,11 +129,11 @@ export function createRouteProgressTracker(
       }
 
       const { accuracyM } = fix;
-      // Off-route hysteresis. Entering gives the benefit of the doubt (distance must
-      // exceed the threshold PLUS the fix's accuracy radius); leaving requires the
-      // whole accuracy circle to fit within the exit threshold. The counter tracks
-      // consecutive fixes that point toward switching state.
-      const pastThreshold = offRoute ? nearest.distanceM + accuracyM <= offRouteExitM
+      // Entry requires distance beyond the threshold plus the accuracy radius.
+      // Exit accepts a fix whose accuracy circle fits within the exit threshold,
+      // or a fix within half that distance with accuracy up to twice the threshold.
+      const pastThreshold = offRoute ? (nearest.distanceM + accuracyM <= offRouteExitM
+        || (nearest.distanceM <= offRouteExitM / 2 && accuracyM <= offRouteExitM * 2))
         : nearest.distanceM > offRouteEnterM + accuracyM;
       consecutive = pastThreshold ? consecutive + 1 : 0;
       if (consecutive >= (offRoute ? offRouteExitFixes : offRouteEnterFixes)) {

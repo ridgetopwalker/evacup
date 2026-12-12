@@ -78,6 +78,15 @@ describe("rule properties", () => {
       .toMatchObject({ action: "NO_DATA", matchedRuleId: "tsunami-warning-unknown-zone" });
   });
 
+  it("uses whole minutes in timed first actions", () => {
+    const situation = { ...base, alerts: [warning], tsunamiSource: "distant" } as const;
+    for (const [timeWindowMinutes, rounded] of [[45.1234, 45], [45.5, 46], [0.25, 1]]) {
+      const result = evaluateRules(rulesV1, { ...situation, timeWindowMinutes });
+      expect(result.firstActions).toEqual([expect.stringContaining(`about ${rounded} minutes`)]);
+      expect(result.timeWindowMinutes).toBe(timeWindowMinutes);
+    }
+  });
+
   it("rejects drive recommendations for a tornado even in a supplied custom table", () => {
     const table: RulesTable = {
       version: 1, rows: [{

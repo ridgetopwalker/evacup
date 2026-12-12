@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PackLicenseMetadata, PackManifest, PackSource } from "../src/index.js";
-import { createEd25519Verifier, createPackReader, PackSignatureError, packSignaturePayload } from "../src/index.js";
-import { fileSource, fixtureText, samplePack } from "./fixtures.js";
+import { createEd25519Verifier, createPackReader, evaluateRules, PackSignatureError, packSignaturePayload, rulesV1 } from "../src/index.js";
+import { fileSource, fixtureAlert, fixtureText, samplePack } from "./fixtures.js";
 
 function memorySource(entries: Record<string, Uint8Array>): PackSource {
   return {
@@ -23,6 +23,49 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
 }
 
 describe("pack reader", () => {
+  it("uses only signed bounds as flood coverage and manifest extent", async () => {
+    const entries = {
+      "zones.json": encode({ zones: [] }),
+      "flood-zones.json": encode({ zones: [] }),
+      "waterways.geojson": encode({ type: "FeatureCollection", features: [] }),
+      "graph.json": encode({ nodes: [
+        { id: "a", coordinates: [0, 0], elevationM: 20 },
+        { id: "b", coordinates: [0.001, 0], elevationM: 20 },
+      ], edges: [] }),
+    };
+    const files = await Promise.all(Object.entries(entries).map(async ([path, bytes]) => ({
+      path, bytes: bytes.length, sha256: await sha256(bytes),
+    })));
+    const key = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+    const verifySignature = createEd25519Verifier(new Map([["ephemeral-test", key.publicKey]]));
+    const warning = fixtureAlert("warning");
+    const floodWarning = { ...warning, info: [{ ...warning.info[0], event: "Flash Flood Warning" }] };
+    const bounds = [-1, -1, 1, 1] as const;
+    for (const schemaVersion of [1, 2] as const) {
+      const original: PackManifest = {
+        schemaVersion, packId: "flood-test", region: "Flood test", files, sources: [],
+        builtAt: "2026-01-01T00:00:00Z", signature: { algorithm: "Ed25519", keyId: "ephemeral-test", value: "" },
+        bounds: schemaVersion === 1 ? [2, 2, 3, 3] : bounds,
+      };
+      const raw = await crypto.subtle.sign("Ed25519", key.privateKey, Uint8Array.from(packSignaturePayload(original)));
+      const manifest = { ...original, bounds, signature: { ...original.signature, value: btoa(String.fromCharCode(...new Uint8Array(raw))) } };
+      const reader = createPackReader(memorySource({ ...entries, "manifest.json": encode(manifest) }), { verifySignature });
+      expect(await reader.verifySignature(manifest)).toBe(true);
+      if (schemaVersion === 2) {
+        expect(await reader.verifySignature({ ...manifest, bounds: [2, 2, 3, 3] })).toBe(false);
+      }
+      const floodPack = await reader.loadFloodPack();
+      const result = evaluateRules(rulesV1, {
+        hazard: "flood", location: [0, 0], floodPack, zoneStatus: "unknown", officialOrderPresent: false,
+        feltStrongShaking: false, alerts: [floodWarning],
+        dataFreshness: { alerts: "fresh", pack: "fresh" },
+      });
+      expect(result.action).toBe(schemaVersion === 1 ? "GO_NOW" : "STAY");
+      expect(floodPack.bounds).toEqual(schemaVersion === 1 ? undefined : bounds);
+      expect((await reader.readManifest()).bounds).toEqual(schemaVersion === 1 ? undefined : bounds);
+    }
+  });
+
   it("verifies and loads the original schema-v1 Seaside sample", async () => {
     const pack = samplePack();
     const manifest = await pack.readManifest();
