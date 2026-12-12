@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApp, type AppHandle } from "../src/app";
+import { createApp, type AppHandle, type CreateAppOpts } from "../src/app";
 import { AREA_STORAGE_KEY } from "../src/area/areaState";
 import { navCopy } from "../src/nav/navCopy";
 import { noticeCopy } from "../src/nav/navNotices";
 import { CoreNavProgress } from "../src/nav/navProgress";
 import { geoStub } from "./area-geo-stub";
-import { course, fixtureAdapter, packId } from "./area-test-pack";
+import { areaBounds, course, fixtureAdapter, packId } from "./area-test-pack";
 
 // WWD-42: the nav compass during a real-app Simulate drive (Practice test tools on).
 
@@ -43,15 +43,15 @@ const recenter = () => root.querySelector<HTMLButtonElement>("[data-recenter]")!
 const pan = () => {
   const target = root.querySelector("[data-map]")!;
   for (const [type, clientX] of [["pointerdown", 0], ["pointermove", 25], ["pointerup", 25]] as const) {
-    target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { clientX, clientY: 0, pointerId: 1 }));
+    target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { clientX, clientY: 0, pointerId: 1, isPrimary: true }));
   }
 };
 
-function mountApp() {
+function mountApp(areaCatalog?: CreateAppOpts["areaCatalog"]) {
   localStorage.setItem(AREA_STORAGE_KEY, JSON.stringify({ packId, kind: "town", id: "4165950", name: "Seaside", source: "chosen" }));
   root = document.createElement("div");
   document.body.appendChild(root);
-  app = createApp(root, fixtureAdapter(), { desktopMinWidth: 10_000 });
+  app = createApp(root, fixtureAdapter(), { desktopMinWidth: 10_000, areaCatalog });
 }
 
 async function go(hash: string) {
@@ -147,6 +147,42 @@ describe("WWD-42 compass in the app during Simulate drive", () => {
 });
 
 describe("WWD-49 follow in the app", () => {
+  it("starts and updates follow only from fixes inside the loaded pack in a multi-area catalog", async () => {
+    vi.stubEnv("VITE_TEST_TOOLS", "0");
+    const inside = course[0]!;
+    const otherAreaFix = [-123.96, 45.89] as const;
+    const geo = geoStub("granted", inside);
+    const loadedArea: NonNullable<CreateAppOpts["areaCatalog"]>[number] = {
+      areaId: packId, name: "Seaside", region: "Seaside, Oregon", state: "OR", dir: `packs/${packId}/`,
+      bounds: areaBounds, pickablePlaces: [{ placeId: "4165950", name: "Seaside", coordinates: inside }],
+      labelOnlyPlaces: [], counts: { far: 0, bridgeDependent: 0, tightTiming: 0 },
+      zoneSemantics: "evacuation-zone", disclaimerSet: "dogami-or",
+      alerts: { nwsAreas: [], alertZones: [], ntwcSegments: [] }, lineage: null, bytes: 1,
+    };
+    mountApp([loadedArea, {
+      ...loadedArea, areaId: "or-second", name: "Cannon Beach", region: "Cannon Beach, Oregon", dir: "packs/or-second/",
+      bounds: [-124, 45.79, -123.92, 45.92],
+      pickablePlaces: [{ placeId: "4110850", name: "Cannon Beach", coordinates: otherAreaFix }],
+    }]);
+    await go("#/nav");
+    expect(map.center).not.toHaveBeenCalled();
+
+    geo.stream(otherAreaFix);
+    expect(root.querySelector(".route-view")?.getAttribute("data-outside-area")).toBe("1");
+    expect(map.center).not.toHaveBeenCalled();
+
+    geo.stream(inside);
+    expect(root.querySelector(".route-view")?.getAttribute("data-outside-area")).toBe("0");
+    expect(map.center).toHaveBeenLastCalledWith(inside, undefined);
+
+    map.center.mockClear();
+    geo.stream(otherAreaFix);
+    expect(map.center).not.toHaveBeenCalled();
+    map.enableReady = true;
+    await app?.render();
+    expect(map.center).not.toHaveBeenCalled();
+  });
+
   it("passes route data from the app and keeps north-up follow and Recenter through a re-render", async () => {
     vi.stubEnv("VITE_TEST_TOOLS", "0");
     const geo = geoStub("granted", course[0]!);

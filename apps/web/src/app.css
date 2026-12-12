@@ -625,6 +625,7 @@ button.handle::before {
   gap: 8px;
   z-index: 3;
 }
+[data-nav-route] .route-map-buttons { bottom: 56px; }
 :is(.route-view, [data-nav-route]) .route-map-buttons { align-items: flex-end; }
 :is(.route-view, [data-nav-route]) .mapbtn {
   width: 48px;

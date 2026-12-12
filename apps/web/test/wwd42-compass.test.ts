@@ -3,7 +3,7 @@ import type { LngLat, RouteView } from "../src/adapter/types";
 import { createLocationSource, type LocationResult } from "../src/location/locationSource";
 import { bindLiveNav, type LiveNavOptions, type LiveNavSession } from "../src/nav/liveNav";
 import { navCopy } from "../src/nav/navCopy";
-import { navProgress, PlaceholderNavProgress, setNavProgressProvider } from "../src/nav/navProgress";
+import { CoreNavProgress, navProgress, PlaceholderNavProgress, setNavProgressProvider } from "../src/nav/navProgress";
 import { navDesktopScreen, navPhoneScreen } from "../src/screens/nav";
 import { straightLine } from "../src/tabs/pointsFix";
 import { createDriveFeeder } from "../src/testing/driveFeeder";
@@ -214,9 +214,9 @@ describe("WWD-42 compass during Simulate drive", () => {
     const { time } = await simulateDrive(handle);
     const map = root.querySelector<HTMLElement>("[data-map]")!;
     const recenter = root.querySelector<HTMLButtonElement>("[data-recenter]")!;
-    map.dispatchEvent(Object.assign(new Event("pointerdown"), { clientX: 0, clientY: 0 }));
-    map.dispatchEvent(Object.assign(new Event("pointermove"), { clientX: 60, clientY: 0 }));
-    map.dispatchEvent(new Event("pointerup"));
+    map.dispatchEvent(new PointerEvent("pointerdown", { clientX: 0, clientY: 0, pointerId: 1, isPrimary: true }));
+    map.dispatchEvent(new PointerEvent("pointermove", { clientX: 60, clientY: 0, pointerId: 1 }));
+    map.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
     expect(recenter.hidden).toBe(false);
 
     handle.easeToCenter.mockClear();
@@ -227,9 +227,9 @@ describe("WWD-42 compass during Simulate drive", () => {
     time.step();
     expect(handle.easeToCenter.mock.calls.length).toBeGreaterThan(1);
 
-    map.dispatchEvent(Object.assign(new Event("pointerdown"), { clientX: 0, clientY: 0 }));
-    map.dispatchEvent(Object.assign(new Event("pointermove"), { clientX: 60, clientY: 0 }));
-    map.dispatchEvent(new Event("pointerup"));
+    map.dispatchEvent(new PointerEvent("pointerdown", { clientX: 0, clientY: 0, pointerId: 1, isPrimary: true }));
+    map.dispatchEvent(new PointerEvent("pointermove", { clientX: 60, clientY: 0, pointerId: 1 }));
+    map.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
     expect(recenter.hidden).toBe(false);
     recenter.click();
     expect(recenter.hidden).toBe(true);
@@ -391,10 +391,8 @@ describe("WWD-42 compass in real navigation", () => {
 describe("WWD-49 live navigation", () => {
   const recenter = () => root.querySelector<HTMLButtonElement>("[data-recenter]")!;
   const prompt = () => root.querySelector<HTMLElement>("[data-compass-prompt]")!;
-  const pointer = (type: string, clientX = 0, pointerId = 1) => {
-    root.querySelector("[data-map]")!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), {
-      clientX, clientY: 0, pointerId,
-    }));
+  const pointer = (type: string, clientX = 0, pointerId = 1, isPrimary = true) => {
+    root.querySelector("[data-map]")!.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX, pointerId, isPrimary }));
   };
   const pan = () => {
     pointer("pointerdown");
@@ -404,9 +402,8 @@ describe("WWD-49 live navigation", () => {
   const orientationPermission = (requestPermission: () => Promise<string>) => {
     vi.stubGlobal("DeviceOrientationEvent", Object.assign(class extends FakeOrientationEvent {}, { requestPermission }));
   };
-  function bind(options?: LiveNavOptions, handle = fakeHandle()) {
+  function bind(options?: LiveNavOptions, handle = fakeHandle(), location = createLocationSource()) {
     let listener: ((result: LocationResult) => void) | undefined;
-    const location = createLocationSource();
     const subscribe: typeof location.subscribe = (fn) => {
       listener = fn;
       return () => { listener = undefined; };
@@ -507,6 +504,24 @@ describe("WWD-49 live navigation", () => {
     }
   });
 
+  it("announces arrival once on the first fix of a start-then-arrive route without a tracker", () => {
+    const activeRoute = { ...route, steps: [route.steps![0]!, route.steps!.at(-1)!] };
+    const arrived = vi.fn();
+    root.querySelector(".route-view")!.addEventListener("evacup:arrived", arrived);
+    const { fix } = bind({ route: () => activeRoute });
+    const provider = navProgress;
+    setNavProgressProvider(new CoreNavProgress(null));
+    try {
+      expect(arrived).not.toHaveBeenCalled();
+      fix(path[1]!);
+      expect(arrived).toHaveBeenCalledTimes(1);
+      fix(path[2]!);
+      expect(arrived).toHaveBeenCalledTimes(1);
+    } finally {
+      setNavProgressProvider(provider);
+    }
+  });
+
   it.each([false, true])("restores follow and Recenter through a rebind with headingUp=%s", async (headingUp) => {
     orientationPermission(async () => "granted");
     let current = bind();
@@ -543,11 +558,26 @@ describe("WWD-49 live navigation", () => {
     expect(compass().hidden).toBe(false);
   });
 
+  it("keeps the compass visible until north up after a source change clears the course", () => {
+    let practice = true;
+    const { fix, handle } = bind({ simulated: () => practice });
+    fix(path[1]!, "granted", 90, "sim");
+    compass().click();
+    expect(compass().getAttribute("aria-pressed")).toBe("true");
+    practice = false;
+    fix(path[2]!);
+    expect(compass().hidden).toBe(false);
+    compass().click();
+    expect(handle.setBearing).toHaveBeenLastCalledWith(0);
+    expect(compass().getAttribute("aria-pressed")).toBe("false");
+    expect(compass().hidden).toBe(true);
+  });
+
   it("ignores another pointer and clears a canceled pan before subsequent pointer moves", () => {
     const { handle, fix } = bind();
     recenter().click();
     pointer("pointerdown");
-    pointer("pointerdown", 0, 2);
+    pointer("pointerdown", 0, 2, false);
     pointer("pointermove", 25, 2);
     expect(recenter().hidden).toBe(true);
     pointer("pointercancel", 0, 2);
@@ -563,6 +593,19 @@ describe("WWD-49 live navigation", () => {
     pointer("lostpointercapture");
     pointer("pointermove", 25);
     expect(recenter().hidden).toBe(true);
+  });
+
+  it("pauses follow on a new primary pan when the previous pointerup was lost", () => {
+    const { fix, handle } = bind();
+    fix(path[1]!);
+    expect(recenter().hidden).toBe(true);
+    pointer("pointerdown");
+    pointer("pointerdown", 0, 2);
+    pointer("pointermove", 25, 2);
+    expect(recenter().hidden).toBe(false);
+    handle.easeToCenter.mockClear();
+    fix(path[2]!);
+    expect(handle.easeToCenter).not.toHaveBeenCalled();
   });
 
   it("reacquires a released wake lock on return to visibility and stops on release or destroy", async () => {
@@ -639,6 +682,27 @@ describe("WWD-49 live navigation", () => {
     compass().click();
     await flush();
     expect(handle.easeToCenter).toHaveBeenLastCalledWith(route.start, undefined);
+  });
+
+  it.each([
+    ["Recenter", recenter],
+    ["the compass", compass],
+  ])("centers on the current fix when %s is tapped after a paused rebind", (_control, button) => {
+    const previous = bind();
+    pan();
+    const restore = previous.nav.compassState();
+    previous.nav.destroy();
+    root.innerHTML = navPhoneScreen(route, { frame: false, mockPill: false });
+    const location = createLocationSource();
+    const [lon, lat] = path[1]!;
+    vi.spyOn(location, "current").mockReturnValue({
+      status: "granted", fix: { lat, lon, accuracyM: 5, timestamp: 1, heading: 0, source: "device" },
+    });
+    const { handle } = bind({ restore }, fakeHandle(), location);
+    expect(recenter().hidden).toBe(false);
+    expect(handle.easeToCenter).not.toHaveBeenCalled();
+    button().click();
+    expect(handle.easeToCenter).toHaveBeenLastCalledWith(path[1], undefined);
   });
 
   it("keeps an orientation refusal hidden when Practice starts during the request", async () => {

@@ -386,6 +386,11 @@ describe("Finding 6: More tab has Layers row in spec order", () => {
 });
 
 describe("Finding 8: OSM credit sits bottom-left with 48dp hit area and links offline to #/about", () => {
+  it("places desktop nav map buttons above the attribution chip", () => {
+    const desktopButtons = appCss.match(/(?:^|\n)\[data-nav-route\] \.route-map-buttons\s*\{([^}]*)\}/);
+    expect(desktopButtons?.[1] ?? "").toMatch(/bottom:\s*56px;/);
+  });
+
   it("Map tab credit links to #/about (offline, no openstreetmap.org) and CSS pins .route-credit bottom-left", () => {
     const html = mapTabScreen(
       { frame: false, mockPill: false },

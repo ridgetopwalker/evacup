@@ -1992,6 +1992,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
         liveNav = bindLiveNav(root, handle, routeView.start, locationSource, navArrived, locationSource.subscribe, {
           // Practice position (demo location, Simulate drive): course from the simulated fixes only.
           simulated: () => practice && Boolean(tools?.active()),
+          inArea: packBounds ? (fix) => !isOutsidePackBounds(fix.lat, fix.lon, packBounds) : undefined,
           restore: navCompass,
           route: () => routeView,
         });

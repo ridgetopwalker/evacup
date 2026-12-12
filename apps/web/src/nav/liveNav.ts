@@ -1,5 +1,5 @@
 import type { LngLat, RouteView } from "../adapter/types";
-import { createLocationSource, type LocationSource } from "../location/locationSource";
+import { createLocationSource, type DeviceFix, type LocationSource } from "../location/locationSource";
 import type { MapHandle } from "../ui/map";
 import { navCopy } from "./navCopy";
 import { navProgress, type NavProgress } from "./navProgress";
@@ -285,6 +285,8 @@ export interface LiveNavCompassState {
 export interface LiveNavOptions {
   /** True while Practice supplies the position (demo location or Simulate drive). */
   simulated?: () => boolean;
+  /** Whether the fix is inside the area loaded for this trip. */
+  inArea?: (fix: DeviceFix) => boolean;
   /** Compass and follow state of the previous session on the same trip (re-render). */
   restore?: LiveNavCompassState;
   /** The active route, including any reroute since the screen was bound. */
@@ -313,9 +315,9 @@ const normalizeBearing = (value: number) => ((value % 360) + 360) % 360;
  * `subscribe` supply fixes; `initiallyArrived` stops a repeat
  * "arrived" event when the screen re-renders after arrival; `options` see LiveNavOptions.
  *
- * The first in-area device fix starts follow unless the user has already panned. Simulate
- * drive starts follow in Practice only. Panning over 12 px pauses follow until Recenter or
- * a tap into heading up. Follow is restored on the same trip in either compass mode.
+ * The first device fix in the loaded area starts follow unless the user has already panned.
+ * Simulate drive starts follow in Practice only. Panning over 12 px pauses follow until
+ * Recenter or a tap into heading up. Follow is restored on the same trip in either compass mode.
  */
 export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: readonly [number, number], locationSource: LocationSource = createLocationSource(), initiallyArrived = false, subscribe = locationSource.watchNavigation, options: LiveNavOptions = {}): LiveNavSession {
   // Compass state. `headingUp` is the mode (false = north up). `deviceHeading` is the last
@@ -353,11 +355,12 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   const practiceActive = () => Boolean(options.simulated?.());
   const simulated = () => practiceActive() || fixSource === "sim" || fixSource === "demo";
   const canCenterOnFix = () => fixSource === "device" || practiceActive();
+  const inArea = (fix: DeviceFix, status: "granted" | "outside") => options.inArea?.(fix) ?? (status === "granted");
   const easeDuration = () => (reducedMotion() ? 0 : undefined);
 
-  // Recheck on fixes so a newly available course or a switch to Practice can show the compass.
+  // Keep the compass available in heading up so the user can always switch back.
   const syncCompassVisibility = () => {
-    if (compassBtn) compassBtn.hidden = !(orientationApi() || simulated() || gpsCourse != null);
+    if (compassBtn) compassBtn.hidden = !(headingUp || orientationApi() || simulated() || gpsCourse != null);
   };
 
   // Mirrors the mode on the button: aria-pressed, label and tooltip, and the needle angle.
@@ -465,6 +468,7 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
     stopOrientation();
     if (prompt) prompt.hidden = true;
     applyBearing(true);
+    syncCompassVisibility();
   };
 
   // A tap into heading up requests orientation outside Practice. A refusal shows the prompt
@@ -504,9 +508,9 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   if (initial?.fix && canCenterOnFix()) {
     const { lon, lat, heading } = initial.fix;
     if (heading != null && Number.isFinite(heading)) gpsCourse = normalizeBearing(heading);
-    if (initial.status === "granted") {
+    if (initial.status === "granted" && inArea(initial.fix, initial.status)) {
       if (follow === undefined && fixSource === "sim") setFollow(true);
-      if (follow) lastPos = [lon, lat];
+      lastPos = [lon, lat];
     }
   }
   syncCompassVisibility();
@@ -527,7 +531,7 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   const mapEl = root.querySelector<HTMLElement>("[data-map]");
   let panStart: { x: number; y: number; pointerId: number } | null = null;
   const onPanDown = (e: PointerEvent) => {
-    panStart ??= { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+    if (e.isPrimary) panStart = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
   };
   const onPanMove = (e: PointerEvent) => {
     if (!panStart || e.pointerId !== panStart.pointerId) return;
@@ -578,7 +582,7 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
     const raw: LngLat = [fix.lon, fix.lat];
     const view = root.querySelector(".route-view, [data-nav-route]");
     const detail = { lat: fix.lat, lon: fix.lon, accuracyM: fix.accuracyM };
-    if (status === "outside") {
+    if (!inArea(fix, status)) {
       view?.dispatchEvent(new CustomEvent<NavFixDetail>("evacup:nav-fix", { detail }));
       return;
     }
