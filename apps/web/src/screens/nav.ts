@@ -341,12 +341,11 @@ function routeMapControlsHtml(): string {
 export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOpts = {}): string {
   const status = frame.frame ? STATUS_BAR : "";
   const indicator = frame.frame ? HOME_INDICATOR : "";
-  const practiceActive = testToolsEnabled() && Boolean(opts.practice);
-  const practice = practiceActive ? PRACTICE_BANNER : "";
+  const practice = opts.practice ? PRACTICE_BANNER : "";
   const dest = esc(r.destinationName);
   const card = instructionCardFor(r);
   const arrived = card.state === "arrived";
-  const flags: CreditFlags = { practice: practiceActive, scenario: opts.scenario, desktop: opts.desktop };
+  const flags: CreditFlags = { practice: opts.practice, scenario: opts.scenario, desktop: opts.desktop };
   const guideLine =
     SHOW_DEFAULT_VIEW_GUIDE_LINE && !arrived
       ? `<p class="route-guide-line" data-default-guide-line>${esc(navCopy.defaultViewGuideLine)}</p>`
@@ -359,7 +358,7 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
   const noRoute = card.state === "no-route";
   const collapsed = opts.noRouteCollapsed ?? isNoRouteCollapsed();
   const alertActive = Boolean(opts.alertActive);
-  const demoAllowed = practiceActive && Boolean(opts.testTools) && !alertActive;
+  const demoAllowed = testToolsEnabled() && Boolean(opts.practice && opts.testTools) && !alertActive;
   const bottomSlot = startCard
     ? `<section class="nav-start-card" data-start-card aria-label="${esc(t("gotIt"))}"><p class="nsc-text" data-nav-disclaimer>${esc(
         navCopy.directionsDisclaimer,
@@ -385,11 +384,10 @@ export function navPhoneScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOp
 export function navDesktopScreen(r: RouteView, frame: FrameOpts, opts: NavScreenOpts = {}): string {
   const d = detailsText(r);
   const pill = frame.mockPill ? `<span class="pill mock-light">${t("mockupExampleData")}</span>` : "";
-  const practiceActive = testToolsEnabled() && Boolean(opts.practice);
-  const practice = practiceActive ? PRACTICE_BANNER : "";
+  const practice = opts.practice ? PRACTICE_BANNER : "";
   const dest = esc(r.destinationName);
   const trail = r.usesTrail ? t("usesTrail") : "";
-  const flags: CreditFlags = { practice: practiceActive, scenario: opts.scenario, desktop: opts.desktop };
+  const flags: CreditFlags = { practice: opts.practice, scenario: opts.scenario, desktop: opts.desktop };
   const overlays = (opts.layers ? layerToggleHtml(opts.layers) : "") + (opts.weather ? weatherStripHtml(opts.weather) : "");
   const credit = mapCreditHtml("nav", flags, opts.mapAttribution?.trim() || t("osmCredit"));
   return `<div class="desktop" id="stage" data-nav-route>${practice}<header class="desk-header desk-header-bar"><img class="logo" src="${asset(

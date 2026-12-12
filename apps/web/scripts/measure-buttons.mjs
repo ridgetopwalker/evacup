@@ -15,6 +15,7 @@ const page = await browser.newPage({ viewport: { width: 430, height: 900 }, devi
 async function goto(hash) {
   const url = new URL(base);
   url.searchParams.set("frame", "1");
+  // The measurement parameter only forces a real page load between hash routes.
   url.searchParams.set("measurement", hash.slice(2));
   url.hash = hash;
   await page.goto(url.href, { waitUntil: "load", timeout: 30000 });
@@ -31,6 +32,12 @@ async function height(sel) {
 }
 
 const results = [];
+await goto("#/go");
+// #/go shows Home with a distant notice and the GO NOW tab. The 150 px
+// GO NOW button is available on the Warning takeover at #/go-now.
+const goTab = '[data-tab="gonow"]';
+results.push({ name: "#/go GO NOW tab", sel: goTab, wantMin: 64, got: await height(goTab) });
+
 await goto("#/go-now");
 results.push({ name: "GO NOW button", sel: "a.btn.go", want: 150, got: await height("a.btn.go") });
 results.push({ name: "GO NOW row (What to take)", sel: ".acc-row", want: 128, got: await height(".acc-row") });

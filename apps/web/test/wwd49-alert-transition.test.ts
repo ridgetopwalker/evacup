@@ -2,9 +2,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createMockAdapter } from "../src/adapter/mockAdapter";
 import { memoryStore } from "../src/adapter/storage";
 import { createApp, type AppHandle } from "../src/app";
-import { setChooseDestinationFlag } from "../src/tabs/destination";
+import * as appTabs from "../src/tabs/appTabs";
+import { getChosenId, setChooseDestinationFlag } from "../src/tabs/destination";
 import { ALERT_START_EVENT } from "../src/tabs/destinationUi";
 import { seedStoredArea } from "./area-setup";
+
+// Keep the navigation view mounted in jsdom, where MapLibre cannot initialize WebGL.
+vi.mock("../src/ui/map", () => ({
+  mountMap: async () => ({ destroy() {}, setVisibility() {} }),
+}));
 
 let app: AppHandle | undefined;
 const started = vi.fn();
@@ -22,6 +28,7 @@ afterEach(() => {
   app?.destroy();
   document.removeEventListener(ALERT_START_EVENT, started);
   started.mockReset();
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
 
@@ -65,6 +72,40 @@ it("collapses an open destination risk check once when a Warning starts", async 
   expect(started).toHaveBeenCalledTimes(1);
 });
 
+it("starts navigation when confirming a collapsed check from the start screen during a Warning", async ({ onTestFinished }) => {
+  const { root, render, setStatus } = mount("#/start");
+  await render();
+  const change = root.querySelector("[data-dest-change]")?.getAttribute("href");
+  expect(change).toBe("#/choose?from=start");
+  history.replaceState(null, "", change);
+  await render();
+  const pointId = "custom-avenue-u";
+  root.querySelector<HTMLButtonElement>(`[data-choose-id="${pointId}"]`)!.click();
+  expect(root.querySelector("[data-risk-dialog]")).toBeTruthy();
+
+  setStatus("warning");
+  history.replaceState(history.state, "", "#/choose?from=start&scenario=go-now");
+  await render();
+  expect(root.querySelector("[data-risk-dialog]")).toBeNull();
+
+  const navRendered = new Promise<Element>((resolve) => {
+    const observer = new MutationObserver(() => {
+      const stage = root.querySelector("#stage.route-view");
+      if (!stage) return;
+      observer.disconnect();
+      resolve(stage);
+    });
+    observer.observe(root, { childList: true });
+    onTestFinished(() => observer.disconnect());
+  });
+  root.querySelector<HTMLButtonElement>("[data-hazard-anyway]")!.click();
+  expect(location.hash).toBe("#/nav?scenario=go-now&start=1");
+  expect(getChosenId()).toBe(pointId);
+  const stage = await navRendered;
+  expect(stage.querySelector("[data-map]")?.getAttribute("aria-label")).toContain("Avenue U parking lot");
+  expect(location.hash).toBe("#/nav?scenario=go-now");
+});
+
 it.each(["expired", "stale", "exercise"] as const)("waits for an active Warning after the %s case", async (status) => {
   const { root, render, setStatus } = mount("#/home");
   await render();
@@ -99,4 +140,24 @@ it("ignores URL-selected fixture and Practice alerts in a non-test build", async
     expect(root.querySelector("[data-warning-kicker]")).toBeNull();
     expect(started).toHaveBeenCalledTimes(0);
   }
+});
+
+it("dispatches once when a simulated live Warning starts in a non-test build", async () => {
+  vi.stubEnv("MODE", "production");
+  vi.stubEnv("VITE_TEST_TOOLS", "0");
+  const loadAlertState = appTabs.loadAlertState;
+  let warning = false;
+  vi.spyOn(appTabs, "loadAlertState").mockImplementation((core, scenario, practice) =>
+    loadAlertState(core, warning ? "go-now" : scenario, practice));
+  const { root, render, setStatus } = mount("#/home");
+  await render();
+  expect(started).toHaveBeenCalledTimes(0);
+
+  warning = true;
+  setStatus("warning");
+  await render();
+  expect(root.querySelector("[data-warning-kicker]")).toBeTruthy();
+  expect(started).toHaveBeenCalledTimes(1);
+  await render();
+  expect(started).toHaveBeenCalledTimes(1);
 });

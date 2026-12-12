@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createMockAdapter } from "../src/adapter/mockAdapter";
 import { memoryStore } from "../src/adapter/storage";
 import { navPhoneScreen } from "../src/screens/nav";
+import { tabBarHtml } from "../src/tabs/shellChrome";
 
 const source = readFileSync("scripts/measure-buttons.mjs", "utf8");
 const run = new Function("chromium", "process", "console", `return (async () => {
@@ -20,7 +21,9 @@ async function measure(lastBottom: number) {
     async goto(url: string) {
       document.body.innerHTML = url.endsWith("#/nav") ? nav : /#\/(go-now|stay)$/.test(url)
         ? '<div class="phone"><div class="body" style="overflow-y:auto"><div class="acc open"><div class="acc-panel"></div></div></div></div>'
-        : "";
+        : url.endsWith("#/go") ? tabBarHtml("home", "go", false) : "";
+      const goTab = document.querySelector('[data-tab="gonow"]');
+      if (goTab) goTab.getBoundingClientRect = () => new DOMRect(0, 0, 80, 64);
       const arrived = document.querySelector("[data-arrived]");
       if (arrived) arrived.getBoundingClientRect = () => new DOMRect(0, 0, 80, 64);
       const body = document.querySelector<HTMLElement>(".body");
@@ -45,6 +48,11 @@ async function measure(lastBottom: number) {
 it("measures the rendered arrived button", async () => {
   const { results } = await measure(200);
   expect(results).toContainEqual({ name: "arrived button", sel: "button[data-arrived]", want: 64, got: 64 });
+});
+
+it("measures the GO NOW tab on the go route", async () => {
+  const { results } = await measure(200);
+  expect(results).toContainEqual({ name: "#/go GO NOW tab", sel: '[data-tab="gonow"]', wantMin: 64, got: 64 });
 });
 
 it("detects clipping that remains after the expanded panel is scrolled into view", async () => {

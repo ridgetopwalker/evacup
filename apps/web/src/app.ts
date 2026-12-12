@@ -1086,7 +1086,7 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
     if (import.meta.env.VITE_TEST_TOOLS === "1" && currentRoute?.name !== route.name) tools?.screenChanged();
     currentRoute = route;
     const testBuild = testToolsEnabled();
-    const practice = route.practice && (route.name !== "nav" || testBuild);
+    const practice = route.practice;
     const scenario: ScenarioId = testBuild && (route.name === "go" || route.name === "go-now" || route.name === "stay")
       ? route.name : route.scenario;
     // The existing go-now Practice link selects the exercise fixture. Other
@@ -1550,8 +1550,8 @@ export function createApp(root: HTMLElement, initialCore: EvacCoreAdapter, opts?
     }
     if (seq !== renderSeq || destroyed) return;
     const observedAlert = reconciledAlert ?? alert;
-    // The current adapter exposes official alert scenarios only through test builds.
-    const activeAlert = testBuild && isCurrentOfficialAlert(observedAlert);
+    // createCoreAdapter gates fixture alerts with testToolsEnabled().
+    const activeAlert = isCurrentOfficialAlert(observedAlert);
     currentWarning = observedAlert.kind === "warning";
     const warningStarted = hadActiveAlert === false && activeAlert && currentWarning
       && !arrivalApplies(loadArrival(), observedAlert);

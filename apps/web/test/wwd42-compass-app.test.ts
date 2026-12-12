@@ -82,29 +82,18 @@ afterEach(async () => {
 });
 
 describe("WWD-42 compass in the app during Simulate drive", () => {
-  it("gates navigation Practice and demo markup with the app's test tools", async () => {
+  it("shows one demo location line in the app slot when test tools are enabled", async () => {
     vi.stubEnv("MODE", "production");
-    const hash = "#/nav?scenario=safe&practice=1";
-    for (const enabled of [true, false]) {
-      vi.stubEnv("VITE_TEST_TOOLS", enabled ? "1" : "0");
-      geoStub("granted", course[0]!);
-      mountApp();
-      await go(hash);
-      expect(Boolean(root.querySelector("[data-use-demo-location]"))).toBe(enabled);
-      expect(Boolean(root.querySelector("[data-practice-demo]"))).toBe(enabled);
-      expect(root.querySelector("#stage")?.textContent?.includes("PRACTICE")).toBe(enabled);
-      if (enabled) {
-        click("[data-use-demo-location]");
-        expect(root.querySelectorAll("[data-demo-line]")).toHaveLength(1);
-        await app?.render();
-        const line = root.querySelector<HTMLElement>("[data-practice-demo] [data-demo-line]");
-        expect(line?.textContent).toBe("Demo location. This is not where you are.");
-        expect(line?.hidden).toBe(false);
-      }
-      app?.destroy();
-      app = undefined;
-      root.remove();
-    }
+    vi.stubEnv("VITE_TEST_TOOLS", "1");
+    geoStub("granted", course[0]!);
+    mountApp();
+    await go("#/nav?scenario=safe&practice=1");
+    click("[data-use-demo-location]");
+    expect(root.querySelectorAll("[data-demo-line]")).toHaveLength(1);
+    await app?.render();
+    const line = root.querySelector<HTMLElement>("[data-practice-demo] [data-demo-line]");
+    expect(line?.textContent).toBe(noticeCopy.demoActive);
+    expect(line?.hidden).toBe(false);
   });
 
   it("turns heading up on the simulated course without orientation, and Stop returns to north up", async () => {
@@ -168,6 +157,34 @@ describe("WWD-42 compass in the app during Simulate drive", () => {
     expect(map.pitch).toHaveBeenLastCalledWith(0);
     expect(compass().getAttribute("aria-pressed")).toBe("false");
     expect(compass().getAttribute("aria-label")).toBe(navCopy.compassNorth);
+  });
+});
+
+describe("Practice navigation in non-test builds", () => {
+  it.each([
+    { layout: "phone", suffix: "" },
+    { layout: "desktop", suffix: "&desktop=1" },
+  ])("keeps the Practice banner and onward links on $layout without demo tools", async ({ layout, suffix }) => {
+    vi.stubEnv("MODE", "production");
+    vi.stubEnv("VITE_TEST_TOOLS", "0");
+    geoStub("granted", course[0]!);
+    mountApp();
+    await go(`#/nav?practice=1${suffix}`);
+
+    expect(root.querySelector(`#stage.${layout} .practice-bar strong`)?.textContent).toBe("PRACTICE");
+    expect(root.querySelector("[data-practice-demo], [data-demo-line], [data-use-demo-location]")).toBeNull();
+    const about = root.querySelector("[data-map-credit]")?.getAttribute("href");
+    expect(about).toBe(`#/about?from=nav&practice=1${suffix}`);
+
+    if (layout === "phone") {
+      const details = root.querySelector("[data-details-link]")?.getAttribute("href");
+      expect(details).toBe("#/details?practice=1");
+      await go(details!);
+      expect(root.querySelector("[data-dest-change]")?.getAttribute("href")).toBe("#/choose?practice=1&from=details");
+    }
+
+    await go(about!);
+    expect(root.querySelector(".header .back")?.getAttribute("href")).toBe(`#/nav?practice=1${suffix}`);
   });
 });
 

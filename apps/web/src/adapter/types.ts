@@ -70,7 +70,7 @@ export type ScenarioId = "safe" | "stay" | "go" | "go-now" | "no-data" | "flash-
 export interface AlertSource {
   /** e.g. "National Weather Service, National Tsunami Warning Center." */
   agency: string;
-  /** Plain-language issue time, e.g. "Issued 12:18 PM PT, December 3, 2026." */
+  /** Plain-language issue time in the device's time zone, e.g. "Issued 12:18 PM PST, Dec 3, 2026." */
   issuedText: string;
   /** e.g. "Hazard: Tsunami warning · <region>." */
   hazardText: string;

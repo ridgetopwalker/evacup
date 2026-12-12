@@ -1,5 +1,5 @@
 import { METERS_PER_MILE } from "../ui/units";
-import { readUnitsPreference, resolveUnits, type DistanceUnits } from "./units";
+import { readUnitsPreference, resolveUnits as resolveNavUnits, type DistanceUnits } from "./units";
 import { createRouteProgressTracker, type LngLat, type RouteResult } from "@evacup/core";
 import type { RouteStep } from "../adapter/types";
 import { fillCopy, navCopy } from "./navCopy";
@@ -126,7 +126,7 @@ function trimNumber(n: number): string {
  * Short maneuver distance. Imperial: feet rounded to 10 ft under 1000 ft, then miles
  * to one decimal ("400 ft", "0.3 mi"). Metric: metres / km as before.
  */
-export function formatDistance(meters: number, units: DistanceUnits = resolveUnits(readUnitsPreference())): string {
+export function formatDistance(meters: number, units: DistanceUnits = resolveNavUnits(readUnitsPreference())): string {
   if (!Number.isFinite(meters) || meters <= 0) return "";
   if (units === "metric") {
     if (meters >= 1000) {

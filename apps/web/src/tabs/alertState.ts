@@ -99,6 +99,7 @@ export function buildAlertState(
 /** Whether an official alert is current enough to interrupt a destination check. */
 export function isCurrentOfficialAlert(alert: AlertState): boolean {
   const expiresAt = alert.official?.expiresAt;
+  // An unparseable expiry is treated as expired when deciding whether to interrupt a check.
   return alert.fresh && isOfficialAlert(alert.kind) && !alert.official?.practice
     && (expiresAt === undefined || Date.parse(expiresAt) > Date.now());
 }
