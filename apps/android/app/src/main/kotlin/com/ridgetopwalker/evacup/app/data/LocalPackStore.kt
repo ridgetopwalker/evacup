@@ -36,6 +36,7 @@ import com.ridgetopwalker.evacup.core.pack.TrustedAlgorithmKey
 import com.ridgetopwalker.evacup.core.pack.TrustedHybridKey
 import com.ridgetopwalker.evacup.core.trust.RootPin
 import com.ridgetopwalker.evacup.core.trust.TrustVerifier
+import com.ridgetopwalker.evacup.core.trust.V3CatalogPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.bouncycastle.jce.provider.BouncyCastleProvider
@@ -269,7 +270,7 @@ class LocalPackStore(
                                 ?: throw IllegalStateException("Trust metadata is missing")
                             authorizeV3(
                                 trustSession, manifest, fullReader, stageDir,
-                                entry.areaId, entry.lineage,
+                                entry.areaId, entry.lineage, offline = false,
                             )
                             cacheTrust(trustSession)
                         }
@@ -341,7 +342,7 @@ class LocalPackStore(
                 throw IllegalStateException("Stored pack identity does not match the requested area")
             }
             if (manifest.schemaVersion == 3) {
-                authorizeV3(loadedTrust!!, manifest, reader, dir, areaId, lineage = null)
+                authorizeV3(loadedTrust!!, manifest, reader, dir, areaId, lineage = null, offline = true)
             }
             val zones = reader.loadZones()
             val safePoints = reader.loadSafePoints()
@@ -452,17 +453,14 @@ class LocalPackStore(
         packDir: File,
         areaId: String,
         lineage: String?,
+        offline: Boolean,
     ) {
-        trust.verifyRevocations(loaded.revocations, loaded.root)
-        val catalogArea = trust.catalogArea(loaded.catalog, manifest.packId, areaId, lineage)
-        trust.assertCatalogManifest(catalogArea, File(packDir, "manifest.json").readBytes())
-        trust.authorizePack(
-            manifest, loaded.directory, loaded.revocations, loaded.root,
+        V3CatalogPolicy.authorize(
+            trust, manifest, loaded.directory, loaded.revocations, loaded.root, loaded.catalog,
+            File(packDir, "manifest.json").readBytes(),
             reader.loadZones(), reader.loadSafePoints(),
             java.time.Instant.now().toString(),
-            catalogPackId = catalogArea.str("packId"),
-            catalogPublisherId = catalogArea.str("publisherId"),
-            catalogSequence = (catalogArea["sequence"] as? JsonValue.Num)?.asLong,
+            areaId, lineage, offline,
             floodZones = reader.loadFloodZones(),
         )
     }
@@ -518,6 +516,9 @@ class LocalPackStore(
         File(dir, "trust-directory.json").writeBytes(loaded.directoryBytes)
         File(dir, "revoked-keys.json").writeBytes(loaded.revocationBytes)
         File(dir, "catalog.json").writeBytes(loaded.catalogBytes)
+        val version = (loaded.catalog["version"] as JsonValue.Num).asLong!!
+        val next = V3CatalogPolicy.acceptVersion(storedCatalogVersion(), version)
+        File(dir, "catalog-version.txt").writeText(next.toString(), Charsets.UTF_8)
         val versions = loaded.rootBytes.map { it.first }
         File(dir, "root-chain.json").writeText(
             Json.stringify(
@@ -562,7 +563,11 @@ class LocalPackStore(
         trust.verifyRevocations(revocations, root)
         val catalogBytes = trustBytes(source, "catalog.json", offline)
         val catalog = Json.parse(String(catalogBytes, Charsets.UTF_8)) as JsonValue.Obj
-        trust.verifyCatalog(catalog, root, now, minimumVersion = null)
+        trust.verifyCatalog(
+            catalog, root, now,
+            minimumVersion = V3CatalogPolicy.minimumVersion(offline, storedCatalogVersion()),
+            allowExpired = offline,
+        )
         trust.assertCatalogBindings(
             catalog,
             directoryBytes,
@@ -574,6 +579,16 @@ class LocalPackStore(
             root, directory, revocations, catalog, rootBytes,
             directoryBytes, revocationBytes, catalogBytes,
         )
+    }
+
+    private fun storedCatalogVersion(): Long? {
+        val file = trustCacheFile("catalog-version.txt")
+        if (!file.exists()) return null
+        val raw = file.readText(Charsets.UTF_8).trim()
+        if (raw.isEmpty() || !raw.matches(Regex("^[1-9]\\d*$"))) {
+            throw IllegalStateException("Catalog rollback history is unreadable")
+        }
+        return raw.toLong()
     }
 
     private fun trustUrl(source: String, path: String): String {

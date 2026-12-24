@@ -65,7 +65,7 @@ public struct TrustVerifier: Sendable {
             case "revocations":
                 try verifyRevocations(input["document"] as! [String: Any], root: input["root"] as! [String: Any])
             case "catalog":
-                try verifyCatalog(input["document"] as! [String: Any], root: input["root"] as! [String: Any], now: now, minimumVersion: nil)
+                try verifyCatalog(input["document"] as! [String: Any], root: input["root"] as! [String: Any], now: now, minimumVersion: nil, allowExpired: false)
             case "mirrors":
                 try verifyMirrors(input["document"] as! [String: Any], root: input["root"] as! [String: Any], now: now)
             case "overlay":
@@ -140,9 +140,15 @@ public struct TrustVerifier: Sendable {
         try threshold(revocationsPayload(doc), signatures(doc), keysFromRoot(root), try role(root, "directory"))
     }
 
-    public func verifyCatalog(_ doc: [String: Any], root: [String: Any], now: String, minimumVersion: Int?) throws {
+    public func verifyCatalog(
+        _ doc: [String: Any],
+        root: [String: Any],
+        now: String,
+        minimumVersion: Int?,
+        allowExpired: Bool = false
+    ) throws {
         try requireType(doc, "evacup-catalog")
-        if expired(doc["expires"] as? String, now) {
+        if !allowExpired && expired(doc["expires"] as? String, now) {
             throw TrustError(code: "catalog-expired", message: "Catalog is expired")
         }
         if let minimumVersion, intValue(doc["version"]) < minimumVersion {

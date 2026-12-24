@@ -50,7 +50,7 @@ class TrustVerifier(
             "root-rotation" -> { verifyRootRotation(input.obj("current")!!, input.obj("next")!!, now); true }
             "directory" -> { verifyDirectory(input.obj("document")!!, input.obj("root")!!, now); true }
             "revocations" -> { verifyRevocations(input.obj("document")!!, input.obj("root")!!); true }
-            "catalog" -> { verifyCatalog(input.obj("document")!!, input.obj("root")!!, now, null); true }
+            "catalog" -> { verifyCatalog(input.obj("document")!!, input.obj("root")!!, now, null, allowExpired = false); true }
             "mirrors" -> { verifyMirrors(input.obj("document")!!, input.obj("root")!!, now); true }
             "overlay" -> { verifyOverlay(overlayInput(input), now); true }
             "overlay-merge" -> {
@@ -117,9 +117,17 @@ class TrustVerifier(
         threshold(revocationsPayload(doc), signatures(doc), keysFromRoot(root), role(root, "directory"))
     }
 
-    fun verifyCatalog(doc: JsonValue.Obj, root: JsonValue.Obj, now: String, minimumVersion: Long?) {
+    fun verifyCatalog(
+        doc: JsonValue.Obj,
+        root: JsonValue.Obj,
+        now: String,
+        minimumVersion: Long?,
+        allowExpired: Boolean = false,
+    ) {
         requireType(doc, "evacup-catalog")
-        if (expired(doc.str("expires")!!, now)) throw TrustException("catalog-expired", "Catalog is expired")
+        if (!allowExpired && expired(doc.str("expires")!!, now)) {
+            throw TrustException("catalog-expired", "Catalog is expired")
+        }
         val version = (doc["version"] as JsonValue.Num).asLong!!
         if (minimumVersion != null && version < minimumVersion) {
             throw TrustException("catalog-rollback", "Catalog version is older than the trusted minimum")

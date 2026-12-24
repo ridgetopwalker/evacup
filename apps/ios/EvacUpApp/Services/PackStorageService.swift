@@ -237,7 +237,7 @@ public actor PackStorageService {
                     }
                     try await authorize(
                         loadedTrust, manifest: verifiedManifest, reader: stagingReader,
-                        packDirectory: stagingURL, areaId: areaId, lineage: lineage
+                        packDirectory: stagingURL, areaId: areaId, lineage: lineage, offline: false
                     )
                     try cacheTrust(loadedTrust)
                 }
@@ -314,7 +314,7 @@ public actor PackStorageService {
             }
             try await authorize(
                 loadedTrust, manifest: manifest, reader: reader,
-                packDirectory: dirURL, areaId: areaId, lineage: nil
+                packDirectory: dirURL, areaId: areaId, lineage: nil, offline: true
             )
         }
         let zones = try await reader.loadZones()
@@ -400,22 +400,24 @@ public actor PackStorageService {
         reader: PackReader,
         packDirectory: URL,
         areaId: String,
-        lineage: String?
+        lineage: String?,
+        offline: Bool
     ) async throws {
-        let trust = TrustVerifier()
-        try trust.verifyRevocations(loaded.revocations, root: loaded.root)
-        let catalogArea = try trust.catalogArea(
-            loaded.catalog, packId: manifest.packId, areaId: areaId, lineage: lineage
-        )
         let manifestBytes = try Data(contentsOf: packDirectory.appendingPathComponent("manifest.json"))
-        try trust.assertCatalogManifest(catalogArea, manifestBytes: manifestBytes)
-        try trust.authorizePack(
-            manifest: manifest, directory: loaded.directory, revocations: loaded.revocations, root: loaded.root,
-            zones: try await reader.loadZones(), points: try await reader.loadSafePoints(),
+        try V3CatalogPolicy.authorize(
+            trust: TrustVerifier(),
+            manifest: manifest,
+            directory: loaded.directory,
+            revocations: loaded.revocations,
+            root: loaded.root,
+            catalog: loaded.catalog,
+            manifestBytes: manifestBytes,
+            zones: try await reader.loadZones(),
+            points: try await reader.loadSafePoints(),
             now: ISO8601DateFormatter().string(from: Date()),
-            catalogPackId: catalogArea["packId"] as? String,
-            catalogPublisherId: catalogArea["publisherId"] as? String,
-            catalogSequence: (catalogArea["sequence"] as? NSNumber)?.int64Value ?? (catalogArea["sequence"] as? Int64),
+            areaId: areaId,
+            lineage: lineage,
+            offline: offline,
             floodZones: try await reader.loadFloodZones()
         )
     }
@@ -496,6 +498,13 @@ public actor PackStorageService {
         try loaded.directoryBytes.write(to: cacheRoot.appendingPathComponent("trust-directory.json"), options: .atomic)
         try loaded.revocationBytes.write(to: cacheRoot.appendingPathComponent("revoked-keys.json"), options: .atomic)
         try loaded.catalogBytes.write(to: cacheRoot.appendingPathComponent("catalog.json"), options: .atomic)
+        guard let version = intValue(loaded.catalog["version"]) else {
+            throw PackError.invalidManifest("Catalog version is invalid")
+        }
+        let next = try V3CatalogPolicy.acceptVersion(stored: try storedCatalogVersion(), next: version)
+        try String(next).write(
+            to: cacheRoot.appendingPathComponent("catalog-version.txt"), atomically: true, encoding: .utf8
+        )
         let versions = loaded.rootBytes.map(\.0)
         let chain: [String: Any] = ["versions": versions, "tipVersion": versions.last ?? 1]
         let chainData = try JSONSerialization.data(withJSONObject: chain)
@@ -556,13 +565,21 @@ public actor PackStorageService {
         guard let catalog = try JSONSerialization.jsonObject(with: catalogBytes) as? [String: Any] else {
             throw PackError.invalidManifest("Trust metadata is invalid")
         }
-        try TrustVerifier().verifyCatalog(catalog, root: root, now: now, minimumVersion: nil)
+        try TrustVerifier().verifyCatalog(
+            catalog, root: root, now: now,
+            minimumVersion: V3CatalogPolicy.minimumVersion(offline: offline, stored: try storedCatalogVersion()),
+            allowExpired: offline
+        )
+        guard let directoryVersion = intValue(directory["version"]),
+              let revocationVersion = intValue(revocations["version"]) else {
+            throw PackError.invalidManifest("Trust metadata is invalid")
+        }
         try TrustVerifier().assertCatalogBindings(
             catalog: catalog,
             directoryBytes: directoryBytes,
-            directoryVersion: intValue(directory["version"]),
+            directoryVersion: directoryVersion,
             revocationBytes: revocationBytes,
-            revocationVersion: intValue(revocations["version"])
+            revocationVersion: revocationVersion
         )
         return LoadedTrust(
             root: root, directory: directory, revocations: revocations, catalog: catalog,
@@ -592,9 +609,24 @@ public actor PackStorageService {
         return PackIntegrity.isMirrorIntegrityFailure(error)
     }
 
-    private func intValue(_ value: Any?) -> Int {
-        if let number = value as? NSNumber { return number.intValue }
-        if let int = value as? Int { return int }
-        return 0
+    private func storedCatalogVersion() throws -> Int? {
+        let url = trustCacheURL("catalog-version.txt")
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let raw = try String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let version = Int(raw), version >= 1, String(version) == raw else {
+            throw PackError.invalidManifest("Catalog rollback history is unreadable")
+        }
+        return version
+    }
+
+    private func intValue(_ value: Any?) -> Int? {
+        if value is Bool { return nil }
+        if let number = value as? Int { return number }
+        if let number = value as? NSNumber {
+            let double = number.doubleValue
+            guard double.rounded() == double else { return nil }
+            return number.intValue
+        }
+        return nil
     }
 }
