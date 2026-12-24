@@ -1,0 +1,56 @@
+# Copyright 2026 RidgetopWalker LLC. Licensed under the Apache License, Version 2.0.
+#
+# XcodeGen specification for the native iPhone (iOS 17+) EvacUp app.
+# Run `xcodegen generate` inside apps/ios on macOS to produce EvacUp.xcodeproj.
+
+name: EvacUp
+options:
+  bundleIdPrefix: com.ridgetopwalker
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+
+packages:
+  EvacUpCore:
+    path: EvacUpCore
+  MapLibre:
+    url: https://github.com/maplibre/maplibre-gl-native-distribution
+    from: 6.8.0
+
+targets:
+  EvacUpApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: EvacUpApp
+        excludes:
+          - "**/*.md"
+    dependencies:
+      - package: EvacUpCore
+        product: EvacUpCore
+      - package: MapLibre
+        product: MapLibre
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ridgetopwalker.evacup
+        PRODUCT_NAME: EvacUp
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "7"
+        SWIFT_VERSION: "5.9"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1" # iPhone
+        SUPPORTS_MACCATALYST: NO
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: EvacUp
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.navigation
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "EvacUp uses your location only on this iPhone to detect your coastal area, check tsunami hazard zones, and provide offline turn-by-turn evacuation guidance. Your GPS coordinates are never sent over the network."
+        INFOPLIST_KEY_EVACUP_PACK_BASE_URL: "https://app.evacup.app"
+    scheme:
+      testTargets: []

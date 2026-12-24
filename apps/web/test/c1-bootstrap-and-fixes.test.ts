@@ -110,7 +110,9 @@ async function buildSignedWaPackWithTier2(
         tier: 2,
         name: "Ocean Park Published Area",
         attribution: "Washington DNR, Tsunami Evacuation, Ocean Park and Vicinity (2014)",
-        coordinates: [-124.05, 46.49],
+        // Outside the synthetic hazard square (lng -124.08..-124.02): official points deep inside
+        // the hazard are no longer auto-added, and this test is about tier-2 marker styling.
+        coordinates: [-124.01, 46.49],
       },
     ],
   });
@@ -336,13 +338,13 @@ describe("B1 production bootstrap, M4 pack switching/delete, m5 unknown areaId, 
     await app.render();
     expect(openSpy.mock.calls.some(([name]) => name === waCacheName)).toBe(false);
 
-    // NM1 + M4 fail-closed: picking an area that is not downloaded routes to #/areas without selecting it.
+    // Picking an area whose pack is unavailable surfaces an error without selecting it (fail-closed).
     const cannonPick = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-area-pick]")).find(
       (btn) => btn.textContent?.includes("Cannon Beach, Oregon"),
     )!;
     cannonPick.click();
     await vi.waitFor(() => {
-      expect(location.hash).toBe("#/areas");
+      expect(root.querySelector("[data-area-error-notice]")).toBeTruthy();
     });
     expect(localStorage.getItem(AREA_V2_STORAGE_KEY)).toBeNull();
 

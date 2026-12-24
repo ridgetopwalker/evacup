@@ -60,14 +60,23 @@ describe("AC1/AC3 tabs and bars", () => {
     }
   });
 
-  it("pushed screens (Offline maps, About, Practice) keep the tab bar and a Back link", async () => {
-    for (const hash of ["#/maps", "#/about?from=more", "#/practice"]) {
+  it("pushed screens (Offline maps, About) keep the tab bar and a Back link", async () => {
+    for (const hash of ["#/maps", "#/about?from=more"]) {
       const { root, app } = await renderAt(hash);
       expect(root.querySelector(".tab-bar"), hash).toBeTruthy();
       expect(root.querySelector("a.back"), hash).toBeTruthy();
       app.destroy();
       document.body.innerHTML = "";
     }
+  });
+
+  it("Practice opens the full-screen evacuation drill with the PRACTICE banner and Exit practice", async () => {
+    const { root, app } = await renderAt("#/practice");
+    expect(root.querySelector("[data-practice-drill-banner]")?.textContent).toContain("PRACTICE");
+    expect(root.querySelector("[data-practice-drill-banner]")?.textContent).toContain("NOT A REAL ALERT");
+    expect(root.querySelector("[data-drill-exit]")).toBeTruthy();
+    expect(root.querySelector("[data-practice-tools], .drive-tools-card")).toBeNull();
+    app.destroy();
   });
 });
 

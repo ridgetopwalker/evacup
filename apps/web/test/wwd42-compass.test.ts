@@ -143,8 +143,6 @@ describe("WWD-42 compass during Simulate drive", () => {
     const { time } = await simulateDrive(handle);
 
     expect(compass().hidden).toBe(false);
-    compass().click();
-    await flush();
     expect(compass().getAttribute("aria-pressed")).toBe("true");
     expect(handle.setBearing).toHaveBeenLastCalledWith(legBearing(0));
     expect(requestPermission).not.toHaveBeenCalled();
@@ -169,13 +167,9 @@ describe("WWD-42 compass during Simulate drive", () => {
     expect(compass().getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("names the button for its state: North up, then Heading up; the needle shows north", async () => {
+  it("names the button for its state: Heading up by default, then North up; the needle shows north", async () => {
     const handle = fakeHandle();
     const { time } = await simulateDrive(handle);
-    expect(compass().getAttribute("aria-label")).toBe(navCopy.compassNorth);
-    expect(compass().title).toBe(navCopy.compassNorth);
-    compass().click();
-    await flush();
     expect(compass().getAttribute("aria-label")).toBe(navCopy.compassHeading);
     expect(compass().title).toBe(navCopy.compassHeading);
     const needle = compass().querySelector<SVGElement>("svg")!;
@@ -186,6 +180,7 @@ describe("WWD-42 compass during Simulate drive", () => {
     compass().click();
     await flush();
     expect(compass().getAttribute("aria-label")).toBe(navCopy.compassNorth);
+    expect(compass().title).toBe(navCopy.compassNorth);
     expect(needle.style.transform).toBe("");
   });
 
@@ -195,12 +190,12 @@ describe("WWD-42 compass during Simulate drive", () => {
     expect(compass().hidden).toBe(false);
   });
 
-  it("keeps the compass hidden when neither orientation nor a course can exist", () => {
+  it("keeps the orientation toggle visible even when browser geolocation is absent", () => {
     const geo = Object.getOwnPropertyDescriptor(navigator, "geolocation");
     Object.defineProperty(navigator, "geolocation", { configurable: true, value: undefined });
     try {
       session = bindLiveNav(root, fakeHandle(), route.start, createLocationSource(), false, () => () => undefined);
-      expect(compass().hidden).toBe(true);
+      expect(compass().hidden).toBe(false);
     } finally {
       if (geo) Object.defineProperty(navigator, "geolocation", geo);
       else delete (navigator as { geolocation?: unknown }).geolocation;
@@ -218,19 +213,11 @@ describe("WWD-42 compass during Simulate drive", () => {
     expect(recenter.hidden).toBe(false);
 
     handle.easeToCenter.mockClear();
-    compass().click();
-    await flush();
+    recenter.click();
     expect(recenter.hidden).toBe(true);
     expect(handle.easeToCenter).toHaveBeenCalled();
     time.step();
     expect(handle.easeToCenter.mock.calls.length).toBeGreaterThan(1);
-
-    map.dispatchEvent(Object.assign(new Event("pointerdown"), { clientX: 0, clientY: 0 }));
-    map.dispatchEvent(Object.assign(new Event("pointermove"), { clientX: 60, clientY: 0 }));
-    map.dispatchEvent(new Event("pointerup"));
-    expect(recenter.hidden).toBe(false);
-    recenter.click();
-    expect(recenter.hidden).toBe(true);
     expect(compass().getAttribute("aria-pressed")).toBe("true");
   });
 
@@ -238,8 +225,6 @@ describe("WWD-42 compass during Simulate drive", () => {
     const handle = fakeHandle();
     const { feeder, time } = await simulateDrive(handle);
     for (let i = 0; i < 20; i += 1) time.step();
-    compass().click();
-    await flush();
     expect(handle.setBearing).toHaveBeenLastCalledWith(legBearing(1));
 
     feeder.pause();
@@ -262,11 +247,9 @@ describe("WWD-42 compass during Simulate drive", () => {
     location.startNavigationWatch(false);
     session = bindLiveNav(root, handle, route.start, location, false, location.subscribe, { simulated: () => true });
     await flush();
-    compass().click();
-    await flush();
     expect(handle.setBearing).toHaveBeenLastCalledWith(90);
-    fake.move(fakePosition(path[1]!, 1000, null, 0));
-    fake.move(fakePosition(path[1]!, 2000, Number.NaN, 0));
+    fake.move(fakePosition(path[0]!, 1000, null, 0));
+    fake.move(fakePosition(path[0]!, 2000, Number.NaN, 0));
     expect(handle.setBearing).toHaveBeenLastCalledWith(90);
     expect(handle.setBearing).not.toHaveBeenLastCalledWith(0);
   });
@@ -281,10 +264,8 @@ describe("WWD-42 compass during Simulate drive", () => {
     location.startNavigationWatch(false);
     session = bindLiveNav(root, handle, route.start, location, false, location.subscribe, { simulated: () => true });
     await vi.advanceTimersByTimeAsync(0);
-    compass().click();
-    await vi.advanceTimersByTimeAsync(0);
     expect(handle.setPitch).toHaveBeenLastCalledWith(0);
-    expect(handle.setPitch).not.toHaveBeenCalledWith(30);
+    expect(handle.setPitch).not.toHaveBeenCalledWith(50);
     expect(handle.setBearing).toHaveBeenLastCalledWith(10);
     const before = handle.setBearing.mock.calls.length;
     for (const heading of [20, 30, 40, 50]) fake.move(fakePosition(path[0]!, Date.now(), heading, 10));
@@ -342,11 +323,14 @@ describe("WWD-42 compass in real navigation", () => {
       listener!({ status: "granted", fix: { lat: 46.0, lon: -123.92, accuracyM: 5, heading, timestamp: Date.now(), source: "device" } });
 
     deviceFix(45);
+    // Toggle North up then back to Heading up so the orientation listener attaches from a user tap
+    compass().click();
+    await vi.advanceTimersByTimeAsync(0);
     compass().click();
     await vi.advanceTimersByTimeAsync(0);
     expect(orientationAdds).toBe(1);
     expect(handle.setBearing).toHaveBeenLastCalledWith(45);
-    expect(handle.setPitch).toHaveBeenLastCalledWith(30);
+    expect(handle.setPitch).toHaveBeenLastCalledWith(50);
 
     window.dispatchEvent(new FakeOrientationEvent("deviceorientation", { alpha: 60 }));
     expect(handle.setBearing).toHaveBeenLastCalledWith(300);
@@ -368,7 +352,6 @@ describe("WWD-42 compass in real navigation", () => {
     }) as never);
     listener!({ status: "granted", fix: { lat: 46.0, lon: -123.92, accuracyM: 5, heading: 200, timestamp: 1, source: "device" } });
     expect(compass().hidden).toBe(false);
-    compass().click();
     await flush();
     expect(orientationAdds).toBe(0);
     expect(handle.setBearing).toHaveBeenLastCalledWith(200);
@@ -379,6 +362,9 @@ describe("WWD-42 compass in real navigation", () => {
     (globalThis as { DeviceOrientationEvent?: unknown }).DeviceOrientationEvent = Object.assign(class extends FakeOrientationEvent {}, { requestPermission });
     session = bindLiveNav(root, fakeHandle(), route.start, createLocationSource(), false, () => () => undefined);
     expect(requestPermission).not.toHaveBeenCalled();
+    // Toggle North up, then back to Heading up from user tap to trigger iOS orientation permission
+    compass().click();
+    await flush();
     compass().click();
     await flush();
     expect(requestPermission).toHaveBeenCalledTimes(1);

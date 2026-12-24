@@ -24,6 +24,10 @@ export function parseCustomPoints(raw: unknown): EvacPoint[] {
     if (Array.isArray(loc) && loc.length === 2 && loc.every((n) => typeof n === "number" && Number.isFinite(n))) {
       point.location = [loc[0] as number, loc[1] as number];
     }
+    // Keep the reason chosen on the second danger-zone warning; unknown values are ignored.
+    if (p.dangerZoneReason === "evacuation-structure" || p.dangerZoneReason === "evacuation-berms" || p.dangerZoneReason === "map-incorrect") {
+      point.dangerZoneReason = p.dangerZoneReason;
+    }
     out.push(point);
   }
   return out;

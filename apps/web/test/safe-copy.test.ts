@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { areaCopy } from "../src/area/areaCopy";
-import { driveCopy } from "../src/testing/driveCopy";
 import { en } from "../src/i18n/en";
 import { navCopy } from "../src/nav/navCopy";
 import { tabsCopy } from "../src/tabs/tabsCopy";
@@ -29,7 +28,7 @@ describe("user-facing copy never says safe", () => {
     for (const [key, value] of Object.entries(tabsCopy)) {
       if (typeof value === "string" && /safe/i.test(value)) hits.push(`tabsCopy.${key}: ${value}`);
     }
-    for (const [key, value] of Object.entries({ ...areaCopy, ...driveCopy })) {
+    for (const [key, value] of Object.entries(areaCopy)) {
       if (/safe/i.test(value)) hits.push(`area and Practice copy.${key}: ${value}`);
     }
     expect(hits).toEqual([]);

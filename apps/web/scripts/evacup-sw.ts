@@ -109,6 +109,9 @@ export function evacupSwPlugin(): Plugin {
       includeAlertFixtures = testToolsEnabled(c.env);
     },
     closeBundle() {
+      // The Seaside sample pack is a development fixture, not a published area: drop it from the
+      // deployed output so only the Long Beach, WA area ships (and nothing unused is precached).
+      fs.rmSync(path.join(outDir, "packs", "seaside-sample"), { recursive: true, force: true });
       const files = listDistAssets(outDir).filter((file) =>
         includeAlertFixtures || !path.relative(outDir, file).startsWith(`packs${path.sep}alerts${path.sep}`),
       );

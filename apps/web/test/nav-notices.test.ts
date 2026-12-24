@@ -7,14 +7,8 @@ import { navPhoneScreen } from "../src/screens/nav";
 import { navCopy } from "../src/nav/navCopy";
 import {
   bindNavNoticeControls,
-  clearDemoLocation,
-  demoPlaceName,
-  isDemoLocation,
   isOutsidePackBounds,
-  reconcileDemoLocation,
   reexpandNoRoute,
-  setDemoLocation,
-  useDemoLocationLabel,
   noticeCopy,
   outsideAreaText,
   setNoRouteCollapsed,
@@ -39,7 +33,7 @@ describe("outside the loaded pack bounds (on-device check)", () => {
     expect(isOutsidePackBounds(45.99, -123.92, undefined)).toBe(false);
   });
 
-  it("shows a compact dismissible outside-area notice; Practice adds Use demo location", async () => {
+  it("shows a compact dismissible outside-area notice, with no debug-only demo location button", async () => {
     const a = createMockAdapter(memoryStore());
     const r = await a.getRoute("go-now");
     const el = document.createElement("div");
@@ -47,11 +41,9 @@ describe("outside the loaded pack bounds (on-device check)", () => {
     const notice = el.querySelector<HTMLElement>("[data-outside-notice]")!;
     expect(notice.hidden).toBe(true);
     expect(notice.querySelector(".map-notice-text")?.firstChild?.textContent).toBe("You're outside the Seaside, Oregon map area.");
-    expect(notice.querySelector("[data-use-demo-location]")?.textContent).toBe("Use demo location (Seaside)");
+    expect(notice.querySelector("[data-use-demo-location]")).toBeNull();
+    expect(el.querySelector("[data-demo-line]")).toBeNull();
     expect(notice.querySelector("[data-outside-dismiss]")?.getAttribute("aria-label")).toBe("Dismiss");
-    const live = document.createElement("div");
-    live.innerHTML = navPhoneScreen(r, plain, { practice: false });
-    expect(live.querySelector("[data-use-demo-location]")).toBeNull();
   });
 
   it("dismiss hides the notice; returning inside resets the dismissal", async () => {
@@ -72,19 +64,6 @@ describe("outside the loaded pack bounds (on-device check)", () => {
     expect(notice.hidden).toBe(false);
   });
 
-  it("Use demo location hides the notice and recenters to the default start", async () => {
-    const a = createMockAdapter(memoryStore());
-    const root = document.createElement("div");
-    root.innerHTML = navPhoneScreen(await a.getRoute("go-now"), plain, { practice: true });
-    document.body.appendChild(root);
-    let demo = 0;
-    bindNavNoticeControls(root, { onDemoLocation: () => (demo += 1) });
-    updateOutsideNotice(root, true);
-    (root.querySelector("[data-use-demo-location]") as HTMLButtonElement).click();
-    expect(demo).toBe(1);
-    expect(root.querySelector<HTMLElement>("[data-outside-notice]")!.hidden).toBe(true);
-    expect(sessionStorage.getItem("evacup.nav.demoLocation.v1")).toBe("1");
-  });
 
   it("the outside-area text uses the region name", () => {
     expect(outsideAreaText("Seaside, Oregon")).toBe("You're outside the Seaside, Oregon map area.");
@@ -211,67 +190,11 @@ describe("Lawyer 2:55 PM PT conditions", () => {
     expect(el.querySelector("[data-outside-notice] .map-notice-text")?.textContent).toContain("You're outside the Seaside, Oregon map area.");
   });
 
-  it("demo button label comes from the pack region, Practice only", async () => {
-    expect(demoPlaceName("Seaside, Oregon")).toBe("Seaside");
-    expect(useDemoLocationLabel("Seaside, Oregon")).toBe("Use demo location (Seaside)");
-    expect(useDemoLocationLabel("Astoria, Oregon")).toBe("Use demo location (Astoria)");
-    expect(useDemoLocationLabel("Newport")).toBe("Use demo location (Newport)");
-    const a = createMockAdapter(memoryStore());
-    const r = await a.getRoute("go-now");
-    const astoria = document.createElement("div");
-    astoria.innerHTML = navPhoneScreen({ ...r, placeName: "Astoria, Oregon" }, plain, { practice: true });
-    expect(astoria.querySelector("[data-use-demo-location]")?.textContent).toBe("Use demo location (Astoria)");
-    const real = document.createElement("div");
-    real.innerHTML = navPhoneScreen(r, plain, { practice: false });
-    expect(real.querySelector("[data-use-demo-location]")).toBeNull();
-    expect(real.querySelector("[data-demo-line]")).toBeNull();
-  });
 
-  it("no demo button and no demo line during an official alert, even in Practice markup", async () => {
-    const a = createMockAdapter(memoryStore());
-    const r = await a.getRoute("go-now");
-    sessionStorage.setItem("evacup.nav.demoLocation.v1", "1");
-    const el = document.createElement("div");
-    el.innerHTML = navPhoneScreen(r, plain, { practice: true, alertActive: true });
-    expect(el.querySelector("[data-use-demo-location]")).toBeNull();
-    expect(el.querySelector("[data-demo-line]")).toBeNull();
-    expect(reconcileDemoLocation(true, true)).toBe(false);
-    expect(isDemoLocation()).toBe(false);
-  });
 
-  it("while the demo location is on, a persistent line says it is not where you are", async () => {
-    const a = createMockAdapter(memoryStore());
-    const root = document.createElement("div");
-    root.innerHTML = navPhoneScreen(await a.getRoute("go-now"), plain, { practice: true, demoLocation: false });
-    document.body.appendChild(root);
-    bindNavNoticeControls(root);
-    const line = root.querySelector<HTMLElement>("[data-demo-line]")!;
-    expect(line.hidden).toBe(true);
-    updateOutsideNotice(root, true);
-    (root.querySelector("[data-use-demo-location]") as HTMLButtonElement).click();
-    expect(line.hidden).toBe(false);
-    expect(line.textContent).toBe("Demo location. This is not where you are.");
-    expect(noticeCopy.demoActive).toBe("Demo location. This is not where you are.");
-    // Stored flag renders the line on a fresh render too (persistent).
-    const again = document.createElement("div");
-    again.innerHTML = navPhoneScreen(await a.getRoute("go-now"), plain, { practice: true });
-    expect(again.querySelector<HTMLElement>("[data-demo-line]")!.hidden).toBe(false);
-  });
 
-  it("the demo location clears when Practice ends", () => {
-    setDemoLocation(true);
-    expect(reconcileDemoLocation(true, false)).toBe(true);
-    expect(reconcileDemoLocation(false, false)).toBe(false);
-    expect(isDemoLocation()).toBe(false);
-    setDemoLocation(true);
-    const root = document.createElement("div");
-    root.innerHTML = '<p data-demo-line>x</p>';
-    clearDemoLocation(root);
-    expect(isDemoLocation()).toBe(false);
-    expect(root.querySelector<HTMLElement>("[data-demo-line]")!.hidden).toBe(true);
-  });
 
-  it("turn card hidden while outside the area; returns after the demo location or when back inside", async () => {
+  it("turn card hidden while outside the area; returns when back inside", async () => {
     const a = createMockAdapter(memoryStore());
     const root = document.createElement("div");
     root.innerHTML = navPhoneScreen(await a.getRoute("go-now"), plain, { practice: true });
@@ -282,9 +205,6 @@ describe("Lawyer 2:55 PM PT conditions", () => {
     updateOutsideNotice(root, true);
     expect(view.dataset.outsideArea).toBe("1");
     updateOutsideNotice(root, false);
-    expect(view.dataset.outsideArea).toBe("0");
-    updateOutsideNotice(root, true);
-    (root.querySelector("[data-use-demo-location]") as HTMLButtonElement).click();
     expect(view.dataset.outsideArea).toBe("0");
     // The CSS hides the card slot for data-outside-area="1".
     const css = readFileSync(join(process.cwd(), "src/app.css"), "utf8");

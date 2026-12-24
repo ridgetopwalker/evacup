@@ -146,7 +146,7 @@ function assertPrivacyPackCalls(
   for (const call of calls) {
     expect(call.url.startsWith(expectedPrefix)).toBe(true);
     expect(new URL(call.url).search).toBe("");
-    expect(call.init?.credentials).toBe("omit");
+    expect(call.init?.credentials).toBe("same-origin");
     expect(call.init?.referrerPolicy).toBe("no-referrer");
     expect(call.init?.headers).toBeUndefined();
     expect(call.init?.body).toBeUndefined();
@@ -473,10 +473,10 @@ describe("WWD-48 round 3 fixes: N1 and N2", () => {
       .find((btn) => btn.textContent?.includes("Cannon Beach, Oregon"))!
       .click();
     await vi.waitFor(() => {
-      expect(location.hash).toBe("#/areas");
+      expect(JSON.parse(localStorage.getItem(AREA_V2_STORAGE_KEY) ?? "null")?.areaId).toBe("or-222222222222");
+      expect(location.hash).toMatch(/^#\/home(?:\?|$)/);
     });
-    expect(calls2).toHaveLength(0);
-    expect(localStorage.getItem(AREA_V2_STORAGE_KEY)).toBeNull();
+    assertPrivacyPackCalls(calls2, "or-222222222222", []);
     app2.destroy();
 
     localStorage.clear();
@@ -856,11 +856,13 @@ describe("WWD-48 round 3 fixes: N1 and N2", () => {
       );
       expect(cbBtn).toBeTruthy();
     });
+    // Cannon Beach is not mounted on the test server, so auto-download surfaces a visible error notice
+    // rather than silently doing nothing.
     cbBtn!.click();
     await vi.waitFor(() => {
-      expect(location.hash).toBe("#/areas");
+      expect(root.querySelector("[data-area-error-notice]")).toBeTruthy();
     });
-    expect(calls).toHaveLength(0);
+    expect(calls.length).toBeGreaterThan(0);
 
     app.destroy();
   });

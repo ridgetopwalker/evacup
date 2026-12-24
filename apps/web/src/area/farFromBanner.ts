@@ -1,3 +1,4 @@
+import { autoAddedOfficialPoints } from "../adapter/officialPointHazard";
 import {
   createPackReader,
   haversineDistance,
@@ -266,7 +267,10 @@ export async function loadDownloadedAssemblyPoints(
     try {
       const reader = createPackReader(source, { verifySignature, allowUnsigned: false });
       const manifest = await reader.readManifest();
-      const safePoints = await reader.loadSafePoints();
+      // Same official-point rule as the map and routing: a point deep inside the tsunami hazard
+      // is not auto-added, so it must not count as a nearby assembly area here either.
+      const zones = await reader.loadZones();
+      const safePoints = autoAddedOfficialPoints(await reader.loadSafePoints(), zones.zones);
       const assemblyPoints = safePoints
         .filter((p) => p.kind !== "ves")
         .map((p) => p.coordinates);

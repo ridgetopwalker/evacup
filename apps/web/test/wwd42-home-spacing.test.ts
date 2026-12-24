@@ -4,12 +4,12 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DecisionRow, DecisionView } from "../src/adapter/types";
 import { createApp, type AppHandle } from "../src/app";
-import { AREA_STORAGE_KEY, createAreaState, type AreaState } from "../src/area/areaState";
+import { createAreaState, type AreaState } from "../src/area/areaState";
 import { homeAreaHtml } from "../src/area/areaUi";
 import type { AlertState } from "../src/tabs/alertState";
 import { homeTabScreen } from "../src/tabs/homeTabs";
 import { geoStub } from "./area-geo-stub";
-import { course, fixtureAdapter, packId } from "./area-test-pack";
+import { course, fixtureAdapter } from "./area-test-pack";
 
 // WWD-42 "We need better spacing": one even vertical rhythm on Home.
 // jsdom cannot lay out, but it does resolve the cascade (and var()) from the real stylesheets.
@@ -19,7 +19,7 @@ vi.mock("../src/ui/map", () => ({
 }));
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const css = ["styles.css", "app.css", "area/area.css", "testing/practiceTools.css"]
+const css = ["styles.css", "app.css", "area/area.css"]
   .map((file) => readFileSync(path.resolve(here, "../src", file), "utf8"))
   .join("\n");
 let style: HTMLStyleElement;
@@ -215,19 +215,4 @@ describe("WWD-42 Home rhythm in the running app", () => {
     expectHomeRhythm(root);
   });
 
-  it("test build: an empty drive toast at the top of Home adds no extra gap", async () => {
-    vi.stubEnv("VITE_TEST_TOOLS", "1");
-    geoStub("prompt");
-    localStorage.setItem(AREA_STORAGE_KEY, JSON.stringify({ packId, kind: "town", id: "4165950", name: "Seaside", source: "chosen" }));
-    root = document.createElement("div");
-    document.body.append(root);
-    app = createApp(root, fixtureAdapter(), { desktopMinWidth: 10_000 });
-    await go("#/home");
-    const toast = root.querySelector<HTMLElement>("#stage > .body > .drive-toast");
-    expect(toast).toBeTruthy();
-    expect(toast!.querySelector("[data-drive-stopped]")!.textContent).toBe("");
-    expect(toast!.querySelector("[data-drive-alert]")!.textContent).toBe("");
-    const gap = getComputedStyle(root.querySelector("#stage > .body")!).getPropertyValue("--home-gap");
-    expect(getComputedStyle(toast!).marginBottom).toBe(`-${px(gap)}px`);
-  });
 });

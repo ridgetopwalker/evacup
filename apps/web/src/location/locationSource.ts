@@ -4,6 +4,10 @@ import type { LngLat } from "../adapter/types";
 // wait for a fix (15 seconds). `maximumAge` is how old a cached position may be and still be
 // accepted (5 minutes). Positions stay on the device; nothing here is sent anywhere.
 export const LOCATION_OPTIONS = { enableHighAccuracy: true, timeout: 15_000, maximumAge: 300_000 };
+// Coarse/network geolocation options used when choosing the user's area so EvacUp
+// accepts any location the device can provide — including a rough cell-tower or Wi-Fi
+// fix indoors — without waiting for satellite GPS lock.
+export const ROUGH_LOCATION_OPTIONS = { enableHighAccuracy: false, timeout: 15_000, maximumAge: 300_000 };
 
 // A bare position in degrees.
 export interface DeviceFix {
@@ -17,6 +21,7 @@ export interface DeviceFix {
 export interface LocationFix extends DeviceFix {
   accuracyM: number;
   heading: number | null;
+  speed?: number | null;
   timestamp: number;
   source: "device" | "demo" | "sim";
 }
@@ -84,11 +89,12 @@ export function createLocationSource(isOutside: (fix: LocationFix) => boolean = 
   // Turn a browser position into a result. Non-finite or out-of-range coordinates give
   // "unavailable". Otherwise it is "outside" or "granted", depending on `isOutside`.
   function interpret(position: GeolocationPosition, source: LocationFix["source"]): LocationResult {
-    const { latitude, longitude, accuracy, heading } = position.coords;
+    const { latitude, longitude, accuracy, heading, speed } = position.coords;
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
       Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return { status: "unavailable" };
-    const fix = { lat: latitude, lon: longitude, accuracyM: Number.isFinite(accuracy) ? accuracy : 0,
-      heading, timestamp: position.timestamp, source };
+    const fix: LocationFix = { lat: latitude, lon: longitude, accuracyM: Number.isFinite(accuracy) ? accuracy : 0,
+      heading, speed: typeof speed === "number" && Number.isFinite(speed) ? speed : null,
+      timestamp: position.timestamp, source };
     return { status: isOutside(fix) ? "outside" : "granted", fix };
   }
 
@@ -96,7 +102,11 @@ export function createLocationSource(isOutside: (fix: LocationFix) => boolean = 
   // asks only when permission is already granted, and otherwise returns the permission
   // state without prompting. If the override changed while waiting (revision check), the
   // stale answer is dropped and the latest known result is returned instead.
-  async function read(request: "tap" | "granted-only", onRequest?: () => void): Promise<LocationResult> {
+  async function read(
+    request: "tap" | "granted-only",
+    onRequest?: () => void,
+    opts?: { rough?: boolean },
+  ): Promise<LocationResult> {
     const start = revision;
     if (!override && request === "granted-only") {
       const status = await permission();
@@ -113,7 +123,8 @@ export function createLocationSource(isOutside: (fix: LocationFix) => boolean = 
     if (!provider?.getCurrentPosition) return { status: "unsupported" };
     const source = override?.source ?? "device";
     onRequest?.();
-    const result = await readPosition(provider, source);
+    const options = opts?.rough ? ROUGH_LOCATION_OPTIONS : LOCATION_OPTIONS;
+    const result = await readPosition(provider, source, options);
     if (start !== revision) return latest ?? { status: "prompt" };
     if (source === "device") deviceFix = result.fix;
     return publish(result);
@@ -121,7 +132,11 @@ export function createLocationSource(isOutside: (fix: LocationFix) => boolean = 
 
   // One position request that always settles: it resolves with the position, an error status,
   // or "timeout" from the app's own timer, whichever happens first.
-  function readPosition(provider: GeoProvider, source: LocationFix["source"]): Promise<LocationResult> {
+  function readPosition(
+    provider: GeoProvider,
+    source: LocationFix["source"],
+    options: PositionOptions = LOCATION_OPTIONS,
+  ): Promise<LocationResult> {
     return new Promise((resolve) => {
       let done = false;
       const finish = (result: LocationResult) => {
@@ -130,12 +145,12 @@ export function createLocationSource(isOutside: (fix: LocationFix) => boolean = 
         clearTimeout(timer);
         resolve(result);
       };
-      const timer = setTimeout(() => finish({ status: "timeout" }), LOCATION_OPTIONS.timeout);
+      const timer = setTimeout(() => finish({ status: "timeout" }), options.timeout ?? LOCATION_OPTIONS.timeout);
       try {
         provider.getCurrentPosition(
           (position) => finish(interpret(position, source)),
           (error) => finish({ status: statusFor(error) }),
-          LOCATION_OPTIONS,
+          options,
         );
       } catch {
         finish({ status: "unavailable" });

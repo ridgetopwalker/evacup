@@ -340,7 +340,7 @@ export function createDownloadSession(opts: DownloadSessionOpts): DownloadSessio
 
       try {
         const saved = await opts.downloads.download(
-          { areaId: item.areaId, name: item.name, dir: item.dir },
+          { areaId: item.areaId, name: item.name, dir: item.dir, ...(item.lineage !== undefined ? { lineage: item.lineage } : {}) },
           {
             signal: controller.signal,
             onProgress: (doneBytes, total) => {

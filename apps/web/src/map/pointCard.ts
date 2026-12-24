@@ -1,3 +1,4 @@
+import { dangerZoneReasonText } from "./customPointFlow";
 import { esc } from "../ui/html";
 import { icon } from "../ui/icons";
 import { t } from "../i18n/en";
@@ -71,6 +72,11 @@ export function pointCardHtml(p: EvacPoint, distanceText: string, opts: { canGo?
     agency ? `<p class="poi-card-source point-card-source" data-point-agency>${esc(agency)}</p>` : ""
   }${
     p.kind === "custom" ? `<p class="point-card-custom" data-tag-custom>${esc(tabsCopy.tagCustom)}</p>` : ""
+  }${
+    // Sean (Dec 21, 2026): the map point information shows the reason given on the second warning.
+    p.kind === "custom" && dangerZoneReasonText(p.dangerZoneReason)
+      ? `<p class="point-card-reason" data-point-reason>${esc(dangerZoneReasonText(p.dangerZoneReason))}</p>`
+      : ""
   }${
     opts.canGo && p.location
       ? `<button type="button" class="point-go" data-point-go data-point-go-id="${esc(p.id)}">${icon("up-arrow", 22)}<span>${esc(tabsCopy.goHere)}</span></button>`

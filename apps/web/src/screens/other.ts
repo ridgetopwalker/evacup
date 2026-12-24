@@ -1,3 +1,5 @@
+import { dangerZoneReasonText } from "../map/customPointFlow";
+import { tabsCopy } from "../tabs/tabsCopy";
 import { t } from "../i18n/en";
 import type { AlertDetailView, EvacPoint, MapPackStatus, OfficialAlertText } from "../adapter/types";
 import { aboutHref, type CreditFlags } from "../router";
@@ -86,11 +88,27 @@ function pointRowHtml(p: EvacPoint, distanceText: string, flags: CreditFlags | u
   const lines = [
     p.detail ? `<span class="row-sub point-row-detail">${esc(p.detail)}</span>` : "",
     p.kind === "custom" && !p.location ? `<span class="row-sub">${esc(t("pointNoLocation"))}</span>` : "",
+    // Custom points say so in the list, and a custom point saved inside a tsunami hazard zone
+    // (after the two confirmations) carries a visible warning badge.
+    p.kind === "custom" ? `<span class="row-sub point-row-custom" data-point-row-custom>${esc(tabsCopy.tagCustom)}</span>` : "",
+    p.kind === "custom" && p.inZone === true
+      ? `<span class="row-sub point-row-danger" data-point-row-danger>⚠ Inside a tsunami hazard zone</span>`
+      : "",
+    // Sean (Dec 21, 2026): show the reason the user gave for saving this custom point in the danger zone.
+    p.kind === "custom" && dangerZoneReasonText(p.dangerZoneReason)
+      ? `<span class="row-sub point-row-reason" data-point-row-reason>${esc(dangerZoneReasonText(p.dangerZoneReason))}</span>`
+      : "",
     distanceText ? `<span class="row-sub point-row-distance" data-point-row-distance>${esc(distanceText)}</span>` : "",
   ].join("");
-  return `<a class="row-link point-row acc-${tone}" data-point-row="${esc(p.id)}" href="${esc(href)}">${bubble}<span class="label"><span class="point-row-name">${esc(
+  const row = `<a class="row-link point-row acc-${tone}" data-point-row="${esc(p.id)}" href="${esc(href)}">${bubble}<span class="label"><span class="point-row-name">${esc(
     p.name,
   )}</span>${lines}</span>${icon("chevron")}</a>`;
+  if (p.kind !== "custom") return row;
+  // Sean (Dec 21, 2026): a saved custom point gets a small Edit button (rename or remove) under its row.
+  // The button sits outside the row link, so tapping Edit never opens the Map.
+  return `<div class="point-row-group" data-point-group="${esc(p.id)}">${row}<div class="cp-edit-row"><button type="button" class="cp-edit-btn" data-point-edit="${esc(
+    p.id,
+  )}" aria-label="Edit ${esc(p.name)}">Edit</button></div></div>`;
 }
 
 export interface PointsScreenOpts {

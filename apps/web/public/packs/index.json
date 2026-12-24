@@ -1,3 +1,197 @@
 {
-  "bundledDir": "packs/seaside-sample/"
+  "version": 3,
+  "areas": [
+    {
+      "areaId": "wa-7f4c2b8a91e0",
+      "name": "Long Beach",
+      "region": "Long Beach, Washington",
+      "state": "WA",
+      "dir": "packs/long-beach-wa/",
+      "bounds": [
+        -124.11,
+        46.27,
+        -123.95,
+        46.68
+      ],
+      "pickablePlaces": [
+        {
+          "placeId": "5304615",
+          "name": "Bay Center",
+          "coordinates": [
+            -123.953182,
+            46.620753
+          ]
+        },
+        {
+          "placeId": "gnis:1512026",
+          "name": "Breakers",
+          "coordinates": [
+            -124.0507129,
+            46.3709329
+          ]
+        },
+        {
+          "placeId": "gnis:1519702",
+          "name": "Fort Canby",
+          "coordinates": [
+            -124.0540425,
+            46.2834336
+          ]
+        },
+        {
+          "placeId": "gnis:1534114",
+          "name": "Hines",
+          "coordinates": [
+            -124.0529434,
+            46.5781528
+          ]
+        },
+        {
+          "placeId": "gnis:1512302",
+          "name": "Holman",
+          "coordinates": [
+            -124.0548778,
+            46.3264888
+          ]
+        },
+        {
+          "placeId": "5333000",
+          "name": "Ilwaco",
+          "coordinates": [
+            -124.026732,
+            46.312687
+          ]
+        },
+        {
+          "placeId": "gnis:1512356",
+          "name": "Klipsan Beach",
+          "coordinates": [
+            -124.0529395,
+            46.4664876
+          ]
+        },
+        {
+          "placeId": "5340070",
+          "name": "Long Beach",
+          "coordinates": [
+            -124.057812,
+            46.361934
+          ]
+        },
+        {
+          "placeId": "gnis:1514872",
+          "name": "Loomis",
+          "coordinates": [
+            -124.0482158,
+            46.4362102
+          ]
+        },
+        {
+          "placeId": "gnis:1512477",
+          "name": "Moores Corner",
+          "coordinates": [
+            -124.0412671,
+            46.3459333
+          ]
+        },
+        {
+          "placeId": "gnis:1506923",
+          "name": "Nahcotta",
+          "coordinates": [
+            -124.033496,
+            46.4984321
+          ]
+        },
+        {
+          "placeId": "5350535",
+          "name": "Ocean Park",
+          "coordinates": [
+            -124.041381,
+            46.496743
+          ]
+        },
+        {
+          "placeId": "gnis:1512526",
+          "name": "Oceanside",
+          "coordinates": [
+            -124.0523813,
+            46.4084325
+          ]
+        },
+        {
+          "placeId": "gnis:1514867",
+          "name": "Oceanview",
+          "coordinates": [
+            -124.0573776,
+            46.3214888
+          ]
+        },
+        {
+          "placeId": "gnis:1512544",
+          "name": "Oysterville",
+          "coordinates": [
+            -124.0282197,
+            46.5489871
+          ]
+        },
+        {
+          "placeId": "gnis:1512600",
+          "name": "Rhodesia Beach",
+          "coordinates": [
+            -123.9571089,
+            46.6137094
+          ]
+        },
+        {
+          "placeId": "gnis:1512652",
+          "name": "Seaview",
+          "coordinates": [
+            -124.0546003,
+            46.3345443
+          ]
+        },
+        {
+          "placeId": "gnis:1511343",
+          "name": "Stringtown",
+          "coordinates": [
+            -123.9787634,
+            46.3062125
+          ]
+        },
+        {
+          "placeId": "wadnr:surfside",
+          "name": "Surfside",
+          "coordinates": [
+            -124.0512,
+            46.5824
+          ]
+        }
+      ],
+      "labelOnlyPlaces": [],
+      "counts": {
+        "far": 0,
+        "bridgeDependent": 0,
+        "tightTiming": 0
+      },
+      "zoneSemantics": "modeled-inundation",
+      "disclaimerSet": "wadnr-wa",
+      "alerts": {
+        "nwsAreas": [
+          "WA"
+        ],
+        "alertZones": [
+          "WAZ517",
+          "WAC049"
+        ],
+        "ntwcSegments": [
+          [
+            "Washington",
+            "Pacific"
+          ]
+        ]
+      },
+      "lineage": "long-beach-wa",
+      "bytes": 16000628
+    }
+  ]
 }

@@ -12,15 +12,9 @@ import { geoStub } from "./area-geo-stub";
 import { t } from "../src/i18n/en";
 import { loadAlertState } from "../src/tabs/appTabs";
 import { saveArrival } from "../src/tabs/arrival";
-import type { NavFixDetail } from "../src/nav/liveNav";
-import { fillCopy, navCopy } from "../src/nav/navCopy";
-import { maneuverBannerText } from "../src/nav/navProgress";
-import { noticeCopy } from "../src/nav/navNotices";
-import { driveCopy as d } from "../src/testing/driveCopy";
 import { createDriveFeeder } from "../src/testing/driveFeeder";
-import { practiceRoadLoop } from "../src/testing/driveRoads";
 import { createFakeGeolocation, fakePosition } from "../src/testing/fakeGeolocation";
-import { alertFixtures, areaFixture, areaBounds, course, fixtureAdapter, graph, outside, packId, places } from "./area-test-pack";
+import { alertFixtures, areaFixture, course, fixtureAdapter, outside, packId } from "./area-test-pack";
 
 const map = vi.hoisted(() => ({
   position: vi.fn(),
@@ -586,157 +580,28 @@ describe("custom point locations", () => {
     expect(geo.watch).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["demo", false], ["demo", true], ["start", false], ["start", true],
-  ] as const)("excludes the Practice %s fix when a device fix exists = %s", async (action, deviceFix) => {
-    vi.stubEnv("VITE_TEST_TOOLS", "1");
-    const geo = geoStub("granted", gearhart);
-    const adapter = fixtureAdapter();
-    preselect();
-    await open(deviceFix ? "#/points" : "#/practice", adapter);
-    await go("#/practice");
-    const reads = geo.read.mock.calls.length;
-    click(`[data-drive-action=${action}]`);
-    await vi.waitFor(() => expect(text("[data-demo-line]")).toBe(noticeCopy.demoActive));
-    if (action === "start") await vi.waitFor(() => expect(root.querySelector(".drive-panel")).toBeTruthy());
-    await go("#/points?practice=1");
-    expect(text("[data-demo-line]")).toBe(noticeCopy.demoActive);
-    await savePoint("Meeting place");
-    const point = (await adapter.listPoints()).find(({ name }) => name === "Meeting place");
-    expect(point?.location).toEqual(deviceFix ? gearhart : undefined);
-    if (!deviceFix) expect(text("[data-points-list]")).toContain(t("pointNoLocation"));
-    expect(geo.read).toHaveBeenCalledTimes(reads);
-    expect(geo.watch).not.toHaveBeenCalled();
-  });
 });
 
 describe("Practice and privacy", () => {
-  it("never renders test tools when the build flag is off, even with a stale Practice flag", async () => {
-    vi.stubEnv("VITE_TEST_TOOLS", "0");
+  it.each(["0", "1"])("never renders debug-only test tools (build flag %s), even with a stale demo flag", async (flag) => {
+    // Sean, 2026-12-20: remove all the debug-only system. The tools are gone from every build.
+    vi.stubEnv("VITE_TEST_TOOLS", flag);
     preselect();
     sessionStorage.setItem("evacup.nav.demoLocation.v1", "1");
     await open("#/practice?practice=1");
-    expect(root.textContent).not.toContain(d.C47);
+    expect(root.textContent).not.toContain("Test tools");
+    expect(root.textContent).not.toContain("Simulate drive");
+    expect(root.querySelector("[data-practice-tools], [data-drive-action], .drive-tools-card")).toBeNull();
+    expect(root.querySelector("[data-drill-stage=setup]")).toBeTruthy();
     await go("#/nav?scenario=safe&practice=1");
-    expect(root.querySelector("[data-use-demo-location], [data-demo-line]")).toBeNull();
+    expect(root.querySelector("[data-use-demo-location], [data-demo-line], [data-drive-panel]")).toBeNull();
   });
 
-  it("stops for any official alert, announces it assertively, and does not prompt for real GPS", async () => {
-    vi.stubEnv("VITE_TEST_TOOLS", "1");
-    const geo = geoStub("prompt");
-    preselect();
-    await open("#/practice?scenario=stay");
-    expect(root.querySelectorAll(".drive-tools-row[aria-disabled=true]")).toHaveLength(2);
-    expect(text(".drive-tools-alert")).toBe(d.C52);
-    expect(root.querySelector<HTMLButtonElement>("[data-drive-action=start]")?.disabled).toBe(true);
-    expect(root.querySelector(".practice-body .btn.primary")?.getAttribute("href")).toBe("#/home?scenario=stay&practice=1");
-    await go("#/practice");
-    click("[data-drive-action=start]");
-    await vi.waitFor(() => expect(text("[data-demo-line]")).toBe(noticeCopy.demoActive));
-    await vi.waitFor(() => expect(location.hash).toBe("#/map?practice=1"));
-    await go("#/map?scenario=stay&practice=1");
-    const status = root.querySelector("[data-drive-alert]");
-    expect(status?.textContent).toBe("");
-    expect(status?.getAttribute("aria-live")).toBe("assertive");
-    await vi.waitFor(() => expect(status?.textContent).toBe(d.C66));
-    expect(root.querySelector("[data-drive-alert]")).toBe(status);
-    expect(root.querySelector("[data-demo-line],.drive-panel")).toBeNull();
-    expect(sessionStorage.getItem("evacup.nav.demoLocation.v1")).toBeNull();
-    expect(geo.read).not.toHaveBeenCalled();
-    expect(geo.watch).not.toHaveBeenCalled();
-    expect(text('[data-drive-action="dismiss-alert"]')).toBe(c.C31);
-    click('[data-drive-action="dismiss-alert"]');
-    expect(status?.textContent).toBe("");
-    expect(root.querySelector<HTMLButtonElement>('[data-drive-action="dismiss-alert"]')?.hidden).toBe(true);
-  });
 
-  it("puts C66 at the top of non-map content and clears it when navigating away", async () => {
-    vi.stubEnv("VITE_TEST_TOOLS", "1");
-    geoStub("prompt");
-    preselect();
-    await open("#/practice");
-    click("[data-drive-action=start]");
-    await vi.waitFor(() => expect(root.querySelector(".drive-panel")).toBeTruthy());
-    await go("#/home?scenario=go-now");
-    await vi.waitFor(() => expect(text("[data-drive-alert]")).toBe(d.C66));
-    expect(root.querySelector("#stage > .body")?.firstElementChild).toBe(root.querySelector("[data-drive-toast]"));
-    expect(root.querySelector(".btn.go[data-start-nav]")).toBeTruthy();
-    await go("#/map?scenario=go-now");
-    await flush();
-    expect(text("[data-drive-alert]")).toBe("");
-    await go("#/home?scenario=go-now");
-    expect(text("[data-drive-alert]")).toBe("");
-  });
 
-  it("keeps the demo position after Stop, manages pause and resume, and clears when Practice ends", async () => {
-    vi.stubEnv("VITE_TEST_TOOLS", "1");
-    preselect();
-    await open("#/practice");
-    click("[data-drive-action=demo]");
-    await vi.waitFor(() => expect(text("[data-demo-line]")).toBe(noticeCopy.demoActive));
-    vi.useFakeTimers();
-    click("[data-drive-action=start]");
-    await vi.waitFor(() => expect(root.querySelector(".drive-panel")).toBeTruthy());
-    await advance(3000);
-    click("[data-area-action=locate]");
-    const lastPoint = map.center.mock.calls.at(-1)?.[0];
-    click("[data-drive-action=pause]");
-    expect(root.querySelector("[data-drive-action=resume]")).toBeTruthy();
-    click("[data-drive-action=resume]");
-    expect(root.querySelector("[data-drive-action=pause]")).toBeTruthy();
-    Object.defineProperty(document, "hidden", { configurable: true, value: true });
-    try {
-      document.dispatchEvent(new Event("visibilitychange"));
-      expect(root.querySelector("[data-drive-action=resume]")).toBeTruthy();
-    } finally {
-      Reflect.deleteProperty(document, "hidden");
-    }
-    const status = root.querySelector("[data-drive-stopped]");
-    expect(status?.textContent).toBe("");
-    expect(status?.getAttribute("aria-live")).toBe("polite");
-    click("[data-drive-action=stop]");
-    expect(status?.textContent).toBe(d.C65);
-    expect(root.querySelector("[data-drive-stopped]")).toBe(status);
-    expect(text("[data-demo-line]")).toBe(noticeCopy.demoActive);
-    const start = (await fixtureAdapter().getDefaultLocation());
-    const roads = practiceRoadLoop(graph, start, await fixtureAdapter().getAreaPack!());
-    expect(lastPoint).not.toEqual(roads[0]);
-    await advance(8000);
-    click("[data-area-action=locate]");
-    expect(map.center).toHaveBeenLastCalledWith(lastPoint);
-    click("[data-drive-action=close]");
-    expect(root.querySelector(".drive-panel")).toBeNull();
-    expect(text("[data-demo-line]")).toBe(noticeCopy.demoActive);
-    await go("#/home");
-    expect(root.querySelector("[data-demo-line]")).toBeNull();
-    expect(sessionStorage.getItem("evacup.nav.demoLocation.v1")).toBeNull();
-    noCoordinateStorage(course);
-  });
 
-  it("renders the compact controls during desktop Practice navigation and receives a simulated nav fix", async () => {
-    vi.stubEnv("VITE_TEST_TOOLS", "1");
-    geoStub("granted", firstPoint);
-    preselect();
-    await open("#/nav?scenario=safe&practice=1&desktop=1");
-    expect(root.querySelector(".desktop[data-nav-route]")).toBeTruthy();
-    await go("#/practice?practice=1");
-    click("[data-drive-action=start]");
-    await vi.waitFor(() => expect(root.querySelector(".drive-panel-compact")).toBeTruthy());
-    await go("#/nav?scenario=safe&practice=1&desktop=1");
-    expect(root.querySelector(".desktop .drive-panel-compact")).toBeTruthy();
-    expect(text("[data-demo-line]")).toBe(noticeCopy.demoActive);
-    await vi.waitFor(() => expect(text("[data-desktop-turn]")).toContain("Road 2"));
-    const cycle = root.querySelector<HTMLButtonElement>("[data-drive-action=cycle]")!;
-    const oldLabel = cycle.getAttribute("aria-label");
-    cycle.focus();
-    cycle.click();
-    expect(root.querySelector("[data-drive-action=cycle]")).toBe(cycle);
-    expect(document.activeElement).toBe(cycle);
-    expect(cycle.getAttribute("aria-label")).not.toBe(oldLabel);
-    expect(cycle.getAttribute("aria-label")).toContain(cycle.textContent);
-  });
 
-  it("does not put any fix in URLs, request bodies, storage or logs through first launch, switch, drive, nav and alert fixtures", async () => {
+  it("does not put any fix in URLs, request bodies, storage or logs through first launch, switch, nav and alert fixtures", async () => {
     vi.stubEnv("VITE_TEST_TOOLS", "1");
     const geo = geoStub("prompt", firstPoint);
     const { files, manifest } = areaFixture();
@@ -778,13 +643,7 @@ describe("Practice and privacy", () => {
     await vi.waitFor(() => expect(map.position).toHaveBeenLastCalledWith(firstPoint));
     await go("#/nav?scenario=safe&practice=1&start=1");
     expect(getLastWalkRoute()?.coordinates[0]).toEqual(firstPoint);
-    await go("#/practice?practice=1");
     const beforeDrive = transport.calls.length;
-    click("[data-drive-action=start]");
-    await vi.waitFor(() => expect(root.querySelector(".drive-panel-compact")).toBeTruthy());
-    expect(text("[data-demo-line]")).toBe(noticeCopy.demoActive);
-    await go("#/map?scenario=stay");
-    await vi.waitFor(() => expect(text("[data-drive-alert]")).toBe(d.C66));
     expect(transport.calls).toHaveLength(beforeDrive);
     expect(transport.calls.filter(({ url }) => url.includes("/alerts/")).map(({ url }) => new URL(url, location.href).pathname))
       .toEqual(["/packs/alerts/warning.xml", "/packs/alerts/advisory.xml", "/packs/alerts/exercise.xml", "/packs/alerts/flash-flood-warning.xml"]);
@@ -812,107 +671,6 @@ describe("deterministic road drives", () => {
     drive.stop();
   });
 
-  it.each([15, 30, 55] as const)("drives the real routing path at %i mph through navigation, turns and arrival", async (speed) => {
-    vi.stubEnv("VITE_TEST_TOOLS", "1");
-    const geo = geoStub("prompt");
-    preselect("detected");
-    localStorage.setItem("evacup.settings.distanceUnits.v1", "imperial");
-    const adapter = fixtureAdapter();
-    // Begin the active Practice route at the start of the fixture road.
-    geo.answerOnWatch(firstPoint);
-    await open("#/nav?practice=1&scenario=safe", adapter);
-    await vi.waitFor(() => expect(getLastWalkRoute()?.coordinates[0]).toEqual(firstPoint));
-    sessionStorage.setItem("evacup.nav.startCard.v1", "closed");
-    await go("#/practice?practice=1");
-    const transport = captureTransport();
-    click("[data-drive-action=start]");
-    await vi.waitFor(() => expect(root.querySelector(".drive-panel-compact")).toBeTruthy());
-    while (!text("[data-drive-action=cycle]")?.includes(String(speed))) click("[data-drive-action=cycle]");
-    vi.useFakeTimers();
-    // Restart under fake time so identical one-second ticks drive the same route.
-    click("[data-drive-action=stop]");
-    click("[data-drive-action=start]");
-    await advance();
-    const view = root.querySelector(".route-view")!;
-    const events: NavFixDetail[] = [];
-    const turns: Array<{ fix: NavFixDetail; card: string }> = [];
-    const liveLabels = new Set<string>();
-    const reroute = vi.fn();
-    const arrive = vi.fn();
-    view.addEventListener("evacup:nav-fix", (event) => {
-      const fix = (event as CustomEvent<NavFixDetail>).detail;
-      events.push(fix);
-      turns.push({ fix, card: text("[data-nav-live]") ?? "" });
-      const suggestion = text(".nav-area-toast");
-      if (suggestion) liveLabels.add(suggestion.split(".")[0]!);
-      expect(text("[data-demo-line]")).toBe(noticeCopy.demoActive);
-    });
-    view.addEventListener("evacup:arrived", arrive);
-    view.addEventListener("evacup:reroute", reroute);
-    const route = getLastWalkRoute()!;
-    const duration = Math.ceil(route.distanceM / (speed * 0.44704));
-    for (let tick = 0; tick <= duration + 5; tick += 1) await advance(1000);
-    expect(arrive).toHaveBeenCalledTimes(1);
-    expect(reroute).not.toHaveBeenCalled();
-    expect([...liveLabels]).toEqual(["You're now near Géarhart, Oregon"]);
-    expect(events.length).toBeGreaterThanOrEqual(Math.floor((route.distanceM - 25) / (speed * 0.44704)));
-    expect(events.at(-1)?.arrived).toBe(true);
-    expect(text("[data-instr-text]")).toBe(fillCopy(navCopy.arrived, { "point name": "Hilltop" }));
-    const steps = [...new Set(events.map(({ currentStepIndex }) => currentStepIndex))];
-    expect(steps).toEqual(route.steps.slice(1).map((_step, index) => index + 1));
-    for (const [index, fix] of events.entries()) {
-      const prev = events[index - 1];
-      if (prev) {
-        expect(fix.alongRouteDistanceM!).toBeGreaterThanOrEqual(prev.alongRouteDistanceM!);
-        expect(fix.distanceRemainingM!).toBeLessThanOrEqual(prev.distanceRemainingM!);
-        if (fix.currentStepIndex === prev.currentStepIndex) expect(fix.distanceToManeuverM!).toBeLessThanOrEqual(prev.distanceToManeuverM!);
-      }
-      expect(haversineDistance([fix.lon, fix.lat], fix.snappedPosition!)).toBeLessThan(30);
-    }
-    for (const { fix, card } of turns.filter(({ fix }) => !fix.arrived)) {
-      const index = fix.currentStepIndex!;
-      const next = route.steps[index]!;
-      const step = next.maneuver === "arrive"
-        ? { ...next, maneuver: "continue" as const, name: route.steps[index - 1]!.name }
-        : next;
-      expect(card).toBe(maneuverBannerText(step, fix.distanceToManeuverM!));
-    }
-    expect(storedArea().name).toBe("Seaside");
-    expect(text("[data-demo-line]")).toBe(noticeCopy.demoActive);
-    expect(transport.calls).toEqual([]);
-    for (const log of transport.logs) expect(log).not.toHaveBeenCalled();
-    noCoordinateStorage(events.map(({ lat, lon }) => [lon, lat]));
-  }, 30_000);
-
-  it("replays the same fixes, crosses the pack edge, and uses hysteresis at the naming boundary", async () => {
-    vi.useFakeTimers();
-    const run = async () => {
-      vi.setSystemTime(10_000);
-      const area = createAreaState({ packId, bounds: areaBounds, names: places, region: "Seaside, Oregon" });
-      const log: Array<[number, number, string]> = [];
-      const feeder = createDriveFeeder([outside, ...course], (position) => {
-        const fix = { lon: position.coords.longitude, lat: position.coords.latitude, accuracyM: position.coords.accuracy,
-          source: "sim" as const, heading: position.coords.heading, timestamp: position.timestamp };
-        area.accept({ status: fix.lat < areaBounds[1] ? "outside" : "granted", fix });
-        log.push([fix.timestamp, fix.lat, area.live()?.name ?? "outside"]);
-      });
-      feeder.setSpeed(55);
-      feeder.start();
-      await advance(180_000);
-      return log;
-    };
-    const first = await run();
-    expect(first).toEqual(await run());
-    expect([...new Set(first.map((entry) => entry[2]))]).toEqual(["outside", "Seaside", "Géarhart"]);
-
-    const area = createAreaState({ packId, bounds: areaBounds, names: places, region: "Seaside, Oregon" });
-    const nearBoundary = [45.984, 45.985, 45.984, 45.986, 45.985, 45.991];
-    const names = nearBoundary.map((lat, tick) => {
-      area.accept({ status: "granted", fix: { lat, lon: -123.916, source: "sim", accuracyM: 5, heading: null, timestamp: tick } });
-      return area.live()?.name;
-    });
-    expect(names).toEqual(["Seaside", "Seaside", "Seaside", "Seaside", "Seaside", "Géarhart"]);
-  });
 
   it("keeps a clean route through reproducible ±8 m GPS noise at 10 m accuracy", async () => {
     vi.useFakeTimers();

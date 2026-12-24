@@ -37,7 +37,7 @@ export interface AlertFixtureTexts {
 }
 
 const PACK_FETCH_INIT: RequestInit = {
-  credentials: "omit",
+  credentials: "same-origin",
   referrerPolicy: "no-referrer",
 };
 
@@ -82,7 +82,7 @@ export async function fetchPackCatalog(
   const url = baseUrl ? new URL(path, baseUrl).href : path;
   const res = await fetchImpl(url, {
     method: "GET",
-    credentials: "omit",
+    credentials: "same-origin",
     referrerPolicy: "no-referrer",
   });
   if (!res.ok) throw new Error("Failed to load catalog: " + res.status);

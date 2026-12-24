@@ -70,6 +70,23 @@ export function createAreaState(pack: AreaPack) {
     }
   } catch { /* Storage is optional. */ }
 
+  // This build ships one bundled area pack (Long Beach, WA). If the saved choice
+  // belongs to a pack this build no longer serves (for example the old Seaside,
+  // OR pack), move the phone onto the bundled region's own area so the map and
+  // evacuation points show instead of an area with no map data. A first launch
+  // with nothing saved still shows the area picker.
+  if (!selected && pack.region.trim()) {
+    let stalePack = false;
+    try {
+      const raw = JSON.parse(localStorage.getItem(AREA_STORAGE_KEY) ?? "null") as { packId?: unknown } | null;
+      stalePack = typeof raw?.packId === "string" && raw.packId !== pack.packId;
+    } catch { /* Storage is optional. */ }
+    if (stalePack) {
+      selected = { packId: pack.packId, kind: "region", name: pack.region, source: "chosen" };
+      try { localStorage.setItem(AREA_STORAGE_KEY, JSON.stringify(selected)); } catch { /* Storage is optional. */ }
+    }
+  }
+
   let live: AreaOption | undefined;
   let next: AreaOption | undefined;
   let streak = 0;

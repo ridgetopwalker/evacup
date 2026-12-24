@@ -48,7 +48,7 @@ export function areaPickerScreen(frame: FrameOpts, o: {
     ? `<div class="area-reason area-pending-notice" role="status" data-area-pending-notice>${icon("info")}<div>${esc(o.pendingNotice)}</div></div>`
     : "";
   const downloadNoticeHtml = o.downloadNotice
-    ? `<div class="area-reason area-download-notice" role="status" data-area-download-progress="${esc(o.downloadNotice.areaId)}">${spinner}<div><strong data-area-download-text>${esc(t("area.downloads.progress", { areaName: o.downloadNotice.areaName, percent: o.downloadNotice.percent }))}</strong><div>${esc(t("area.downloads.keepOpen"))}</div></div></div>`
+    ? `<div class="area-reason area-download-notice" role="status" data-area-download-progress="${esc(o.downloadNotice.areaId)}">${spinner}<div><strong data-area-download-text>${esc(t("area.downloads.progress", { areaName: o.downloadNotice.areaName, percent: o.downloadNotice.percent }))}</strong><div>Includes map, evacuation zones, and assembly areas for offline use. ${esc(t("area.downloads.keepOpen"))}</div></div></div>`
     : "";
   const errorNoticeHtml = o.errorNotice
     ? `<div class="area-reason area-error-notice" role="alert" data-area-error-notice>${icon("info")}<div>${esc(o.errorNotice)}</div></div>`

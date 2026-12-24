@@ -46,6 +46,8 @@ export interface DownloadableArea {
   areaId: string;
   name: string;
   dir: string;
+  /** Optional legacy packId (catalog `lineage`) accepted when verifying the signed manifest. */
+  lineage?: string | null;
 }
 
 export interface AreaCleanupResult {
@@ -417,7 +419,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
     let res: Response;
     const init: RequestInit = {
       cache: "no-store",
-      credentials: "omit",
+      credentials: "same-origin",
       referrerPolicy: "no-referrer",
       ...(signal ? { signal } : {}),
     };
@@ -588,9 +590,23 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
     await putIntoCache(cache, url.href, cachedRes);
   }
 
+  // Match a signed manifest's packId against the catalog areaId, or against the
+  // catalog entry's declared lineage when a signed pack still carries a legacy slug
+  // (for example `long-beach-wa` under its v3 `wa-...` catalog ID). Never accepts
+  // an unrelated pack's ID.
+  function matchesExpectedPackId(
+    manifestPackId: string,
+    area: Pick<DownloadableArea, "areaId" | "lineage">,
+  ): boolean {
+    return (
+      manifestPackId === area.areaId ||
+      (typeof area.lineage === "string" && area.lineage.length > 0 && manifestPackId === area.lineage)
+    );
+  }
+
   async function verifyManifestBytes(
     manifestBytes: Uint8Array,
-    expectedAreaId: string,
+    area: Pick<DownloadableArea, "areaId" | "lineage">,
   ): Promise<PackManifest> {
     const reader = createPackReader(manifestMemorySource(manifestBytes), {
       verifySignature: deps.verifySignature,
@@ -607,7 +623,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
       }
       throw new AreaDownloadError("verification", { cause: err });
     }
-    if (manifest.packId !== expectedAreaId || hasDuplicateManifestPaths(manifest)) {
+    if (!matchesExpectedPackId(manifest.packId, area) || hasDuplicateManifestPaths(manifest)) {
       throw new AreaDownloadError("verification");
     }
     return manifest;
@@ -765,7 +781,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
           if (!fetchedManifest) {
             throw new AreaDownloadError("network");
           }
-          const manifest = await verifyManifestBytes(fetchedManifest.bytes, area.areaId);
+          const manifest = await verifyManifestBytes(fetchedManifest.bytes, area);
 
           // Fast-fail rollback check before downloading payload files.
           const initialEntries = readStoredDownloadRegistry(deps.store);
@@ -886,7 +902,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
                 throw new AreaDownloadError("verification", { cause: err });
               }
               if (
-                verifiedManifest.packId !== area.areaId ||
+                !matchesExpectedPackId(verifiedManifest.packId, area) ||
                 hasDuplicateManifestPaths(verifiedManifest)
               ) {
                 throw new AreaDownloadError("verification");

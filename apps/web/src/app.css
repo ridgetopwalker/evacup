@@ -1804,3 +1804,349 @@ html[data-text-scale="large"] .dir-ico { flex-basis: 44px; width: 44px; height: 
 @media (max-height: 780px) {
   .phone .home-rhythm .row-link { min-height: 96px; }
 }
+
+/* ---------- Long-press custom evacuation points ---------- */
+/* Stop the phone's own long-press menu and text selection from covering the map's long-press menu. */
+.lp-enabled, .lp-enabled canvas {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.cp-backdrop {
+  position: absolute; inset: 0; z-index: 20;
+  background: rgba(11, 44, 75, 0.35);
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.cp-sheet {
+  width: 100%; max-width: 520px; box-sizing: border-box;
+  background: #ffffff; color: #0b2c4b;
+  border: 2px solid #0b2c4b; border-bottom: 0; border-radius: 16px 16px 0 0;
+  padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  display: flex; flex-direction: column; gap: 8px;
+  box-shadow: 0 -4px 18px rgba(11, 44, 75, 0.3);
+  max-height: 100%; overflow-y: auto;
+}
+.cp-title { margin: 0; font-size: 20px; line-height: 1.2; }
+.cp-title.cp-warn { color: #8a1c13; }
+.cp-coords { font-size: 13px; color: #3d4c58; font-variant-numeric: tabular-nums; }
+.cp-text { margin: 0; font-size: 16px; line-height: 1.35; }
+.cp-name-line { margin: 0; font-size: 17px; font-weight: 700; }
+.cp-label { font-size: 14px; font-weight: 700; }
+.cp-input {
+  font: inherit; font-size: 17px; padding: 10px 12px; min-height: 44px;
+  border: 2px solid #0b2c4b; border-radius: 10px; color: #0b2c4b; background: #fff;
+  -webkit-user-select: text; user-select: text;
+}
+.cp-btn { min-height: 48px; font-size: 17px; }
+/* Second danger-zone warning: the final button is visibly disabled until a reason is chosen. */
+.cp-reason-hint { margin: 0; font-size: 14px; color: #8a1c13; }
+.cp-btn:disabled { opacity: 0.45; cursor: not-allowed; filter: grayscale(0.6); }
+.cp-danger-btn { border-color: #8a1c13; color: #8a1c13; }
+.cp-status { margin: 0; font-size: 15px; font-weight: 800; line-height: 1.3; }
+.cp-status.cp-safe { color: #1f5a2a; }
+.cp-status.cp-danger { color: #8a1c13; }
+.cp-status.cp-unknown { color: #7a4e00; }
+/* Crosshair fine-tuning: fixed at the middle of the map and transparent to touch and mouse. */
+.cp-crosshair {
+  position: absolute; left: 50%; top: 50%; width: 64px; height: 64px;
+  transform: translate(-50%, -50%); pointer-events: none; z-index: 15;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+}
+.cp-adjust-bar {
+  position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 16;
+  background: #ffffff; color: #0b2c4b; border: 2px solid #0b2c4b; border-radius: 12px;
+  padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+  box-shadow: 0 3px 12px rgba(11, 44, 75, 0.3);
+}
+.cp-adjust-hint { margin: 0; font-size: 13px; font-weight: 700; }
+.cp-live { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.cp-adjust-actions, .cp-manage-actions { display: flex; gap: 8px; }
+.cp-adjust-actions .cp-btn, .cp-manage-actions .cp-btn { flex: 1 1 0; min-height: 44px; }
+/* While fine-tuning, keep the map controls out of the way of the crosshair and the slim bar. */
+.tab-map.cp-adjusting .route-map-buttons,
+.tab-map.cp-adjusting .map-legal { visibility: hidden; }
+.cp-manage { display: flex; flex-direction: column; gap: 6px; margin: 6px 10px 0 0; }
+.point-row-custom { font-weight: 700; }
+/* Small Edit button on custom point info (Sean, Dec 21, 2026). The visible pill is compact, but the
+   button keeps a 44px minimum tap target through its padding and min-height. */
+.cp-edit-row { display: flex; justify-content: flex-end; }
+.cp-edit-btn {
+  font: inherit; font-size: 14px; font-weight: 700; color: #0b2c4b; cursor: pointer;
+  background: #fff; border: 1.5px solid #0b2c4b; border-radius: 10px;
+  padding: 4px 12px; min-height: 32px; min-width: 44px;
+}
+.point-row-group { display: flex; flex-direction: column; gap: 4px; }
+.point-row-group .cp-edit-row { padding-right: 4px; }
+.point-edit-panel { padding: 8px 4px 4px; }
+.cp-manage .cp-edit-row { margin-top: 2px; }
+.point-row-danger { color: #8a1c13; font-weight: 800; }
+
+/* ---------- Simplified 3-Beat Practice Drill (Sean, 2026-12-21) ---------- */
+.practice-drill { display: flex; flex-direction: column; height: 100dvh; max-height: 100dvh; background: #fff; overflow: hidden; }
+.practice-drill-banner {
+  flex: 0 0 auto;
+  background: #fff4d6;
+  color: #7a4e00;
+  border-bottom: 2px solid #d99b00;
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+.practice-drill-banner-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  padding: 5px 12px;
+}
+.practice-banner-exit {
+  border: 1.5px solid #0b2c4b;
+  background: #fff;
+  color: #0b2c4b;
+  border-radius: 8px;
+  padding: 3px 10px;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.practice-drill-top {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px 6px;
+}
+.practice-drill-title { margin: 0; font-size: 26px; font-weight: 800; color: var(--navy); line-height: 1.15; }
+.practice-drill .practice-exit { min-height: 38px; padding: 6px 14px; width: auto; font-size: 14px; }
+.practice-drill-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 8px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.practice-lede { margin: 0; font-size: 16px; color: #364b60; line-height: 1.4; }
+.practice-control-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #f5f8fb;
+  border: 1px solid #d5e0ea;
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+.practice-field-label { font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #4a6075; }
+.practice-select {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 2px solid var(--navy);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--navy);
+  font: inherit;
+  font-weight: 700;
+  font-size: 16px;
+}
+.practice-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: #e3ebf3;
+  padding: 4px;
+  border-radius: 999px;
+}
+.practice-seg-compact { width: 164px; background: rgba(255, 255, 255, 0.16); padding: 3px; }
+.practice-seg-btn {
+  min-height: 40px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--navy);
+  font: inherit;
+  font-weight: 800;
+  font-size: 15px;
+  cursor: pointer;
+}
+.practice-seg-compact .practice-seg-btn { min-height: 30px; padding: 0 12px; font-size: 13px; color: #dbe8f5; }
+.practice-seg-btn.active { background: var(--navy); color: #fff; }
+.practice-seg-compact .practice-seg-btn.active { background: #fff; color: var(--navy); }
+.practice-drill-footer {
+  flex: 0 0 auto;
+  padding: 10px 16px 16px;
+  background: #fff;
+  border-top: 1px solid #e4ebf1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.practice-arrival-actions { flex-direction: row; }
+.practice-arrival-actions .btn { flex: 1 1 0; }
+.practice-warning-card {
+  background: #fff7e2;
+  border: 2px solid #c98a00;
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.practice-warning-kicker { margin: 0; font-size: 12px; font-weight: 900; letter-spacing: 0.08em; color: #8a5600; }
+.practice-warning-title { margin: 0; font-size: 26px; font-weight: 900; color: var(--navy); line-height: 1.15; }
+.practice-warning-sub { margin: 0; font-size: 15px; color: #3d5166; }
+.practice-actions-list { margin: 4px 0; padding-left: 20px; line-height: 1.45; color: #152b40; font-size: 15px; }
+.practice-actions-list li { margin: 6px 0; }
+.practice-warning-meta { margin: 4px 0 0; font-size: 14px; color: #425970; }
+.practice-route-shell { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.practice-turn-banner {
+  flex: 0 0 auto;
+  background: #0b2c4b;
+  color: #fff;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.practice-turn-row { display: flex; align-items: center; gap: 12px; }
+.practice-turn-glyph {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 900;
+}
+.practice-turn-text { min-width: 0; flex: 1 1 auto; }
+.practice-turn-instruction { margin: 0; font-size: 18px; font-weight: 800; line-height: 1.2; }
+.practice-turn-meta { margin: 3px 0 0; font-size: 13px; color: #cfe0f0; font-weight: 600; }
+.practice-route-mode-row { display: flex; align-items: center; }
+.practice-live-map-wrap { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 260px; background: #e8eef3; }
+.practice-live-map { flex: 1 1 auto; width: 100%; height: 100%; min-height: 260px; }
+.practice-map-pills {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.practice-map-pill {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 20px;
+  border: 2px solid #0b2c4b;
+  background: rgba(255, 255, 255, 0.96);
+  color: #0b2c4b;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(11, 44, 75, 0.18);
+}
+.practice-map-pill[hidden] { display: none; }
+.practice-route-controls {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px 14px;
+  background: #fff;
+  border-top: 1px solid #d7e1ea;
+}
+.practice-route-controls .btn { min-height: 48px; padding: 8px 12px; font-size: 15px; }
+.practice-ctrl-prev { flex: 0 0 auto; width: auto; }
+.practice-ctrl-next { flex: 1 1 auto; }
+.practice-ctrl-finish { flex: 0 0 auto; width: auto; }
+.practice-arrival-card {
+  background: #eef8f1;
+  border: 2px solid #1f7a43;
+  border-radius: 16px;
+  padding: 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.practice-arrival-kicker { margin: 0; font-size: 12px; font-weight: 900; letter-spacing: 0.08em; color: #166534; }
+.practice-arrival-title { margin: 0; font-size: 26px; font-weight: 900; color: var(--navy); }
+.practice-arrival-dest { margin: 2px 0 0; font-size: 20px; font-weight: 800; color: #166534; }
+.practice-arrival-meta { margin: 0; font-size: 15px; font-weight: 700; color: #365066; }
+.practice-arrival-note { margin: 6px 0 0; font-size: 15px; color: #30475c; line-height: 1.45; }
+.practice-message { color: #8a1c1c; font-weight: 700; margin: 0; }
+.practice-drill-marker { width: 20px; height: 20px; border-radius: 50%; background: #7b2cbf; border: 3px solid #fff; box-shadow: 0 0 0 2px #7b2cbf; }
+
+/* Reason a custom point was saved inside the danger zone, on the Points list and map point card. */
+.point-row-reason, .point-card-reason { font-weight: 700; color: #7a4e00; }
+.point-card-reason { margin: 2px 0 0; font-size: 15px; }
+
+
+/* Navigation reroute status banner & Heading-Up / North-Up / Re-center pills */
+.reroute-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #fbf3e0;
+  color: #0b2c4b;
+  border-bottom: 2px solid #0b2c4b;
+  padding: 8px 16px;
+  font-weight: 800;
+  font-size: 15px;
+}
+.reroute-banner[hidden] { display: none; }
+.reroute-retry-btn {
+  border: 2px solid #0b2c4b;
+  background: #ffffff;
+  color: #0b2c4b;
+  border-radius: 10px;
+  padding: 6px 14px;
+  font-weight: 800;
+  font-size: 14px;
+  cursor: pointer;
+}
+.reroute-retry-btn[hidden] { display: none; }
+.route-view .route-map-buttons {
+  align-items: flex-end;
+}
+.route-view .mapbtn.nav-pill-btn {
+  width: auto;
+  height: 44px;
+  border-radius: 22px;
+  padding: 0 14px;
+  gap: 6px;
+  font-weight: 800;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.route-view .mapbtn.nav-orient-btn[data-orientation-mode="heading-up"] {
+  background: #0b2c4b;
+  color: #ffffff;
+  border-color: #0b2c4b;
+}
+.route-view .mapbtn.nav-orient-btn[data-orientation-mode="heading-up"] svg path {
+  fill: #ffffff;
+}
+.route-view .mapbtn.nav-orient-btn[data-orientation-mode="north-up"] {
+  background: #ffffff;
+  color: #0b2c4b;
+  border: 2px solid #0b2c4b;
+}
+.route-view .mapbtn.nav-recenter-btn {
+  background: #ffffff;
+  color: #0b2c4b;
+  border: 2px solid #0b2c4b;
+}
+
+/* Keep nav toast clear of the bottom-right Heading up / Re-center pills */
+.route-view .nav-toast { bottom: 72px; }
+/* The rename form (label, name field, Save name / Cancel) stacks in a column; inline it overlapped the field. */
+[data-cp-manage-extra] { display: flex; flex-direction: column; gap: 6px; }
+[data-cp-manage-extra]:empty { display: none; }

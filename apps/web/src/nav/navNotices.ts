@@ -1,12 +1,11 @@
 import { esc } from "../ui/html";
-import { testToolsEnabled } from "../testing/testBuild";
 
 /**
  * Nav notices (Sean 2:44–2:46 PM PT):
  * - The no-route fallback in the turn card can be dismissed with an X; a compact
  *   "No route found" chip brings it back. Lawyer's full wording is unchanged.
  * - When the device fix is outside the loaded pack bounds, a compact dismissible
- *   notice says so, and Practice offers "Use demo location".
+ *   notice says so.
  * All checks run on the device. No location is sent anywhere.
  */
 
@@ -25,15 +24,10 @@ export const noticeCopy = {
   outsideArea: "You're outside the {region} map area.",
   outsideAreaSub: "Directions and points only work inside this area. Follow official instructions.",
   dismissOutsideArea: "Dismiss",
-  /** Practice only, never during an official alert. {place} comes from the loaded pack's region. */
-  useDemoLocation: "Use demo location ({place})",
-  /** Persistent line while the demo location is on. */
-  demoActive: "Demo location. This is not where you are.",
 } as const;
 
 const NO_ROUTE_COLLAPSED_STORE_ID = "evacup.nav.noRouteCollapsed.v1";
 const OUTSIDE_DISMISSED_STORE_ID = "evacup.nav.outsideDismissed.v1";
-const DEMO_LOCATION_STORE_ID = "evacup.nav.demoLocation.v1";
 
 function ss(): Storage | null {
   try {
@@ -62,8 +56,6 @@ export const isNoRouteCollapsed = () => flag(NO_ROUTE_COLLAPSED_STORE_ID);
 export const setNoRouteCollapsed = (on: boolean) => setFlag(NO_ROUTE_COLLAPSED_STORE_ID, on);
 export const isOutsideDismissed = () => flag(OUTSIDE_DISMISSED_STORE_ID);
 export const setOutsideDismissed = (on: boolean) => setFlag(OUTSIDE_DISMISSED_STORE_ID, on);
-export const isDemoLocation = () => flag(DEMO_LOCATION_STORE_ID);
-export const setDemoLocation = (on: boolean) => setFlag(DEMO_LOCATION_STORE_ID, on);
 
 export type Bounds = readonly [west: number, south: number, east: number, north: number];
 
@@ -76,15 +68,6 @@ export function isOutsidePackBounds(lat: number, lon: number, bounds: Bounds | u
 
 export function outsideAreaText(region: string): string {
   return noticeCopy.outsideArea.replace("{region}", region);
-}
-
-/** Returns the place part of the loaded pack's region name (e.g. "Town, State" -> "Town"). */
-export function demoPlaceName(region: string): string {
-  return region.split(",")[0].trim() || region;
-}
-
-export function useDemoLocationLabel(region: string): string {
-  return noticeCopy.useDemoLocation.replace("{place}", demoPlaceName(region));
 }
 
 const X_ICON = `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`;
@@ -105,20 +88,11 @@ export function noRouteChipHtml(collapsed: boolean, alertActive = false): string
   }" aria-label="${esc(noticeCopy.showNoRoute)}"${collapsed ? "" : " hidden"}>${esc(noRouteChipText(alertActive))}</button>`;
 }
 
-/** Persistent line while the demo location is on (Practice only). */
-export function demoLineHtml(active: boolean): string {
-  return `<p class="demo-line" data-demo-line role="status"${active ? "" : " hidden"}>${esc(noticeCopy.demoActive)}</p>`;
-}
-
 /** Compact outside-area notice over the map. */
-export function outsideAreaNoticeHtml(region: string, demoAllowed: boolean): string {
+export function outsideAreaNoticeHtml(region: string): string {
   return `<div class="map-notice outside-area-notice" data-outside-notice role="status" hidden><span class="map-notice-text">${esc(
     outsideAreaText(region),
-  )}<span class="map-notice-sub" data-outside-sub>${esc(noticeCopy.outsideAreaSub)}</span></span>${
-    demoAllowed
-      ? `<button type="button" class="map-notice-action" data-use-demo-location>${esc(useDemoLocationLabel(region))}</button>`
-      : ""
-  }<button type="button" class="notice-x" data-outside-dismiss aria-label="${esc(noticeCopy.dismissOutsideArea)}">${X_ICON}</button></div>`;
+  )}<span class="map-notice-sub" data-outside-sub>${esc(noticeCopy.outsideAreaSub)}</span></span><button type="button" class="notice-x" data-outside-dismiss aria-label="${esc(noticeCopy.dismissOutsideArea)}">${X_ICON}</button></div>`;
 }
 
 /** Show or hide the outside-area notice. Coming back inside the area resets a dismissal. */
@@ -128,28 +102,8 @@ export function updateOutsideNotice(root: ParentNode, outside: boolean): void {
   if (!outside) setOutsideDismissed(false);
   if (notice) notice.hidden = !outside || isOutsideDismissed();
   // While the fix is outside the pack the turn card is hidden; it returns after
-  // "Use demo location" or once the fix is back inside.
+  // once the fix is back inside.
   view?.setAttribute("data-outside-area", outside ? "1" : "0");
-}
-
-/** Turn the demo location off and hide its line (Practice ended, or an official alert is active). */
-export function clearDemoLocation(root?: ParentNode): void {
-  setDemoLocation(false);
-  const line = root?.querySelector<HTMLElement>("[data-demo-line]");
-  if (line) line.hidden = true;
-}
-
-/**
- * Demo location is Practice only and never during an official alert. Call on every
- * render: it clears a stale flag when Practice has ended or an alert is active.
- * Returns whether the demo location is on.
- */
-export function reconcileDemoLocation(practice: boolean, alertActive: boolean): boolean {
-  if (!practice || alertActive) {
-    setDemoLocation(false);
-    return false;
-  }
-  return isDemoLocation();
 }
 
 /** Each new route attempt re-expands the full fallback (never auto-collapse). */
@@ -186,8 +140,8 @@ export function syncNoRouteControls(root: ParentNode, noRoute: boolean, alertAct
   }
 }
 
-/** X / chip / outside-notice / demo-location buttons on the phone nav screen. Returns a cleanup function. */
-export function bindNavNoticeControls(root: HTMLElement, o: { onDemoLocation?: () => void } = {}): () => void {
+/** X / chip / outside-notice buttons on the phone nav screen. Returns a cleanup function. */
+export function bindNavNoticeControls(root: HTMLElement): () => void {
   const onClick = (event: Event) => {
     const target = event.target as HTMLElement | null;
     if (!target) return;
@@ -214,16 +168,6 @@ export function bindNavNoticeControls(root: HTMLElement, o: { onDemoLocation?: (
       const notice = root.querySelector<HTMLElement>("[data-outside-notice]");
       if (notice) notice.hidden = true;
       return;
-    }
-    if (testToolsEnabled()
-      && target.closest("[data-use-demo-location]")) {
-      setDemoLocation(true);
-      const notice = root.querySelector<HTMLElement>("[data-outside-notice]");
-      if (notice) notice.hidden = true;
-      view?.setAttribute("data-outside-area", "0");
-      const line = root.querySelector<HTMLElement>("[data-demo-line]");
-      if (line) line.hidden = false;
-      o.onDemoLocation?.();
     }
   };
   root.addEventListener("click", onClick);

@@ -15,7 +15,7 @@ export function memoryPackSource(files: Record<string, Uint8Array>): PackSource 
 }
 
 const PACK_FETCH_INIT: RequestInit = {
-  credentials: "omit",
+  credentials: "same-origin",
   referrerPolicy: "no-referrer",
 };
 

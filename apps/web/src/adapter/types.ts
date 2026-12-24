@@ -1,6 +1,5 @@
 import type { AreaPack } from "../area/areaState";
 import type { AreaSemanticsPresentation } from "../area/areaRegistry";
-import type { RoutingGraph } from "@evacup/core";
 import type {
   Decision,
   DecisionAction,
@@ -205,6 +204,29 @@ export interface RouteView {
   destinationCustom?: boolean;
 }
 
+/** One route computed for the Practice evacuation drill (see getPracticeRoute). */
+export interface PracticeRouteView {
+  mode: "walk" | "drive";
+  destinationName: string;
+  destinationId?: string;
+  destinationCustom?: boolean;
+  /** Zone status of the destination: true when it lies inside a mapped tsunami hazard zone. */
+  destinationInHazardZone?: boolean;
+  /** Zone status of the start point ("inside", "outside", "near" or "unknown"). */
+  startZone?: "inside" | "outside" | "near" | "unknown";
+  minutes: number;
+  miles: number;
+  distanceM: number;
+  steps: RouteStep[];
+  geometry: LngLat[];
+  start: LngLat;
+  end: LngLat;
+  noRoute?: boolean;
+  outsideArea?: boolean;
+  /** True when a drive route exists from this start (so the drill can offer Drive). */
+  driveAvailable: boolean;
+}
+
 export interface EvacPoint {
   id: string;
   name: string;
@@ -213,6 +235,11 @@ export interface EvacPoint {
   inZone?: boolean;
   detail: string;
   location?: LngLat;
+  /**
+   * Custom points only: the reason the user picked on the second danger-zone warning when saving
+   * this point inside the tsunami danger zone. Missing on points saved before this was added.
+   */
+  dangerZoneReason?: "evacuation-structure" | "evacuation-berms" | "map-incorrect";
   /** Pack tier for official points (2 = published local point with a distinct marker). */
   tier?: 1 | 2;
   /** Pack point kind for official points, e.g. assembly area (drives the tier-2 presentation). */
@@ -352,10 +379,21 @@ export interface EvacCoreAdapter {
    * A failure resolves to a `noRoute` view and leaves the active route untouched.
    */
   getRouteTo(pointId: string, start?: LngLat): Promise<RouteView>;
+  /**
+   * Practice drill only: a route from `start` to the nearest safe evacuation point (official
+   * assembly areas plus the user's custom points that are outside the tsunami hazard zones), or
+   * to one chosen point by id, in walk or drive mode. Unlike getRoute/getRouteTo it never
+   * replaces the active navigation route, so a drill can never disturb real directions.
+   */
+  getPracticeRoute?(start: LngLat, opts?: { mode?: "walk" | "drive"; pointId?: string }): Promise<PracticeRouteView>;
   /** The nearest official assembly area (the default destination). No effect on the active route. */
   getNearestPoint(start?: LngLat): Promise<EvacPoint | undefined>;
   listPoints(): Promise<EvacPoint[]>;
-  addCustomPoint(input: { name: string; location?: LngLat }): Promise<EvacPoint>;
+  addCustomPoint(input: { name: string; location?: LngLat; dangerZoneReason?: EvacPoint["dangerZoneReason"] }): Promise<EvacPoint>;
+  /** Rename one of the user's custom points (official points are never changed). */
+  renameCustomPoint?(id: string, name: string): Promise<void>;
+  /** Delete one of the user's custom points from this device. */
+  removeCustomPoint?(id: string): Promise<void>;
   getMapPack(): Promise<MapPackStatus>;
   /** Full licence and notice texts from the loaded pack, for About > Open-source licences. */
   getLicenceTexts(): Promise<LicenceDoc[]>;
@@ -367,7 +405,6 @@ export interface EvacCoreAdapter {
   getDefaultLocation(): Promise<LngLat>;
   getAreaPack?(): Promise<AreaPack>;
   getAreaZoneStatus?(point: LngLat): Promise<ZoneStatus>;
-  getPracticeGraph?(): Promise<RoutingGraph>;
   /** Same-origin pack files to store for offline maps. Empty when unknown. */
   listOfflineMapUrls(): Promise<string[]>;
   /** True after the user saved maps for offline use on this device. */

@@ -37,9 +37,25 @@ export function distanceDirectionText(fix: DeviceFix | null, to: LngLat | undefi
   return d ? `${d} ${directionWord(bearing)}` : "";
 }
 
-/** Nearest first. Points without a location go last, in their original order. */
-export function sortNearestFirst<T extends { location?: LngLat }>(points: T[], fix: DeviceFix | null): T[] {
-  if (!fix) return points;
+/**
+ * Points list order (Sean, Dec 21, 2026): nearest first when the user's location is known;
+ * otherwise north to south (highest latitude first), with the name as a tie-breaker so the order
+ * is always the same. Points without a location go last, in their original order.
+ */
+export function sortNearestFirst<T extends { location?: LngLat; name?: string }>(points: T[], fix: DeviceFix | null): T[] {
+  if (!fix) {
+    return points
+      .map((p, i) => ({ p, i }))
+      .sort((a, b) => {
+        const aLoc = a.p.location;
+        const bLoc = b.p.location;
+        if (!aLoc || !bLoc) return (!aLoc && !bLoc ? 0 : aLoc ? -1 : 1) || a.i - b.i;
+        if (aLoc[1] !== bLoc[1]) return bLoc[1] - aLoc[1];
+        const byName = (a.p.name ?? "").localeCompare(b.p.name ?? "");
+        return byName !== 0 ? byName : a.i - b.i;
+      })
+      .map((x) => x.p);
+  }
   const key = (p: T) => (p.location ? straightLine(fix, p.location).meters : Number.POSITIVE_INFINITY);
   return points
     .map((p, i) => ({ p, i, k: key(p) }))

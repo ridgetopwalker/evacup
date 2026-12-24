@@ -1069,7 +1069,7 @@ describe("offline multi-area downloads (A3)", () => {
     });
 
     // Privacy spy: every fetched URL is same-origin under dir with no query/hash/headers/coordinates,
-    // and hardened with cache:"no-store", credentials:"omit", referrerPolicy:"no-referrer".
+    // and hardened with cache:"no-store", credentials:"same-origin", referrerPolicy:"no-referrer".
     expect(calls.length).toBeGreaterThan(0);
     const expectedDirPrefix = "https://evacup.test/packs/or-1a2b3c/";
     for (const call of calls) {
@@ -1080,7 +1080,7 @@ describe("offline multi-area downloads (A3)", () => {
       expect(parsed.hash).toBe("");
       expect(call.init?.headers).toBeUndefined();
       expect(call.init?.cache).toBe("no-store");
-      expect(call.init?.credentials).toBe("omit");
+      expect(call.init?.credentials).toBe("same-origin");
       expect(call.init?.referrerPolicy).toBe("no-referrer");
       expect(call.url).not.toMatch(/[-+]?\d{1,3}\.\d{3,}/);
     }

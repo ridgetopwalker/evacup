@@ -99,7 +99,11 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
     const areaCatalog = catalog?.version === 3 ? catalog.areas : undefined;
     const normalizeDir = (d: string) => (d.endsWith("/") ? d : `${d}/`);
     const envDir = bundledDirFromEnv(deps?.env ?? (import.meta.env as Record<string, string | undefined>));
-    const bundledDir = envDir ?? catalog?.bundledDir;
+    // When a v3 area catalog is loaded without an explicit bundledDir, require
+    // areas to download into Cache Storage so auto-download verifies and caches
+    // the pack (including evacuation zones) offline. Keep envDir as the fallback
+    // when the catalog is v1 or unavailable.
+    const bundledDir = catalog?.version === 3 ? catalog.bundledDir : (envDir ?? catalog?.bundledDir);
     const bundledAreaId =
       bundledDir && areaCatalog
         ? areaCatalog.find((a) => normalizeDir(a.dir) === normalizeDir(bundledDir))?.areaId

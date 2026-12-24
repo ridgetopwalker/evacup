@@ -2,6 +2,13 @@ import { createLocationSource, type LocationSource } from "../location/locationS
 import type { MapHandle } from "../ui/map";
 import { navCopy } from "./navCopy";
 import { navProgress, type NavProgress } from "./navProgress";
+import {
+  NAV_FOLLOW_ZOOM,
+  NAV_HEADING_UP_PITCH_DEG,
+  navCarPadding,
+  normalizeBearing,
+  resolveNavigationBearing,
+} from "./navHeading";
 
 const VOICE_KEY = "evacup.nav.voice.v1";
 const SPEECH_START_TIMEOUT_MS = 1000;
@@ -247,6 +254,8 @@ export interface LiveNavSession {
   releaseWakeLock: () => void;
   /** Back to north up (bearing 0, pitch 0). Simulate drive Stop uses this. */
   northUp: () => void;
+  /** Update the active route polyline after a reroute so stationary bearing uses the new route. */
+  setRouteGeometry: (geometry: readonly (readonly [number, number])[]) => void;
   /** Compass mode to carry into the next session when the nav screen re-renders. */
   compassState: () => LiveNavCompassState;
 }
@@ -268,6 +277,8 @@ export interface LiveNavOptions {
   simulated?: () => boolean;
   /** Compass mode of the previous session on the same trip (re-render). */
   restore?: LiveNavCompassState;
+  /** Active route polyline [lon, lat][] for initial forward-facing bearing when stationary. */
+  routeGeometry?: readonly (readonly [number, number])[];
 }
 
 /** A device orientation reading older than this no longer counts as "firing". */
@@ -276,7 +287,6 @@ const ORIENTATION_FRESH_MS = 3000;
 const REDUCED_BEARING_MS = 1000;
 
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-const normalizeBearing = (value: number) => ((value % 360) + 360) % 360;
 
 /**
  * Heading-up / follow-me for the route map.
@@ -297,29 +307,32 @@ const normalizeBearing = (value: number) => ((value % 360) + 360) % 360;
  * was following. Dragging the map more than 12 px turns it off. Fixes never turn it on.
  */
 export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: readonly [number, number], locationSource: LocationSource = createLocationSource(), initiallyArrived = false, subscribe = locationSource.watchNavigation, options: LiveNavOptions = {}): LiveNavSession {
-  // Compass state. `headingUp` is the mode (false = north up). `deviceHeading` is the last
-  // orientation reading and `deviceHeadingAt` when it came; `gpsCourse` is the last course
-  // from a fix. `fixSource` is the source of the latest fix ("sim"/"demo" mean Practice).
-  // `listening` tracks the orientation listener; `asking` blocks taps while a permission
-  // request is open.
-  let headingUp = false;
+  // Navigation mode defaults to Heading-Up (car direction as up) with follow-from-car
+  // perspective active. If a re-render within the same trip restores North-Up, honor it.
+  let headingUp = options.restore ? options.restore.headingUp : true;
+  let follow = options.restore ? options.restore.follow : true;
+  let routeGeometry: readonly (readonly [number, number])[] = options.routeGeometry ?? [];
   let deviceHeading: number | null = null;
   let deviceHeadingAt = 0;
-  let gpsCourse: number | null = null;
+  const initialFix = locationSource.current()?.fix;
+  let gpsCourse: number | null =
+    typeof initialFix?.heading === "number" && Number.isFinite(initialFix.heading) && initialFix.heading >= 0
+      ? normalizeBearing(initialFix.heading)
+      : null;
+  let gpsSpeedMps: number | null =
+    typeof initialFix?.speed === "number" && Number.isFinite(initialFix.speed) && initialFix.speed >= 0
+      ? initialFix.speed
+      : null;
   let fixSource = locationSource.current()?.fix?.source;
   let listening = false;
   let asking = false;
-  /** The bearing last sent to the map. */
-  let bearing = 0;
+  let bearing = options.restore ? normalizeBearing(options.restore.bearing) : 0;
+  let hasRealBearing = Boolean(options.restore);
   let bearingAt = Number.NEGATIVE_INFINITY;
-  /** Timer for a bearing change held back by the reduced-motion limit. */
   let pendingBearing: ReturnType<typeof setTimeout> | undefined;
-  // Follow starts off so the map keeps GO NOW's whole-route view. Live fixes never turn it
-  // on; only a compass tap into heading up, a Recenter tap, or a restored heading-up session
-  // that was following does. A restored north-up session starts with follow off.
-  let follow = false;
   let destroyed = false;
-  let lastPos: [number, number] | null = null;
+  let prevRawPos: [number, number] | null = null;
+  let lastPos: [number, number] | null = routeStart ? [routeStart[0], routeStart[1]] : null;
   let wake: WakeLockSentinel | null = null;
   let arrivalAnnounced = initiallyArrived;
   const cleanups: Array<() => void> = [];
@@ -327,75 +340,138 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   const compassBtn = root.querySelector<HTMLButtonElement>("[data-compass-toggle]");
   const prompt = root.querySelector<HTMLElement>("[data-compass-prompt]");
   const recenter = root.querySelector<HTMLButtonElement>("[data-recenter]");
+  const mapEl = root.querySelector<HTMLElement>("[data-map]");
   const needle = compassBtn?.querySelector<SVGElement>("svg") ?? null;
+  const compassLabelEl = compassBtn?.querySelector<HTMLElement>("[data-compass-label]") ?? null;
 
-  // Practice position: the app says so, or the latest fix came from Simulate drive or demo.
   const simulated = () => Boolean(options.simulated?.()) || fixSource === "sim" || fixSource === "demo";
-  const easeDuration = () => (reducedMotion() ? 0 : undefined);
+  const easeDuration = () => (reducedMotion() ? 0 : 350);
+  const carPitch = () => (reducedMotion() ? 0 : NAV_HEADING_UP_PITCH_DEG);
+  const currentPadding = () => navCarPadding(mapEl?.clientHeight || 520, headingUp);
 
-  /**
-   * Hides the compass button only when none of these exist: the orientation API, the
-   * geolocation API, a Practice position, or a course from a fix. Because geolocation is
-   * nearly universal, the button ends up shown on almost every browser.
-   * Re-checked when the first course arrives.
-   */
   const syncCompassVisibility = () => {
     if (!compassBtn) return;
-    const geolocation = typeof navigator !== "undefined" && Boolean(navigator.geolocation);
-    compassBtn.hidden = !(orientationApi() || geolocation || simulated() || gpsCourse != null);
+    compassBtn.hidden = false;
   };
 
-  // Mirrors the mode on the button: aria-pressed, label and tooltip, and the needle angle.
   const syncCompassButton = () => {
     if (!compassBtn) return;
     const label = headingUp ? navCopy.compassHeading : navCopy.compassNorth;
     compassBtn.setAttribute("aria-pressed", headingUp ? "true" : "false");
     compassBtn.setAttribute("aria-label", label);
     compassBtn.title = label;
-    // The needle keeps pointing north while the map turns (no transition, so nothing animates under reduced motion).
-    if (needle) needle.style.transform = bearing ? `rotate(${-bearing}deg)` : "";
+    compassBtn.dataset.orientationMode = headingUp ? "heading-up" : "north-up";
+    if (compassLabelEl) compassLabelEl.textContent = label;
+    if (needle) needle.style.transform = headingUp && bearing ? `rotate(${-bearing}deg)` : "";
   };
 
-  // Removes the orientation listener (if added) and forgets the last device heading.
+  const syncRecenterButton = () => {
+    if (recenter) recenter.hidden = follow;
+  };
+
   const stopOrientation = () => {
     if (listening) window.removeEventListener("deviceorientation", onOrientation);
     listening = false;
     deviceHeading = null;
   };
 
-  /** Device orientation when it is really firing (never for a simulated position), else the course. */
   const targetBearing = (): number | null => {
-    if (!simulated() && deviceHeading != null && Date.now() - deviceHeadingAt <= ORIENTATION_FRESH_MS) return deviceHeading;
-    return gpsCourse;
+    const freshDeviceHeading =
+      !simulated() && deviceHeading != null && Date.now() - deviceHeadingAt <= ORIENTATION_FRESH_MS
+        ? deviceHeading
+        : null;
+    return resolveNavigationBearing({
+      gpsHeading: gpsCourse,
+      speedMps: gpsSpeedMps,
+      simulated: simulated(),
+      deviceHeading: freshDeviceHeading,
+      previousPosition: prevRawPos,
+      currentPosition: lastPos,
+      routeGeometry,
+      fallbackBearing: hasRealBearing ? bearing : null,
+    });
   };
 
-  // Turns the map and records the bearing and time (the reduced-motion limit uses the time).
   const sendBearing = (next: number) => {
-    bearing = next;
+    bearing = normalizeBearing(next);
+    hasRealBearing = true;
     bearingAt = Date.now();
-    handle.setBearing?.(next);
+    handle.setBearing?.(bearing);
   };
 
-  /**
-   * Brings the map camera in line with the compass mode. North up: bearing 0, pitch 0.
-   * Heading up: turn to targetBearing(); a user action also sets the 30 degree tilt
-   * (0 under reduced motion). Automatic updates under reduced motion wait until a second
-   * has passed since the last bearing change, scheduling one catch-up call; an unchanged
-   * bearing from an automatic update is not re-sent. `userAction`: a tap (or Stop) applies at once.
-   */
+  const applyFollowCamera = (center: readonly [number, number], userAction = false) => {
+    const padding = currentPadding();
+    const pitch = headingUp ? carPitch() : 0;
+    const target = headingUp ? targetBearing() : 0;
+    let shouldSendBearing = userAction;
+    let nextBearing = bearing;
+    if (!headingUp) {
+      nextBearing = 0;
+      shouldSendBearing = userAction || bearing !== 0;
+    } else if (target != null) {
+      const wait = !userAction && reducedMotion() ? bearingAt + REDUCED_BEARING_MS - Date.now() : 0;
+      if (wait > 0) {
+        if (pendingBearing !== undefined) clearTimeout(pendingBearing);
+        pendingBearing = setTimeout(() => {
+          pendingBearing = undefined;
+          if (!destroyed) applyBearing();
+        }, wait);
+      } else if (userAction || target !== bearing) {
+        nextBearing = normalizeBearing(target);
+        shouldSendBearing = true;
+      }
+    }
+    if (shouldSendBearing) {
+      bearing = nextBearing;
+      if (target != null) {
+        hasRealBearing = true;
+        bearingAt = Date.now();
+      }
+    }
+    if (handle.setCamera) {
+      handle.setCamera({
+        center,
+        bearing,
+        pitch,
+        zoom: headingUp ? NAV_FOLLOW_ZOOM : undefined,
+        padding,
+        duration: easeDuration(),
+      });
+    } else {
+      if (shouldSendBearing) handle.setBearing?.(bearing);
+      if (userAction) {
+        handle.setPitch?.(pitch);
+        handle.setPadding?.(padding);
+      }
+      handle.easeToCenter?.(center, easeDuration());
+    }
+    syncCompassButton();
+  };
+
   const applyBearing = (userAction = false) => {
     if (pendingBearing !== undefined) clearTimeout(pendingBearing);
     pendingBearing = undefined;
     if (!headingUp) {
-      sendBearing(0);
-      handle.setPitch?.(0);
+      bearing = 0;
+      bearingAt = Date.now();
+      const padding = currentPadding();
+      if (handle.setCamera && follow && lastPos) {
+        handle.setCamera({ center: lastPos, bearing: 0, pitch: 0, padding, duration: easeDuration() });
+      } else {
+        handle.setBearing?.(0);
+        handle.setPitch?.(0);
+        handle.setPadding?.(padding);
+        if (follow && lastPos) handle.easeToCenter?.(lastPos, easeDuration());
+      }
       syncCompassButton();
       return;
     }
     const target = targetBearing();
-    // No course yet (first fix, stopped, paused): keep the last bearing, never spin back to 0.
     if (target == null) {
-      if (userAction) handle.setPitch?.(reducedMotion() ? 0 : 30);
+      if (userAction) {
+        handle.setPitch?.(carPitch());
+        handle.setPadding?.(currentPadding());
+      }
       syncCompassButton();
       return;
     }
@@ -407,13 +483,18 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
       }, wait);
       return;
     }
+    if (follow && lastPos && (userAction || target !== bearing)) {
+      applyFollowCamera(lastPos, userAction);
+      return;
+    }
     if (userAction || target !== bearing) sendBearing(target);
-    if (userAction) handle.setPitch?.(reducedMotion() ? 0 : 30);
+    if (userAction) {
+      handle.setPitch?.(carPitch());
+      handle.setPadding?.(currentPadding());
+    }
     syncCompassButton();
   };
 
-  // Device orientation listener: stores the heading and turns the map in heading up.
-  // Ignored while Practice supplies the position.
   function onOrientation(event: Event) {
     if (simulated()) return;
     const heading = compassHeading(event as OrientationEvent);
@@ -423,30 +504,23 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
     if (headingUp) applyBearing();
   }
 
-  // Turns follow on, hides Recenter and centres on the last position (if there is one).
   const startFollow = () => {
     follow = true;
-    if (recenter) recenter.hidden = true;
-    if (lastPos) handle.easeToCenter?.(lastPos, easeDuration());
+    syncRecenterButton();
+    const target = lastPos ?? routeStart;
+    if (target) applyFollowCamera(target, true);
   };
 
-  // Compass tap. From heading up: back to north up. From north up: outside Practice, ask
-  // for orientation first (iOS shows its prompt here); granted adds the listener. Refused
-  // unhides `[data-compass-prompt]`, but no screen that runs liveNav has that element (only
-  // the Details screen draws it, and liveNav is not bound there), so a refusal shows nothing.
-  // That is a gap, not a design choice. Either way heading up then turns on, follow starts, and the
-  // map tilts (30 degrees, or 0 under reduced motion); it also turns only when a device
-  // heading or a GPS course is known. Nothing happens if the session was destroyed meanwhile.
-  // A second tap while the request is open is ignored.
   const onCompass = async () => {
     if (asking) return;
     if (headingUp) {
       headingUp = false;
       stopOrientation();
+      follow = true;
+      syncRecenterButton();
       applyBearing(true);
       return;
     }
-    // Ask for orientation only from this tap, only when it would be used (never in Practice).
     if (!simulated() && orientationApi()) {
       asking = true;
       const allowed = await requestOrientationPermission().finally(() => { asking = false; });
@@ -455,60 +529,67 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
         if (!listening) window.addEventListener("deviceorientation", onOrientation);
         listening = true;
       } else if (!allowed && prompt) {
-        // Without orientation, heading up still works from the course of the fixes.
         prompt.hidden = false;
       }
     }
     headingUp = true;
     startFollow();
-    applyBearing(true);
   };
   compassBtn?.addEventListener("click", onCompass);
   cleanups.push(() => compassBtn?.removeEventListener("click", onCompass));
 
-  // Same trip, new screen render: keep heading up and the last bearing (no spin back to 0).
-  // Outside Practice, when the orientation API exists, the orientation listener is added
-  // again whether or not the earlier tap was granted permission; adding a listener does not
-  // show a prompt. Follow is restored only here, for a heading-up session.
-  if (options.restore?.headingUp) {
-    headingUp = true;
-    follow = options.restore.follow;
-    bearing = normalizeBearing(options.restore.bearing);
-    if (!simulated() && orientationApi()) {
-      window.addEventListener("deviceorientation", onOrientation);
-      listening = true;
+  // Apply initial camera mode (default Heading-Up car-perspective) immediately and again once
+  // the MapLibre map finishes its load-time fitBounds.
+  const applyInitialCamera = () => {
+    if (destroyed) return;
+    if (headingUp) {
+      const initialBearing = targetBearing() ?? bearing;
+      bearing = normalizeBearing(initialBearing);
+      if (follow && (lastPos ?? routeStart)) {
+        applyFollowCamera((lastPos ?? routeStart)!, true);
+      } else {
+        sendBearing(bearing);
+        handle.setPitch?.(carPitch());
+        handle.setPadding?.(currentPadding());
+      }
+    } else {
+      handle.setBearing?.(0);
+      handle.setPitch?.(0);
+      handle.setPadding?.({ top: 0, bottom: 0, left: 0, right: 0 });
+      if (follow && (lastPos ?? routeStart)) {
+        handle.easeToCenter?.((lastPos ?? routeStart)!, 0);
+      }
     }
-    const restoreCamera = () => {
-      if (destroyed || !headingUp) return;
-      sendBearing(bearing);
-      handle.setPitch?.(reducedMotion() ? 0 : 30);
-    };
-    restoreCamera();
-    // The new map fits the route on load (bearing 0): turn it again once it is ready.
-    const offReady = handle.onReady?.(() => restoreCamera());
-    if (offReady) cleanups.push(offReady);
-  }
+    syncCompassButton();
+    syncRecenterButton();
+  };
+  applyInitialCamera();
+  const offReady = handle.onReady?.(() => applyInitialCamera());
+  if (offReady) cleanups.push(offReady);
   syncCompassVisibility();
   syncCompassButton();
+  syncRecenterButton();
 
-  // Back to north up and flat, and stop orientation. Follow is left as it is.
   const northUp = () => {
     headingUp = false;
     stopOrientation();
     applyBearing(true);
   };
 
-  // Dragging the map more than 12 px stops follow and shows the Recenter button.
-  const mapEl = root.querySelector<HTMLElement>("[data-map]");
+  // Dragging or panning the map pauses auto-follow cleanly and reveals Re-center.
   let panStart: { x: number; y: number } | null = null;
+  const pauseFollow = () => {
+    if (!follow) return;
+    follow = false;
+    syncRecenterButton();
+  };
   const onPanDown = (e: PointerEvent) => {
     panStart = { x: e.clientX, y: e.clientY };
   };
   const onPanMove = (e: PointerEvent) => {
     if (!panStart) return;
     if (Math.hypot(e.clientX - panStart.x, e.clientY - panStart.y) > 12) {
-      follow = false;
-      if (recenter) recenter.hidden = false;
+      pauseFollow();
     }
   };
   const onPanUp = () => {
@@ -517,38 +598,31 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   mapEl?.addEventListener("pointerdown", onPanDown);
   mapEl?.addEventListener("pointermove", onPanMove);
   mapEl?.addEventListener("pointerup", onPanUp);
+  mapEl?.addEventListener("evacup:map-user-gesture", pauseFollow);
   cleanups.push(() => {
     mapEl?.removeEventListener("pointerdown", onPanDown);
     mapEl?.removeEventListener("pointermove", onPanMove);
     mapEl?.removeEventListener("pointerup", onPanUp);
+    mapEl?.removeEventListener("evacup:map-user-gesture", pauseFollow);
   });
 
   const onRecenter = () => {
-    follow = true;
-    if (recenter) recenter.hidden = true;
-    const target = lastPos ?? routeStart;
-    // Recenter restores follow and keeps the current compass mode.
-    if (target) handle.easeToCenter?.(target, easeDuration());
+    startFollow();
   };
   recenter?.addEventListener("click", onRecenter);
   cleanups.push(() => recenter?.removeEventListener("click", onRecenter));
 
-  // Handle every position update. It remembers the GPS course (turning the map in heading
-  // up), then reports to the screen with DOM events: "evacup:nav-fix" (position and
-  // progress), "evacup:arrived" (once per arrival) and "evacup:reroute" (off route and not
-  // arrived). An "outside" fix (outside the loaded map's area) is reported as a plain fix
-  // only, with no progress, arrival or reroute. Follow, when on, eases to the snapped position,
-  // or to the raw fix when progress has no snapped position.
   cleanups.push(subscribe(({ fix, status }) => {
     if (destroyed || !fix) return;
     fixSource = fix.source;
-    // A simulated position never listens to the real device orientation.
     if (simulated() && listening) stopOrientation();
-    if (typeof fix.heading === "number" && Number.isFinite(fix.heading)) {
-      const hadCourse = gpsCourse != null;
+    if (typeof fix.heading === "number" && Number.isFinite(fix.heading) && fix.heading >= 0) {
       gpsCourse = normalizeBearing(fix.heading);
-      if (!hadCourse) syncCompassVisibility();
-      if (headingUp) applyBearing();
+    } else {
+      gpsCourse = null;
+    }
+    if (typeof fix.speed === "number" && Number.isFinite(fix.speed) && fix.speed >= 0) {
+      gpsSpeedMps = fix.speed;
     }
     const raw: [number, number] = [fix.lon, fix.lat];
     const view = root.querySelector(".route-view, [data-nav-route]");
@@ -560,8 +634,17 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
     const progress = navProgress.getProgress({
       steps: [], routeGeometry: [], position: raw, accuracyM: fix.accuracyM,
     });
-    lastPos = progress.snappedPosition ? [progress.snappedPosition[0], progress.snappedPosition[1]] : raw;
-    if (follow) handle.easeToCenter?.(lastPos, easeDuration());
+    const nextPos: [number, number] = progress.snappedPosition
+      ? [progress.snappedPosition[0], progress.snappedPosition[1]]
+      : raw;
+    handle.showPosition?.(nextPos);
+    lastPos = nextPos;
+    if (follow) {
+      applyFollowCamera(nextPos, false);
+    } else if (headingUp) {
+      applyBearing(false);
+    }
+    prevRawPos = raw;
     view?.dispatchEvent(new CustomEvent<NavFixDetail>("evacup:nav-fix", { detail: { ...detail, ...progress } }));
     if (progress.arrived && !arrivalAnnounced) {
       arrivalAnnounced = true;
@@ -571,9 +654,6 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
     if (progress.offRoute && !progress.arrived) view?.dispatchEvent(new CustomEvent("evacup:reroute", { detail }));
   }));
 
-  // Ask the browser to keep the screen on while navigating. This is best effort: a refusal
-  // is ignored, and a lock granted after the session was destroyed is released at once.
-  // It is requested once per session and is not requested again if the browser drops it.
   if (typeof navigator !== "undefined" && navigator.wakeLock?.request) {
     void navigator.wakeLock
       .request("screen")
@@ -595,6 +675,10 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
   return {
     releaseWakeLock,
     northUp,
+    setRouteGeometry: (geometry) => {
+      routeGeometry = geometry;
+      if (headingUp && follow && lastPos) applyFollowCamera(lastPos, false);
+    },
     compassState: () => ({ headingUp, bearing, follow }),
     destroy: () => {
       destroyed = true;
@@ -602,6 +686,10 @@ export function bindLiveNav(root: HTMLElement, handle: MapHandle, routeStart?: r
       stopOrientation();
       if (pendingBearing !== undefined) clearTimeout(pendingBearing);
       pendingBearing = undefined;
+      // Leave navigation cleanly: reset pitch, bearing, and viewport padding.
+      handle.setPitch?.(0);
+      handle.setBearing?.(0);
+      handle.setPadding?.({ top: 0, bottom: 0, left: 0, right: 0 });
       void wake?.release().catch(() => undefined);
     },
   };

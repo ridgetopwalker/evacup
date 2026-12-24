@@ -35,10 +35,10 @@ describe("distance units", () => {
 });
 
 describe("designer route view", () => {
-  it("compass is icon-only with aria-label Compass", () => {
+  it("orientation button defaults to Heading up with accessible label", () => {
     const html = navPhoneScreen(route, { frame: false, mockPill: false });
-    expect(html).toMatch(/data-compass-toggle[^>]*aria-label="Compass"/);
-    expect(html).not.toContain(">Heading up<");
+    expect(html).toMatch(/data-compass-toggle[^>]*aria-label="Heading up"/);
+    expect(html).toContain(">Heading up<");
   });
 
   it("drops the short guide line: the start card shows the full disclaimer at every navigation start", () => {

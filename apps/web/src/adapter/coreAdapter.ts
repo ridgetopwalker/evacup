@@ -37,6 +37,7 @@ import { formatPtAsOf } from "../ui/time";
 import { parseCustomPoints } from "./customPoints";
 import { decisionTemplate } from "./decisionTemplates";
 import { officialPointLinesFor, type OfficialPointLines } from "./pointSourceLines";
+import { autoAddedOfficialPoints, isDeepInsideDangerZone, isOfficialBorderPoint } from "./officialPointHazard";
 import { browserStore, readBoolean, readJson, type KeyValueStore } from "./storage";
 import type {
   AlertDetailView,
@@ -47,6 +48,7 @@ import type {
   GeoJsonFeatureCollection,
   MapLayerData,
   MapPackStatus,
+  PracticeRouteView,
   RouteView,
   ScenarioId,
   OfficialAlertText,
@@ -68,6 +70,28 @@ function unionAreas(geoms: readonly AreaGeometry[]): AreaGeometry | undefined {
 }
 
 const POINTS_KEY = "evacup.points.custom.v1";
+
+/**
+ * Custom points remember which area pack they were saved on ("packId" on the stored entry), so a
+ * point dropped on the Long Beach, WA map never shows up on another area's map. They stay in the
+ * one existing list (POINTS_KEY). Points saved by older builds have no packId; they are shown on
+ * every pack, exactly as before, so nobody loses a point they already saved.
+ */
+type StoredCustomPoint = EvacPoint & { packId?: string };
+
+function readStoredCustomPoints(store: KeyValueStore): StoredCustomPoint[] {
+  const raw = readJson(store, POINTS_KEY);
+  const parsed = parseCustomPoints(raw);
+  if (!Array.isArray(raw)) return parsed;
+  // parseCustomPoints drops unknown fields, so copy each kept entry's packId back by id.
+  const packOf = new Map<string, string>();
+  for (const item of raw) {
+    const r = item as { id?: unknown; packId?: unknown } | null;
+    if (r && typeof r.id === "string" && typeof r.packId === "string") packOf.set(r.id, r.packId);
+  }
+  return parsed.map((p) => (packOf.has(p.id) ? { ...p, packId: packOf.get(p.id) } : p));
+}
+
 const AUTO_DL_KEY = "evacup.settings.autoDownload.v1";
 const MAPS_SAVED_KEY = "evacup.maps.saved.v1";
 
@@ -259,7 +283,12 @@ function navCopyNoRoute(): string {
 
 export function rerouteWalk(fix: RerouteFix): Extract<RouteResult, { status: "ok" }> | "no-route" {
   if (!lastRouter || !lastWalkRoute) return "no-route";
-  const result = lastRouter.reroute(lastWalkRoute, fix, { mode: "walk" });
+  // Try standard 100 m road snap first; if off-graph (e.g. parking lot or beach),
+  // fall back to a wider 500 m snap toward the same evacuation destination.
+  let result = lastRouter.reroute(lastWalkRoute, fix, { mode: "walk" });
+  if (result.status !== "ok" && result.reason === "off-graph") {
+    result = lastRouter.reroute(lastWalkRoute, fix, { mode: "walk" }, { maxSnapDistanceM: 500 });
+  }
   if (result.status !== "ok") return "no-route";
   lastWalkRoute = result;
   return result;
@@ -308,7 +337,11 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         }
       }
       const zones = await reader.loadZones();
-      const safePoints = await reader.loadSafePoints();
+      // Sean (Dec 21, 2026): official points inside the tsunami danger zone are not added
+      // automatically; official points on the safe-zone border are kept. Filtering once here means
+      // the Map, Points list, destination chooser, GO NOW and Practice all see the same set.
+      // The signed pack file itself is left unchanged.
+      const safePoints = autoAddedOfficialPoints(await reader.loadSafePoints(), zones.zones);
       const graph = await reader.loadGraph();
       const areaNames = await reader.loadAreaNames();
       const attribution = await loadPackAttribution(opts.pack, manifest);
@@ -480,11 +513,43 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     return actionLevel;
   }
 
+  // The destination list (official + safe custom points) built by the latest defaultWalkRoute call,
+  // reused by the Practice drill so both use exactly the same nearest-safe-point rule.
+  const practiceDestinationLists = new WeakMap<object, SafePoint[]>();
+  async function practiceDestinations(pack: object, _geometry: unknown): Promise<SafePoint[]> {
+    return practiceDestinationLists.get(pack) ?? [];
+  }
+
   async function defaultWalkRoute(startAt?: LngLat) {
     const pack = await loadPack();
     const geometry = zoneGeometryUnion(pack.zones);
     // Planned or unbuilt vertical-evacuation structures are excluded (Plan §4.3.4).
-    const destinations = pack.safePoints.filter((p) => p.kind !== "ves");
+    const officialDestinations = pack.safePoints.filter((p) => p.kind !== "ves");
+    // Include saved custom evacuation points for this pack that have coordinates
+    // and are verified outside the pack's mapped tsunami danger zones (checked
+    // live against the tsunami zone polygons, never trusting a stale stored flag).
+    // Custom points inside a hazard zone stay manually selectable via "Go here"
+    // but are excluded from automatic GO NOW nearest-point routing.
+    const customDestinations: SafePoint[] = [];
+    if (geometry) {
+      const customPoints = await readCustomPoints();
+      for (const p of customPoints) {
+        if (!p.location) continue;
+        // Border custom points (within 10 m of safe ground) count as safe here too (Sean, Dec 21).
+        const insideHazard = isDeepInsideDangerZone(p.location!, pack.zones);
+        if (!insideHazard) {
+          customDestinations.push({
+            id: p.id,
+            coordinates: p.location,
+            kind: "assembly-area",
+            sourceId: "custom",
+            name: p.name,
+          });
+        }
+      }
+    }
+    const destinations = [...officialDestinations, ...customDestinations];
+    practiceDestinationLists.set(pack, destinations);
     const router = createRouter(pack.graph, destinations, geometry ? { hazardZone: geometry } : {});
     const walk = router.route({ start: startAt ?? pack.defaultLocation, mode: "walk" });
     const target = walk.status === "ok" ? destinations.find((p) => p.id === walk.targetSafePointId) : undefined;
@@ -500,13 +565,28 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       notes: [], start, end: start, geometry: [], outsideArea: true };
   }
 
+
+  async function readCustomPoints(): Promise<EvacPoint[]> {
+    const pack = await loadPack();
+    return readStoredCustomPoints(store)
+      .filter((p) => p.packId === undefined || p.packId === pack.packId)
+      .map(({ packId: _pack, ...p }) => p);
+  }
+
+  /** Replace this pack's custom points, leaving other packs' points untouched. */
+  async function writeCustomPoints(points: EvacPoint[]): Promise<void> {
+    const pack = await loadPack();
+    const others = readStoredCustomPoints(store).filter((p) => p.packId !== undefined && p.packId !== pack.packId);
+    const mine: StoredCustomPoint[] = points.map((p) => ({ ...p, packId: pack.packId }));
+    store.set(POINTS_KEY, JSON.stringify([...others, ...mine]));
+  }
+
   return {
     async getAreaPack() {
       const { manifest, bounds, areaNames } = await loadPack();
       return { packId: manifest.packId, region: manifest.region, bounds, names: areaNames };
     },
     getAreaZoneStatus: zoneStatusAt,
-    ...(import.meta.env.VITE_TEST_TOOLS === "1" ? { getPracticeGraph: async () => (await loadPack()).graph } : {}),
     async getDecision(requestedScenario, callOpts) {
       const scenario = fixtures ? requestedScenario : "safe";
       const practice = Boolean(callOpts?.practice);
@@ -704,7 +784,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       return {
         destinationName: target?.name ?? t("highGround"),
         destinationId: target?.id,
-        destinationCustom: false,
+        destinationCustom: target?.sourceId === "custom",
         placeName: place,
         nextStep: {
           instruction: next?.instruction ?? t("continueToHighGround"),
@@ -744,7 +824,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       const place = pack.credits.regionName;
       if (startAt && outside(pack, startAt)) return outsideRoute(place, startAt);
       const official = pack.safePoints.find((p) => p.id === pointId && p.kind !== "ves");
-      const custom = official ? undefined : parseCustomPoints(readJson(store, POINTS_KEY)).find((p) => p.id === pointId && p.location);
+      const custom = official ? undefined : (await readCustomPoints()).find((p) => p.id === pointId && p.location);
       const target: SafePoint | undefined = official
         ? official
         : custom?.location
@@ -816,6 +896,81 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       };
     },
 
+    // Practice drill routing. It builds its own core router for each request and never stores it
+    // as the active navigation router (lastRouter / lastWalkRoute), so practising can never change
+    // the route or reroute behaviour of real GO NOW directions.
+    async getPracticeRoute(startAt: LngLat, opts: { mode?: "walk" | "drive"; pointId?: string } = {}): Promise<PracticeRouteView> {
+      const pack = await loadPack();
+      const mode = opts.mode ?? "walk";
+      const fail = (extra: Partial<PracticeRouteView> = {}): PracticeRouteView => ({
+        mode,
+        destinationName: t("highGround"),
+        ...extra,
+        minutes: 0,
+        miles: 0,
+        distanceM: 0,
+        steps: [],
+        geometry: [startAt],
+        start: startAt,
+        end: startAt,
+        noRoute: true,
+        driveAvailable: false,
+      } as PracticeRouteView);
+      if (outside(pack, startAt)) return fail({ outsideArea: true });
+      const geometry = zoneGeometryUnion(pack.zones);
+      let destinations: SafePoint[];
+      let customChosen = false;
+      if (opts.pointId) {
+        // A point the user picked for the drill: official, or any of their saved custom points.
+        const official = pack.safePoints.find((p) => p.id === opts.pointId && p.kind !== "ves");
+        const custom = official ? undefined : (await readCustomPoints()).find((p) => p.id === opts.pointId && p.location);
+        if (!official && !custom?.location) return fail();
+        customChosen = Boolean(custom);
+        destinations = official
+          ? [official]
+          : [{ id: custom!.id, coordinates: custom!.location!, kind: "assembly-area", sourceId: "custom", name: custom!.name }];
+      } else {
+        // Nearest safe point: same rule as GO NOW, so safe custom points count and custom points
+        // saved inside a tsunami hazard zone are never picked automatically.
+        const { walk } = await defaultWalkRoute(startAt);
+        void walk;
+        destinations = await practiceDestinations(pack, geometry);
+      }
+      if (destinations.length === 0) return fail();
+      const router = createRouter(pack.graph, destinations, geometry ? { hazardZone: geometry } : {});
+      const drive = router.route({ start: startAt, mode: "drive" });
+      const chosen = router.route({ start: startAt, mode });
+      const startZone = await zoneStatusAt(startAt);
+      if (chosen.status !== "ok") return fail({ driveAvailable: drive.status === "ok", startZone });
+      const target = destinations.find((p) => p.id === chosen.targetSafePointId);
+      const destinationStatus = target ? await zoneStatusAt(target.coordinates) : "unknown";
+      return {
+        mode,
+        destinationName: target?.name ?? t("highGround"),
+        destinationId: target?.id,
+        destinationCustom: target?.sourceId === "custom" || customChosen,
+        destinationInHazardZone: destinationStatus === "inside",
+        startZone,
+        minutes: minutes(chosen.etaSeconds),
+        miles: miles(chosen.distanceM),
+        distanceM: chosen.distanceM,
+        steps: chosen.steps.map((s) => ({
+          instruction: s.instruction,
+          maneuver: s.maneuver,
+          distanceM: s.distanceM,
+          edgeName: s.name ?? s.edgeName ?? s.ref,
+          name: s.name,
+          ref: s.ref,
+          coordinates: s.coordinates,
+        })),
+        geometry: [...chosen.coordinates],
+        start: chosen.coordinates[0] ?? startAt,
+        end: chosen.coordinates[chosen.coordinates.length - 1] ?? target?.coordinates ?? startAt,
+        noRoute: false,
+        driveAvailable: drive.status === "ok",
+      };
+    },
+
     async getNearestPoint(start?: LngLat): Promise<EvacPoint | undefined> {
       if (start && outside(await loadPack(), start)) return undefined;
       const { target } = await defaultWalkRoute(start);
@@ -831,13 +986,16 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       for (const p of pack.safePoints) {
         if (p.kind === "ves") continue; // plan: no planned or unbuilt vertical-evacuation structures
         const status = await zoneStatusAt(p.coordinates);
+        // A kept official point that is inside the hazard but on its border is "fine" (Sean),
+        // so it is not shown with the inside-hazard warning.
+        const officialInZone = status === "inside" && !isOfficialBorderPoint(p.coordinates, pack.zones);
         const manifestSource = sourcesById.get(p.sourceId);
         const lines = officialPointLinesFor(p, manifestSource);
         official.push({
           id: p.id,
           name: p.name ?? p.id,
           kind: "official",
-          inZone: status === "inside",
+          inZone: officialInZone,
           detail: officialPointDetail(lines, p.tier, pack.credits),
           location: p.coordinates,
           ...(p.tier !== undefined ? { tier: p.tier } : {}),
@@ -852,13 +1010,14 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
           ...(lines?.agencyLine ? { agencyLine: lines.agencyLine } : {}),
         });
       }
-      const storedCustom = parseCustomPoints(readJson(store, POINTS_KEY));
+      const storedCustom = await readCustomPoints();
       const custom: EvacPoint[] = [];
       for (const p of storedCustom) {
         if (p.location) {
           const status = await zoneStatusAt(p.location);
           const { inZone: _stale, ...rest } = p;
-          custom.push(status === "unknown" ? rest : { ...rest, inZone: status === "inside" });
+          // A custom point on the safe-zone border is allowed, so it shows no inside-hazard warning.
+          custom.push(status === "unknown" ? rest : { ...rest, inZone: status === "inside" && isDeepInsideDangerZone(p.location, pack.zones) });
         } else {
           const { inZone: _stale, ...rest } = p;
           custom.push(rest);
@@ -867,7 +1026,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
       return [...official, ...custom];
     },
 
-    async addCustomPoint({ name, location }) {
+    async addCustomPoint({ name, location, dangerZoneReason }) {
       const clean = name.trim().slice(0, 80);
       const status = location ? await zoneStatusAt(location) : "unknown";
       const point: EvacPoint = {
@@ -875,14 +1034,30 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
         name: clean,
         kind: "custom",
         // Zone status from the pack for a located point; unknown stays undefined and shows no tag.
-        ...(location && status !== "unknown" ? { inZone: status === "inside" } : {}),
+        ...(location && status !== "unknown"
+          ? { inZone: status === "inside" && isDeepInsideDangerZone(location, (await loadPack()).zones) }
+          : {}),
         detail: t("customPointDetail"),
         ...(location ? { location } : {}),
+        // Reason picked on the second danger-zone warning, when the point was saved inside it.
+        ...(dangerZoneReason ? { dangerZoneReason } : {}),
       };
-      const custom = parseCustomPoints(readJson(store, POINTS_KEY));
+      const custom = await readCustomPoints();
       custom.push(point);
-      store.set(POINTS_KEY, JSON.stringify(custom));
+      await writeCustomPoints(custom);
       return point;
+    },
+
+    async renameCustomPoint(id, name) {
+      const clean = name.trim().slice(0, 80);
+      if (!clean) return;
+      const custom = await readCustomPoints();
+      await writeCustomPoints(custom.map((p) => (p.id === id && p.kind === "custom" ? { ...p, name: clean } : p)));
+    },
+
+    async removeCustomPoint(id) {
+      const custom = await readCustomPoints();
+      await writeCustomPoints(custom.filter((p) => !(p.id === id && p.kind === "custom")));
     },
 
     async getMapPack(): Promise<MapPackStatus> {

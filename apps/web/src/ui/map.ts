@@ -57,7 +57,7 @@ export const MAPLIBRE_LAYER_GROUPS: Record<MapLayerId, readonly string[]> = {
   ],
   topo: ["topo-hillshade", "topo-contours", "topo-contour-labels"],
   zones: ["zones-outside-fill", "zones-fill", "zones-line"],
-  "safe-points": ["safe-points-dot", "safe-points-tier2-dot", "custom-points-dot", "focus-ring", "focus-dot", "focus-label"],
+  "safe-points": ["safe-points-dot", "safe-points-tier2-dot", "custom-points-dot", "custom-points-label", "focus-ring", "focus-dot", "focus-label"],
   route: ["route-casing", "route-line", "start-dot", "end-dot"],
 };
 
@@ -653,7 +653,16 @@ export interface MapHandle {
   resize?: () => void;
   setBearing?: (bearing: number) => void;
   setPitch?: (pitch: number) => void;
+  setPadding?: (padding: { top: number; bottom: number; left: number; right: number }) => void;
   easeToCenter?: (center: readonly [number, number], duration?: number) => void;
+  setCamera?: (opts: {
+    center?: readonly [number, number];
+    bearing?: number;
+    pitch?: number;
+    zoom?: number;
+    padding?: { top: number; bottom: number; left: number; right: number };
+    duration?: number;
+  }) => void;
   showPosition?: (point?: LngLat) => void;
   setOutsideArea?: (outside: boolean) => void;
   onReady?: (bind: (map: import("maplibre-gl").Map, Marker: typeof import("maplibre-gl").Marker) => void | (() => void)) => () => void;
@@ -665,6 +674,19 @@ export interface MapHandle {
   focusPoint?: (location: LngLat, name: string) => void;
   /** Remove the focus emphasis (the point stays drawn). */
   clearFocus?: () => void;
+  /**
+   * Map access for long-press custom evacuation points. Only available once the map style has
+   * loaded; calls before that return undefined.
+   */
+  customPointApi?: () => CustomPointMapApi | undefined;
+}
+
+/** The few map operations the long-press custom point flow needs (see map/customPointUi.ts). */
+export interface CustomPointMapApi {
+  unproject: (x: number, y: number) => LngLat | undefined;
+  centerLngLat: () => LngLat | undefined;
+  centerOn: (location: LngLat) => void;
+  onMove: (cb: () => void) => () => void;
 }
 
 /** Apply UI visibility to MapLibre layers. Must-keep (S) layers are forced on. */
@@ -839,12 +861,34 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
 
     if (opts.customPoints) {
       map.addSource("custom-points", { type: "geojson", data: opts.customPoints as never });
+      // Custom points look different from official assembly areas (green): purple with a white ring,
+      // and red when the saved spot is inside a tsunami hazard zone, plus a small "Custom" label so
+      // the difference is not shown by colour alone.
       map.addLayer({
         id: "custom-points-dot",
         type: "circle",
         source: "custom-points",
-        paint: { "circle-radius": 7, "circle-color": "#0b2c4b", "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 },
-      });
+        paint: {
+          "circle-radius": 8,
+          "circle-color": ["case", ["==", ["get", "inZone"], true], "#c1121f", "#6a1b9a"],
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 3,
+        },
+      } as never);
+      map.addLayer({
+        id: "custom-points-label",
+        type: "symbol",
+        source: "custom-points",
+        layout: {
+          "text-field": ["concat", ["get", "name"], ["case", ["==", ["get", "inZone"], true], " (in hazard zone)", ""]],
+          "text-font": [LABEL_FONT],
+          "text-size": 12,
+          "text-offset": [0, 1.2],
+          "text-anchor": "top",
+          "text-optional": true,
+        },
+        paint: { "text-color": "#3b0a57", "text-halo-color": "#ffffff", "text-halo-width": 2 },
+      } as never);
     }
     if (latestRoute) {
       map.addSource("route", { type: "geojson", data: line(latestRoute.geometry) });
@@ -910,12 +954,10 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         pendingFocus = null;
       }
     }
-    if (!latestRoute) {
-      map.addSource("user-location", { type: "geojson", data: userData() });
-      map.addLayer({ id: "user-location", source: "user-location", type: "circle",
-        paint: { "circle-radius": 8, "circle-color": "#0b9ac6", "circle-stroke-color": "#fff", "circle-stroke-width": 3 } });
-      if (opts.areaCenter && !opts.focus) map.jumpTo({ center: [...opts.areaCenter] });
-    }
+    map.addSource("user-location", { type: "geojson", data: userData() });
+    map.addLayer({ id: "user-location", source: "user-location", type: "circle",
+      paint: { "circle-radius": 9, "circle-color": "#0b9ac6", "circle-stroke-color": "#fff", "circle-stroke-width": 3 } });
+    if (!latestRoute && opts.areaCenter && !opts.focus) map.jumpTo({ center: [...opts.areaCenter] });
     applyMapVisibility();
     loaded = true;
     container.dataset.mapReady = "1";
@@ -930,7 +972,18 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
     resize: () => map.resize(),
     setBearing: (bearing) => map.setBearing(bearing),
     setPitch: (pitch) => map.setPitch(pitch),
+    setPadding: (padding) => map.setPadding(padding),
     easeToCenter: (center, duration = 400) => map.easeTo({ center: [center[0], center[1]], duration }),
+    setCamera: (cam) => {
+      const options: Record<string, unknown> = { duration: cam.duration ?? 350 };
+      if (cam.center) options.center = [cam.center[0], cam.center[1]];
+      if (cam.bearing !== undefined) options.bearing = cam.bearing;
+      if (cam.pitch !== undefined) options.pitch = cam.pitch;
+      if (cam.zoom !== undefined) options.zoom = cam.zoom;
+      if (cam.padding !== undefined) options.padding = cam.padding;
+      if ((cam.duration ?? 350) === 0) map.jumpTo(options as never);
+      else map.easeTo(options as never);
+    },
     showPosition: (position) => {
       userPosition = position;
       map.getSource<GeoJSONSource>("user-location")?.setData(userData());
@@ -965,6 +1018,28 @@ export async function mountMap(container: HTMLElement, route: RouteView | undefi
         return;
       }
       applyFocus({ location, name }, true);
+    },
+    customPointApi: () => {
+      if (!loaded) return undefined;
+      const ll = (c: { lng: number; lat: number }): LngLat => [c.lng, c.lat];
+      return {
+        // Pixel positions are relative to the map container, which is what unproject expects.
+        unproject: (x, y) => ll(map.unproject([x, y])),
+        // The middle of the canvas is where the crosshair is drawn. Using the canvas centre (not
+        // getCenter) keeps the answer right even if the camera still has padding from a focused point.
+        centerLngLat: () => {
+          const canvas = map.getCanvas();
+          return ll(map.unproject([canvas.clientWidth / 2, canvas.clientHeight / 2]));
+        },
+        centerOn: (location) =>
+          map.jumpTo({ center: [location[0], location[1]], padding: { top: 0, bottom: 0, left: 0, right: 0 } }),
+        onMove: (cb) => {
+          map.on("move", cb);
+          return () => {
+            map.off("move", cb);
+          };
+        },
+      };
     },
     clearFocus: () => {
       const source = map.getSource("focus-point") as { setData?: (data: unknown) => void } | undefined;

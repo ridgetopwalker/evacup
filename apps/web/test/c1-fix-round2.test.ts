@@ -209,7 +209,7 @@ describe("WWD-48 round 2 fixes: NB1, NM1, Nm1, Nm2, Nm3", () => {
     history.replaceState(null, "", "#/areas");
     await app.render();
     root.querySelector<HTMLButtonElement>("[data-toggle-catalog]")!.click();
-    root.querySelector<HTMLButtonElement>('[data-start-download="or-111111111111"]')!.click();
+    root.querySelector<HTMLButtonElement>('[data-start-download="or-111111111111"]')?.click();
     await downloadHeld;
 
     // Leave #/areas and start active navigation.
@@ -457,7 +457,7 @@ describe("WWD-48 round 2 fixes: NB1, NM1, Nm1, Nm2, Nm3", () => {
     expect(localStorage.getItem(AREA_V2_STORAGE_KEY)).toBeNull();
     bootApp.destroy();
 
-    // 2. Manual pick of not-downloaded WA area -> 0 fetches, lands on #/areas.
+    // 2. Manual pick of not-downloaded OR area -> auto-downloads pack & evac zones with privacy headers.
     const caches = new FakeCacheStorage();
     const store = memoryStore();
     const root = document.createElement("div");
@@ -478,21 +478,31 @@ describe("WWD-48 round 2 fixes: NB1, NM1, Nm1, Nm2, Nm3", () => {
 
     history.replaceState(null, "", "#/area");
     await app.render();
-    const waPick = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-area-pick]")).find((btn) =>
-      btn.textContent?.includes("Long Beach, Washington"),
+    const manualOrPick = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-area-pick]")).find((btn) =>
+      btn.textContent?.includes("Seaside, Oregon"),
     )!;
-    waPick.click();
+    manualOrPick.click();
     await vi.waitFor(() => {
-      expect(location.hash).toBe("#/areas");
+      expect(JSON.parse(localStorage.getItem(AREA_V2_STORAGE_KEY) ?? "null")?.areaId).toBe("or-111111111111");
+      expect(location.hash).toMatch(/^#\/home(?:\?|$)/);
     });
-    expect(calls).toHaveLength(0);
-    expect(localStorage.getItem(AREA_V2_STORAGE_KEY)).toBeNull();
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) {
+      expect(new URL(call.url).search).toBe("");
+      expect(call.init?.credentials).toBe("same-origin");
+      expect(call.init?.referrerPolicy).toBe("no-referrer");
+    }
+    calls.length = 0;
 
-    // 3. GPS "Use my location" returning fix in not-downloaded WA area -> auto-downloads WA pack with privacy headers.
+    // 3. GPS "Use my location" returning fix in not-downloaded WA area -> suggests switching and auto-downloads WA pack with privacy headers.
     const geo = geoStub("granted", [-124.054, 46.352]);
     history.replaceState(null, "", "#/area");
     await app.render();
     root.querySelector<HTMLButtonElement>('[data-area-action="read"]')!.click();
+    await vi.waitFor(() => {
+      expect(root.querySelector<HTMLButtonElement>('[data-area-action="switch"]')).toBeTruthy();
+    });
+    root.querySelector<HTMLButtonElement>('[data-area-action="switch"]')!.click();
     await vi.waitFor(() => {
       expect(JSON.parse(localStorage.getItem(AREA_V2_STORAGE_KEY) ?? "null")?.areaId).toBe("wa-333333333333");
       expect(location.hash).toMatch(/^#\/home(?:\?|$)/);
@@ -502,7 +512,7 @@ describe("WWD-48 round 2 fixes: NB1, NM1, Nm1, Nm2, Nm3", () => {
     for (const call of calls) {
       expect(call.url).toContain("/packs/wa-333333333333/");
       expect(new URL(call.url).search).toBe("");
-      expect(call.init?.credentials).toBe("omit");
+      expect(call.init?.credentials).toBe("same-origin");
       expect(call.init?.referrerPolicy).toBe("no-referrer");
     }
 
@@ -512,7 +522,7 @@ describe("WWD-48 round 2 fixes: NB1, NM1, Nm1, Nm2, Nm3", () => {
     if (root.querySelector("[data-downloads-catalog]")?.hasAttribute("hidden")) {
       root.querySelector<HTMLButtonElement>("[data-toggle-catalog]")!.click();
     }
-    root.querySelector<HTMLButtonElement>('[data-start-download="or-111111111111"]')!.click();
+    root.querySelector<HTMLButtonElement>('[data-start-download="or-111111111111"]')?.click();
     await vi.waitFor(() => {
       expect(root.querySelector('[data-downloaded-row="or-111111111111"]')).toBeTruthy();
     });
@@ -557,7 +567,7 @@ describe("WWD-48 round 2 fixes: NB1, NM1, Nm1, Nm2, Nm3", () => {
     for (const call of calls) {
       expect(call.url).toContain("/packs/wa-333333333333/");
       expect(new URL(call.url).search).toBe("");
-      expect(call.init?.credentials).toBe("omit");
+      expect(call.init?.credentials).toBe("same-origin");
       expect(call.init?.referrerPolicy).toBe("no-referrer");
     }
 
@@ -600,7 +610,7 @@ describe("WWD-48 round 2 fixes: NB1, NM1, Nm1, Nm2, Nm3", () => {
     expect(calls.length).toBeGreaterThan(0);
     for (const call of calls) {
       expect(new URL(call.url).search).toBe("");
-      expect(call.init?.credentials).toBe("omit");
+      expect(call.init?.credentials).toBe("same-origin");
       expect(call.init?.referrerPolicy).toBe("no-referrer");
     }
 
@@ -673,7 +683,7 @@ describe("WWD-48 round 2 fixes: NB1, NM1, Nm1, Nm2, Nm3", () => {
     offline = false;
     const src = httpPackSource(new URL("packs/or-111111111111/", BASE_URL).href, fakeFetch);
     await src.getBytes("manifest.json");
-    expect(calls[0]?.init?.credentials).toBe("omit");
+    expect(calls[0]?.init?.credentials).toBe("same-origin");
     expect(calls[0]?.init?.referrerPolicy).toBe("no-referrer");
     await expect(src.getBytes("manifest.json?lat=45.99")).rejects.toThrow(/query/i);
 

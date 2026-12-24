@@ -202,7 +202,7 @@ describe("C1 privacy, console, persist, and test-build banner guards", () => {
     expect(parsed.search).toBe("");
     expect(parsed.hash).toBe("");
     expect(String(url)).not.toMatch(/lat|lon|lng|45\.|123\.|or-111111111111|wa-333333333333/i);
-    expect(init?.credentials).toBe("omit");
+    expect(init?.credentials).toBe("same-origin");
     expect(init?.referrerPolicy).toBe("no-referrer");
     expect(init?.headers).toBeUndefined();
 
