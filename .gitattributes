@@ -1,0 +1,29 @@
+# Keep signed pack bytes and JSON fixtures identical across platforms.
+# Windows clones with core.autocrlf=true must not rewrite LF to CRLF.
+* text=auto eol=lf
+
+*.json text eol=lf
+*.geojson text eol=lf
+*.sh text eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.pmtiles binary
+*.mbtiles binary
+*.pbf binary
+*.sqlite binary
+*.db binary
+*.bin binary
+*.jar binary
+*.keystore binary
+*.jks binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary

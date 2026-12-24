@@ -1,13 +1,13 @@
 # Copyright 2026 RidgetopWalker LLC. Licensed under the Apache License, Version 2.0.
 #
-# XcodeGen specification for the native iPhone (iOS 17+) EvacUp app.
+# XcodeGen specification for the native iPhone (iOS 26+) EvacUp app.
 # Run `xcodegen generate` inside apps/ios on macOS to produce EvacUp.xcodeproj.
 
 name: EvacUp
 options:
   bundleIdPrefix: com.ridgetopwalker
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "26.0"
   xcodeVersion: "16.0"
   createIntermediateGroups: true
 
@@ -22,7 +22,7 @@ targets:
   EvacUpApp:
     type: application
     platform: iOS
-    deploymentTarget: "17.0"
+    deploymentTarget: "26.0"
     sources:
       - path: EvacUpApp
         excludes:
