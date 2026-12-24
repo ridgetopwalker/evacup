@@ -144,19 +144,11 @@ export function createHybridPackVerifier(
  * silently accept a downgraded pack.
  */
 export async function verifyV3WithLegacyEd25519(
-  payload: Uint8Array,
-  signatures: readonly PackMultiSignature[],
-  verifySignature: (payload: Uint8Array, signature: { algorithm: "Ed25519"; keyId: string; value: string }) => Promise<boolean>,
+  _payload: Uint8Array,
+  _signatures: readonly PackMultiSignature[],
+  _verifySignature: (payload: Uint8Array, signature: { algorithm: "Ed25519"; keyId: string; value: string }) => Promise<boolean>,
 ): Promise<boolean> {
-  if (signatures.some((signature) => signature.alg !== "Ed25519")) return false;
-  const seen = new Set<string>();
-  for (const signature of signatures) {
-    if (seen.has(signature.keyId) || !signature.value) return false;
-    seen.add(signature.keyId);
-    const ok = await verifySignature(payload, {
-      algorithm: "Ed25519", keyId: signature.keyId, value: signature.value,
-    });
-    if (!ok) return false;
-  }
-  return signatures.length > 0;
+  // An Ed25519-only verifier cannot know whether the trusted key also requires
+  // ML-DSA-65, so schemaVersion 3 fails closed on this compatibility path.
+  return false;
 }

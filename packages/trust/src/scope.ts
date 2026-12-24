@@ -1,9 +1,8 @@
 /**
- * Geo-scope enforcement. Every pack bounds, zone vertex, and point must fall
- * inside at least one publisher scope. A FIPS-only publisher is accepted only
- * when the pack declares matching FIPS codes; geometry still has to sit in a
- * bbox when the publisher lists one, so a stolen county key cannot publish
- * another state's map.
+ * Geo-scope enforcement. A FIPS code is an identity check only: it never
+ * authorizes coordinates. Every pack bound, zone vertex, and point must fall
+ * inside one publisher bounding box, and the whole geometry must fit in that
+ * same box so a polygon cannot span two disconnected authorized regions.
  */
 import { isLngLat } from "@evacup/core";
 import type { AreaGeometry, BBox, LngLat, PackManifest, SafePoint, ZoneSet } from "@evacup/core";
@@ -23,14 +22,13 @@ function geometryPoints(geometry: AreaGeometry): LngLat[] {
   return polygons.flatMap((rings) => rings.flatMap((ring) => [...ring]));
 }
 
-function scopeContainsPoint(scope: PublisherScope, point: LngLat, fips: readonly string[] | undefined): boolean {
-  if (scope.type === "bbox") return pointInBBox(point, scope.bounds);
-  return Boolean(fips?.some((code) => scope.codes.includes(code)));
+function bboxScopes(publisher: PublisherRecord): BBox[] {
+  return publisher.scopes.filter((scope): scope is Extract<PublisherScope, { type: "bbox" }> => scope.type === "bbox")
+    .map((scope) => scope.bounds);
 }
 
-function scopeContainsBounds(scope: PublisherScope, bounds: BBox, fips: readonly string[] | undefined): boolean {
-  if (scope.type === "bbox") return boundsInside(bounds, scope.bounds);
-  return Boolean(fips?.some((code) => scope.codes.includes(code)));
+function fipsScopes(publisher: PublisherRecord): string[] {
+  return publisher.scopes.flatMap((scope) => scope.type === "fips" ? [...scope.codes] : []);
 }
 
 export function assertCapability(publisher: PublisherRecord, capability: PublisherCapability): void {
@@ -51,19 +49,28 @@ export function assertGeometryInScope(
     fips?: readonly string[];
   },
 ): void {
+  const boxes = bboxScopes(publisher);
+  if (boxes.length === 0) {
+    throw new TrustError("out-of-scope", "Publisher has no geographic bounding box");
+  }
+  const requiredFips = fipsScopes(publisher);
+  if (requiredFips.length > 0 && !input.fips?.some((code) => requiredFips.includes(code))) {
+    throw new TrustError("out-of-scope", "Pack FIPS codes do not match the publisher scope");
+  }
+
   const points: LngLat[] = [...(input.points ?? [])];
   if (input.zones) {
     for (const zone of input.zones.zones) points.push(...geometryPoints(zone.geometry));
   }
-  if (input.bounds) {
-    const inside = publisher.scopes.some((scope) => scopeContainsBounds(scope, input.bounds!, input.fips));
-    if (!inside) throw new TrustError("out-of-scope", "Pack bounds are outside the publisher scope");
-  }
   for (const point of points) {
     if (!isLngLat(point)) throw new TrustError("out-of-scope", "Geometry contains an invalid coordinate");
-    const inside = publisher.scopes.some((scope) => scopeContainsPoint(scope, point, input.fips));
-    if (!inside) throw new TrustError("out-of-scope", "Geometry is outside the publisher scope");
   }
+
+  const fits = boxes.some((box) => {
+    if (input.bounds && !boundsInside(input.bounds, box)) return false;
+    return points.every((point) => pointInBBox(point, box));
+  });
+  if (!fits) throw new TrustError("out-of-scope", "Geometry is outside the publisher scope");
 }
 
 export function packPoints(points: readonly SafePoint[]): LngLat[] {

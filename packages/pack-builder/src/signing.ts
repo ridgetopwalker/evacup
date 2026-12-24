@@ -1,42 +1,24 @@
 /**
  * Manifest signing. SchemaVersion 3 signs `signatures[]` ({alg, keyId} pairs,
- * values excluded). Ed25519 uses Node crypto. ML-DSA-65 uses Node crypto when
- * the runtime supports it, otherwise the same FIPS 204 implementation core uses
- * for verification. Hybrid keys must carry both signatures; dropping ML-DSA is
- * a downgrade and readers reject it.
+ * values excluded). Ed25519 uses Node crypto. ML-DSA-65 uses the same FIPS 204
+ * implementation as @evacup/core (`@noble/post-quantum`), because the Node
+ * versions this repository supports do not expose ml-dsa-65 in node:crypto.
+ * Hybrid keys must carry both signatures; dropping ML-DSA is a downgrade and
+ * readers reject it.
  */
-import { createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
+import { createPrivateKey, sign } from "node:crypto";
 import type { KeyObject } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
-  encodeBase64, generateMlDsa65KeyPair, packSignaturePayload, signMlDsa65,
+  encodeBase64, packSignaturePayload, signMlDsa65,
 } from "@evacup/core";
 import type { PackManifest, PackMultiSignature } from "@evacup/core";
-
-export interface HybridSigningKeys {
-  readonly keyId: string;
-  readonly ed25519: KeyObject;
-  readonly mlDsa65SecretKey?: Uint8Array;
-}
-
-function nodeMlDsaAvailable(): boolean {
-  try {
-    generateKeyPairSync("ml-dsa-65" as "ed25519");
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function signEd25519(payload: Uint8Array, privateKey: KeyObject): string {
   if (privateKey.type !== "private" || privateKey.asymmetricKeyType !== "ed25519") {
     throw new Error("Pack signing requires an Ed25519 private key");
   }
   return sign(null, payload, privateKey).toString("base64");
-}
-
-function signMlDsa(payload: Uint8Array, secretKey: Uint8Array): string {
-  return encodeBase64(signMlDsa65(secretKey, payload));
 }
 
 function unsignedV3(manifest: PackManifest, signatures: readonly PackMultiSignature[]): PackManifest {
@@ -53,19 +35,38 @@ function unsignedV3(manifest: PackManifest, signatures: readonly PackMultiSignat
   };
 }
 
+export interface SignManifestOptions {
+  readonly publisherId: string;
+  readonly sequence: number;
+  readonly publishedAt: string;
+  readonly expires: string;
+  readonly requireHybrid?: boolean;
+}
+
 /** Returns a signed schemaVersion 3 manifest. The operation has no access to the pack's data files. */
 export function signManifest(
-  manifest: PackManifest, keyId: string, privateKey: KeyObject, mlDsa65SecretKey?: Uint8Array,
+  manifest: PackManifest, keyId: string, privateKey: KeyObject, mlDsa65SecretKey: Uint8Array | undefined,
+  options: SignManifestOptions,
 ): PackManifest {
   if (!keyId.trim()) throw new Error("An Ed25519 signing key ID is required");
+  if (!options.publisherId.trim()) throw new Error("A publisherId is required");
+  if (!Number.isSafeInteger(options.sequence) || options.sequence < 1) {
+    throw new Error("A positive sequence is required");
+  }
+  if (!mlDsa65SecretKey) {
+    throw new Error("Hybrid signing requires an ML-DSA-65 secret key");
+  }
+  if (options.requireHybrid === false) {
+    throw new Error("SchemaVersion 3 signing cannot drop ML-DSA-65");
+  }
   const algorithms: PackMultiSignature[] = [{ alg: "Ed25519", keyId, value: "" }];
   if (mlDsa65SecretKey) algorithms.push({ alg: "ML-DSA-65", keyId, value: "" });
   const unsigned = unsignedV3({
     ...manifest,
-    publisherId: manifest.publisherId ?? "ridgetopwalker",
-    sequence: manifest.sequence ?? 1,
-    publishedAt: manifest.publishedAt ?? manifest.builtAt,
-    expires: manifest.expires ?? manifest.builtAt,
+    publisherId: options.publisherId,
+    sequence: options.sequence,
+    publishedAt: options.publishedAt,
+    expires: options.expires,
     buildProvenance: manifest.buildProvenance ?? { builderVersion: "pack-builder", reproducible: false },
   }, algorithms);
   try {
@@ -74,7 +75,7 @@ export function signManifest(
       { alg: "Ed25519", keyId, value: signEd25519(payload, privateKey) },
     ];
     if (mlDsa65SecretKey) {
-      signed.push({ alg: "ML-DSA-65", keyId, value: signMlDsa(payload, mlDsa65SecretKey) });
+      signed.push({ alg: "ML-DSA-65", keyId, value: encodeBase64(signMlDsa65(mlDsa65SecretKey, payload)) });
     }
     return {
       ...unsigned,
@@ -101,19 +102,18 @@ export async function loadSigningKey(keyFile: string): Promise<KeyObject> {
   }
 }
 
-export function createTestMlDsa65KeyPair(): { publicKey: Uint8Array; secretKey: Uint8Array } {
-  if (nodeMlDsaAvailable()) {
-    // Prefer Node's FIPS 204 implementation when the runtime exposes it.
-    try {
-      const pair = generateKeyPairSync("ml-dsa-65" as "ed25519");
-      const publicKey = pair.publicKey.export({ type: "spki", format: "der" });
-      const secretKey = pair.privateKey.export({ type: "pkcs8", format: "der" });
-      if (publicKey.byteLength >= 1952 && secretKey.byteLength >= 32) {
-        return generateMlDsa65KeyPair();
-      }
-    } catch {
-      // Fall through to the noble implementation used on Node 22.
-    }
+/** Reads a raw ML-DSA-65 secret key (4032 bytes) or a base64 encoding of those bytes. */
+export async function loadMlDsa65SecretKey(keyFile: string): Promise<Uint8Array> {
+  let bytes: Buffer | undefined;
+  try {
+    bytes = await readFile(keyFile);
+    if (bytes.byteLength === 4032) return new Uint8Array(bytes);
+    const decoded = Buffer.from(bytes.toString("utf8").trim(), "base64");
+    if (decoded.byteLength !== 4032) throw new Error();
+    return new Uint8Array(decoded);
+  } catch {
+    throw new Error("Could not load the ML-DSA-65 signing key from the configured file");
+  } finally {
+    bytes?.fill(0);
   }
-  return generateMlDsa65KeyPair();
 }

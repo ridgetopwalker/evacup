@@ -73,13 +73,13 @@ export interface BuildPackOptions {
   signing?: {
     keyId: string;
     loadKey: () => KeyObject | Promise<KeyObject>;
-    loadMlDsaKey?: () => Uint8Array | Promise<Uint8Array>;
+    loadMlDsaKey: () => Uint8Array | Promise<Uint8Array>;
   };
   publisherId?: string;
   sequence?: number;
   publishedAt?: string;
   expires?: string;
-  previousManifest?: Pick<PackManifest, "files">;
+  previousManifest?: Pick<PackManifest, "files"> & Partial<Pick<PackManifest, "schemaVersion" | "sequence" | "packId">>;
 }
 
 /** Audit record written to `<out>.audit/build-report.json`; never shipped inside the pack. */
@@ -471,7 +471,21 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const attributionPath = "attribution.json";
   const publishedAt = options.publishedAt ?? builtAt;
   const expires = options.expires ?? new Date(Date.parse(publishedAt) + 180 * 24 * 60 * 60 * 1000).toISOString();
-  const hybrid = Boolean(options.signing?.loadMlDsaKey);
+  const previousSequence = options.previousManifest?.schemaVersion === 3 ? options.previousManifest.sequence : undefined;
+  if (options.sequence !== undefined && (!Number.isSafeInteger(options.sequence) || options.sequence < 1)) {
+    throw new Error("Pack sequence must be a positive safe integer");
+  }
+  if (previousSequence !== undefined) {
+    const next = options.sequence ?? previousSequence + 1;
+    if (next <= previousSequence) {
+      throw new Error("Pack sequence must be greater than the previous manifest sequence");
+    }
+  }
+  const sequence = options.sequence ?? (previousSequence !== undefined ? previousSequence + 1 : 1);
+  if (options.signing && !options.signing.loadMlDsaKey) {
+    throw new Error("Signed schemaVersion 3 packs require an ML-DSA-65 key");
+  }
+  const hybrid = Boolean(options.signing);
   const placeholderSignatures = options.signing
     ? [
       { alg: "Ed25519" as const, keyId: options.signing.keyId, value: "A".repeat(86) + "==" },
@@ -481,7 +495,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const manifestBase: PackManifest = {
     schemaVersion: 3, packId, region, builtAt, packVersion, bounds, distribution,
     publisherId: options.publisherId ?? "ridgetopwalker",
-    sequence: options.sequence ?? 1,
+    sequence,
     publishedAt, expires,
     buildProvenance: { builderVersion: "pack-builder", reproducible: false },
     sources: [], files: [], safetyInventory: inventoryPath,
@@ -619,7 +633,14 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   const manifest = options.signing
     ? signManifest(
       final.manifest, options.signing.keyId, await options.signing.loadKey(),
-      options.signing.loadMlDsaKey ? await options.signing.loadMlDsaKey() : undefined,
+      await options.signing.loadMlDsaKey(),
+      {
+        publisherId: options.publisherId ?? "ridgetopwalker",
+        sequence,
+        publishedAt,
+        expires,
+        requireHybrid: true,
+      },
     )
     : final.manifest;
   await writeDirectory(outDir, async (temporary) => {

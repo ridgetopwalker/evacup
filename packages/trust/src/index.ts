@@ -3,9 +3,13 @@ export {
   catalogPayload, directoryPayload, mirrorsPayload, overlayPayload, revocationsPayload, rootPayload,
 } from "./canonical.js";
 export {
-  parseCatalog, parseDirectory, parseMirrors, parseOverlay, parseRevocations, parseRoot, trustedKeysFromRoot,
+  isTrustId, parseCatalog, parseDirectory, parseMirrors, parseOverlay, parseRevocations, parseRoot,
+  trustedKeysFromRoot, TRUST_ID_PATTERN,
 } from "./parse.js";
-export { assertThreshold, isExpired, sha256Hex, TrustError } from "./verify.js";
+export {
+  assertKeyMeetsPolicy, assertThreshold, hybridRequired, isExpired, sha256Hex, TrustError,
+} from "./verify.js";
+export { authorizePack } from "./authorize.js";
 export { verifyRoot, verifyRootRotation, walkRootChain } from "./root.js";
 export {
   assertCatalogBindings, findPublisher, findPublisherKey, keyIsInWindow, keyIsRevoked,

@@ -9,6 +9,13 @@ import type {
   RevokedKeys, RootMetadata, TrustDirectory, TrustSignature,
 } from "./types.js";
 
+/** Catalog and overlay identifiers become filesystem path segments, so they stay inside one safe component. */
+export const TRUST_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+
+export function isTrustId(value: unknown): value is string {
+  return typeof value === "string" && TRUST_ID_PATTERN.test(value) && !value.includes("..");
+}
+
 function isPositiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
@@ -110,10 +117,10 @@ export function parseCatalog(value: unknown): CatalogSnapshot | null {
     || !isRecord(value.revocations) || !isPositiveInteger(value.revocations.version) || !isFileRef(value.revocations)
     || !isFileRef(value.mirrors)
     || !Array.isArray(value.areas) || !value.areas.every((area) =>
-      isRecord(area) && nonempty(area.areaId) && nonempty(area.packId) && nonempty(area.publisherId)
+      isRecord(area) && isTrustId(area.areaId) && isTrustId(area.packId) && nonempty(area.publisherId)
       && isPositiveInteger(area.sequence) && isFileRef(area.manifest)
       && Array.isArray(area.overlays) && area.overlays.every((overlay) =>
-        isRecord(overlay) && nonempty(overlay.overlayId) && isPositiveInteger(overlay.sequence)
+        isRecord(overlay) && isTrustId(overlay.overlayId) && isPositiveInteger(overlay.sequence)
         && typeof overlay.sha256 === "string" && /^[a-f0-9]{64}$/i.test(overlay.sha256)
         && typeof overlay.bytes === "number" && Number.isSafeInteger(overlay.bytes) && overlay.bytes >= 0))
     || !Array.isArray(value.signatures) || !value.signatures.every(isSignature)) {
@@ -137,7 +144,7 @@ export function parseMirrors(value: unknown): MirrorsReport | null {
 
 export function parseOverlay(value: unknown): OverlayDocument | null {
   if (!isRecord(value) || value._type !== "evacup-overlay" || value.specVersion !== 1
-    || !nonempty(value.overlayId) || !nonempty(value.packId) || !isPositiveInteger(value.baseSequenceMin)
+    || !isTrustId(value.overlayId) || !isTrustId(value.packId) || !isPositiveInteger(value.baseSequenceMin)
     || !nonempty(value.publisherId) || !isPositiveInteger(value.sequence)
     || !isTimestamp(value.publishedAt) || !isTimestamp(value.expires)
     || !Array.isArray(value.operations) || !Array.isArray(value.signatures)

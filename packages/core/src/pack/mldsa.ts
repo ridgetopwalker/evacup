@@ -48,7 +48,8 @@ export const defaultMlDsa65Verifier: MlDsa65Verifier = (publicKey, payload, sign
 
 /** Signs with ML-DSA-65. Used by pack-builder and tests; private keys never enter the apps. */
 export function signMlDsa65(secretKey: Uint8Array, payload: Uint8Array): Uint8Array {
-  return ml_dsa65.sign(payload, secretKey);
+  // Deterministic signing keeps two builds of the same inputs byte-identical.
+  return ml_dsa65.sign(payload, secretKey, { extraEntropy: false });
 }
 
 export function generateMlDsa65KeyPair(seed?: Uint8Array): { publicKey: Uint8Array; secretKey: Uint8Array } {

@@ -126,9 +126,9 @@ public struct PackManifest: Equatable, Sendable, Codable {
     public let distribution: String?
     public let license: String?
     public let attribution: [PackAttributionEntry]?
-    public let signature: PackSignature
+    public let signature: PackSignature?
     public let publisherId: String?
-    public let sequence: Int?
+    public let sequence: Int64?
     public let publishedAt: String?
     public let expires: String?
     public let buildProvenance: PackBuildProvenance?
@@ -139,8 +139,8 @@ public struct PackManifest: Equatable, Sendable, Codable {
         sources: [PackDatasetSource], files: [PackFileEntry],
         safetyInventory: String? = nil, areaNames: String? = nil, packVersion: String? = nil,
         bounds: BBox? = nil, distribution: String? = nil, license: String? = nil,
-        attribution: [PackAttributionEntry]? = nil, signature: PackSignature,
-        publisherId: String? = nil, sequence: Int? = nil, publishedAt: String? = nil,
+        attribution: [PackAttributionEntry]? = nil, signature: PackSignature? = nil,
+        publisherId: String? = nil, sequence: Int64? = nil, publishedAt: String? = nil,
         expires: String? = nil, buildProvenance: PackBuildProvenance? = nil,
         signatures: [PackMultiSignature]? = nil
     ) {
@@ -224,11 +224,14 @@ public protocol PackSource: Sendable {
 public protocol PackRollbackStore: Sendable {
     func getMinimumBuiltAt(packId: String) async -> String?
     func acceptBuiltAt(packId: String, builtAt: String) async -> Bool
+    func getMinimumSequence(packId: String) async -> Int64?
+    func acceptSequence(packId: String, sequence: Int64) async -> Bool
 }
 
 /// Simple actor-backed in-memory rollback store (used in tests or ephemeral runs).
 public actor InMemoryRollbackStore: PackRollbackStore {
     private var floors: [String: String] = [:]
+    private var sequences: [String: Int64] = [:]
 
     public init(initialFloors: [String: String] = [:]) {
         self.floors = initialFloors
@@ -246,6 +249,16 @@ public actor InMemoryRollbackStore: PackRollbackStore {
             return false
         }
         floors[packId] = builtAt
+        return true
+    }
+
+    public func getMinimumSequence(packId: String) -> Int64? {
+        sequences[packId]
+    }
+
+    public func acceptSequence(packId: String, sequence: Int64) -> Bool {
+        if let existing = sequences[packId], sequence < existing { return false }
+        sequences[packId] = sequence
         return true
     }
 }
@@ -457,7 +470,8 @@ public enum PackCrypto {
             }.joined(separator: ",")
             parts.append("\"signatures\":[\(signaturePairs)]")
         } else {
-            parts.append("\"signature\":{\"algorithm\":\(jsonString(manifest.signature.algorithm)),\"keyId\":\(jsonString(manifest.signature.keyId))}")
+            let signature = manifest.signature ?? PackSignature(algorithm: "Ed25519", keyId: "", value: "")
+            parts.append("\"signature\":{\"algorithm\":\(jsonString(signature.algorithm)),\"keyId\":\(jsonString(signature.keyId))}")
         }
         return Data("{\(parts.joined(separator: ","))}".utf8)
     }
@@ -507,18 +521,27 @@ public enum PackCrypto {
 
 public struct PackReaderOptions: Sendable {
     public let minimumBuiltAt: String?
+    public let minimumSequence: Int64?
+    public let now: String?
     public let verifier: Ed25519PackVerifier?
+    public let hybridVerifier: HybridPackVerifier?
     public let allowUnsigned: Bool
     public let rollbackStore: PackRollbackStore?
 
     public init(
         minimumBuiltAt: String? = nil,
+        minimumSequence: Int64? = nil,
+        now: String? = nil,
         verifier: Ed25519PackVerifier? = nil,
+        hybridVerifier: HybridPackVerifier? = nil,
         allowUnsigned: Bool = false,
         rollbackStore: PackRollbackStore? = nil
     ) {
         self.minimumBuiltAt = minimumBuiltAt
+        self.minimumSequence = minimumSequence
+        self.now = now
         self.verifier = verifier
+        self.hybridVerifier = hybridVerifier
         self.allowUnsigned = allowUnsigned
         self.rollbackStore = rollbackStore
     }
@@ -558,16 +581,20 @@ public actor PackReader {
         }
         if manifest.schemaVersion == 3 {
             guard Validation.isNonEmpty(manifest.publisherId ?? ""),
-                  let sequence = manifest.sequence, sequence >= 1,
+                  let sequence = manifest.sequence, sequence >= 1, sequence <= 9_007_199_254_740_991,
                   Validation.isTimestamp(manifest.publishedAt ?? ""),
                   Validation.isTimestamp(manifest.expires ?? ""),
-                  manifest.buildProvenance != nil,
-                  let signatures = manifest.signatures, !signatures.isEmpty else {
+                  let provenance = manifest.buildProvenance,
+                  Validation.isNonEmpty(provenance.builderVersion),
+                  let signatures = manifest.signatures, !signatures.isEmpty,
+                  Set(signatures.map { $0.alg + "\u{0}" + $0.keyId }).count == signatures.count,
+                  signatures.allSatisfy({ ($0.alg == "Ed25519" || $0.alg == "ML-DSA-65") && Validation.isNonEmpty($0.keyId) }) else {
                 return false
             }
         } else {
-            guard manifest.signature.algorithm == "Ed25519",
-                  Validation.isNonEmpty(manifest.signature.keyId) else {
+            guard let signature = manifest.signature,
+                  signature.algorithm == "Ed25519",
+                  Validation.isNonEmpty(signature.keyId) else {
                 return false
             }
         }
@@ -597,6 +624,14 @@ public actor PackReader {
            let persistedDate = Validation.parseTimestamp(persistedStr),
            builtDate < persistedDate {
             return true
+        }
+        if manifest.schemaVersion == 3, let sequence = manifest.sequence {
+            if let minimum = options.minimumSequence, sequence < minimum { return true }
+            if let store = options.rollbackStore,
+               let persisted = await store.getMinimumSequence(packId: manifest.packId),
+               sequence < persisted {
+                return true
+            }
         }
         return false
     }
@@ -632,14 +667,24 @@ public actor PackReader {
         if await isTooOld(manifest) {
             throw PackError.rollbackRejected(packId: manifest.packId, builtAt: manifest.builtAt)
         }
-        if let verifier = options.verifier {
-            if manifest.signature.value.isEmpty {
+        if options.verifier != nil || options.hybridVerifier != nil {
+            let unsigned = manifest.schemaVersion == 3
+                ? (manifest.signatures ?? []).allSatisfy { $0.value.isEmpty }
+                : (manifest.signature?.value.isEmpty ?? true)
+            if unsigned {
                 if !options.allowUnsigned { throw PackError.unsignedManifest }
             } else {
                 let payload = PackCrypto.signaturePayload(for: manifest)
-                guard verifier.verify(payload: payload, signature: manifest.signature) else {
-                    throw PackError.invalidSignature
+                let ok: Bool
+                if manifest.schemaVersion == 3 {
+                    // An Ed25519-only verifier cannot tell whether the key also requires ML-DSA-65.
+                    ok = options.hybridVerifier?.verify(payload: payload, manifest: manifest) == true
+                } else if let verifier = options.verifier, let signature = manifest.signature {
+                    ok = verifier.verify(payload: payload, signature: signature)
+                } else {
+                    ok = false
                 }
+                guard ok else { throw PackError.invalidSignature }
                 if let store = options.rollbackStore {
                     // Persist the rollback floor ONLY after signature AND every file hash pass,
                     // so a partial/corrupted download cannot lock out the last known good pack.
@@ -651,11 +696,26 @@ public actor PackReader {
                     if !accepted {
                         throw PackError.rollbackRejected(packId: manifest.packId, builtAt: manifest.builtAt)
                     }
+                    if manifest.schemaVersion == 3, let sequence = manifest.sequence {
+                        let acceptedSequence = await store.acceptSequence(packId: manifest.packId, sequence: sequence)
+                        if !acceptedSequence {
+                            throw PackError.rollbackRejected(packId: manifest.packId, builtAt: manifest.builtAt)
+                        }
+                    }
                 }
             }
         }
         cachedManifest = manifest
         return manifest
+    }
+
+    /// Expired schemaVersion 3 packs stay usable offline and report `stale`.
+    public func readFreshness() async throws -> String {
+        let manifest = try await readManifest()
+        guard manifest.schemaVersion == 3, let expires = manifest.expires,
+              let expiry = Validation.parseTimestamp(expires) else { return "fresh" }
+        let now = Validation.parseTimestamp(options.now ?? ISO8601DateFormatter().string(from: Date())) ?? Date()
+        return expiry < now ? "stale" : "fresh"
     }
 
     private func loadVerifiedFile<T: Decodable>(_ path: String, as type: T.Type) async throws -> (T, Set<String>) {

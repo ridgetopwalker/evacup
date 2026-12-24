@@ -51,6 +51,8 @@ interface PackSource {
 interface RollbackStore {
     fun getMinimumBuiltAt(packId: String): String?
     fun setMinimumBuiltAt(packId: String, builtAt: String)
+    fun getMinimumSequence(packId: String): Long? = null
+    fun setMinimumSequence(packId: String, sequence: Long) {}
 }
 
 /** Functional interface for verifying a manifest's Ed25519 signature. */
@@ -68,7 +70,8 @@ fun interface HybridPackVerifier {
 
 data class PackReaderOptions(
     val minimumBuiltAt: String? = null,
-    val minimumSequence: Int? = null,
+    val minimumSequence: Long? = null,
+    val now: String? = null,
     val verifySignature: PackSignatureVerifier? = null,
     val verifyHybrid: HybridPackVerifier? = null,
     val allowUnsigned: Boolean = false,
@@ -452,7 +455,7 @@ class PackReader(
             throw IllegalArgumentException("Invalid pack signature metadata")
         }
         val publisherId = root.str("publisherId")
-        val sequence = (root["sequence"] as? JsonValue.Num)?.asInt
+        val sequence = (root["sequence"] as? JsonValue.Num)?.asLong
         val publishedAt = root.str("publishedAt")
         val expires = root.str("expires")
         val provenanceObj = root.obj("buildProvenance")
@@ -464,10 +467,13 @@ class PackReader(
             )
         }
         if (schemaVersion == 3) {
-            if (publisherId.isNullOrBlank() || sequence == null || sequence < 1
+            if (publisherId.isNullOrBlank() || sequence == null || sequence < 1L || sequence > 9007199254740991L
                 || publishedAt == null || !Validation.isTimestamp(publishedAt)
                 || expires == null || !Validation.isTimestamp(expires)
                 || buildProvenance == null
+                || signatures == null || signatures.isEmpty()
+                || signatures.map { it.alg + "\u0000" + it.keyId }.toSet().size != signatures.size
+                || buildProvenance.builderVersion.isBlank()
             ) {
                 throw IllegalArgumentException("Invalid schemaVersion 3 manifest")
             }
@@ -539,6 +545,8 @@ class PackReader(
         }
         if (manifest.schemaVersion == 3 && manifest.sequence != null) {
             if (options.minimumSequence != null && manifest.sequence < options.minimumSequence) return true
+            val persistedSequence = options.rollbackStore?.getMinimumSequence(manifest.packId)
+            if (persistedSequence != null && manifest.sequence < persistedSequence) return true
         }
         return false
     }
@@ -574,16 +582,8 @@ class PackReader(
                 val ok = try {
                     val payload = PackCrypto.packSignaturePayload(manifest)
                     if (manifest.schemaVersion == 3) {
-                        if (hybrid != null) {
-                            hybrid.verify(payload, manifest)
-                        } else if (verifier != null) {
-                            val signatures = manifest.signatures ?: emptyList()
-                            signatures.isNotEmpty() && signatures.none { it.alg != "Ed25519" } && signatures.all { entry ->
-                                verifier.verify(payload, PackSignature("Ed25519", entry.keyId, entry.value))
-                            }
-                        } else {
-                            false
-                        }
+                        // An Ed25519-only verifier cannot tell whether the key also requires ML-DSA-65.
+                        hybrid?.verify(payload, manifest) == true
                     } else {
                         verifier?.verify(payload, manifest.signature) == true
                     }
@@ -605,6 +605,9 @@ class PackReader(
                 throw IllegalStateException("Pack file verification failed: " + verification.errors.first().path)
             }
             options.rollbackStore.setMinimumBuiltAt(manifest.packId, manifest.builtAt)
+            if (manifest.schemaVersion == 3 && manifest.sequence != null) {
+                options.rollbackStore.setMinimumSequence(manifest.packId, manifest.sequence)
+            }
         }
 
         cachedManifest = manifest
@@ -630,6 +633,16 @@ class PackReader(
     }
 
     fun verifyAllFiles(): PackVerificationResult = verifyFilesAgainst(loadManifest())
+
+    /** Expired schemaVersion 3 packs stay usable offline and report `stale`. */
+    fun readFreshness(): String {
+        val manifest = loadManifest()
+        if (manifest.schemaVersion != 3 || manifest.expires == null) return "fresh"
+        val expires = Validation.parseTimestampMillis(manifest.expires) ?: return "stale"
+        val now = Validation.parseTimestampMillis(options.now ?: java.time.Instant.now().toString())
+            ?: return "stale"
+        return if (expires < now) "stale" else "fresh"
+    }
 
     private fun loadVerifiedJson(path: String): Pair<PackManifest, JsonValue> {
         val manifest = loadManifest()

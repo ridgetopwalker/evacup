@@ -122,7 +122,7 @@ describe("trust directory and root chain", () => {
       ),
     };
     const verified = await verifyOverlay(overlay, {
-      directory, revocations, baseSequence: 1, options: { now: NOW },
+      directory, revocations, packId: "long-beach-wa", baseSequence: 1, options: { now: NOW },
     });
     const hazard = {
       zones: [{
@@ -148,7 +148,8 @@ describe("trust directory and root chain", () => {
         (await import("../src/canonical.js")).overlayPayload(outOfScope), [publisherKey.material],
       ),
     };
-    await expect(verifyOverlay(signedOut, { directory, revocations, baseSequence: 1, options: { now: NOW } }))
-      .rejects.toMatchObject({ code: "out-of-scope" });
+    await expect(verifyOverlay(signedOut, {
+      directory, revocations, packId: "long-beach-wa", baseSequence: 1, options: { now: NOW },
+    })).rejects.toMatchObject({ code: "out-of-scope" });
   });
 });

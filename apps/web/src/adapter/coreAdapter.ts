@@ -115,6 +115,8 @@ export interface CoreAdapterOptions {
   packSizeBytes?: number;
   /** When set, the pack manifest (and files on load) must verify. */
   verifySignature?: PackSignatureVerifier;
+  /** Required to accept a schemaVersion 3 pack. An Ed25519-only verifier rejects v3. */
+  verifyHybrid?: (payload: Uint8Array, manifest: PackManifest) => Promise<boolean>;
   /** Default true so existing synthetic-sample tests keep working. */
   allowUnsigned?: boolean;
 }
@@ -296,9 +298,10 @@ export function rerouteWalk(fix: RerouteFix): Extract<RouteResult, { status: "ok
 
 export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
   const store = opts.store ?? browserStore();
-  const allowUnsigned = opts.allowUnsigned ?? opts.verifySignature === undefined;
+  const allowUnsigned = opts.allowUnsigned ?? (opts.verifySignature === undefined && opts.verifyHybrid === undefined);
   const reader = createPackReader(opts.pack, {
     verifySignature: opts.verifySignature,
+    verifyHybrid: opts.verifyHybrid,
     allowUnsigned,
   });
   const fixtures = testToolsEnabled() && opts.alerts ? {
@@ -327,7 +330,7 @@ export function createCoreAdapter(opts: CoreAdapterOptions): EvacCoreAdapter {
     loaded ??= (async () => {
       const manifest = await reader.readManifest();
       let signatureOk = false;
-      if (opts.verifySignature) {
+      if (opts.verifySignature || opts.verifyHybrid) {
         signatureOk = await reader.verifySignature(manifest);
         if (!signatureOk && !allowUnsigned) throw new Error("Pack manifest signature is invalid");
         const files = await reader.verifyFiles(manifest);

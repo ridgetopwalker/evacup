@@ -79,7 +79,7 @@ class TrustVectorsTest {
             val input = c.obj("input")!!
             val expected = (c.obj("expected")!!["ok"] as JsonValue.Bool).value
             val manifestJson = Json.stringify(input["manifest"]!!)
-            val minSeq = (input["minimumSequence"] as? JsonValue.Num)?.asInt
+            val minSeq = (input["minimumSequence"] as? JsonValue.Num)?.asLong
             val keyOverride = input.str("keyId")
             val used = if (keyOverride != null) HybridVerifier.create(
                 listOf(TrustedHybridKey(keyOverride, key.keys)), BouncyCastleProvider(), mlDsa,
@@ -102,13 +102,28 @@ class TrustVectorsTest {
 
     @Test
     fun trustVectorsMatchExpectedOutcomes() {
+        Security.addProvider(BouncyCastleProvider())
+        val mlDsa = MlDsa65Verifier { pk, payload, sig ->
+            try {
+                val params = org.bouncycastle.pqc.crypto.mldsa.MLDSAPublicKeyParameters(
+                    org.bouncycastle.pqc.crypto.mldsa.MLDSAParameters.ml_dsa_65, pk,
+                )
+                val signer = org.bouncycastle.pqc.crypto.mldsa.MLDSASigner()
+                signer.init(false, params)
+                signer.update(payload, 0, payload.size)
+                signer.verifySignature(sig)
+            } catch (_: Exception) {
+                false
+            }
+        }
         val file = File(fixturesDir(), "vectors/trust.v1.json")
         val root = Json.parse(file.readText()) as JsonValue.Obj
         val now = root.str("now")!!
         for (item in root.arr("cases")!!.items) {
             val c = item as JsonValue.Obj
             val expected = (c.obj("expected")!!["ok"] as JsonValue.Bool).value
-            val ok = TrustVerifier.evaluate(c.obj("input")!!, now)
+            val verifier = TrustVerifier(BouncyCastleProvider(), mlDsa)
+            val ok = verifier.evaluate(c.obj("input")!!, now)
             assertEquals(expected, ok, c.str("id"))
         }
         assertTrue(root.arr("cases")!!.items.isNotEmpty())

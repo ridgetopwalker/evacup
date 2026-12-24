@@ -1,7 +1,7 @@
 // Copyright 2026 RidgetopWalker LLC. Licensed under the Apache License, Version 2.0.
 //
 // Hybrid Ed25519 + ML-DSA-65 verification. A key is valid only when every
-// algorithm listed for it verifies. Missing ML-DSA support fails closed.
+// algorithm listed for it verifies. Missing or malformed ML-DSA fails closed.
 
 import Foundation
 #if canImport(CryptoKit)
@@ -24,23 +24,36 @@ public protocol MlDsa65Verifying: Sendable {
     func verify(publicKey: Data, payload: Data, signature: Data) -> Bool
 }
 
-/// Fail-closed default used when the OS has no ML-DSA verifier.
-public struct UnavailableMlDsa65Verifier: MlDsa65Verifying {
+/// ML-DSA-65 verifier backed by swift-crypto's FIPS 204 implementation.
+public struct CryptoMlDsa65Verifier: MlDsa65Verifying {
     public init() {}
-    public func verify(publicKey: Data, payload: Data, signature: Data) -> Bool { false }
+
+    public func verify(publicKey: Data, payload: Data, signature: Data) -> Bool {
+        guard publicKey.count == 1952, signature.count == 3309 else { return false }
+        do {
+            let key = try MLDSA65.PublicKey(rawRepresentation: publicKey)
+            return key.isValidSignature(signature, for: payload)
+        } catch {
+            return false
+        }
+    }
 }
 
 public struct HybridPackVerifier: Sendable {
     private let keys: [String: TrustedHybridKey]
     private let mlDsa: MlDsa65Verifying
 
-    public init(trustedKeys: [TrustedHybridKey], mlDsa: MlDsa65Verifying = UnavailableMlDsa65Verifier()) {
+    public init(trustedKeys: [TrustedHybridKey], mlDsa: MlDsa65Verifying = CryptoMlDsa65Verifier()) {
         self.keys = Dictionary(uniqueKeysWithValues: trustedKeys.map { ($0.keyId, $0) })
         self.mlDsa = mlDsa
     }
 
     public func verify(payload: Data, manifest: PackManifest) -> Bool {
         guard let signatures = manifest.signatures, !signatures.isEmpty else { return false }
+        return verify(payload: payload, signatures: signatures)
+    }
+
+    public func verify(payload: Data, signatures: [PackMultiSignature]) -> Bool {
         let grouped = Dictionary(grouping: signatures, by: \.keyId)
         var anyValid = false
         for (keyId, group) in grouped {
@@ -57,7 +70,7 @@ public struct HybridPackVerifier: Sendable {
                 } else if algorithm.alg == "ML-DSA-65" {
                     guard let publicKey = Data(base64Encoded: algorithm.publicKey),
                           let signature = Data(base64Encoded: match.value) else {
-                        ok = false
+                        allPassed = false
                         break
                     }
                     ok = mlDsa.verify(publicKey: publicKey, payload: payload, signature: signature)

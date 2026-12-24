@@ -119,6 +119,7 @@ export function sortStoredDownloadedAreas(
       bytes: entry.bytes,
       files: entry.files,
       cacheName: entry.cacheName,
+      ...(entry.sequence !== undefined ? { sequence: entry.sequence } : {}),
     }))
     .sort(
       (a, b) =>

@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
-  AREA_NAMES_PATH, createEd25519Verifier, createPackReader, haversineDistance, loadTrustedPackKeys, nameArea, pointInPolygon,
+  AREA_NAMES_PATH, createHybridPackVerifier, createPackReader, encodeBase64, generateMlDsa65KeyPair, haversineDistance, nameArea, pointInPolygon,
 } from "@evacup/core";
 import type { BBox, LinearRing, LngLat, PackSource } from "@evacup/core";
 import { buildCensusAreaNames, distanceToPackBounds } from "../src/census-area-names.js";
@@ -277,16 +277,23 @@ it("builds deterministic, signed optional labels with bbox selection and rejects
     const inputDir = join(root, "input");
     await cp(new URL("../../../fixtures/pack-builder/", import.meta.url), inputDir, { recursive: true });
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const ml = generateMlDsa65KeyPair();
     const keyId = "ephemeral-census-test";
-    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([{
-      keyId, algorithm: "Ed25519", publicKeySpkiBase64: publicKey.export({ type: "spki", format: "der" }).toString("base64"),
-      createdAt: builtAt, purpose: "Synthetic area names test",
-    }]));
-    const options = { inputDir, builtAt, distribution: "local", signing: { keyId, loadKey: () => privateKey } } as const;
+    const verifySignature = createHybridPackVerifier([{
+      keyId,
+      keys: [
+        { alg: "Ed25519", publicKey: publicKey.export({ type: "spki", format: "der" }).toString("base64") },
+        { alg: "ML-DSA-65", publicKey: encodeBase64(ml.publicKey) },
+      ],
+    }]);
+    const options = {
+      inputDir, builtAt, distribution: "local",
+      signing: { keyId, loadKey: () => privateKey, loadMlDsaKey: () => ml.secretKey },
+    } as const;
     const oldDir = join(root, "old");
     const old = await buildPack({ ...options, outDir: oldDir });
     const oldSource = fileSource(oldDir);
-    const oldReader = createPackReader(oldSource, { verifySignature });
+    const oldReader = createPackReader(oldSource, { verifyHybrid: verifySignature });
     expect(old.manifest.areaNames).toBeUndefined();
     expect((await readdir(oldDir)).includes(AREA_NAMES_PATH)).toBe(false);
     await expect(oldReader.verifySignature(await oldReader.readManifest())).resolves.toBe(true);
@@ -339,7 +346,7 @@ it("builds deterministic, signed optional labels with bbox selection and rejects
     expect(manifest.sources.filter(({ input }) => input?.inputPath.startsWith("census/"))).toHaveLength(4);
 
     const packSource = fileSource(firstDir);
-    const reader = createPackReader(packSource, { verifySignature });
+    const reader = createPackReader(packSource, { verifyHybrid: verifySignature });
     await expect(reader.verifySignature(await reader.readManifest())).resolves.toBe(true);
     await expect(reader.verifyFiles(await reader.readManifest())).resolves.toEqual({ ok: true });
     const data = await reader.loadAreaNames();
@@ -381,7 +388,7 @@ it("builds deterministic, signed optional labels with bbox selection and rejects
     await writeFile(wrongGnisPath, syntheticGnis[1].bytes);
 
     const { manifest: gnisManifest } = await buildPack({ ...options, outDir: gnisDir });
-    const gnisReader = createPackReader(fileSource(gnisDir), { verifySignature });
+    const gnisReader = createPackReader(fileSource(gnisDir), { verifyHybrid: verifySignature });
     await expect(gnisReader.verifySignature(await gnisReader.readManifest())).resolves.toBe(true);
     await expect(gnisReader.verifyFiles(await gnisReader.readManifest())).resolves.toEqual({ ok: true });
     expect(gnisManifest.areaNames).toBe(AREA_NAMES_PATH);

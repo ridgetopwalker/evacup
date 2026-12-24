@@ -1,4 +1,4 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.0
 // Copyright 2026 RidgetopWalker LLC. Licensed under the Apache License, Version 2.0.
 //
 // EvacUpCore is the native Swift evacuation engine for iOS (and Linux CI tests).
@@ -20,19 +20,17 @@ let package = Package(
         )
     ],
     dependencies: [
-        // swift-crypto mirrors Apple's CryptoKit API on Linux so Ed25519 signature
-        // verification and SHA-256 hashing run identically in Linux CI and on iPhone.
-        .package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0")
+        // swift-crypto 4 provides ML-DSA-65 on Linux and on Apple platforms whose
+        // CryptoKit does not yet expose it. Ed25519 and SHA-256 stay on the same API.
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "4.2.0")
     ],
     targets: [
         .target(
             name: "EvacUpCore",
             dependencies: [
-                .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux]))
+                .product(name: "Crypto", package: "swift-crypto")
             ],
             resources: [
-                // Bundled read-only copies of the shared rules table, trusted Ed25519
-                // public keys, and Lawyer-approved agency source profiles.
                 .copy("Resources/rules.v1.json"),
                 .copy("Resources/trusted-pack-keys.json"),
                 .copy("Resources/source-profiles.json")

@@ -16,14 +16,23 @@ import EvacUpCore
 public actor FileRollbackStore: PackRollbackStore {
     private let fileURL: URL
     private var floors: [String: String]
+    private var sequences: [String: Int64]
+    private let sequenceURL: URL
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
+        self.sequenceURL = fileURL.deletingLastPathComponent().appendingPathComponent("rollback-sequences.json")
         if let data = try? Data(contentsOf: fileURL),
            let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
             self.floors = decoded
         } else {
             self.floors = [:]
+        }
+        if let data = try? Data(contentsOf: sequenceURL),
+           let decoded = try? JSONDecoder().decode([String: Int64].self, from: data) {
+            self.sequences = decoded
+        } else {
+            self.sequences = [:]
         }
     }
 
@@ -41,6 +50,19 @@ public actor FileRollbackStore: PackRollbackStore {
         floors[packId] = builtAt
         if let data = try? JSONEncoder().encode(floors) {
             try? data.write(to: fileURL, options: .atomic)
+        }
+        return true
+    }
+
+    public func getMinimumSequence(packId: String) -> Int64? {
+        sequences[packId]
+    }
+
+    public func acceptSequence(packId: String, sequence: Int64) -> Bool {
+        if let existing = sequences[packId], sequence < existing { return false }
+        sequences[packId] = sequence
+        if let data = try? JSONEncoder().encode(sequences) {
+            try? data.write(to: sequenceURL, options: .atomic)
         }
         return true
     }
@@ -90,8 +112,11 @@ public actor PackStorageService {
                     try? data.write(to: cacheURL, options: .atomic)
                     return parsed
                 }
+                if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                    sources.markBad(source)
+                }
             } catch {
-                sources.markBad(source)
+                // A transient network failure must not disable the source for the session.
             }
         }
         let cached = try Data(contentsOf: cacheURL)
@@ -118,7 +143,7 @@ public actor PackStorageService {
 
     /// Downloads an area pack into a staging folder, verifies its Ed25519 signature, rollback floor,
     /// and every file's SHA-256 hash, then promotes it to active offline storage.
-    public func downloadAndVerifyPack(areaId: String, dir: String? = nil) async throws -> LoadedOfflinePack {
+    public func downloadAndVerifyPack(areaId: String, dir: String? = nil, lineage: String? = nil) async throws -> LoadedOfflinePack {
         var lastError: Error = PackError.invalidManifest("No pack source succeeded")
         for source in sources.sources() {
             let stagingURL = packsRootURL.appendingPathComponent(".staging-\(areaId)-\(UUID().uuidString)", isDirectory: true)
@@ -132,8 +157,11 @@ public actor PackStorageService {
                 }
                 try manifestBytes.write(to: stagingURL.appendingPathComponent("manifest.json"), options: .atomic)
 
-                let manifest = try JSONDecoder().decode(PackManifest.self, from: manifestBytes)
-                for file in manifest.files {
+                let preview = try JSONDecoder().decode(PackManifest.self, from: manifestBytes)
+                if preview.packId != areaId && preview.packId != lineage {
+                    throw PackError.invalidManifest("Pack identity does not match the requested area")
+                }
+                for file in preview.files {
                     let fileURL = try PackUrls.fileURL(packBaseURL: remotePackDir, relativePath: file.path)
                     let (fileData, fileResp) = try await URLSession.shared.data(from: fileURL)
                     guard let fHttp = fileResp as? HTTPURLResponse, (200...299).contains(fHttp.statusCode) else {
@@ -146,27 +174,47 @@ public actor PackStorageService {
 
                 let stagingReader = PackReader(
                     source: DirectoryPackSource(directoryURL: stagingURL),
-                    options: PackReaderOptions(
-                        verifier: verifier,
-                        allowUnsigned: false,
-                        rollbackStore: rollbackStore
-                    )
+                    options: try await readerOptions(source: source, schemaVersion: preview.schemaVersion)
                 )
                 let verifiedManifest = try await stagingReader.readManifest()
                 let verification = await stagingReader.verifyFiles(verifiedManifest)
                 if let firstErr = verification.errors.first {
                     throw PackError.fileVerificationFailed(path: firstErr.path, reason: firstErr.reason)
                 }
+                if verifiedManifest.schemaVersion == 3, try await stagingReader.readFreshness() == "stale" {
+                    throw PackError.invalidManifest("Downloaded pack is expired")
+                }
+                if verifiedManifest.schemaVersion == 3 {
+                    try await authorize(source: source, manifest: verifiedManifest, reader: stagingReader)
+                    try await cacheTrust(source: source)
+                }
+                try verifiedManifest.packId.write(
+                    to: stagingURL.appendingPathComponent("pack-id.txt"), atomically: true, encoding: .utf8
+                )
 
                 let finalURL = packsRootURL.appendingPathComponent(areaId, isDirectory: true)
-                if FileManager.default.fileExists(atPath: finalURL.path) {
-                    try FileManager.default.removeItem(at: finalURL)
+                let backupURL = packsRootURL.appendingPathComponent(areaId + ".old", isDirectory: true)
+                if FileManager.default.fileExists(atPath: backupURL.path) {
+                    try FileManager.default.removeItem(at: backupURL)
                 }
-                try FileManager.default.moveItem(at: stagingURL, to: finalURL)
-                return try await loadVerifiedPack(areaId: areaId)
+                if FileManager.default.fileExists(atPath: finalURL.path) {
+                    try FileManager.default.moveItem(at: finalURL, to: backupURL)
+                }
+                do {
+                    try FileManager.default.moveItem(at: stagingURL, to: finalURL)
+                    let loaded = try await loadVerifiedPack(areaId: areaId)
+                    try? FileManager.default.removeItem(at: backupURL)
+                    return loaded
+                } catch {
+                    try? FileManager.default.removeItem(at: finalURL)
+                    if FileManager.default.fileExists(atPath: backupURL.path) {
+                        try? FileManager.default.moveItem(at: backupURL, to: finalURL)
+                    }
+                    throw error
+                }
             } catch {
                 lastError = error
-                sources.markBad(source)
+                if isIntegrityFailure(error) { sources.markBad(source) }
                 try? FileManager.default.removeItem(at: stagingURL)
             }
         }
@@ -176,15 +224,24 @@ public actor PackStorageService {
     /// Loads an already-downloaded pack from disk, re-verifying Ed25519 signature and file hashes.
     public func loadVerifiedPack(areaId: String) async throws -> LoadedOfflinePack {
         let dirURL = packsRootURL.appendingPathComponent(areaId, isDirectory: true)
+        let previewData = try Data(contentsOf: dirURL.appendingPathComponent("manifest.json"))
+        let preview = try JSONDecoder().decode(PackManifest.self, from: previewData)
         let reader = PackReader(
             source: DirectoryPackSource(directoryURL: dirURL),
-            options: PackReaderOptions(
-                verifier: verifier,
-                allowUnsigned: false,
-                rollbackStore: rollbackStore
-            )
+            options: try await readerOptions(source: nil, schemaVersion: preview.schemaVersion)
         )
         let manifest = try await reader.readManifest()
+        let bound = try? String(contentsOf: dirURL.appendingPathComponent("pack-id.txt"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let bound, manifest.packId != bound {
+            throw PackError.invalidManifest("Stored pack identity does not match the requested area")
+        }
+        if bound == nil && manifest.packId != areaId {
+            throw PackError.invalidManifest("Stored pack identity does not match the requested area")
+        }
+        if manifest.schemaVersion == 3 {
+            try await authorize(source: nil, manifest: manifest, reader: reader)
+        }
         let zones = try await reader.loadZones()
         let safePoints = try await reader.loadSafePoints()
         let graph = try await reader.loadGraph()
@@ -208,5 +265,126 @@ public actor PackStorageService {
         if FileManager.default.fileExists(atPath: dirURL.path) {
             try FileManager.default.removeItem(at: dirURL)
         }
+    }
+
+    private func readerOptions(source: URL?, schemaVersion: Int) async throws -> PackReaderOptions {
+        if schemaVersion != 3 {
+            return PackReaderOptions(verifier: verifier, allowUnsigned: false, rollbackStore: rollbackStore)
+        }
+        let directory = try await loadDirectory(source: source)
+        let publishers = directory["publishers"] as? [[String: Any]] ?? []
+        let keys = publishers.flatMap { publisher -> [TrustedHybridKey] in
+            ((publisher["keys"] as? [[String: Any]]) ?? []).map { key in
+                TrustedHybridKey(
+                    keyId: key["keyId"] as? String ?? "",
+                    keys: ((key["keys"] as? [[String: Any]]) ?? []).map {
+                        TrustedAlgorithmKey(alg: $0["alg"] as? String ?? "", publicKey: $0["publicKey"] as? String ?? "")
+                    }
+                )
+            }
+        }
+        return PackReaderOptions(
+            hybridVerifier: HybridPackVerifier(trustedKeys: keys),
+            allowUnsigned: false,
+            rollbackStore: rollbackStore
+        )
+    }
+
+    private func authorize(source: URL?, manifest: PackManifest, reader: PackReader) async throws {
+        let root = try await loadRoot(source: source)
+        let directory = try await loadDirectory(source: source)
+        let revocations = try await trustJSON(source: source, path: "revoked-keys.json")
+        let trust = TrustVerifier()
+        try trust.verifyRevocations(revocations, root: root)
+        try trust.authorizePack(
+            manifest: manifest, directory: directory, revocations: revocations, root: root,
+            zones: try await reader.loadZones(), points: try await reader.loadSafePoints(),
+            now: ISO8601DateFormatter().string(from: Date())
+        )
+    }
+
+    private func loadRoot(source: URL?) async throws -> [String: Any] {
+        var roots = [try await trustJSON(source: source, path: "root/1.json")]
+        for version in 2..<20 {
+            do {
+                roots.append(try await trustJSON(source: source, path: "root/\(version).json"))
+            } catch let error as PackError {
+                if case .invalidManifest(let detail) = error, detail.contains("HTTP 404") { break }
+                throw error
+            }
+        }
+        return try TrustVerifier().walkRootChain(start: roots[0], successive: Array(roots.dropFirst()), now: ISO8601DateFormatter().string(from: Date()))
+    }
+
+    private func loadDirectory(source: URL?) async throws -> [String: Any] {
+        let root = try await loadRoot(source: source)
+        let directory = try await trustJSON(source: source, path: "trust-directory.json")
+        try TrustVerifier().verifyDirectory(directory, root: root, now: ISO8601DateFormatter().string(from: Date()))
+        return directory
+    }
+
+    private func trustJSON(source: URL?, path: String) async throws -> [String: Any] {
+        let data = try await trustData(source: source, path: path)
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw PackError.invalidManifest("Trust metadata is invalid")
+        }
+        return object
+    }
+
+    private func trustData(source: URL?, path: String) async throws -> Data {
+        let cache = packsRootURL.appendingPathComponent("trust-cache", isDirectory: true).appendingPathComponent(path)
+        if let source {
+            let origin = source.absoluteString.hasSuffix("/packs")
+                ? source.deletingLastPathComponent()
+                : source
+            let url = origin.appendingPathComponent("trust").appendingPathComponent(path)
+            do {
+                let (data, response) = try await URLSession.shared.data(from: url)
+                if let http = response as? HTTPURLResponse, http.statusCode == 404 {
+                    throw PackError.invalidManifest("HTTP 404 fetching trust metadata")
+                }
+                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    throw PackError.invalidManifest("Trust metadata fetch failed")
+                }
+                return data
+            } catch {
+                if FileManager.default.fileExists(atPath: cache.path) { return try Data(contentsOf: cache) }
+                throw error
+            }
+        }
+        if FileManager.default.fileExists(atPath: cache.path) { return try Data(contentsOf: cache) }
+        return try await trustData(source: sources.sources().first, path: path)
+    }
+
+    private func cacheTrust(source: URL) async throws {
+        let cacheRoot = packsRootURL.appendingPathComponent("trust-cache", isDirectory: true)
+        var paths = ["root/1.json", "trust-directory.json", "revoked-keys.json"]
+        for version in 2..<20 {
+            do {
+                _ = try await trustData(source: source, path: "root/\(version).json")
+                paths.append("root/\(version).json")
+            } catch let error as PackError {
+                if case .invalidManifest(let detail) = error, detail.contains("HTTP 404") { break }
+                throw error
+            }
+        }
+        for path in paths {
+            let data = try await trustData(source: source, path: path)
+            let dest = cacheRoot.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: dest, options: .atomic)
+        }
+    }
+
+    private func isIntegrityFailure(_ error: Error) -> Bool {
+        let text = String(describing: error)
+        return text.localizedCaseInsensitiveContains("signature")
+            || text.localizedCaseInsensitiveContains("hash")
+            || text.localizedCaseInsensitiveContains("verification")
+            || text.localizedCaseInsensitiveContains("expired")
+            || text.localizedCaseInsensitiveContains("identity")
+            || text.localizedCaseInsensitiveContains("rollback")
+            || text.localizedCaseInsensitiveContains("scope")
+            || text.localizedCaseInsensitiveContains("revoked")
     }
 }

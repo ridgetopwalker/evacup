@@ -23,6 +23,7 @@ import { AREA_V2_STORAGE_KEY, clearStoredAreaChoiceV2, readOrMigrateAreaChoice }
 import { loadDownloadedAssemblyPoints } from "./area/farFromBanner";
 import type { Bounds } from "./nav/navNotices";
 import { createAreaDownloads, type AreaDownloads } from "./offline/areaDownloads";
+import { authorizeDownloadedV3, hybridVerifierFor, loadTrustSession } from "./offline/trustSession";
 import { endNavSession } from "./tabs/navSession";
 
 export interface BootstrapAppDeps {
@@ -70,6 +71,14 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
     const verifySignature =
       deps?.verifySignature ?? createEd25519Verifier(await loadTrustedPackKeys());
 
+    // Trust metadata is loaded only when a schemaVersion 3 pack is downloaded.
+    // Legacy v1/v2 packs, including Long Beach, keep the existing same-origin path
+    // and do not fetch trust files during boot.
+    let trustPromise: Promise<Awaited<ReturnType<typeof loadTrustSession>>> | undefined;
+    const trustSession = () => {
+      trustPromise ??= loadTrustSession(fetchImpl, baseUrl, store);
+      return trustPromise;
+    };
     if (cachesImpl) {
       areaDownloads = createAreaDownloads({
         fetch: fetchImpl,
@@ -78,6 +87,16 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
         baseUrl,
         ...(deps?.expectedOrigin ? { expectedOrigin: deps.expectedOrigin } : {}),
         verifySignature,
+        verifyHybrid: async (payload, manifest) => {
+          const trust = await trustSession();
+          if (!trust) return false;
+          return hybridVerifierFor(trust)(payload, manifest);
+        },
+        authorizeV3: async (manifest, files) => {
+          const trust = await trustSession();
+          if (!trust) throw new Error("Trust metadata is required for schemaVersion 3 packs");
+          await authorizeDownloadedV3(trust, manifest, files);
+        },
         activeAreaId: () => resolveActiveAreaId(),
         onActiveRemoved: () => {
           clearStoredAreaChoiceV2(storage);

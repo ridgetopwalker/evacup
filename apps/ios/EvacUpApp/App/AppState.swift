@@ -178,7 +178,7 @@ public final class AppState {
         defer { isDownloadingPack = false }
 
         do {
-            let pack = try await packStorage.downloadAndVerifyPack(areaId: area.areaId, dir: area.dir)
+            let pack = try await packStorage.downloadAndVerifyPack(areaId: area.areaId, dir: area.dir, lineage: area.lineage)
             downloadedAreaIds.insert(area.areaId)
             if selectedArea?.areaId == area.areaId {
                 applyLoadedPack(pack)

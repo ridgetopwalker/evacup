@@ -28,6 +28,8 @@ To move from root version `n` to `n+1`:
 
 Clients walk the chain one version at a time. A skipped version is rejected.
 
+Root 1 remains the pinned trust anchor after it expires, provided a valid successor chain is published. Clients keep accepting that historical signature and enforce expiry only on the current root. Operators must publish the successor before root 1 expires if they want uninterrupted updates. A client that has already accepted a later root refuses a shorter chain.
+
 ## Emergency cases
 
 - **Lost root key below threshold:** use remaining keys and backups. If the threshold cannot be met, recovery requires an app release with a new bundled root. That is the last resort.

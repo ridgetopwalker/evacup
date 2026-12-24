@@ -66,8 +66,11 @@ function isSignature(value: unknown): value is PackSignature {
     && typeof value.value === "string";
 }
 
+/** Sequence values are positive integers that every platform can compare exactly. */
+export const MAX_PACK_SEQUENCE = Number.MAX_SAFE_INTEGER;
+
 function isPositiveInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= MAX_PACK_SEQUENCE;
 }
 
 function isBuildProvenance(value: unknown): value is PackBuildProvenance {
@@ -539,17 +542,18 @@ export function createPackReader(
         throw error;
       }
     },
-    /**
-     * Loads the flood-related layers: flood zones from zones.json plus the optional
-     * flood-zones.json, the graph, and optional waterways. `zones` is undefined
-     * when the pack has no flood zones at all.
-     */
+    /** Schema v3 expiry. Expired packs stay usable offline and report `stale`. */
     async readFreshness(): Promise<PackFreshness> {
       const manifest = await readManifest();
       if (manifest.schemaVersion !== 3 || !manifest.expires) return "fresh";
       const now = Date.parse(options.now ?? new Date().toISOString());
       return Date.parse(manifest.expires) < now ? "stale" : "fresh";
     },
+    /**
+     * Loads the flood-related layers: flood zones from zones.json plus the optional
+     * flood-zones.json, the graph, and optional waterways. `zones` is undefined
+     * when the pack has no flood zones at all.
+     */
     async loadFloodPack() {
       const { bounds, files } = await readManifest();
       const listed = (path: string) => files.some((file) => file.path === path);

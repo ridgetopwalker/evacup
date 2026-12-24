@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   catalogPayload, directoryPayload, generateTestHybridKey, mirrorsPayload, revocationsPayload, rootPayload, signPayload,
@@ -87,21 +88,83 @@ async function buildUpstream() {
 
 describe("mirror sync and monitor", () => {
   it("syncs a verified upstream snapshot without a signing key and refuses catalog downgrade", async () => {
-    const { rootPin, fetchImpl } = await buildUpstream();
+    const upstream = await buildUpstream();
     const outDir = await mkdtemp(join(tmpdir(), "evacup-mirror-"));
     const summary = await syncMirror({
-      upstream: "https://upstream.test/", outDir, rootPin, fetchImpl, now: NOW,
+      upstream: "https://upstream.test/", outDir, rootPin: upstream.rootPin, fetchImpl: upstream.fetchImpl, now: NOW,
     });
     expect(summary).toMatchObject({ rootVersion: 1, catalogVersion: 4 });
     expect(JSON.parse(await readFile(join(outDir, "catalog.json"), "utf8")).version).toBe(4);
+
+    const olderCatalog = JSON.parse(new TextDecoder().decode(upstream.files.get("https://upstream.test/catalog.json")!)) as CatalogSnapshot;
+    const unsigned: CatalogSnapshot = {
+      ...olderCatalog,
+      version: 3,
+      signatures: [{ alg: "Ed25519", keyId: "root-a", value: "" }],
+    };
+    const resigned: CatalogSnapshot = {
+      ...unsigned,
+      signatures: await signPayload(catalogPayload(unsigned), [upstream.keys[0].material]),
+    };
+    upstream.files.set("https://upstream.test/catalog.json", new TextEncoder().encode(JSON.stringify(resigned)));
+    await expect(syncMirror({
+      upstream: "https://upstream.test/", outDir, rootPin: upstream.rootPin, fetchImpl: upstream.fetchImpl, now: NOW,
+    })).rejects.toThrow(/older/);
+    expect(JSON.parse(await readFile(join(outDir, "catalog.json"), "utf8")).version).toBe(4);
+  });
+
+  it("verifies and publishes a signed pack listed in the catalog", async () => {
+    const upstream = await buildUpstream();
+    const packDir = fileURLToPath(new URL("../../../apps/web/public/packs/long-beach-wa/", import.meta.url));
+    const manifestBytes = new Uint8Array(await readFile(join(packDir, "manifest.json")));
+    const manifest = JSON.parse(new TextDecoder().decode(manifestBytes)) as { files: { path: string }[]; packId: string };
+    const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+    upstream.files.set("https://upstream.test/packs/long-beach-wa/manifest.json", manifestBytes);
+    for (const file of manifest.files) {
+      upstream.files.set(
+        "https://upstream.test/packs/long-beach-wa/" + file.path,
+        new Uint8Array(await readFile(join(packDir, file.path))),
+      );
+    }
+    const catalog = JSON.parse(new TextDecoder().decode(upstream.files.get("https://upstream.test/catalog.json")!)) as CatalogSnapshot;
+    const unsigned: CatalogSnapshot = {
+      ...catalog,
+      areas: [{
+        areaId: "long-beach-wa",
+        packId: "long-beach-wa",
+        publisherId: "ridgetopwalker",
+        sequence: 1,
+        manifest: { sha256: sha(manifestBytes), bytes: manifestBytes.byteLength },
+        overlays: [],
+      }],
+      signatures: [{ alg: "Ed25519", keyId: "root-a", value: "" }],
+    };
+    const signed: CatalogSnapshot = {
+      ...unsigned,
+      signatures: await signPayload(catalogPayload(unsigned), [upstream.keys[0].material]),
+    };
+    upstream.files.set("https://upstream.test/catalog.json", new TextEncoder().encode(JSON.stringify(signed)));
+    const outDir = await mkdtemp(join(tmpdir(), "evacup-mirror-pack-"));
+    const summary = await syncMirror({
+      upstream: "https://upstream.test/", outDir, rootPin: upstream.rootPin, fetchImpl: upstream.fetchImpl, now: NOW,
+    });
+    expect(summary.packs).toEqual(["long-beach-wa"]);
+    const published = await readdir(join(outDir, "packs", "long-beach-wa"));
+    expect(published).toContain("manifest.json");
+    expect(published).toContain("zones.json");
+    const zones = await readFile(join(outDir, "packs", "long-beach-wa", "zones.json"));
+    expect(sha(new Uint8Array(zones))).toBe(manifest.files.find((file) => file.path === "zones.json")
+      ? JSON.parse(new TextDecoder().decode(manifestBytes)).files.find((file: { path: string }) => file.path === "zones.json").sha256
+      : "");
   });
 
   it("quarantines a mirror that fails HTTPS probes", async () => {
-    const { root, keys, fetchImpl } = await buildUpstream();
+    const { root, rootPin, keys, fetchImpl } = await buildUpstream();
     const report = await monitorMirrors({
       mirrors: ["https://upstream.test/", "https://missing.test/"],
-      root, signingKey: keys[0].material, fetchImpl, now: NOW,
+      root, rootPin, signingKey: keys[0].material, fetchImpl, now: NOW,
     });
+    expect(report.mirrors.find((entry) => entry.url === "https://upstream.test/")?.status).toBe("healthy");
     expect(report.mirrors.find((entry) => entry.url === "https://missing.test/")?.status).toBe("quarantined");
     expect(report.signatures[0].value.length).toBeGreaterThan(0);
   });

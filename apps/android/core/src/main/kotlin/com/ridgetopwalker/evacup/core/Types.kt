@@ -460,7 +460,7 @@ data class PackManifest(
     val license: String? = null,
     val attribution: List<PackAttributionEntry>? = null,
     val publisherId: String? = null,
-    val sequence: Int? = null,
+    val sequence: Long? = null,
     val publishedAt: String? = null,
     val expires: String? = null,
     val buildProvenance: PackBuildProvenance? = null,

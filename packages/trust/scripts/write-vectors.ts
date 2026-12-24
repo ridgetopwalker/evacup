@@ -87,7 +87,11 @@ async function main() {
     ...catalogUnsigned,
     signatures: await signPayload(catalogPayload(catalogUnsigned), [rootKeys[0].material]),
   };
-  const expiredCatalog: CatalogSnapshot = { ...catalog, expires: "2027-01-01T00:00:00Z" };
+  const expiredCatalogUnsigned: CatalogSnapshot = { ...catalog, expires: "2027-01-01T00:00:00Z", signatures: signaturePlaceholders([rootKeys[0].material]) };
+  const expiredCatalog: CatalogSnapshot = {
+    ...expiredCatalogUnsigned,
+    signatures: await signPayload(catalogPayload(expiredCatalogUnsigned), [rootKeys[0].material]),
+  };
 
   const overlayUnsigned: OverlayDocument = {
     _type: "evacup-overlay", specVersion: 1, overlayId: "points-1", packId: "long-beach-wa",
@@ -106,6 +110,51 @@ async function main() {
 
   const tamperedRoot = { ...root, steward: { ...root.steward, name: "Someone Else" } };
   const skippedRoot = { ...root, version: 3 };
+
+  const outOfScopeUnsigned: OverlayDocument = {
+    ...overlayUnsigned,
+    operations: [{
+      op: "upsert-point",
+      point: { id: "far", name: "Far point", coordinates: [-123.0, 45.0], kind: "assembly-area" },
+    }],
+  };
+  const outOfScopeOverlay: OverlayDocument = {
+    ...outOfScopeUnsigned,
+    signatures: await signPayload(overlayPayload(outOfScopeUnsigned), [publisher.material]),
+  };
+  const revokedUnsigned: RevokedKeys = {
+    ...revocationsUnsigned,
+    revoked: [{ keyId: "pcem-2027-a", revokedAt: NOW, reason: "compromise" }],
+  };
+  const revokedKeys: RevokedKeys = {
+    ...revokedUnsigned,
+    signatures: await signPayload(revocationsPayload(revokedUnsigned), [rootKeys[0].material]),
+  };
+  const hazardZones = {
+    zones: [{
+      id: "hazard-1",
+      hazard: "tsunami",
+      sourceId: "src",
+      geometry: {
+        type: "Polygon",
+        coordinates: [[
+          [-124.06, 46.34], [-124.04, 46.34], [-124.04, 46.36], [-124.06, 46.36], [-124.06, 46.34],
+        ]],
+      },
+    }],
+  };
+  const hazardOverlayUnsigned: OverlayDocument = {
+    ...overlayUnsigned,
+    overlayId: "hazard-1",
+    operations: [{
+      op: "upsert-point",
+      point: { id: "deep-1", name: "Deep point", coordinates: [-124.05, 46.35], kind: "assembly-area" },
+    }],
+  };
+  const hazardOverlay: OverlayDocument = {
+    ...hazardOverlayUnsigned,
+    signatures: await signPayload(overlayPayload(hazardOverlayUnsigned), [publisher.material]),
+  };
 
   const ed = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
   const ml = generateMlDsa65KeyPair();
@@ -133,6 +182,9 @@ async function main() {
     ],
     signature: { algorithm: "Ed25519", keyId: "vector-hybrid", value: edValue },
   };
+  const invalidMl = Buffer.from(mlValue, "base64");
+  invalidMl[0] = invalidMl[0] ^ 0xff;
+  const invalidMlValue = invalidMl.toString("base64");
 
   const trust = {
     version: 1,
@@ -157,27 +209,19 @@ async function main() {
       { id: "directory-valid", input: { kind: "directory", document: directory, root }, expected: { ok: true } },
       { id: "revocations-valid", input: { kind: "revocations", document: revocations, root }, expected: { ok: true } },
       { id: "catalog-valid", input: { kind: "catalog", document: catalog, root }, expected: { ok: true } },
-      { id: "catalog-expired", input: { kind: "catalog", document: expiredCatalog, root }, expected: { ok: false } },
-      { id: "overlay-valid", input: { kind: "overlay", document: overlay, directory, revocations, baseSequence: 7 }, expected: { ok: true } },
-      { id: "overlay-below-baseSequenceMin", input: { kind: "overlay", document: overlay, directory, revocations, baseSequence: 6 }, expected: { ok: false } },
+      { id: "catalog-expired", input: { kind: "catalog", document: expiredCatalog, root }, expected: { ok: false, reason: "catalog-expired" } },
+      { id: "overlay-valid", input: { kind: "overlay", document: overlay, directory, revocations, packId: "long-beach-wa", baseSequence: 7 }, expected: { ok: true } },
+      { id: "overlay-below-baseSequenceMin", input: { kind: "overlay", document: overlay, directory, revocations, packId: "long-beach-wa", baseSequence: 6 }, expected: { ok: false, reason: "overlay-base" } },
       { id: "overlay-out-of-scope", input: {
-        kind: "overlay",
-        document: {
-          ...overlay,
-          operations: [{ op: "upsert-point", point: { id: "far", coordinates: [-123.0, 45.0], kind: "assembly-area" } }],
-        },
-        directory, revocations, baseSequence: 7,
-      }, expected: { ok: false } },
+        kind: "overlay", document: outOfScopeOverlay, directory, revocations, packId: "long-beach-wa", baseSequence: 7,
+      }, expected: { ok: false, reason: "out-of-scope" } },
       { id: "revoked-key", input: {
-        kind: "overlay",
-        document: overlay,
-        directory,
-        revocations: {
-          ...revocations,
-          revoked: [{ keyId: "pcem-2027-a", revokedAt: NOW, reason: "compromise" }],
-        },
-        baseSequence: 7,
-      }, expected: { ok: false } },
+        kind: "overlay", document: overlay, directory, revocations: revokedKeys, packId: "long-beach-wa", baseSequence: 7,
+      }, expected: { ok: false, reason: "overlay-revoked" } },
+      { id: "overlay-merge-deep-hazard", input: {
+        kind: "overlay-merge", document: hazardOverlay, directory, revocations, packId: "long-beach-wa",
+        baseSequence: 7, zones: hazardZones, points: [],
+      }, expected: { ok: false, reason: "overlay-hazard" } },
     ],
   };
 
@@ -193,6 +237,15 @@ async function main() {
         manifest: { ...manifest, signatures: manifest.signatures!.filter((entry) => entry.alg === "Ed25519") },
       }, expected: { ok: false } },
       { id: "v3-rolled-back-sequence", input: { manifest, minimumSequence: 5 }, expected: { ok: false } },
+      { id: "v3-invalid-ml-dsa-value", input: {
+        manifest: {
+          ...manifest,
+          signatures: [
+            { alg: "Ed25519", keyId: "vector-hybrid", value: edValue },
+            { alg: "ML-DSA-65", keyId: "vector-hybrid", value: invalidMlValue },
+          ],
+        },
+      }, expected: { ok: false } },
     ],
   };
 

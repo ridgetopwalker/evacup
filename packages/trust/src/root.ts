@@ -6,16 +6,21 @@
 import { rootPayload } from "./canonical.js";
 import { parseRoot, trustedKeysFromRoot } from "./parse.js";
 import type { RootMetadata, TrustVerifyOptions } from "./types.js";
-import { assertThreshold, isExpired, TrustError } from "./verify.js";
+import { assertKeyMeetsPolicy, assertThreshold, isExpired, TrustError } from "./verify.js";
 
 export async function verifyRoot(
-  value: unknown, options: TrustVerifyOptions = {},
+  value: unknown, options: TrustVerifyOptions & { allowExpired?: boolean } = {},
 ): Promise<RootMetadata> {
   const root = parseRoot(value);
   if (!root) throw new TrustError("root-invalid", "Root metadata is invalid");
   const now = options.now ?? new Date().toISOString();
-  if (isExpired(root.expires, now)) throw new TrustError("root-expired", "Root metadata is expired");
+  // A historical anchor may be expired once a later root has replaced it. The
+  // signature still has to verify; only the current root's expiry is enforced.
+  if (!options.allowExpired && isExpired(root.expires, now)) {
+    throw new TrustError("root-expired", "Root metadata is expired");
+  }
   await assertThreshold(rootPayload(root), root.signatures, trustedKeysFromRoot(root), root.roles.root, options);
+  for (const record of Object.values(root.keys)) assertKeyMeetsPolicy(record.keys, root.policy, now);
   return root;
 }
 
@@ -33,13 +38,17 @@ export async function verifyRootRotation(
   // Old threshold authorizes the change; new threshold proves the new keys work.
   await assertThreshold(payload, next.signatures, trustedKeysFromRoot(current), current.roles.root, options);
   await assertThreshold(payload, next.signatures, trustedKeysFromRoot(next), next.roles.root, options);
+  for (const record of Object.values(next.keys)) assertKeyMeetsPolicy(record.keys, next.policy, now);
   return next;
 }
 
 export async function walkRootChain(
   start: unknown, successive: readonly unknown[], options: TrustVerifyOptions = {},
 ): Promise<RootMetadata> {
-  let current = await verifyRoot(start, options);
+  // Root 1 is the pinned trust anchor. Its expiry does not block a valid successor.
+  let current = await verifyRoot(start, { ...options, allowExpired: successive.length > 0 });
   for (const next of successive) current = await verifyRootRotation(current, next, options);
+  const now = options.now ?? new Date().toISOString();
+  if (isExpired(current.expires, now)) throw new TrustError("root-expired", "Current root metadata is expired");
   return current;
 }

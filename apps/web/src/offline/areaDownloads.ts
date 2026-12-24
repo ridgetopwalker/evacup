@@ -102,6 +102,13 @@ export interface AreaDownloadsDeps {
   baseUrl: string;
   expectedOrigin?: string;
   verifySignature: PackSignatureVerifier;
+  /** Schema v3 hybrid verifier. Required before a v3 pack can be accepted. */
+  verifyHybrid?: (payload: Uint8Array, manifest: PackManifest) => Promise<boolean>;
+  /**
+   * Directory authorization for schemaVersion 3. Legacy v1/v2 packs, including
+   * the current Long Beach pack, keep the Ed25519 path and do not call this.
+   */
+  authorizeV3?: (manifest: PackManifest, files: PackSource) => Promise<void>;
   activeAreaId: () => string | undefined;
   onActiveRemoved: () => void;
 }
@@ -262,11 +269,31 @@ function assertNotRollback(nextBuiltAt: string, existingBuiltAt: string | undefi
   }
 }
 
-function assertNotSequenceRollback(nextSequence: number | undefined, existingSequence: number | undefined): void {
+function assertNotSequenceRollback(
+  schemaVersion: number,
+  nextSequence: number | undefined,
+  existingSequence: number | undefined,
+): void {
+  // A schemaVersion 3 pack always carries a sequence. A missing value is a rollback risk.
+  if (schemaVersion === 3 && (nextSequence === undefined || !Number.isSafeInteger(nextSequence) || nextSequence < 1)) {
+    throw new AreaDownloadError("rollback");
+  }
   if (nextSequence === undefined || existingSequence === undefined) return;
   if (!Number.isSafeInteger(nextSequence) || nextSequence < existingSequence) {
     throw new AreaDownloadError("rollback");
   }
+}
+
+function sequenceFloorForPack(
+  entries: readonly StoredDownloadedArea[],
+  packId: string,
+): number | undefined {
+  let floor: number | undefined;
+  for (const entry of entries) {
+    if (entry.packId !== packId || entry.sequence === undefined) continue;
+    floor = floor === undefined ? entry.sequence : Math.max(floor, entry.sequence);
+  }
+  return floor;
 }
 
 function manifestMemorySource(manifestBytes: Uint8Array): PackSource {
@@ -617,6 +644,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
   ): Promise<PackManifest> {
     const reader = createPackReader(manifestMemorySource(manifestBytes), {
       verifySignature: deps.verifySignature,
+      verifyHybrid: deps.verifyHybrid,
       allowUnsigned: false,
     });
     let manifest: PackManifest;
@@ -632,6 +660,9 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
     }
     if (!matchesExpectedPackId(manifest.packId, area) || hasDuplicateManifestPaths(manifest)) {
       throw new AreaDownloadError("verification");
+    }
+    if (manifest.schemaVersion === 3) {
+      if (!deps.verifyHybrid || !deps.authorizeV3) throw new AreaDownloadError("verification");
     }
     return manifest;
   }
@@ -794,7 +825,11 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
           const initialEntries = readStoredDownloadRegistry(deps.store);
           const initialExisting = initialEntries.find((entry) => entry.areaId === area.areaId);
           assertNotRollback(manifest.builtAt, initialExisting?.builtAt);
-          assertNotSequenceRollback(manifest.sequence, initialExisting?.sequence);
+          assertNotSequenceRollback(
+            manifest.schemaVersion,
+            manifest.sequence,
+            sequenceFloorForPack(initialEntries, manifest.packId),
+          );
 
           const stagingName = areaStagingCacheName(area.areaId, randomHexToken());
           const stagedUrls: string[] = [];
@@ -895,6 +930,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
               });
               const stagingReader = createPackReader(stagingSource, {
                 verifySignature: deps.verifySignature,
+                verifyHybrid: deps.verifyHybrid,
                 allowUnsigned: false,
               });
               let verifiedManifest: PackManifest;
@@ -918,6 +954,14 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
               const verification = await stagingReader.verifyFiles(verifiedManifest);
               if (!verification.ok) {
                 throw new AreaDownloadError("verification");
+              }
+              if (verifiedManifest.schemaVersion === 3) {
+                if (!deps.authorizeV3) throw new AreaDownloadError("verification");
+                try {
+                  await deps.authorizeV3(verifiedManifest, stagingSource);
+                } catch (err) {
+                  throw new AreaDownloadError("verification", { cause: err });
+                }
               }
 
               throwIfAborted(effectiveSignal);
@@ -955,7 +999,11 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
                       (item) => item.areaId === area.areaId,
                     );
                     assertNotRollback(verifiedManifest.builtAt, freshExisting?.builtAt);
-                    assertNotSequenceRollback(verifiedManifest.sequence, freshExisting?.sequence);
+                    assertNotSequenceRollback(
+                      verifiedManifest.schemaVersion,
+                      verifiedManifest.sequence,
+                      sequenceFloorForPack(freshEntries, verifiedManifest.packId),
+                    );
 
                     committedEntry = {
                       areaId: area.areaId,
