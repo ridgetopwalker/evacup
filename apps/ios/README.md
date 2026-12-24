@@ -1,6 +1,6 @@
 # EvacUp for iPhone (Native Swift + SwiftUI)
 
-Native iOS 17+ port of EvacUp (`com.ridgetopwalker.evacup`), licensed under the Apache License, Version 2.0.
+Native iOS 26+ port of EvacUp (`com.ridgetopwalker.evacup`), licensed under the Apache License, Version 2.0.
 
 ## Architecture
 
