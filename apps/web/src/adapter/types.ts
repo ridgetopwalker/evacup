@@ -290,6 +290,8 @@ export interface MapPackStatus {
   sizeLabel: string;
   statusText: string;
   detail: string;
+  /** Schema v3 expiry. Installed expired packs stay usable and report stale. */
+  freshness?: "fresh" | "stale";
   autoDownloadOnAlert: boolean;
   /** True after the user saved the maps for offline use on this device. */
   mapsSaved?: boolean;

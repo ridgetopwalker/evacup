@@ -293,6 +293,7 @@ export async function loadDownloadedAreasCredits(
   downloads: Pick<AreaDownloads, "list" | "packSource">,
   verifySignature: PackSignatureVerifier,
   metaByAreaId?: ReadonlyMap<string, { disclaimerSet?: DisclaimerSet; zoneSemantics?: ZoneSemantics }>,
+  verifyHybrid?: (payload: Uint8Array, manifest: PackManifest) => Promise<boolean>,
 ): Promise<AreaCreditsEntry[]> {
   const entries = await downloads.list();
   const result: AreaCreditsEntry[] = [];
@@ -301,7 +302,7 @@ export async function loadDownloadedAreasCredits(
     const source = downloads.packSource(entry.areaId);
     if (!source) continue;
     try {
-      const reader = createPackReader(source, { verifySignature, allowUnsigned: false });
+      const reader = createPackReader(source, { verifySignature, verifyHybrid, allowUnsigned: false });
       const manifest = await reader.readManifest();
       const attribution = await loadPackAttribution(source, manifest);
       const resolved = resolvePackCredits(manifest, attribution);

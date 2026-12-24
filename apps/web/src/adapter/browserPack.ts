@@ -145,6 +145,9 @@ export interface AreaPackAdapterOpts {
   dir: string;
   downloads?: Pick<AreaDownloads, "packSource">;
   verifySignature?: PackSignatureVerifier;
+  /** Required to open a downloaded schemaVersion 3 pack. */
+  verifyHybrid?: (payload: Uint8Array, manifest: PackManifest) => Promise<boolean>;
+  now?: string;
   alerts?: AlertFixtureTexts;
   baseUrl?: string;
   store?: KeyValueStore;
@@ -168,9 +171,14 @@ export async function createAreaPackAdapter(opts: AreaPackAdapterOpts): Promise<
   // Verify manifest signature and per-file hashes on every load before exposing the adapter.
   const reader = createPackReader(pack, {
     verifySignature,
+    verifyHybrid: opts.verifyHybrid,
     allowUnsigned: false,
+    ...(opts.now ? { now: opts.now } : {}),
   });
   const manifest = await reader.readManifest();
+  if (manifest.schemaVersion === 3 && !opts.verifyHybrid) {
+    throw new Error("SchemaVersion 3 packs require a hybrid verifier");
+  }
   const sigOk = await reader.verifySignature(manifest);
   if (!sigOk) {
     throw new Error("Pack manifest signature is invalid");
@@ -199,7 +207,9 @@ export async function createAreaPackAdapter(opts: AreaPackAdapterOpts): Promise<
     packSizeBytes: opts.packSizeBytes ?? packSizeBytesFromManifest(manifest),
     store: opts.store,
     verifySignature,
+    verifyHybrid: opts.verifyHybrid,
     allowUnsigned: false,
+    ...(opts.now ? { now: opts.now } : {}),
   });
 }
 
@@ -210,6 +220,8 @@ export async function createBrowserCoreAdapter(opts?: {
   catalog?: PackCatalog;
   alerts?: AlertFixtureTexts;
   verifySignature?: PackSignatureVerifier;
+  verifyHybrid?: (payload: Uint8Array, manifest: PackManifest) => Promise<boolean>;
+  now?: string;
   fetch?: typeof fetch;
   baseUrl?: string;
   store?: KeyValueStore;
@@ -267,6 +279,8 @@ export async function createBrowserCoreAdapter(opts?: {
       dir: packDir,
       downloads: opts?.downloads,
       verifySignature,
+      verifyHybrid: opts?.verifyHybrid,
+      now: opts?.now,
       alerts,
       baseUrl: resolvedBase,
       store: opts?.store,
@@ -297,6 +311,8 @@ export async function createBrowserCoreAdapter(opts?: {
     packSizeBytes,
     store: opts?.store,
     verifySignature,
+    verifyHybrid: opts?.verifyHybrid,
     allowUnsigned: false,
+    ...(opts?.now ? { now: opts.now } : {}),
   });
 }

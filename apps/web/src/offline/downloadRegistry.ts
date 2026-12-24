@@ -20,6 +20,8 @@ export interface DownloadedArea {
 
 export interface StoredDownloadedArea extends DownloadedArea {
   cacheName: string;
+  /** Schema v3 sequence. Absent for v1/v2 packs; never copied from a legacy manifest. */
+  sequence?: number;
 }
 
 export function isValidAreaId(value: unknown): value is string {
@@ -68,6 +70,10 @@ function parseStoredDownloadedArea(value: unknown): StoredDownloadedArea | null 
   } else {
     return null;
   }
+  const sequence = rec.sequence;
+  if (sequence !== undefined && (!Number.isSafeInteger(sequence) || (sequence as number) < 1)) {
+    return null;
+  }
   return {
     areaId: rec.areaId,
     name: rec.name,
@@ -76,6 +82,7 @@ function parseStoredDownloadedArea(value: unknown): StoredDownloadedArea | null 
     bytes: rec.bytes,
     files: rec.files,
     cacheName,
+    ...(typeof sequence === "number" ? { sequence } : {}),
   };
 }
 
@@ -112,6 +119,7 @@ export function sortStoredDownloadedAreas(
       bytes: entry.bytes,
       files: entry.files,
       cacheName: entry.cacheName,
+      ...(entry.sequence !== undefined ? { sequence: entry.sequence } : {}),
     }))
     .sort(
       (a, b) =>

@@ -3,6 +3,7 @@ import {
   createPackReader,
   haversineDistance,
   type LngLat,
+  type PackManifest,
   type PackSignatureVerifier,
 } from "@evacup/core";
 import { t } from "../i18n/en";
@@ -257,6 +258,7 @@ export async function loadDownloadedAssemblyPoints(
   downloads: Pick<AreaDownloads, "list" | "packSource">,
   verifySignature: PackSignatureVerifier,
   boundsByAreaId?: ReadonlyMap<string, Bounds>,
+  verifyHybrid?: (payload: Uint8Array, manifest: PackManifest) => Promise<boolean>,
 ): Promise<DownloadedAreaLocationInfo[]> {
   const entries = await downloads.list();
   const out: DownloadedAreaLocationInfo[] = [];
@@ -265,7 +267,7 @@ export async function loadDownloadedAssemblyPoints(
     const source = downloads.packSource(entry.areaId);
     if (!source) continue;
     try {
-      const reader = createPackReader(source, { verifySignature, allowUnsigned: false });
+      const reader = createPackReader(source, { verifySignature, verifyHybrid, allowUnsigned: false });
       const manifest = await reader.readManifest();
       // Same official-point rule as the map and routing: a point deep inside the tsunami hazard
       // is not auto-added, so it must not count as a nearby assembly area here either.
