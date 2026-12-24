@@ -40,6 +40,13 @@ class PackUrlsTest {
     private val entry = AreasIndexParser.parse(catalog).areas.single()
 
     @Test
+    fun preliminaryDownloadsNeverRewriteTheManifest() {
+        assertTrue(PackUrls.isPreliminaryPackFile("zones.json"))
+        assertTrue(!PackUrls.isPreliminaryPackFile("manifest.json"))
+        assertTrue(!PackUrls.isPreliminaryPackFile(""))
+    }
+
+    @Test
     fun parsesPublishedCatalogAndResolvesManifest() {
         val file = File("../../web/public/packs/index.json")
         assertTrue(file.isFile, "Published catalog missing at ${file.canonicalPath}")

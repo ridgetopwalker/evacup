@@ -14,6 +14,12 @@ public enum OfficialPointHazard {
         public let placement: Placement
         public let insideHazard: Bool
         public let boundaryDistanceM: Double?
+
+        public init(placement: Placement, insideHazard: Bool, boundaryDistanceM: Double?) {
+            self.placement = placement
+            self.insideHazard = insideHazard
+            self.boundaryDistanceM = boundaryDistanceM
+        }
     }
 
     fileprivate struct Part: Sendable {

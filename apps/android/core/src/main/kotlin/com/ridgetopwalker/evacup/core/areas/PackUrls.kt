@@ -9,6 +9,10 @@ object PackUrls {
 
     fun catalog(base: String): String = base.trimEnd('/') + "/index.json"
 
+    /** Preliminary downloads must never rewrite the staged manifest. */
+    fun isPreliminaryPackFile(path: String): Boolean =
+        path != "manifest.json" && path.isNotBlank()
+
     fun packBase(base: String, entry: AreaIndexEntry): String {
         val dir = entry.dir?.takeUnless { it.isBlank() } ?: entry.areaId
         require("://" !in dir) { "Absolute pack directory" }

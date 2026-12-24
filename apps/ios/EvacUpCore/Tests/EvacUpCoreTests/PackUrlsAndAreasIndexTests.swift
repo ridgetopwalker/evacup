@@ -68,6 +68,12 @@ final class PackUrlsAndAreasIndexTests: XCTestCase {
         XCTAssertFalse(url.absoluteString.contains("%2520"))
     }
 
+    func testPreliminaryDownloadsNeverRewriteTheManifest() {
+        XCTAssertTrue(PackUrls.isPreliminaryPackFile("zones.json"))
+        XCTAssertFalse(PackUrls.isPreliminaryPackFile("manifest.json"))
+        XCTAssertFalse(PackUrls.isPreliminaryPackFile(""))
+    }
+
     func testUnsafeFilePaths() {
         for path in ["../secret", "a\\b", "/abs", "", ".", "..", "a/./b", "a/../b",
                      "a//b", "a/", "https://evil.example/x"] {

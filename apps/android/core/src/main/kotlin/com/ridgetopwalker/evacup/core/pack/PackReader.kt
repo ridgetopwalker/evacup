@@ -13,7 +13,9 @@ import com.ridgetopwalker.evacup.core.PackDatasetSource
 import com.ridgetopwalker.evacup.core.PackFile
 import com.ridgetopwalker.evacup.core.PackFileError
 import com.ridgetopwalker.evacup.core.PackLicenseMetadata
+import com.ridgetopwalker.evacup.core.PackBuildProvenance
 import com.ridgetopwalker.evacup.core.PackManifest
+import com.ridgetopwalker.evacup.core.PackMultiSignature
 import com.ridgetopwalker.evacup.core.PackSignature
 import com.ridgetopwalker.evacup.core.PackSourceInput
 import com.ridgetopwalker.evacup.core.PackVerificationResult
@@ -43,12 +45,18 @@ interface PackSource {
 }
 
 /**
- * Persists the newest verified build timestamp per packId so an attacker or
- * broken cache cannot roll the device back to an older, superseded pack.
+ * Persists the newest verified build timestamp and schemaVersion 3 sequence per
+ * packId so an attacker or broken cache cannot roll the device back to an older,
+ * superseded pack. Sequence reads and writes are required: a silent no-op would
+ * let a v3 pack be replaced by a later legacy download.
  */
 interface RollbackStore {
     fun getMinimumBuiltAt(packId: String): String?
     fun setMinimumBuiltAt(packId: String, builtAt: String)
+    fun getMinimumSequence(packId: String): Long?
+    fun setMinimumSequence(packId: String, sequence: Long)
+    /** Compare and advance builtAt and sequence together. Failure leaves both floors unchanged. */
+    fun acceptFloors(packId: String, builtAt: String, sequence: Long?): Boolean
 }
 
 /** Functional interface for verifying a manifest's Ed25519 signature. */
@@ -60,19 +68,37 @@ class PackSignatureError(val reason: String) : Exception(
     if (reason == "unsigned") "Pack manifest is unsigned" else "Pack manifest signature is invalid"
 )
 
+fun interface HybridPackVerifier {
+    fun verify(payload: ByteArray, manifest: PackManifest): Boolean
+}
+
 data class PackReaderOptions(
     val minimumBuiltAt: String? = null,
+    val minimumSequence: Long? = null,
+    val now: String? = null,
     val verifySignature: PackSignatureVerifier? = null,
+    val verifyHybrid: HybridPackVerifier? = null,
     val allowUnsigned: Boolean = false,
     val rollbackStore: RollbackStore? = null,
+    /**
+     * Staging verification reads the live floors so a downgrade is rejected, but
+     * must not write them. Floors advance only after signature, hash, expiry,
+     * publisher authorization, revocation, geographic scope, and trust-cache
+     * checks all pass.
+     */
+    val commitRollbackFloors: Boolean = true,
 )
 
 /**
  * Signed offline pack loader and cryptographic verifier.
  *
  * Trust chain (fail-closed at every step):
- * 1. Bundled Ed25519 public key (trusted-pack-keys.json) verifies manifest.json's signature.
- * 2. Rollback floor (minimumBuiltAt + RollbackStore) blocks downgrade attacks.
+ * 1. Legacy v1/v2 manifests verify with the bundled Ed25519 public key.
+ *    SchemaVersion 3 requires the publisher hybrid verifier (Ed25519 + ML-DSA-65
+ *    for every algorithm listed on the signing key). An Ed25519-only verifier
+ *    rejects schemaVersion 3.
+ * 2. Rollback floor (minimumBuiltAt + sequence + RollbackStore) blocks downgrade
+ *    attacks, including a v3-to-legacy replacement after a sequence floor exists.
  * 3. Every data file (zones.json, safe-points.json, graph.json, etc.) is checked
  *    for exact byte length and whole-file SHA-256 hash before parsing JSON.
  */
@@ -105,7 +131,8 @@ object PackCrypto {
      * Field ordering matches @evacup/core/src/pack/index.ts packSignaturePayload().
      */
     fun packSignaturePayload(manifest: PackManifest): ByteArray {
-        val v2 = manifest.schemaVersion == 2
+        val v2 = manifest.schemaVersion >= 2
+        val v3 = manifest.schemaVersion == 3
         fun licPairs(m: PackLicenseMetadata): Array<Pair<String, JsonValue?>> = arrayOf(
             "licenseUrl" to m.licenseUrl?.let { Json.str(it) },
             "offer" to m.offer?.let { Json.str(it) },
@@ -166,16 +193,29 @@ object PackCrypto {
             Json.obj(*pairs.toTypedArray())
         })
 
-        val rootPairs = mutableListOf<Pair<String, JsonValue?>>(
-            "schemaVersion" to Json.num(manifest.schemaVersion),
-            "packId" to Json.str(manifest.packId),
-            "region" to Json.str(manifest.region),
-            "builtAt" to Json.str(manifest.builtAt),
-            "sources" to sourcesJson,
-            "files" to filesJson,
-            "safetyInventory" to if (v2) manifest.safetyInventory?.let { Json.str(it) } else null,
-            "areaNames" to if (v2) manifest.areaNames?.let { Json.str(it) } else null,
+        val rootPairs = mutableListOf<Pair<String, JsonValue?>>()
+        if (v3) {
+            rootPairs.add("_type" to Json.str(manifest.type ?: "evacup-pack-manifest"))
+            rootPairs.add("specVersion" to Json.num(manifest.specVersion ?: 1))
+        }
+        rootPairs.addAll(
+            listOf(
+                "schemaVersion" to Json.num(manifest.schemaVersion),
+                "packId" to Json.str(manifest.packId),
+                "region" to Json.str(manifest.region),
+                "builtAt" to Json.str(manifest.builtAt),
+            ),
         )
+        if (v3) {
+            rootPairs.add("publisherId" to manifest.publisherId?.let { Json.str(it) })
+            rootPairs.add("sequence" to manifest.sequence?.let { Json.num(it) })
+            rootPairs.add("publishedAt" to manifest.publishedAt?.let { Json.str(it) })
+            rootPairs.add("expires" to manifest.expires?.let { Json.str(it) })
+        }
+        rootPairs.add("sources" to sourcesJson)
+        rootPairs.add("files" to filesJson)
+        rootPairs.add("safetyInventory" to if (v2) manifest.safetyInventory?.let { Json.str(it) } else null)
+        rootPairs.add("areaNames" to if (v2) manifest.areaNames?.let { Json.str(it) } else null)
         if (v2) {
             rootPairs.add("packVersion" to manifest.packVersion?.let { Json.str(it) })
             rootPairs.add("bounds" to manifest.bounds?.let { b ->
@@ -198,12 +238,28 @@ object PackCrypto {
                 })
             })
         }
-        rootPairs.add(
-            "signature" to Json.obj(
-                "algorithm" to Json.str(manifest.signature.algorithm),
-                "keyId" to Json.str(manifest.signature.keyId),
+        if (v3) {
+            rootPairs.add("buildProvenance" to manifest.buildProvenance?.let { provenance ->
+                Json.obj(
+                    "builderVersion" to Json.str(provenance.builderVersion),
+                    "reproducible" to Json.bool(provenance.reproducible),
+                    "transparencyLogIndex" to provenance.transparencyLogIndex?.let { Json.num(it) },
+                )
+            })
+            rootPairs.add("signatures" to Json.arr((manifest.signatures ?: emptyList()).map { signature ->
+                Json.obj(
+                    "alg" to Json.str(signature.alg),
+                    "keyId" to Json.str(signature.keyId),
+                )
+            }))
+        } else {
+            rootPairs.add(
+                "signature" to Json.obj(
+                    "algorithm" to Json.str(manifest.signature.algorithm),
+                    "keyId" to Json.str(manifest.signature.keyId),
+                )
             )
-        )
+        }
         return Json.stringify(Json.obj(*rootPairs.toTypedArray())).toByteArray(Charsets.UTF_8)
     }
 
@@ -335,7 +391,9 @@ class PackReader(
             ?: throw IllegalArgumentException("Invalid pack manifest")
         val schemaVersion = (root["schemaVersion"] as? JsonValue.Num)?.asInt
             ?: throw IllegalArgumentException("Invalid pack manifest")
-        if (schemaVersion != 1 && schemaVersion != 2) throw IllegalArgumentException("Unsupported schemaVersion")
+        if (schemaVersion != 1 && schemaVersion != 2 && schemaVersion != 3) {
+            throw IllegalArgumentException("Unsupported schemaVersion")
+        }
         val packId = root.str("packId")?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("Missing packId")
         val region = root.str("region")?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("Missing region")
         val builtAt = root.str("builtAt")?.takeIf { Validation.isTimestamp(it) }
@@ -393,12 +451,57 @@ class PackReader(
         }
         if (files.map { it.path }.toSet().size != files.size) throw IllegalArgumentException("Duplicate pack file paths")
 
-        val sigObj = root.obj("signature") ?: throw IllegalArgumentException("Missing signature")
-        val sigAlg = sigObj.str("algorithm")
-        val sigKey = sigObj.str("keyId")
-        val sigVal = sigObj.str("value")
+        val signatures = root.arr("signatures")?.items?.map { item ->
+            val s = item as? JsonValue.Obj ?: throw IllegalArgumentException("Invalid signatures entry")
+            val alg = s.str("alg")
+            val keyId = s.str("keyId")
+            val value = s.str("value")
+            if ((alg != "Ed25519" && alg != "ML-DSA-65") || keyId.isNullOrBlank() || value == null) {
+                throw IllegalArgumentException("Invalid pack signature metadata")
+            }
+            PackMultiSignature(alg, keyId, value)
+        }
+        val sigObj = root.obj("signature")
+        val synthesized = signatures?.firstOrNull { it.alg == "Ed25519" }?.let {
+            PackSignature("Ed25519", it.keyId, it.value)
+        }
+        val sigAlg = sigObj?.str("algorithm") ?: synthesized?.algorithm
+        val sigKey = sigObj?.str("keyId") ?: synthesized?.keyId
+        val sigVal = sigObj?.str("value") ?: synthesized?.value
+        if (schemaVersion == 3) {
+            if (signatures.isNullOrEmpty()) throw IllegalArgumentException("Missing signatures")
+        } else if (sigAlg != "Ed25519" || sigKey.isNullOrBlank() || sigVal == null) {
+            throw IllegalArgumentException("Invalid pack signature metadata")
+        }
         if (sigAlg != "Ed25519" || sigKey.isNullOrBlank() || sigVal == null) {
             throw IllegalArgumentException("Invalid pack signature metadata")
+        }
+        val publisherId = root.str("publisherId")
+        val sequence = (root["sequence"] as? JsonValue.Num)?.asLong
+        val publishedAt = root.str("publishedAt")
+        val expires = root.str("expires")
+        val provenanceObj = root.obj("buildProvenance")
+        val buildProvenance = provenanceObj?.let {
+            PackBuildProvenance(
+                builderVersion = it.str("builderVersion") ?: throw IllegalArgumentException("Invalid buildProvenance"),
+                reproducible = it.bool("reproducible") ?: throw IllegalArgumentException("Invalid buildProvenance"),
+                transparencyLogIndex = (it["transparencyLogIndex"] as? JsonValue.Num)?.asLong,
+            )
+        }
+        val type = root.str("_type")
+        val specVersion = (root["specVersion"] as? JsonValue.Num)?.asInt
+        if (schemaVersion == 3) {
+            if (type != "evacup-pack-manifest" || specVersion != 1
+                || publisherId.isNullOrBlank() || sequence == null || sequence < 1L || sequence > 9007199254740991L
+                || publishedAt == null || !Validation.isTimestamp(publishedAt)
+                || expires == null || !Validation.isTimestamp(expires)
+                || buildProvenance == null
+                || signatures == null || signatures.isEmpty()
+                || signatures.map { it.alg + "\u0000" + it.keyId }.toSet().size != signatures.size
+                || buildProvenance.builderVersion.isBlank()
+            ) {
+                throw IllegalArgumentException("Invalid schemaVersion 3 manifest")
+            }
         }
 
         val boundsArr = root.arr("bounds")
@@ -443,6 +546,14 @@ class PackReader(
             distribution = root.str("distribution"),
             license = root.str("license"),
             attribution = attribution,
+            publisherId = publisherId,
+            sequence = sequence,
+            publishedAt = publishedAt,
+            expires = expires,
+            buildProvenance = buildProvenance,
+            signatures = signatures,
+            type = type,
+            specVersion = specVersion,
         )
     }
 
@@ -453,10 +564,19 @@ class PackReader(
             val minMs = Validation.parseTimestampMillis(minStatic) ?: throw IllegalArgumentException("Invalid minimumBuiltAt")
             if (builtMs < minMs) return true
         }
-        val persisted = options.rollbackStore?.getMinimumBuiltAt(manifest.packId) ?: return false
-        val persistedMs = Validation.parseTimestampMillis(persisted)
-            ?: throw IllegalArgumentException("Invalid persisted pack build timestamp")
-        return builtMs < persistedMs
+        val persisted = options.rollbackStore?.getMinimumBuiltAt(manifest.packId)
+        if (persisted != null) {
+            val persistedMs = Validation.parseTimestampMillis(persisted)
+                ?: throw IllegalArgumentException("Invalid persisted pack build timestamp")
+            if (builtMs < persistedMs) return true
+        }
+        // A configured or stored v3 sequence floor rejects v1/v2 replacements
+        // regardless of build time. Ignore any unsigned sequence on legacy manifests.
+        val sequence = if (manifest.schemaVersion == 3) manifest.sequence else null
+        if (options.minimumSequence != null && (sequence == null || sequence < options.minimumSequence)) return true
+        val persistedSequence = options.rollbackStore?.getMinimumSequence(manifest.packId)
+        if (persistedSequence != null && (sequence == null || sequence < persistedSequence)) return true
+        return false
     }
 
     private fun verifyBytes(file: PackFile, bytes: ByteArray): String? {
@@ -473,8 +593,14 @@ class PackReader(
         if (tooOld(manifest)) throw IllegalStateException("Pack build timestamp is older than rollback floor")
 
         val verifier = options.verifySignature
-        if (verifier != null) {
-            if (manifest.signature.value.isEmpty()) {
+        val hybrid = options.verifyHybrid
+        if (verifier != null || hybrid != null) {
+            val unsigned = if (manifest.schemaVersion == 3) {
+                manifest.signatures.isNullOrEmpty() || manifest.signatures!!.none { it.value.isNotEmpty() }
+            } else {
+                manifest.signature.value.isEmpty()
+            }
+            if (unsigned) {
                 if (!options.allowUnsigned) {
                     val err = PackSignatureError("unsigned")
                     signatureFailure = err
@@ -482,7 +608,13 @@ class PackReader(
                 }
             } else {
                 val ok = try {
-                    verifier.verify(PackCrypto.packSignaturePayload(manifest), manifest.signature)
+                    val payload = PackCrypto.packSignaturePayload(manifest)
+                    if (manifest.schemaVersion == 3) {
+                        // An Ed25519-only verifier cannot tell whether the key also requires ML-DSA-65.
+                        hybrid?.verify(payload, manifest) == true
+                    } else {
+                        verifier?.verify(payload, manifest.signature) == true
+                    }
                 } catch (_: Exception) {
                     false
                 }
@@ -495,12 +627,19 @@ class PackReader(
         }
 
         // Persist the new rollback floor ONLY after signature AND every listed file hash pass.
+        // Staging sets commitRollbackFloors=false so a later authorization failure cannot
+        // raise the floor and lock out the last-known-good pack.
         if (options.rollbackStore != null) {
             val verification = verifyFilesAgainst(manifest)
             if (!verification.ok) {
                 throw IllegalStateException("Pack file verification failed: " + verification.errors.first().path)
             }
-            options.rollbackStore.setMinimumBuiltAt(manifest.packId, manifest.builtAt)
+            if (options.commitRollbackFloors) {
+                val sequence = if (manifest.schemaVersion == 3) manifest.sequence else null
+                if (!options.rollbackStore.acceptFloors(manifest.packId, manifest.builtAt, sequence)) {
+                    throw IllegalStateException("Pack build timestamp is older than rollback floor")
+                }
+            }
         }
 
         cachedManifest = manifest
@@ -527,6 +666,16 @@ class PackReader(
 
     fun verifyAllFiles(): PackVerificationResult = verifyFilesAgainst(loadManifest())
 
+    /** Expired schemaVersion 3 packs stay usable offline and report `stale`. */
+    fun readFreshness(): String {
+        val manifest = loadManifest()
+        if (manifest.schemaVersion != 3 || manifest.expires == null) return "fresh"
+        val expires = Validation.parseTimestampMillis(manifest.expires) ?: return "stale"
+        val now = Validation.parseTimestampMillis(options.now ?: java.time.Instant.now().toString())
+            ?: return "stale"
+        return if (expires < now) "stale" else "fresh"
+    }
+
     private fun loadVerifiedJson(path: String): Pair<PackManifest, JsonValue> {
         val manifest = loadManifest()
         val entry = manifest.files.firstOrNull { it.path == path }
@@ -535,6 +684,13 @@ class PackReader(
         val reason = verifyBytes(entry, bytes)
         if (reason != null) throw IllegalStateException("Pack file integrity check failed (" + reason + "): " + path)
         return manifest to Json.parse(decodeStrictUtf8(bytes))
+    }
+
+    /** Optional flood-zones.json. Absent files return null. */
+    fun loadFloodZones(): ZoneSet? {
+        val manifest = loadManifest()
+        if (manifest.files.none { it.path == "flood-zones.json" }) return null
+        return loadZones("flood-zones.json")
     }
 
     fun loadZones(path: String = "zones.json"): ZoneSet {
@@ -569,7 +725,7 @@ class PackReader(
     fun loadSafePoints(): List<SafePoint> {
         val (manifest, json) = loadVerifiedJson("safe-points.json")
         val sourceIds = manifest.sources.map { it.id }.toSet()
-        val arr = if (manifest.schemaVersion == 2 && json is JsonValue.Obj) {
+        val arr = if (manifest.schemaVersion >= 2 && json is JsonValue.Obj) {
             json.arr("safePoints")
         } else {
             json as? JsonValue.Arr

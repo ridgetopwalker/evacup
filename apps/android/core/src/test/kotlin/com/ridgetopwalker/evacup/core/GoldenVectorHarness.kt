@@ -631,6 +631,8 @@ object GoldenVectorHarness {
         for (file in files) {
             val parsed = Json.parse(file.readText(Charsets.UTF_8)) as JsonValue.Obj
             val area = parsed.str("area")!!
+            // Trust and pack-manifest-v3 vectors are replayed by TrustVectorsTest.
+            if (area == "trust" || area == "pack-manifest-v3") continue
             areas.add(area)
             val cases = parsed.arr("cases")!!.items
             for (c in cases) {
@@ -730,9 +732,21 @@ object GoldenVectorHarness {
             ).toByteArray(Charsets.UTF_8)
 
             val floor = HashMap<String, String>()
+            val sequences = HashMap<String, Long>()
             val rollbackStore = object : RollbackStore {
                 override fun getMinimumBuiltAt(packId: String): String? = floor[packId]
                 override fun setMinimumBuiltAt(packId: String, builtAt: String) { floor[packId] = builtAt }
+                override fun getMinimumSequence(packId: String): Long? = sequences[packId]
+                override fun setMinimumSequence(packId: String, sequence: Long) { sequences[packId] = sequence }
+                override fun acceptFloors(packId: String, builtAt: String, sequence: Long?): Boolean {
+                    val existingBuilt = floor[packId]
+                    if (existingBuilt != null && builtAt < existingBuilt) return false
+                    val existingSeq = sequences[packId]
+                    if (existingSeq != null && (sequence == null || sequence < existingSeq)) return false
+                    floor[packId] = builtAt
+                    if (sequence != null) sequences[packId] = sequence
+                    return true
+                }
             }
             val src = object : PackSource {
                 override fun getBytes(path: String): ByteArray = when (path) {
