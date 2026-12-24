@@ -5,6 +5,11 @@ import {
   type PackSignatureVerifier,
   type PackSource,
 } from "@evacup/core";
+import {
+  acceptPackRollbackFloor,
+  readPackRollbackFloor,
+  type PackRollbackFloor,
+} from "./packRollback";
 import { packSizeBytesFromManifest } from "../adapter/packAssets";
 import type { KeyValueStore } from "../adapter/storage";
 import { AREA_STORAGE_KEY } from "../area/areaState";
@@ -102,6 +107,15 @@ export interface AreaDownloadsDeps {
   baseUrl: string;
   expectedOrigin?: string;
   verifySignature: PackSignatureVerifier;
+  /** Schema v3 hybrid verifier. Required before a v3 pack can be accepted. */
+  verifyHybrid?: (payload: Uint8Array, manifest: PackManifest) => Promise<boolean>;
+  /**
+   * Directory authorization for schemaVersion 3. Legacy v1/v2 packs, including
+   * the current Long Beach pack, keep the Ed25519 path and do not call this.
+   */
+  authorizeV3?: (manifest: PackManifest, files: PackSource) => Promise<void>;
+  /** Clock used for schemaVersion 3 expiry checks. Defaults to the current time. */
+  now?: string;
   activeAreaId: () => string | undefined;
   onActiveRemoved: () => void;
 }
@@ -260,6 +274,133 @@ function assertNotRollback(nextBuiltAt: string, existingBuiltAt: string | undefi
   if (!Number.isFinite(existingMs) || nextMs < existingMs) {
     throw new AreaDownloadError("rollback");
   }
+}
+
+function laterTimestamp(a: string | undefined, b: string | undefined): string | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Date.parse(a) >= Date.parse(b) ? a : b;
+}
+
+function higherSequence(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Math.max(a, b);
+}
+
+function assertNotSequenceRollback(
+  schemaVersion: number,
+  nextSequence: number | undefined,
+  existingSequence: number | undefined,
+): void {
+  // Once a pack has a v3 sequence floor, a missing sequence is a downgrade.
+  if (existingSequence !== undefined) {
+    if (
+      schemaVersion !== 3 ||
+      nextSequence === undefined ||
+      !Number.isSafeInteger(nextSequence) ||
+      nextSequence < existingSequence
+    ) {
+      throw new AreaDownloadError("rollback");
+    }
+    return;
+  }
+  if (schemaVersion === 3 && (nextSequence === undefined || !Number.isSafeInteger(nextSequence) || nextSequence < 1)) {
+    throw new AreaDownloadError("rollback");
+  }
+}
+
+function areaFloorIds(
+  manifestPackId: string,
+  area: Pick<DownloadableArea, "areaId" | "lineage">,
+): string[] {
+  const ids = new Set<string>([manifestPackId, area.areaId]);
+  if (typeof area.lineage === "string" && area.lineage.length > 0) ids.add(area.lineage);
+  return [...ids];
+}
+
+function sequenceFloorForArea(
+  entries: readonly StoredDownloadedArea[],
+  ids: readonly string[],
+): number | undefined {
+  let floor: number | undefined;
+  for (const entry of entries) {
+    if (entry.sequence === undefined) continue;
+    if (!ids.includes(entry.packId) && !ids.includes(entry.areaId)) continue;
+    floor = floor === undefined ? entry.sequence : Math.max(floor, entry.sequence);
+  }
+  return floor;
+}
+
+function readDurableFloor(store: AreaDownloadsDeps["store"], packId: string): PackRollbackFloor | undefined {
+  try {
+    return readPackRollbackFloor(store, packId);
+  } catch (err) {
+    throw new AreaDownloadError("storage", { cause: err });
+  }
+}
+
+function durableFloorsForIds(
+  store: AreaDownloadsDeps["store"],
+  ids: readonly string[],
+): { builtAt?: string; sequence?: number } {
+  let builtAt: string | undefined;
+  let sequence: number | undefined;
+  for (const id of ids) {
+    const durable = readDurableFloor(store, id);
+    builtAt = laterTimestamp(builtAt, durable?.builtAt);
+    sequence = higherSequence(sequence, durable?.sequence);
+  }
+  return { builtAt, sequence };
+}
+
+function assertIncomingPackFloors(
+  store: AreaDownloadsDeps["store"],
+  entries: readonly StoredDownloadedArea[],
+  manifest: PackManifest,
+  existingBuiltAt: string | undefined,
+  area: Pick<DownloadableArea, "areaId" | "lineage">,
+): void {
+  // A v3 area may later be offered under a legacy lineage packId. Floors have
+  // to follow every identifier for that area, not only the incoming manifest ID.
+  const ids = areaFloorIds(manifest.packId, area);
+  const durable = durableFloorsForIds(store, ids);
+  assertNotRollback(manifest.builtAt, laterTimestamp(existingBuiltAt, durable.builtAt));
+  assertNotSequenceRollback(
+    manifest.schemaVersion,
+    manifest.schemaVersion === 3 ? manifest.sequence : undefined,
+    higherSequence(sequenceFloorForArea(entries, ids), durable.sequence),
+  );
+}
+
+function persistAcceptedPackFloor(
+  store: AreaDownloadsDeps["store"],
+  manifest: PackManifest,
+  area: Pick<DownloadableArea, "areaId" | "lineage">,
+): void {
+  const schemaVersion = manifest.schemaVersion;
+  if (schemaVersion !== 1 && schemaVersion !== 2 && schemaVersion !== 3) {
+    throw new AreaDownloadError("verification");
+  }
+  const floor: PackRollbackFloor = {
+    builtAt: manifest.builtAt,
+    schemaVersion,
+    // Sequence is a signed v3 field. Legacy manifests never raise a sequence floor.
+    ...(schemaVersion === 3 && manifest.sequence !== undefined ? { sequence: manifest.sequence } : {}),
+  };
+  try {
+    for (const id of areaFloorIds(manifest.packId, area)) {
+      acceptPackRollbackFloor(store, id, floor);
+    }
+  } catch (err) {
+    if (err instanceof AreaDownloadError) throw err;
+    throw new AreaDownloadError("rollback", { cause: err });
+  }
+}
+
+function incomingV3IsExpired(manifest: PackManifest, now: string | undefined): boolean {
+  if (manifest.schemaVersion !== 3 || !manifest.expires) return false;
+  return Date.parse(manifest.expires) < Date.parse(now ?? new Date().toISOString());
 }
 
 function manifestMemorySource(manifestBytes: Uint8Array): PackSource {
@@ -610,7 +751,9 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
   ): Promise<PackManifest> {
     const reader = createPackReader(manifestMemorySource(manifestBytes), {
       verifySignature: deps.verifySignature,
+      verifyHybrid: deps.verifyHybrid,
       allowUnsigned: false,
+      ...(deps.now ? { now: deps.now } : {}),
     });
     let manifest: PackManifest;
     try {
@@ -625,6 +768,14 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
     }
     if (!matchesExpectedPackId(manifest.packId, area) || hasDuplicateManifestPaths(manifest)) {
       throw new AreaDownloadError("verification");
+    }
+    if (manifest.schemaVersion === 3) {
+      if (!deps.verifyHybrid || !deps.authorizeV3) throw new AreaDownloadError("verification");
+      // Fresh downloads refuse an expired v3 pack. An already-installed expired
+      // pack stays usable offline and reports stale to the caller.
+      if (incomingV3IsExpired(manifest, deps.now)) {
+        throw new AreaDownloadError("verification");
+      }
     }
     return manifest;
   }
@@ -786,7 +937,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
           // Fast-fail rollback check before downloading payload files.
           const initialEntries = readStoredDownloadRegistry(deps.store);
           const initialExisting = initialEntries.find((entry) => entry.areaId === area.areaId);
-          assertNotRollback(manifest.builtAt, initialExisting?.builtAt);
+          assertIncomingPackFloors(deps.store, initialEntries, manifest, initialExisting?.builtAt, area);
 
           const stagingName = areaStagingCacheName(area.areaId, randomHexToken());
           const stagedUrls: string[] = [];
@@ -887,7 +1038,9 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
               });
               const stagingReader = createPackReader(stagingSource, {
                 verifySignature: deps.verifySignature,
+                verifyHybrid: deps.verifyHybrid,
                 allowUnsigned: false,
+                ...(deps.now ? { now: deps.now } : {}),
               });
               let verifiedManifest: PackManifest;
               try {
@@ -910,6 +1063,18 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
               const verification = await stagingReader.verifyFiles(verifiedManifest);
               if (!verification.ok) {
                 throw new AreaDownloadError("verification");
+              }
+              if (verifiedManifest.schemaVersion === 3) {
+                if (!deps.authorizeV3) throw new AreaDownloadError("verification");
+                const freshness = await stagingReader.readFreshness();
+                if (freshness === "stale" || incomingV3IsExpired(verifiedManifest, deps.now)) {
+                  throw new AreaDownloadError("verification");
+                }
+                try {
+                  await deps.authorizeV3(verifiedManifest, stagingSource);
+                } catch (err) {
+                  throw new AreaDownloadError("verification", { cause: err });
+                }
               }
 
               throwIfAborted(effectiveSignal);
@@ -946,7 +1111,13 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
                     const freshExisting = freshEntries.find(
                       (item) => item.areaId === area.areaId,
                     );
-                    assertNotRollback(verifiedManifest.builtAt, freshExisting?.builtAt);
+                    assertIncomingPackFloors(
+                      deps.store,
+                      freshEntries,
+                      verifiedManifest,
+                      freshExisting?.builtAt,
+                      area,
+                    );
 
                     committedEntry = {
                       areaId: area.areaId,
@@ -956,6 +1127,9 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
                       bytes: totalBytes,
                       files: verifiedManifest.files.length + extraFilesCount,
                       cacheName: liveName,
+                      ...(verifiedManifest.schemaVersion === 3 && verifiedManifest.sequence !== undefined
+                        ? { sequence: verifiedManifest.sequence }
+                        : {}),
                     };
 
                     const updatedEntries = [
@@ -963,6 +1137,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
                       committedEntry,
                     ];
                     try {
+                      persistAcceptedPackFloor(deps.store, verifiedManifest, area);
                       writeStoredDownloadRegistry(deps.store, updatedEntries);
                     } catch (err) {
                       throw toStorageError(err);

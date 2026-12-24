@@ -2,7 +2,9 @@ import {
   createEd25519Verifier,
   loadTrustedPackKeys,
   type DisclaimerSet,
+  type PackManifest,
   type PackSignatureVerifier,
+  type PackSource,
   type ZoneSemantics,
 } from "@evacup/core";
 import {
@@ -23,6 +25,13 @@ import { AREA_V2_STORAGE_KEY, clearStoredAreaChoiceV2, readOrMigrateAreaChoice }
 import { loadDownloadedAssemblyPoints } from "./area/farFromBanner";
 import type { Bounds } from "./nav/navNotices";
 import { createAreaDownloads, type AreaDownloads } from "./offline/areaDownloads";
+import {
+  authorizeDownloadedV3Refreshing,
+  createTrustSessionCache,
+  PRODUCTION_ROOT_PIN,
+  verifyHybridOnline,
+  verifyHybridWithTrustFallback,
+} from "./offline/trustSession";
 import { endNavSession } from "./tabs/navSession";
 
 export interface BootstrapAppDeps {
@@ -33,6 +42,8 @@ export interface BootstrapAppDeps {
   baseUrl?: string;
   expectedOrigin?: string;
   verifySignature?: PackSignatureVerifier;
+  /** Independently configured SHA-256 of root/1.json. Production uses PRODUCTION_ROOT_PIN. */
+  rootPin?: string;
   env?: Record<string, string | undefined>;
   alerts?: AlertFixtureTexts;
   fetchCatalog?: () => Promise<PackCatalog>;
@@ -70,6 +81,25 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
     const verifySignature =
       deps?.verifySignature ?? createEd25519Verifier(await loadTrustedPackKeys());
 
+    // Trust metadata is loaded only when a schemaVersion 3 pack is downloaded or opened.
+    // Legacy v1/v2 packs, including Long Beach, keep the existing same-origin path
+    // and do not fetch trust files during boot.
+    const trustSession = createTrustSessionCache({
+      fetch: fetchImpl,
+      baseUrl,
+      store,
+      rootPin: deps?.rootPin ?? PRODUCTION_ROOT_PIN,
+      ...(deps?.expectedOrigin ? { expectedOrigin: deps.expectedOrigin } : {}),
+    });
+    // Downloads stay online and must not accept a pack from stale persisted keys.
+    const verifyHybridDownload = (payload: Uint8Array, manifest: PackManifest) =>
+      verifyHybridOnline(store, trustSession, payload, manifest);
+    // Opening an already-installed pack may use the last verified keys offline.
+    const verifyHybrid = (payload: Uint8Array, manifest: PackManifest) =>
+      verifyHybridWithTrustFallback(store, trustSession, payload, manifest);
+    const authorizeV3 = (manifest: PackManifest, files: PackSource) =>
+      authorizeDownloadedV3Refreshing(trustSession, store, manifest, files);
+
     if (cachesImpl) {
       areaDownloads = createAreaDownloads({
         fetch: fetchImpl,
@@ -78,6 +108,8 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
         baseUrl,
         ...(deps?.expectedOrigin ? { expectedOrigin: deps.expectedOrigin } : {}),
         verifySignature,
+        verifyHybrid: verifyHybridDownload,
+        authorizeV3,
         activeAreaId: () => resolveActiveAreaId(),
         onActiveRemoved: () => {
           clearStoredAreaChoiceV2(storage);
@@ -151,6 +183,7 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
             catalog,
             alerts,
             verifySignature,
+            verifyHybrid,
             fetch: fetchImpl,
             baseUrl,
             store,
@@ -178,6 +211,7 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
           catalog,
           alerts,
           verifySignature,
+          verifyHybrid,
           fetch: fetchImpl,
           baseUrl,
           store,
@@ -195,6 +229,7 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
             dir: `packs/${first.areaId}/`,
             downloads: areaDownloads,
             verifySignature,
+            verifyHybrid,
             alerts,
             baseUrl,
             store,
@@ -216,6 +251,7 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
           dir: `packs/${first.areaId}/`,
           downloads: areaDownloads,
           verifySignature,
+          verifyHybrid,
           alerts,
           baseUrl,
           store,
@@ -237,6 +273,7 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
                 dir: entry.dir,
                 downloads: areaDownloads,
                 verifySignature,
+                verifyHybrid,
                 alerts,
                 baseUrl,
                 store,
@@ -251,6 +288,7 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
                 catalog,
                 alerts,
                 verifySignature,
+                verifyHybrid,
                 fetch: fetchImpl,
                 baseUrl,
                 store,
@@ -284,9 +322,9 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
       ...(areaDownloads
         ? {
             getDownloadedAssemblyPoints: () =>
-              loadDownloadedAssemblyPoints(areaDownloads!, verifySignature, boundsByAreaId),
+              loadDownloadedAssemblyPoints(areaDownloads!, verifySignature, boundsByAreaId, verifyHybrid),
             getDownloadedAreaCredits: () =>
-              loadDownloadedAreasCredits(areaDownloads!, verifySignature, metaByAreaId),
+              loadDownloadedAreasCredits(areaDownloads!, verifySignature, metaByAreaId, verifyHybrid),
           }
         : {}),
     });
