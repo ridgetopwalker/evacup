@@ -1,0 +1,29 @@
+{
+  "name": "@evacup/mirror",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "evacup-mirror": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "vitest run",
+    "typecheck": "tsc -p . --noEmit"
+  },
+  "dependencies": {
+    "@evacup/core": "0.0.0",
+    "@evacup/trust": "0.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11"
+  }
+}

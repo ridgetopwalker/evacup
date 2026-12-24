@@ -13,7 +13,7 @@ import type { BBox } from "./types.js";
 import { isBounds, isNonemptyString, isRecord } from "./validation.js";
 
 /** Route-safe pack identifier pattern shared by the registry, pack builder, and Worker. */
-export const PACK_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
+export const PACK_ID_PATTERN = /^(?!.*\.\.)(?!.*\.$)[a-z0-9][a-z0-9._-]*$/;
 
 /**
  * One region's alert and pack identity. Shape-compatible with the Worker's

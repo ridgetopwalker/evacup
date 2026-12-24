@@ -43,7 +43,7 @@ The builder clips polygons, points, and lines to the bbox, including routing seg
 
 | Output | Contents |
 | --- | --- |
-| `manifest.json` | Schema v2, pack identity, build time, bounds, distribution, pinned sources, attribution, file class, byte length and SHA-256, safety inventory path, and Ed25519 signature when signed. |
+| `manifest.json` | Schema v3, pack identity, build time, bounds, distribution, pinned sources, attribution, file class, byte length and SHA-256, safety inventory path, and Ed25519 and ML-DSA-65 signatures when signed. |
 | `zones.json`, `safe-points.json`, `graph.json` | Class-S zone polygons, safe points, and directed graph. Each JSON file contains top-level `_license` metadata. V2 wraps safe points in a `safePoints` field. Core's `loadSafePoints()` still returns the array for both pack schemas. |
 | `routes.json`, `wave-arrival.json` | Class-S optional geometry overlays, retained in separate files. |
 | `flood-zones.json`, `waterways.geojson` | Class-S optional flood layers, clipped to the pack bbox and validated by `loadFloodPack()`. The reader also recognizes flood polygons in `zones.json`. |
@@ -128,21 +128,26 @@ ODbL 1.0 Derivative Database notices cover `graph.json`, `basemap.pmtiles` when 
 
 Core exports the browser-compatible `parseAreasIndex` validator for `areas-index.json`. The index has `version: 3` and an `areas` array. Each entry has `areaId` (`^[a-z]{2}-[\da-f]{12}$` matching `state`), `name`, `region`, `state` (`^[A-Z]{2}$`), `bounds`, and `bytes`. The place lists contain `placeId`, `name` and optional `coordinates`. An ID can be pickable in only one area. Counts go under `counts.far`, `counts.bridgeDependent` and `counts.tightTiming`. Entries also carry `zoneSemantics` and `disclaimerSet` validated against core `SOURCE_PROFILES` (unknown states or profiles are rejected), `alerts` (`nwsAreas`, `alertZones` UGCs and grouped `ntwcSegments` patterns), and `lineage` (the previous area ID or `null`).
 
-The builder still emits schema-v2 pack manifests with optional source metadata. Core reads schema-v1 and schema-v2 packs. To verify the prepared Seaside manifest against the pre-change golden hash, set `EVACUP_SEASIDE_GOLDEN_INPUT` to the pinned Seaside input directory when running the tests.
+The builder emits schema-v3 pack manifests. Core also reads schema-v1 and schema-v2 packs on legacy installations. To verify the prepared Seaside manifest against the pre-change golden hash, set `EVACUP_SEASIDE_GOLDEN_INPUT` to the pinned Seaside input directory when running the tests.
 
 ## Sign and verify
 
-The operator manages the Ed25519 private key outside the repository and build inputs. Give the signer the path to an unencrypted PKCS#8 PEM file. Set `EVACUP_PACK_SIGNING_KEY_FILE` or pass `--key-file` to override it. Give `--key-id` the identifier for the corresponding independently trusted public key.
+Keep both signing keys outside the repository and build inputs. Give the signer the path to an unencrypted PKCS#8 PEM file. Set `EVACUP_PACK_SIGNING_KEY_FILE` or pass `--key-file` to override it. Give `--key-id` the identifier for the corresponding independently trusted public key.
 
 ```sh
 node packages/pack-builder/dist/cli.js build \
   --input /path/to/prepared-seaside --out /path/to/local-pack \
-  --pack-id seaside-or --distribution local --sign --key-id evacup-pack-b77d1125a099
+  --pack-id seaside-or --distribution local --sign --key-id example-hybrid \
+  --key-file /keys/sign.pem --ml-dsa-key-file /keys/ml-dsa.seed --sequence 1
 ```
 
-The builder signs the bytes from core's `packSignaturePayload` and writes the base64 signature in `manifest.json`. Signing leaves every data file as an ordinary readable and copyable file with unchanged bytes. A failed signature bars using the pack for safety decisions. The download and underlying files remain available to read and copy.
+Supply a 32-byte ML-DSA-65 seed or a 4032-byte expanded key as raw bytes, hexadecimal or base64. Seed signing uses native crypto on supported Node 24 releases. Expanded keys and older runtimes use noble. Native signatures can vary between otherwise identical builds.
 
-The device imports trusted public keys with `loadTrustedPackKeys()` and passes the resulting map to `createEd25519Verifier()`. Configure the verifier on `createPackReader()`. To persist rollback protection, pass a `rollbackStore` whose device storage uses `packId` as the key. Implement `acceptBuiltAt()` as an atomic compare and write of the maximum build timestamp, returning false for an older candidate. A signed candidate advances the floor only after every manifest-listed file passes length and SHA-256 verification. A new reader checks the floor before accepting a replacement pack. Unsigned development packs can be read using an explicit opt-in and leave the floor unchanged.
+Signed releases require a positive `--sequence` or a complete v3 `--previous-manifest` from the same pack. Use a trusted local copy. The builder validates its structure and identity and compares file metadata. If no explicit sequence is supplied, the next release uses the previous sequence plus one. Supplied sequences must exceed the previous one.
+
+The builder signs the bytes from core's `packSignaturePayload` and writes both base64 signatures in `manifest.json`. Signing leaves every data file as an ordinary readable and copyable file with unchanged bytes. A failed signature bars using the pack for safety decisions. The download and underlying files remain available to read and copy.
+
+Use `createHybridPackVerifier()` with the authorized publisher keys for v3. The legacy `createEd25519Verifier()` is for v1/v2. A v3 rollback store must read both floors and implement `acceptFloors(packId, builtAt, sequence)` as an atomic comparison and write of both. Reject older values and legacy replacements of a sequenced pack. A signed candidate advances the floors only after every listed file passes length and SHA-256 verification. Unsigned development packs leave the floors unchanged. See the [trust and mirror specification](TRUST-MIRROR-SPEC.md).
 
 ## Prepare real inputs on the laptop
 

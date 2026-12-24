@@ -27,7 +27,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   AREA_NAMES_PATH, classifyTsunamiZoneLocation, checkSafetyInvariants, isTimestamp, PACK_BUDGET_BYTES,
-  PACK_ID_PATTERN, pointInPolygon,
+  PACK_ID_PATTERN, parsePackManifest, pointInPolygon,
 } from "@evacup/core";
 import type {
   BBox, LngLat, PackAttributionSource, PackFile, PackFileClass, PackLicenseMetadata, PackManifest,
@@ -58,8 +58,8 @@ type OutputArtifact = { file: PackOutput; content: Buffer | InputArtifact };
 /**
  * Build settings. Values left out here fall back to sources.json
  * (packId, region, bounds, releaseUrl). `distribution: "local"` marks a pack that
- * must not be published. `previousManifest` only feeds the added/removed/changed
- * file comparison in the report.
+ * must not be published. `previousManifest` supplies the file comparison
+ * and the per-pack sequence floor for schema v3 releases.
  */
 export interface BuildPackOptions {
   inputDir: string;
@@ -70,8 +70,16 @@ export interface BuildPackOptions {
   distribution?: "public" | "local";
   releaseUrl?: string;
   builtAt?: string;
-  signing?: { keyId: string; loadKey: () => KeyObject | Promise<KeyObject> };
-  previousManifest?: Pick<PackManifest, "files">;
+  signing?: {
+    keyId: string;
+    loadKey: () => KeyObject | Promise<KeyObject>;
+    loadMlDsaKey: () => Uint8Array | Promise<Uint8Array>;
+  };
+  publisherId?: string;
+  sequence?: number;
+  publishedAt?: string;
+  expires?: string;
+  previousManifest?: PackManifest;
 }
 
 /** Audit record written to `<out>.audit/build-report.json`; never shipped inside the pack. */
@@ -263,6 +271,8 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   await assertEmptyDirectory(auditDir);
   const builtAt = options.builtAt ?? new Date().toISOString();
   if (!isTimestamp(builtAt)) throw new Error("Invalid builtAt timestamp");
+  if (options.publishedAt !== undefined && !isTimestamp(options.publishedAt)) throw new Error("Invalid publishedAt timestamp");
+  if (options.expires !== undefined && !isTimestamp(options.expires)) throw new Error("Invalid expires timestamp");
   if (options.distribution !== undefined && options.distribution !== "public" && options.distribution !== "local") {
     throw new Error("Expected public or local distribution");
   }
@@ -270,8 +280,20 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
 
   const inputs = await loadInputs(inputDir);
   const packId = requiredText(options.packId ?? inputs.packId, "packId in sources.json or build options");
-  if (!PACK_ID_PATTERN.test(packId)) {
-    throw new Error("Invalid packId: expected route-safe letters, digits, dots, underscores, or hyphens starting with a letter or digit");
+  if (!PACK_ID_PATTERN.test(packId) || packId === "index.json") {
+    throw new Error("Invalid packId: expected a lowercase route-safe identifier without consecutive or trailing dots");
+  }
+  const previous = options.previousManifest === undefined ? undefined : parsePackManifest(options.previousManifest);
+  if (previous === null) throw new Error("Invalid previous manifest");
+  if (previous && previous.packId !== packId) throw new Error("Previous manifest packId does not match the target pack");
+  const previousSequence = previous?.sequence;
+  if (options.signing && options.sequence === undefined && previousSequence === undefined) {
+    throw new Error("Signed packs require an explicit sequence or a previous schemaVersion 3 manifest");
+  }
+  const sequence = options.sequence ?? (previousSequence ?? 0) + 1;
+  if (!Number.isSafeInteger(sequence) || sequence < 1) throw new Error("Pack sequence must be a positive safe integer");
+  if (previousSequence !== undefined && sequence <= previousSequence) {
+    throw new Error("Pack sequence must be greater than the previous manifest sequence");
   }
   const region = requiredText(options.region ?? inputs.region, "region in sources.json or build options");
   const bounds = parseBounds(options.bounds ?? inputs.bounds);
@@ -461,9 +483,26 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   // length (86 base64 characters plus "==" encodes a 64-byte Ed25519 signature),
   // so the manifest size used for the budget matches the signed manifest.
   const attributionPath = "attribution.json";
+  const publishedAt = options.publishedAt ?? builtAt;
+  const expires = options.expires ?? new Date(Date.parse(publishedAt) + 180 * 24 * 60 * 60 * 1000).toISOString();
+  if (options.signing && !options.signing.loadMlDsaKey) {
+    throw new Error("Signed schemaVersion 3 packs require an ML-DSA-65 key");
+  }
+  const hybrid = Boolean(options.signing);
+  const placeholderSignatures = options.signing
+    ? [
+      { alg: "Ed25519" as const, keyId: options.signing.keyId, value: "A".repeat(86) + "==" },
+      ...(hybrid ? [{ alg: "ML-DSA-65" as const, keyId: options.signing.keyId, value: "A".repeat(4412) }] : []),
+    ]
+    : [{ alg: "Ed25519" as const, keyId: "unsigned", value: "" }];
   const manifestBase: PackManifest = {
-    schemaVersion: 2, packId, region, builtAt, packVersion, bounds, distribution,
+    _type: "evacup-pack-manifest", specVersion: 1, schemaVersion: 3, packId, region, builtAt, packVersion, bounds, distribution,
+    publisherId: options.publisherId ?? "ridgetopwalker",
+    sequence,
+    publishedAt, expires,
+    buildProvenance: { builderVersion: "pack-builder", reproducible: false },
     sources: [], files: [], safetyInventory: inventoryPath,
+    signatures: placeholderSignatures,
     signature: { algorithm: "Ed25519", keyId: options.signing?.keyId ?? "unsigned",
       value: options.signing ? "A".repeat(86) + "==" : "" },
   };
@@ -570,7 +609,7 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
       limitBytes: PACK_BUDGET_BYTES, originalBytes: original.size.totalBytes, manifestBytes: final.size.manifestBytes,
       totalBytes: final.size.totalBytes, ok: final.size.totalBytes <= PACK_BUDGET_BYTES,
     },
-    previousBuild: options.previousManifest && compareFiles(options.previousManifest.files, final.manifest.files),
+    previousBuild: previous && compareFiles(previous.files, final.manifest.files),
   };
   // The audit is written before the check result is acted on, so a failed build
   // still leaves a report explaining why.
@@ -593,9 +632,20 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
     const { code, message, featureId, path } = invariants.failures[0];
     throw new Error(code + ": " + message + (featureId || path ? " (" + (featureId ?? path) + ")" : ""));
   }
+  if (!parsePackManifest(final.manifest)) throw new Error("Invalid release manifest");
   // Sign last, after every check has passed; the key is loaded only now.
   const manifest = options.signing
-    ? signManifest(final.manifest, options.signing.keyId, await options.signing.loadKey())
+    ? signManifest(
+      final.manifest, options.signing.keyId, await options.signing.loadKey(),
+      await options.signing.loadMlDsaKey(),
+      {
+        publisherId: options.publisherId ?? "ridgetopwalker",
+        sequence,
+        publishedAt,
+        expires,
+        requireHybrid: true,
+      },
+    )
     : final.manifest;
   await writeDirectory(outDir, async (temporary) => {
     for (const artifact of [...selected, final.credits]) await writeArtifact(temporary, artifact);

@@ -6,32 +6,30 @@
  */
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { isRecord } from "@evacup/core";
+import { isRecord, parsePackManifest } from "@evacup/core";
 import type { PackManifest } from "@evacup/core";
 import { buildPack } from "./build.js";
 import { calibrationUsage, runCalibration } from "./calibration-cli.js";
 import { parseBounds, requiredText } from "./inputs.js";
-import { loadSigningKey } from "./signing.js";
+import { loadMlDsa65SecretKey, loadSigningKey } from "./signing.js";
 
 const usage = [
   "Usage: node packages/pack-builder/dist/cli.js build --input <dir> --out <dir>",
   "       [--region-config <json>] [--pack-id <id>] [--region <name>]",
   "       [--bbox=west,south,east,north] [--distribution public|local] [--release-url <url>]",
-  "       [--previous-manifest <path>] [--sign --key-file <path> --key-id <id>]",
+  "       [--previous-manifest <path>] [--sequence <n>] [--publisher-id <id>] [--expires <timestamp>]",
+  "       [--sign --key-file <path> --key-id <id> --ml-dsa-key-file <path>]",
+  "       Signing requires --sequence or a previous v3 manifest for this pack.",
   calibrationUsage,
 ].join("\n");
 
-/** Reads just the file list (path, SHA-256, size) from an earlier manifest for the change report. */
-async function previousManifest(path: string): Promise<Pick<PackManifest, "files">> {
+async function previousManifest(path: string): Promise<PackManifest> {
   try {
-    const value: unknown = JSON.parse(await readFile(path, "utf8"));
-    if (!isRecord(value) || !Array.isArray(value.files) || !value.files.every((file) =>
-      isRecord(file) && typeof file.path === "string" && typeof file.sha256 === "string"
-      && /^[\da-f]{64}$/i.test(file.sha256) && typeof file.bytes === "number"
-      && Number.isSafeInteger(file.bytes) && file.bytes >= 0)) throw new Error();
-    return { files: value.files.map(({ path, sha256, bytes }) => ({ path, sha256, bytes })) };
+    const previous = parsePackManifest(JSON.parse(await readFile(path, "utf8")));
+    if (!previous) throw new Error();
+    return previous;
   } catch {
-    throw new Error("Could not read file metadata from the previous manifest");
+    throw new Error("Could not read a valid previous manifest");
   }
 }
 
@@ -51,6 +49,8 @@ async function main(args: string[]): Promise<void> {
           "region-config": { type: "string" }, "pack-id": { type: "string" }, region: { type: "string" },
           distribution: { type: "string" }, "release-url": { type: "string" }, "previous-manifest": { type: "string" },
           sign: { type: "boolean" }, "key-file": { type: "string" }, "key-id": { type: "string" },
+          "ml-dsa-key-file": { type: "string" }, sequence: { type: "string" },
+          "publisher-id": { type: "string" }, expires: { type: "string" },
         },
       }).values;
     } catch {
@@ -64,11 +64,15 @@ async function main(args: string[]): Promise<void> {
   }
   const keyFile = values["key-file"] ?? process.env.EVACUP_PACK_SIGNING_KEY_FILE;
   const keyId = values["key-id"];
-  if (values.sign && (!keyFile?.trim() || !keyId?.trim())) {
-    throw new Error("--sign requires --key-id and a key file path from --key-file or EVACUP_PACK_SIGNING_KEY_FILE");
+  if (values.sign && (!keyFile?.trim() || !keyId?.trim() || !values["ml-dsa-key-file"]?.trim())) {
+    throw new Error("--sign requires --key-id, --ml-dsa-key-file, and a key file path from --key-file or EVACUP_PACK_SIGNING_KEY_FILE");
   }
-  if (!values.sign && (values["key-file"] !== undefined || keyId !== undefined)) {
-    throw new Error("--key-file and --key-id require --sign");
+  if (!values.sign && (values["key-file"] !== undefined || keyId !== undefined || values["ml-dsa-key-file"] !== undefined)) {
+    throw new Error("--key-file, --key-id, and --ml-dsa-key-file require --sign");
+  }
+  const sequence = values.sequence === undefined ? undefined : Number(values.sequence);
+  if (values.sequence !== undefined && (!Number.isSafeInteger(sequence) || (sequence ?? 0) < 1)) {
+    throw new Error("--sequence must be a positive integer");
   }
   const configPath = values["region-config"];
   const config: unknown = configPath === undefined ? {} : JSON.parse(await readFile(configPath, "utf8"));
@@ -81,7 +85,14 @@ async function main(args: string[]): Promise<void> {
     : configPath === undefined ? undefined : parseBounds(config.bounds);
   const result = await buildPack({
     inputDir: values.input, outDir: values.out, distribution, bounds, packId, region, releaseUrl: values["release-url"],
-    signing: values.sign && keyFile && keyId ? { keyId, loadKey: () => loadSigningKey(keyFile) } : undefined,
+    signing: values.sign && keyFile && keyId ? {
+      keyId,
+      loadKey: () => loadSigningKey(keyFile),
+      loadMlDsaKey: () => loadMlDsa65SecretKey(values["ml-dsa-key-file"]!),
+    } : undefined,
+    sequence,
+    publisherId: values["publisher-id"],
+    expires: values.expires,
     previousManifest: values["previous-manifest"] === undefined ? undefined : await previousManifest(values["previous-manifest"]),
   });
   console.log("Built " + result.manifest.distribution + " pack (" + result.report.budget.totalBytes + " bytes)");

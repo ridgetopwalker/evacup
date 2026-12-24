@@ -20,6 +20,16 @@ export const AREA_RADIUS_M = 24_140.16;
 export const AREA_HYSTERESIS_M = 804.672;
 export const AREA_NAMES_PATH = "area-names.json";
 
+/**
+ * County GEOIDs in `area-names.json` are 5-digit Census FIPS codes. Publisher
+ * FIPS scopes use those same codes as an identity check; they never authorize
+ * coordinates by themselves.
+ */
+export function packFipsCodes(areaNames: AreaNames | undefined): string[] {
+  if (!areaNames) return [];
+  return [...new Set(areaNames.counties.map((county) => county.geoid))];
+}
+
 // Towns within 1 cm of the nearest distance count as tied and are ordered by name, state, then ID.
 const tieM = 0.01;
 // A nanometre absorbs floating-point roundoff at inclusive metre cutoffs.
