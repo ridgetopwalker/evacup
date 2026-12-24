@@ -310,13 +310,23 @@ function assertNotSequenceRollback(
   }
 }
 
-function sequenceFloorForPack(
+function areaFloorIds(
+  manifestPackId: string,
+  area: Pick<DownloadableArea, "areaId" | "lineage">,
+): string[] {
+  const ids = new Set<string>([manifestPackId, area.areaId]);
+  if (typeof area.lineage === "string" && area.lineage.length > 0) ids.add(area.lineage);
+  return [...ids];
+}
+
+function sequenceFloorForArea(
   entries: readonly StoredDownloadedArea[],
-  packId: string,
+  ids: readonly string[],
 ): number | undefined {
   let floor: number | undefined;
   for (const entry of entries) {
-    if (entry.packId !== packId || entry.sequence === undefined) continue;
+    if (entry.sequence === undefined) continue;
+    if (!ids.includes(entry.packId) && !ids.includes(entry.areaId)) continue;
     floor = floor === undefined ? entry.sequence : Math.max(floor, entry.sequence);
   }
   return floor;
@@ -330,33 +340,58 @@ function readDurableFloor(store: AreaDownloadsDeps["store"], packId: string): Pa
   }
 }
 
+function durableFloorsForIds(
+  store: AreaDownloadsDeps["store"],
+  ids: readonly string[],
+): { builtAt?: string; sequence?: number } {
+  let builtAt: string | undefined;
+  let sequence: number | undefined;
+  for (const id of ids) {
+    const durable = readDurableFloor(store, id);
+    builtAt = laterTimestamp(builtAt, durable?.builtAt);
+    sequence = higherSequence(sequence, durable?.sequence);
+  }
+  return { builtAt, sequence };
+}
+
 function assertIncomingPackFloors(
   store: AreaDownloadsDeps["store"],
   entries: readonly StoredDownloadedArea[],
   manifest: PackManifest,
   existingBuiltAt: string | undefined,
+  area: Pick<DownloadableArea, "areaId" | "lineage">,
 ): void {
-  const durable = readDurableFloor(store, manifest.packId);
-  assertNotRollback(manifest.builtAt, laterTimestamp(existingBuiltAt, durable?.builtAt));
+  // A v3 area may later be offered under a legacy lineage packId. Floors have
+  // to follow every identifier for that area, not only the incoming manifest ID.
+  const ids = areaFloorIds(manifest.packId, area);
+  const durable = durableFloorsForIds(store, ids);
+  assertNotRollback(manifest.builtAt, laterTimestamp(existingBuiltAt, durable.builtAt));
   assertNotSequenceRollback(
     manifest.schemaVersion,
     manifest.schemaVersion === 3 ? manifest.sequence : undefined,
-    higherSequence(sequenceFloorForPack(entries, manifest.packId), durable?.sequence),
+    higherSequence(sequenceFloorForArea(entries, ids), durable.sequence),
   );
 }
 
-function persistAcceptedPackFloor(store: AreaDownloadsDeps["store"], manifest: PackManifest): void {
+function persistAcceptedPackFloor(
+  store: AreaDownloadsDeps["store"],
+  manifest: PackManifest,
+  area: Pick<DownloadableArea, "areaId" | "lineage">,
+): void {
   const schemaVersion = manifest.schemaVersion;
   if (schemaVersion !== 1 && schemaVersion !== 2 && schemaVersion !== 3) {
     throw new AreaDownloadError("verification");
   }
+  const floor: PackRollbackFloor = {
+    builtAt: manifest.builtAt,
+    schemaVersion,
+    // Sequence is a signed v3 field. Legacy manifests never raise a sequence floor.
+    ...(schemaVersion === 3 && manifest.sequence !== undefined ? { sequence: manifest.sequence } : {}),
+  };
   try {
-    acceptPackRollbackFloor(store, manifest.packId, {
-      builtAt: manifest.builtAt,
-      schemaVersion,
-      // Sequence is a signed v3 field. Legacy manifests never raise a sequence floor.
-      ...(schemaVersion === 3 && manifest.sequence !== undefined ? { sequence: manifest.sequence } : {}),
-    });
+    for (const id of areaFloorIds(manifest.packId, area)) {
+      acceptPackRollbackFloor(store, id, floor);
+    }
   } catch (err) {
     if (err instanceof AreaDownloadError) throw err;
     throw new AreaDownloadError("rollback", { cause: err });
@@ -902,7 +937,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
           // Fast-fail rollback check before downloading payload files.
           const initialEntries = readStoredDownloadRegistry(deps.store);
           const initialExisting = initialEntries.find((entry) => entry.areaId === area.areaId);
-          assertIncomingPackFloors(deps.store, initialEntries, manifest, initialExisting?.builtAt);
+          assertIncomingPackFloors(deps.store, initialEntries, manifest, initialExisting?.builtAt, area);
 
           const stagingName = areaStagingCacheName(area.areaId, randomHexToken());
           const stagedUrls: string[] = [];
@@ -1081,6 +1116,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
                       freshEntries,
                       verifiedManifest,
                       freshExisting?.builtAt,
+                      area,
                     );
 
                     committedEntry = {
@@ -1101,7 +1137,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
                       committedEntry,
                     ];
                     try {
-                      persistAcceptedPackFloor(deps.store, verifiedManifest);
+                      persistAcceptedPackFloor(deps.store, verifiedManifest, area);
                       writeStoredDownloadRegistry(deps.store, updatedEntries);
                     } catch (err) {
                       throw toStorageError(err);

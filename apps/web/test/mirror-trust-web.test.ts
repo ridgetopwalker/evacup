@@ -28,12 +28,20 @@ import { loadDownloadedAreasCredits } from "../src/adapter/packCredits";
 import { memoryStore } from "../src/adapter/storage";
 import { loadDownloadedAssemblyPoints } from "../src/area/farFromBanner";
 import { AreaDownloadError, createAreaDownloads } from "../src/offline/areaDownloads";
-import { PACK_ROLLBACK_STORAGE_KEY } from "../src/offline/packRollback";
 import {
+  acceptPackRollbackFloor,
+  PACK_ROLLBACK_STORAGE_KEY,
+} from "../src/offline/packRollback";
+import {
+  authorizeDownloadedV3Refreshing,
   createTrustSessionCache,
   loadTrustSession,
+  persistHybridKeys,
   PRODUCTION_ROOT_PIN,
+  readPersistedHybridKeys,
   ROOT_DISCOVERY_LIMIT,
+  verifyHybridOnline,
+  verifyHybridWithTrustFallback,
 } from "../src/offline/trustSession";
 import {
   buildSignedTestPack,
@@ -234,6 +242,9 @@ async function buildTrustFixture(opts: {
     rootPin: await sha256Hex(root1Bytes),
     catalog,
     directory,
+    directoryBytes,
+    revocationBytes,
+    rootKeys,
   };
 }
 
@@ -260,16 +271,9 @@ function downloadsFor(opts: {
     baseUrl: BASE_URL,
     expectedOrigin: "https://evacup.test",
     verifySignature: opts.verifySignature as never,
-    verifyHybrid: async (payload, manifest) => {
-      const trust = await trustSession();
-      const { hybridVerifierFor } = await import("../src/offline/trustSession");
-      return hybridVerifierFor(trust)(payload, manifest);
-    },
+    verifyHybrid: (payload, manifest) => verifyHybridOnline(opts.store, trustSession, payload, manifest),
     authorizeV3: async (manifest, files) => {
-      const trust = await trustSession();
-      const { authorizeDownloadedV3, persistHybridKeys } = await import("../src/offline/trustSession");
-      persistHybridKeys(opts.store, trust);
-      await authorizeDownloadedV3(trust, manifest, files, opts.now ?? NOW);
+      await authorizeDownloadedV3Refreshing(trustSession, opts.store, manifest, files, opts.now ?? NOW);
     },
     now: opts.now ?? NOW,
     activeAreaId: () => undefined,
@@ -681,5 +685,340 @@ describe("web mirror and trust integration", () => {
     const mapPack = await adapter.getMapPack();
     expect(mapPack.name).toBe("long-beach-wa");
     expect(mapPack.freshness).toBe("fresh");
+  });
+
+  it("rejects a stale signed revoked-keys.json or mismatched trust-directory.json", async () => {
+    const publisherKey = await generateTestHybridKey("pub-i", true);
+    const pack = await buildV3Pack({
+      packId: "or-seaside",
+      sequence: 1,
+      expires: "2027-08-01T00:00:00Z",
+      publisherKey,
+    });
+    const trust = await buildTrustFixture({ pack, publisherKey });
+    const revokedUnsigned: RevokedKeys = {
+      _type: "evacup-revocations",
+      specVersion: 1,
+      version: 2,
+      publishedAt: NOW,
+      revoked: [{ keyId: publisherKey.material.keyId, revokedAt: NOW, reason: "compromised" }],
+      signatures: signaturePlaceholders([trust.rootKeys[0]!.material]),
+    };
+    const revokedV2: RevokedKeys = {
+      ...revokedUnsigned,
+      signatures: await signPayload(revocationsPayload(revokedUnsigned), [trust.rootKeys[0]!.material]),
+    };
+    const revokedV2Bytes = encodeJson(revokedV2);
+    const catalogV2Unsigned: CatalogSnapshot = {
+      ...trust.catalog,
+      version: 2,
+      revocations: { version: 2, sha256: await sha256Hex(revokedV2Bytes), bytes: revokedV2Bytes.byteLength },
+      signatures: signaturePlaceholders([trust.rootKeys[0]!.material]),
+    };
+    const catalogV2: CatalogSnapshot = {
+      ...catalogV2Unsigned,
+      signatures: await signPayload(catalogPayload(catalogV2Unsigned), [trust.rootKeys[0]!.material]),
+    };
+
+    const staleRevocationRoutes = new Map(trust.routes);
+    staleRevocationRoutes.set(new URL("trust/catalog.json", BASE_URL).href, encodeJson(catalogV2));
+    await expect(loadTrustSession({
+      fetch: createFakeFetch(staleRevocationRoutes).fetch,
+      baseUrl: BASE_URL,
+      store: memoryStore(),
+      rootPin: trust.rootPin,
+      expectedOrigin: "https://evacup.test",
+      now: NOW,
+    })).rejects.toThrow(/revocations binding/);
+
+    const directoryV2Unsigned: TrustDirectory = {
+      ...trust.directory,
+      version: 2,
+      signatures: signaturePlaceholders([trust.rootKeys[0]!.material]),
+    };
+    const directoryV2: TrustDirectory = {
+      ...directoryV2Unsigned,
+      signatures: await signPayload(directoryPayload(directoryV2Unsigned), [trust.rootKeys[0]!.material]),
+    };
+    const mismatchedDirectoryRoutes = new Map(trust.routes);
+    mismatchedDirectoryRoutes.set(new URL("trust/trust-directory.json", BASE_URL).href, encodeJson(directoryV2));
+    await expect(loadTrustSession({
+      fetch: createFakeFetch(mismatchedDirectoryRoutes).fetch,
+      baseUrl: BASE_URL,
+      store: memoryStore(),
+      rootPin: trust.rootPin,
+      expectedOrigin: "https://evacup.test",
+      now: NOW,
+    })).rejects.toThrow(/directory binding/);
+  });
+
+  it("rejects an alternate signed v3 manifest at the same sequence with different bytes", async () => {
+    const publisherKey = await generateTestHybridKey("pub-j", true);
+    const listed = await buildV3Pack({
+      packId: "or-seaside",
+      sequence: 4,
+      expires: "2027-08-01T00:00:00Z",
+      publisherKey,
+    });
+    const alternate = await buildV3Pack({
+      packId: "or-seaside",
+      sequence: 4,
+      expires: "2027-08-01T00:00:00Z",
+      builtAt: "2027-02-02T00:00:00Z",
+      publisherKey,
+    });
+    const trust = await buildTrustFixture({ pack: listed, publisherKey });
+    const routes = new Map(trust.routes);
+    for (const [filePath, bytes] of Object.entries(alternate.files)) {
+      routes.set(new URL("packs/or-seaside/" + filePath, BASE_URL).href, bytes);
+    }
+    const downloads = downloadsFor({
+      fetch: createFakeFetch(routes).fetch,
+      caches: new FakeCacheStorage(),
+      store: memoryStore(),
+      verifySignature: async () => false,
+      rootPin: trust.rootPin,
+    });
+    await expect(downloads.download({
+      areaId: "or-seaside",
+      name: "Seaside",
+      dir: "packs/or-seaside/",
+    })).rejects.toBeInstanceOf(AreaDownloadError);
+  });
+
+  it("rejects a v2 lineage downgrade after a v3 install for the same area", async () => {
+    const publisherKey = await generateTestHybridKey("pub-k", true);
+    const v3 = await buildV3Pack({
+      packId: "wa-long-beach",
+      sequence: 2,
+      expires: "2027-08-01T00:00:00Z",
+      publisherKey,
+    });
+    const trust = await buildTrustFixture({ pack: v3, publisherKey });
+    const legacyKey = await generateTestSigningKey("legacy-lineage");
+    const v2 = await buildSignedTestPack({
+      packId: "long-beach-wa",
+      region: "Long Beach, Washington",
+      builtAt: "2027-02-15T00:00:00Z",
+      townName: "Long Beach",
+      state: "WA",
+      countyName: "Pacific County",
+      signingKey: legacyKey,
+    });
+    const caches = new FakeCacheStorage();
+    const store = memoryStore();
+    const first = downloadsFor({
+      fetch: createFakeFetch(trust.routes).fetch,
+      caches,
+      store,
+      verifySignature: legacyKey.verifySignature,
+      rootPin: trust.rootPin,
+    });
+    await first.download({
+      areaId: "wa-long-beach",
+      name: "Long Beach",
+      dir: "packs/wa-long-beach/",
+      lineage: "long-beach-wa",
+    });
+    expect(store.get(PACK_ROLLBACK_STORAGE_KEY)).toContain("\"wa-long-beach\"");
+    expect(store.get(PACK_ROLLBACK_STORAGE_KEY)).toContain("\"long-beach-wa\"");
+    await first.remove("wa-long-beach");
+
+    const v2Routes = new Map<string, Uint8Array>();
+    mountPackRoutes(v2Routes, BASE_URL, "packs/wa-long-beach/", v2);
+    const downloads = downloadsFor({
+      fetch: createFakeFetch(v2Routes).fetch,
+      caches,
+      store,
+      verifySignature: legacyKey.verifySignature,
+      rootPin: trust.rootPin,
+    });
+    await expect(downloads.download({
+      areaId: "wa-long-beach",
+      name: "Long Beach",
+      dir: "packs/wa-long-beach/",
+      lineage: "long-beach-wa",
+    })).rejects.toMatchObject({ code: "rollback" });
+  });
+
+  it("refreshes a cached catalog once when an in-session v3 update advances sequence", async () => {
+    const publisherKey = await generateTestHybridKey("pub-l", true);
+    const firstPack = await buildV3Pack({
+      packId: "or-seaside",
+      sequence: 1,
+      expires: "2027-08-01T00:00:00Z",
+      publisherKey,
+    });
+    const firstTrust = await buildTrustFixture({ pack: firstPack, publisherKey });
+    const routes = new Map(firstTrust.routes);
+    const caches = new FakeCacheStorage();
+    const store = memoryStore();
+    const trustSession = createTrustSessionCache({
+      fetch: createFakeFetch(routes).fetch,
+      baseUrl: BASE_URL,
+      store,
+      rootPin: firstTrust.rootPin,
+      expectedOrigin: "https://evacup.test",
+      now: NOW,
+    });
+    const downloads = createAreaDownloads({
+      fetch: createFakeFetch(routes).fetch,
+      caches,
+      store,
+      baseUrl: BASE_URL,
+      expectedOrigin: "https://evacup.test",
+      verifySignature: async () => false,
+      verifyHybrid: (payload, manifest) => verifyHybridOnline(store, trustSession, payload, manifest),
+      authorizeV3: (manifest, files) => authorizeDownloadedV3Refreshing(trustSession, store, manifest, files, NOW),
+      now: NOW,
+      activeAreaId: () => undefined,
+      onActiveRemoved: () => {},
+    });
+    await downloads.download({ areaId: "or-seaside", name: "Seaside", dir: "packs/or-seaside/" });
+    expect((await trustSession()).catalog.areas[0]?.sequence).toBe(1);
+
+    const nextPack = await buildV3Pack({
+      packId: "or-seaside",
+      sequence: 2,
+      expires: "2027-08-01T00:00:00Z",
+      builtAt: "2027-02-10T00:00:00Z",
+      publisherKey,
+    });
+    const nextManifestBytes = nextPack.files["manifest.json"]!;
+    const catalogV2Unsigned: CatalogSnapshot = {
+      ...firstTrust.catalog,
+      version: 2,
+      areas: [{
+        ...firstTrust.catalog.areas[0]!,
+        sequence: 2,
+        manifest: { sha256: await sha256Hex(nextManifestBytes), bytes: nextManifestBytes.byteLength },
+      }],
+      signatures: signaturePlaceholders([firstTrust.rootKeys[0]!.material]),
+    };
+    const catalogV2: CatalogSnapshot = {
+      ...catalogV2Unsigned,
+      signatures: await signPayload(catalogPayload(catalogV2Unsigned), [firstTrust.rootKeys[0]!.material]),
+    };
+    for (const [filePath, bytes] of Object.entries(nextPack.files)) {
+      routes.set(new URL("packs/or-seaside/" + filePath, BASE_URL).href, bytes);
+    }
+    routes.set(new URL("trust/catalog.json", BASE_URL).href, encodeJson(catalogV2));
+
+    const updated = await downloads.download({ areaId: "or-seaside", name: "Seaside", dir: "packs/or-seaside/" });
+    expect(updated.packId).toBe("or-seaside");
+    expect((await trustSession()).catalog.version).toBe(2);
+    expect((await trustSession()).catalog.areas[0]?.sequence).toBe(2);
+  });
+
+  it("rejects an invalid rollback floor instead of overwriting stored history", () => {
+    const store = memoryStore();
+    acceptPackRollbackFloor(store, "or-seaside", {
+      builtAt: "2027-02-01T00:00:00Z",
+      schemaVersion: 3,
+      sequence: 2,
+    });
+    const before = store.get(PACK_ROLLBACK_STORAGE_KEY);
+    expect(() => acceptPackRollbackFloor(store, "or-seaside", {
+      builtAt: "not-a-date",
+      schemaVersion: 3,
+      sequence: 3,
+    })).toThrow(/invalid/);
+    expect(() => acceptPackRollbackFloor(store, "or-seaside", {
+      builtAt: "2027-02-02T00:00:00Z",
+      schemaVersion: 3,
+      sequence: 0,
+    })).toThrow(/invalid/);
+    expect(store.get(PACK_ROLLBACK_STORAGE_KEY)).toBe(before);
+  });
+
+  it("does not use persisted hybrid keys for an online download when trust verification fails", async () => {
+    const publisherKey = await generateTestHybridKey("pub-m", true);
+    const pack = await buildV3Pack({
+      packId: "or-seaside",
+      sequence: 1,
+      expires: "2027-08-01T00:00:00Z",
+      publisherKey,
+    });
+    const trust = await buildTrustFixture({ pack, publisherKey });
+    const store = memoryStore();
+    const session = await loadTrustSession({
+      fetch: createFakeFetch(trust.routes).fetch,
+      baseUrl: BASE_URL,
+      store,
+      rootPin: trust.rootPin,
+      expectedOrigin: "https://evacup.test",
+      now: NOW,
+    });
+    persistHybridKeys(store, session);
+    expect(readPersistedHybridKeys(store)?.length).toBeGreaterThan(0);
+
+    store.set("evacup.trust.hybridKeys.v1", JSON.stringify([{ keyId: "bad" }]));
+    expect(readPersistedHybridKeys(store)).toBeUndefined();
+    persistHybridKeys(store, session);
+
+    const failingSession = async () => {
+      throw new Error("Trust metadata fetch failed");
+    };
+    const manifest = pack.manifest;
+    const payload = packSignaturePayload(manifest);
+    await expect(verifyHybridOnline(store, failingSession, payload, manifest)).rejects.toThrow(/Trust metadata fetch failed/);
+    await expect(verifyHybridWithTrustFallback(store, failingSession, payload, manifest)).resolves.toBe(true);
+
+    const downloads = createAreaDownloads({
+      fetch: createFakeFetch(trust.routes, {
+        onRequest: (url) => (url.includes("/trust/") ? new Response("nope", { status: 500 }) : undefined),
+      }).fetch,
+      caches: new FakeCacheStorage(),
+      store,
+      baseUrl: BASE_URL,
+      expectedOrigin: "https://evacup.test",
+      verifySignature: async () => false,
+      verifyHybrid: (bytes, next) => verifyHybridOnline(store, failingSession, bytes, next),
+      authorizeV3: async () => {},
+      now: NOW,
+      activeAreaId: () => undefined,
+      onActiveRemoved: () => {},
+    });
+    await expect(downloads.download({
+      areaId: "or-seaside",
+      name: "Seaside",
+      dir: "packs/or-seaside/",
+    })).rejects.toBeInstanceOf(AreaDownloadError);
+  });
+
+  it("rejects whitespace trust floors and HTTP 206 trust metadata", async () => {
+    const publisherKey = await generateTestHybridKey("pub-n", true);
+    const pack = await buildV3Pack({
+      packId: "or-seaside",
+      sequence: 1,
+      expires: "2027-08-01T00:00:00Z",
+      publisherKey,
+    });
+    const trust = await buildTrustFixture({ pack, publisherKey });
+    const store = memoryStore();
+    store.set("evacup.trust.catalogVersion", "   ");
+    await expect(loadTrustSession({
+      fetch: createFakeFetch(trust.routes).fetch,
+      baseUrl: BASE_URL,
+      store,
+      rootPin: trust.rootPin,
+      expectedOrigin: "https://evacup.test",
+      now: NOW,
+    })).rejects.toThrow(/unreadable/);
+
+    const { fetch } = createFakeFetch(trust.routes, {
+      onRequest: (url) => {
+        if (!url.endsWith("/trust/catalog.json")) return undefined;
+        return new Response(new Uint8Array(trust.routes.get(url)!), { status: 206 });
+      },
+    });
+    await expect(loadTrustSession({
+      fetch,
+      baseUrl: BASE_URL,
+      store: memoryStore(),
+      rootPin: trust.rootPin,
+      expectedOrigin: "https://evacup.test",
+      now: NOW,
+    })).rejects.toThrow(/Trust metadata fetch failed/);
   });
 });

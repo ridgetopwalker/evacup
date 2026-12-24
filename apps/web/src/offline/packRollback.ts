@@ -82,17 +82,21 @@ export function acceptPackRollbackFloor(
   packId: string,
   next: PackRollbackFloor,
 ): void {
+  const parsed = parseFloor(next);
+  if (!packId || !parsed) {
+    throw new Error("Pack rollback floor is invalid");
+  }
   const current = readPackRollbackFloor(store, packId);
   if (current) {
-    if (Date.parse(next.builtAt) < Date.parse(current.builtAt)) {
+    if (Date.parse(parsed.builtAt) < Date.parse(current.builtAt)) {
       throw new Error("Pack build predates the trusted minimum");
     }
     if (current.sequence !== undefined) {
-      if (next.schemaVersion !== 3 || next.sequence === undefined || next.sequence < current.sequence) {
+      if (parsed.schemaVersion !== 3 || parsed.sequence === undefined || parsed.sequence < current.sequence) {
         throw new Error("Pack sequence predates the trusted minimum");
       }
     }
   }
-  const floors = { ...readPackRollbackFloors(store).floors, [packId]: next };
+  const floors = { ...readPackRollbackFloors(store).floors, [packId]: parsed };
   store.set(PACK_ROLLBACK_STORAGE_KEY, JSON.stringify(floors));
 }

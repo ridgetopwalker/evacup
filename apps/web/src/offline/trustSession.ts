@@ -7,7 +7,7 @@
 import { createHybridPackVerifier, createPackReader, packFipsCodes } from "@evacup/core";
 import type { PackManifest, PackSource, TrustedHybridKey } from "@evacup/core";
 import {
-  authorizationZones, authorizePack, isExpired, sha256Hex, verifyCatalog, verifyDirectory,
+  authorizationZones, authorizePack, isExpired, sha256Hex, TrustError, verifyCatalog, verifyDirectory,
   verifyRevocations, walkRootChain,
 } from "@evacup/trust";
 import type { CatalogSnapshot, RevokedKeys, RootMetadata, TrustDirectory } from "@evacup/trust";
@@ -44,6 +44,11 @@ export interface LoadTrustSessionOptions {
   readonly now?: string | (() => string);
 }
 
+export type TrustSessionCache = (() => Promise<TrustSession>) & {
+  /** Drop the cached session and fetch trust metadata again. */
+  refresh(): Promise<TrustSession>;
+};
+
 function resolveNow(now: LoadTrustSessionOptions["now"]): string {
   if (typeof now === "function") return now();
   return now ?? new Date().toISOString();
@@ -63,11 +68,18 @@ function normalizeRootPin(pin: string | undefined): string | undefined {
 
 function readPositiveFloor(store: KeyValueStore, key: string): number | undefined {
   const raw = store.get(key);
-  if (raw == null || raw === "") return undefined;
+  if (raw == null) return undefined;
+  if (raw.trim() === "") {
+    throw new Error("Trust rollback history is unreadable");
+  }
   if (!/^[1-9]\d*$/.test(raw)) {
     throw new Error("Trust rollback history is unreadable");
   }
-  return Number(raw);
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error("Trust rollback history is unreadable");
+  }
+  return value;
 }
 
 async function fetchTrustBytes(
@@ -94,12 +106,28 @@ async function fetchTrustBytes(
       throw new TrustFetchError(0);
     }
   }
-  if (!response.ok) throw new TrustFetchError(response.status);
+  // Partial content is not a complete trust document.
+  if (response.status !== 200) throw new TrustFetchError(response.status);
   return new Uint8Array(await response.arrayBuffer());
 }
 
 function decodeJson(bytes: Uint8Array): unknown {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+}
+
+async function assertCatalogFileBinding(
+  bytes: Uint8Array,
+  version: number,
+  expected: { readonly sha256: string; readonly bytes: number; readonly version: number },
+  label: string,
+): Promise<void> {
+  if (
+    bytes.byteLength !== expected.bytes
+    || version !== expected.version
+    || await sha256Hex(bytes) !== expected.sha256.toLowerCase()
+  ) {
+    throw new Error("Catalog " + label + " binding does not match");
+  }
 }
 
 export function trustSessionExpired(session: TrustSession, now: string): boolean {
@@ -151,24 +179,18 @@ export async function loadTrustSession(options: LoadTrustSessionOptions): Promis
     throw new Error("Root chain is older than the trusted minimum");
   }
 
-  const directory = await verifyDirectory(
-    decodeJson(await fetchTrustBytes(
-      options.fetch,
-      new URL("trust/trust-directory.json", parsedBase).href,
-      origin,
-    )),
-    root,
-    { now },
+  const directoryBytes = await fetchTrustBytes(
+    options.fetch,
+    new URL("trust/trust-directory.json", parsedBase).href,
+    origin,
   );
-  const revocations = await verifyRevocations(
-    decodeJson(await fetchTrustBytes(
-      options.fetch,
-      new URL("trust/revoked-keys.json", parsedBase).href,
-      origin,
-    )),
-    root,
-    { now },
+  const directory = await verifyDirectory(decodeJson(directoryBytes), root, { now });
+  const revocationBytes = await fetchTrustBytes(
+    options.fetch,
+    new URL("trust/revoked-keys.json", parsedBase).href,
+    origin,
   );
+  const revocations = await verifyRevocations(decodeJson(revocationBytes), root, { now });
   const minimumVersion = readPositiveFloor(options.store, CATALOG_FLOOR_KEY);
   const catalog = await verifyCatalog(
     decodeJson(await fetchTrustBytes(
@@ -179,6 +201,10 @@ export async function loadTrustSession(options: LoadTrustSessionOptions): Promis
     root,
     { now, minimumVersion },
   );
+  // Catalog hashes bind the exact directory and revocation bytes. Revocations
+  // have no expiry, so an older signed list must not ride with a newer catalog.
+  await assertCatalogFileBinding(directoryBytes, directory.version, catalog.directory, "directory");
+  await assertCatalogFileBinding(revocationBytes, revocations.version, catalog.revocations, "revocations");
 
   options.store.set(ROOT_FLOOR_KEY, String(root.version));
   options.store.set(CATALOG_FLOOR_KEY, String(catalog.version));
@@ -189,11 +215,11 @@ export async function loadTrustSession(options: LoadTrustSessionOptions): Promis
  * Caches a verified session, retries after a rejection, and reloads once the
  * cached root, directory, or catalog has expired.
  */
-export function createTrustSessionCache(options: LoadTrustSessionOptions): () => Promise<TrustSession> {
+export function createTrustSessionCache(options: LoadTrustSessionOptions): TrustSessionCache {
   let cached: TrustSession | undefined;
   let inflight: Promise<TrustSession> | undefined;
 
-  return async () => {
+  const load: TrustSessionCache = (async () => {
     const now = resolveNow(options.now);
     if (cached && !trustSessionExpired(cached, now)) return cached;
     if (inflight) return inflight;
@@ -207,7 +233,22 @@ export function createTrustSessionCache(options: LoadTrustSessionOptions): () =>
       inflight = undefined;
     });
     return inflight;
+  }) as TrustSessionCache;
+
+  load.refresh = async () => {
+    cached = undefined;
+    if (inflight) {
+      try {
+        await inflight;
+      } catch {
+        // A failed in-flight load must not block the forced refresh.
+      }
+      cached = undefined;
+    }
+    return load();
   };
+
+  return load;
 }
 
 export function hybridVerifierFor(session: TrustSession) {
@@ -223,16 +264,51 @@ export function persistHybridKeys(store: KeyValueStore, session: TrustSession): 
   store.set(HYBRID_KEYS_KEY, JSON.stringify(keys));
 }
 
+function parseTrustedHybridKey(value: unknown): TrustedHybridKey | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const rec = value as Record<string, unknown>;
+  if (typeof rec.keyId !== "string" || rec.keyId.trim().length === 0) return undefined;
+  if (!Array.isArray(rec.keys) || rec.keys.length === 0) return undefined;
+  const keys: TrustedHybridKey["keys"][number][] = [];
+  for (const item of rec.keys) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
+    const key = item as Record<string, unknown>;
+    if ((key.alg !== "Ed25519" && key.alg !== "ML-DSA-65") || typeof key.publicKey !== "string" || key.publicKey.length === 0) {
+      return undefined;
+    }
+    keys.push({ alg: key.alg, publicKey: key.publicKey });
+  }
+  return { keyId: rec.keyId, keys };
+}
+
 export function readPersistedHybridKeys(store: KeyValueStore): TrustedHybridKey[] | undefined {
   const raw = store.get(HYBRID_KEYS_KEY);
   if (!raw) return undefined;
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
-    return parsed as TrustedHybridKey[];
+    const keys: TrustedHybridKey[] = [];
+    for (const item of parsed) {
+      const key = parseTrustedHybridKey(item);
+      if (!key) return undefined;
+      keys.push(key);
+    }
+    return keys;
   } catch {
     return undefined;
   }
+}
+
+/** Live trust verification for an online download. Never uses persisted keys. */
+export async function verifyHybridOnline(
+  store: KeyValueStore,
+  loadSession: () => Promise<TrustSession>,
+  payload: Uint8Array,
+  manifest: PackManifest,
+): Promise<boolean> {
+  const session = await loadSession();
+  persistHybridKeys(store, session);
+  return hybridVerifierFor(session)(payload, manifest);
 }
 
 export async function verifyHybridWithTrustFallback(
@@ -242,9 +318,7 @@ export async function verifyHybridWithTrustFallback(
   manifest: PackManifest,
 ): Promise<boolean> {
   try {
-    const session = await loadSession();
-    persistHybridKeys(store, session);
-    return hybridVerifierFor(session)(payload, manifest);
+    return await verifyHybridOnline(store, loadSession, payload, manifest);
   } catch (error) {
     const keys = readPersistedHybridKeys(store);
     if (!keys) throw error;
@@ -252,11 +326,33 @@ export async function verifyHybridWithTrustFallback(
   }
 }
 
+function trustErrorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  if ("code" in error && typeof (error as { code?: unknown }).code === "string") {
+    return (error as { code: string }).code;
+  }
+  if ("cause" in error) return trustErrorCode((error as { cause?: unknown }).cause);
+  return undefined;
+}
+
+/** True when a cached catalog no longer matches the pack being authorized. */
+export function isCatalogBindingMismatch(error: unknown): boolean {
+  const code = trustErrorCode(error);
+  return code === "catalog-sequence" || code === "catalog-manifest";
+}
+
 export async function authorizeDownloadedV3(
   session: TrustSession, manifest: PackManifest, source: PackSource, now?: string,
 ): Promise<void> {
   const area = session.catalog.areas.find((entry) => entry.packId === manifest.packId);
   if (!area) throw new Error("Pack is not listed in the signed catalog");
+  const manifestBytes = await source.getBytes("manifest.json");
+  if (
+    manifestBytes.byteLength !== area.manifest.bytes
+    || await sha256Hex(manifestBytes) !== area.manifest.sha256.toLowerCase()
+  ) {
+    throw new TrustError("catalog-manifest", "Catalog manifest hash does not match");
+  }
   const reader = createPackReader(source);
   const zones = await reader.loadZones();
   const floodZones = reader.loadFloodZones ? await reader.loadFloodZones() : undefined;
@@ -272,4 +368,27 @@ export async function authorizeDownloadedV3(
     fips: packFipsCodes(areaNames),
     options: now ? { now } : undefined,
   });
+}
+
+/**
+ * Authorize against the cached session, then refresh once if the cached catalog
+ * is stale relative to the pack. A second mismatch fails closed.
+ */
+export async function authorizeDownloadedV3Refreshing(
+  cache: TrustSessionCache,
+  store: KeyValueStore,
+  manifest: PackManifest,
+  source: PackSource,
+  now?: string,
+): Promise<void> {
+  const run = async (session: TrustSession) => {
+    persistHybridKeys(store, session);
+    await authorizeDownloadedV3(session, manifest, source, now);
+  };
+  try {
+    await run(await cache());
+  } catch (error) {
+    if (!isCatalogBindingMismatch(error)) throw error;
+    await run(await cache.refresh());
+  }
 }

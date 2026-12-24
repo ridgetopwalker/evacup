@@ -26,10 +26,10 @@ import { loadDownloadedAssemblyPoints } from "./area/farFromBanner";
 import type { Bounds } from "./nav/navNotices";
 import { createAreaDownloads, type AreaDownloads } from "./offline/areaDownloads";
 import {
-  authorizeDownloadedV3,
+  authorizeDownloadedV3Refreshing,
   createTrustSessionCache,
-  persistHybridKeys,
   PRODUCTION_ROOT_PIN,
+  verifyHybridOnline,
   verifyHybridWithTrustFallback,
 } from "./offline/trustSession";
 import { endNavSession } from "./tabs/navSession";
@@ -91,13 +91,14 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
       rootPin: deps?.rootPin ?? PRODUCTION_ROOT_PIN,
       ...(deps?.expectedOrigin ? { expectedOrigin: deps.expectedOrigin } : {}),
     });
+    // Downloads stay online and must not accept a pack from stale persisted keys.
+    const verifyHybridDownload = (payload: Uint8Array, manifest: PackManifest) =>
+      verifyHybridOnline(store, trustSession, payload, manifest);
+    // Opening an already-installed pack may use the last verified keys offline.
     const verifyHybrid = (payload: Uint8Array, manifest: PackManifest) =>
       verifyHybridWithTrustFallback(store, trustSession, payload, manifest);
-    const authorizeV3 = async (manifest: PackManifest, files: PackSource) => {
-      const trust = await trustSession();
-      persistHybridKeys(store, trust);
-      await authorizeDownloadedV3(trust, manifest, files);
-    };
+    const authorizeV3 = (manifest: PackManifest, files: PackSource) =>
+      authorizeDownloadedV3Refreshing(trustSession, store, manifest, files);
 
     if (cachesImpl) {
       areaDownloads = createAreaDownloads({
@@ -107,7 +108,7 @@ export async function bootstrapApp(root: HTMLElement, deps?: BootstrapAppDeps): 
         baseUrl,
         ...(deps?.expectedOrigin ? { expectedOrigin: deps.expectedOrigin } : {}),
         verifySignature,
-        verifyHybrid,
+        verifyHybrid: verifyHybridDownload,
         authorizeV3,
         activeAreaId: () => resolveActiveAreaId(),
         onActiveRemoved: () => {
