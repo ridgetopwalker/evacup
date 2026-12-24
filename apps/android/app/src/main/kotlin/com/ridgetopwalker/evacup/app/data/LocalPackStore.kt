@@ -24,8 +24,11 @@ import com.ridgetopwalker.evacup.core.json.JsonValue
 import com.ridgetopwalker.evacup.core.pack.HybridVerifier
 import com.ridgetopwalker.evacup.core.pack.MlDsa65Verifier
 import com.ridgetopwalker.evacup.core.pack.PackCrypto
+import com.ridgetopwalker.evacup.core.pack.PackDownloadStaging
+import com.ridgetopwalker.evacup.core.pack.PackIntegrity
 import com.ridgetopwalker.evacup.core.pack.PackReader
 import com.ridgetopwalker.evacup.core.pack.PackReaderOptions
+import com.ridgetopwalker.evacup.core.pack.PackRollbackFloors
 import com.ridgetopwalker.evacup.core.pack.PackSignatureVerifier
 import com.ridgetopwalker.evacup.core.pack.PackSource
 import com.ridgetopwalker.evacup.core.pack.RollbackStore
@@ -217,42 +220,58 @@ class LocalPackStore(
                 for (source in packSources.sources()) {
                     try {
                         val baseUrl = PackUrls.packBase(source, entry)
-                        val manifestBytes = httpGetBytes(PackUrls.file(baseUrl, "manifest.json"))
-                        File(stageDir, "manifest.json").writeBytes(manifestBytes)
-                        val preview = PackReader(fileSource(stageDir)).loadManifest()
-                        if (!PackIdentity.matchesRequested(preview.packId, entry.areaId, entry.lineage)) {
-                            throw IllegalStateException("Pack identity does not match the requested area")
-                        }
-                        val options = readerOptions(source, preview, commitFloors = false)
-                        PackReader(fileSource(stageDir), options).loadManifest()
-                        onProgress(0.1f)
-
-                        val downloadable = preview.files.filter { PackUrls.isPreliminaryPackFile(it.path) }
-                        val totalFiles = downloadable.size.coerceAtLeast(1)
-                        downloadable.forEachIndexed { idx, fileEntry ->
-                            val bytes = httpGetBytes(PackUrls.file(baseUrl, fileEntry.path))
-                            val dest = File(stageDir, fileEntry.path)
-                            dest.parentFile?.mkdirs()
-                            dest.writeBytes(bytes)
-                            onProgress(0.1f + 0.8f * ((idx + 1).toFloat() / totalFiles.toFloat()))
-                        }
-
-                        val fullReader = PackReader(fileSource(stageDir), options)
-                        val manifest = fullReader.loadManifest()
-                        if (!PackIdentity.matchesRequested(manifest.packId, entry.areaId, entry.lineage)) {
-                            throw IllegalStateException("Pack identity does not match the requested area")
-                        }
-                        val verify = fullReader.verifyAllFiles()
-                        if (!verify.ok) {
-                            val first = verify.errors.first()
-                            throw IllegalStateException("Pack verification failed (" + first.reason + "): " + first.path)
-                        }
+                        var loadedTrust: LoadedTrust? = null
+                        val manifest = PackDownloadStaging.downloadAndVerifyArea(
+                            stageDir = stageDir,
+                            packBaseUrl = baseUrl,
+                            areaId = entry.areaId,
+                            lineage = entry.lineage,
+                            fetch = ::httpGetBytes,
+                            optionsFor = { preview ->
+                                if (preview.schemaVersion == 3 && loadedTrust == null) {
+                                    loadedTrust = loadTrust(source, offline = false)
+                                }
+                                val verifyHybrid = loadedTrust?.let { hybridVerifier(it.directory) }
+                                PackDownloadStaging.previewOptions(
+                                    verifySignature = if (preview.schemaVersion == 3) null else verifier,
+                                    verifyHybrid = verifyHybrid,
+                                    store = rollbackStore,
+                                    packId = preview.packId,
+                                    areaId = entry.areaId,
+                                    lineage = entry.lineage,
+                                ) to PackDownloadStaging.stagedOptions(
+                                    verifySignature = if (preview.schemaVersion == 3) null else verifier,
+                                    verifyHybrid = verifyHybrid,
+                                    store = rollbackStore,
+                                    packId = preview.packId,
+                                    areaId = entry.areaId,
+                                    lineage = entry.lineage,
+                                )
+                            },
+                            onProgress = onProgress,
+                        )
+                        val fullReader = PackReader(
+                            fileSource(stageDir),
+                            PackDownloadStaging.stagedOptions(
+                                verifySignature = if (manifest.schemaVersion == 3) null else verifier,
+                                verifyHybrid = loadedTrust?.let { hybridVerifier(it.directory) },
+                                store = rollbackStore,
+                                packId = manifest.packId,
+                                areaId = entry.areaId,
+                                lineage = entry.lineage,
+                            ),
+                        )
                         if (manifest.schemaVersion == 3 && fullReader.readFreshness() == "stale") {
                             throw IllegalStateException("Downloaded pack is expired")
                         }
                         if (manifest.schemaVersion == 3) {
-                            val loadedTrust = authorizeV3(source, manifest, fullReader, offline = false)
-                            cacheTrust(loadedTrust)
+                            val trustSession = loadedTrust
+                                ?: throw IllegalStateException("Trust metadata is missing")
+                            authorizeV3(
+                                trustSession, manifest, fullReader, stageDir,
+                                entry.areaId, entry.lineage,
+                            )
+                            cacheTrust(trustSession)
                         }
                         File(stageDir, "pack-id.txt").writeText(manifest.packId)
                         verified = true
@@ -282,8 +301,9 @@ class LocalPackStore(
                 }
                 try {
                     val loaded = loadVerifiedArea(entry.areaId).getOrThrow()
-                    if (!rollbackStore.acceptFloors(
-                            loaded.manifest.packId,
+                    if (!PackRollbackFloors.acceptAll(
+                            rollbackStore,
+                            PackRollbackFloors.ids(loaded.manifest.packId, entry.areaId, entry.lineage),
                             loaded.manifest.builtAt,
                             if (loaded.manifest.schemaVersion == 3) loaded.manifest.sequence else null,
                         )
@@ -310,13 +330,19 @@ class LocalPackStore(
             val dir = File(liveRoot, areaId)
             if (!dir.exists()) throw FileNotFoundException("Area pack not downloaded: " + areaId)
             val preview = PackReader(fileSource(dir)).loadManifest()
-            val reader = PackReader(fileSource(dir), readerOptions(null, preview, commitFloors = false))
+            val loadedTrust = if (preview.schemaVersion == 3) loadTrust(null, offline = true) else null
+            val reader = PackReader(
+                fileSource(dir),
+                readerOptions(preview, loadedTrust, areaId, lineage = null, commitFloors = false),
+            )
             val manifest = reader.loadManifest()
             val boundPackId = File(dir, "pack-id.txt").takeIf { it.exists() }?.readText()?.trim()
             if (!PackIdentity.storedMatches(areaId, manifest.packId, boundPackId)) {
                 throw IllegalStateException("Stored pack identity does not match the requested area")
             }
-            if (manifest.schemaVersion == 3) authorizeV3(null, manifest, reader, offline = true)
+            if (manifest.schemaVersion == 3) {
+                authorizeV3(loadedTrust!!, manifest, reader, dir, areaId, lineage = null)
+            }
             val zones = reader.loadZones()
             val safePoints = reader.loadSafePoints()
             val graph = reader.loadGraph()
@@ -365,16 +391,8 @@ class LocalPackStore(
         }
     }
 
-    private fun readerOptions(source: String?, manifest: PackManifest, commitFloors: Boolean): PackReaderOptions {
-        if (manifest.schemaVersion != 3) {
-            return PackReaderOptions(
-                verifySignature = verifier,
-                rollbackStore = rollbackStore,
-                commitRollbackFloors = commitFloors,
-            )
-        }
-        val directory = loadDirectory(source, offline = source == null)
-        val keys = directory.arr("publishers")!!.items.flatMap { publisher ->
+    private fun hybridVerifier(directory: JsonValue.Obj) = HybridVerifier.create(
+        directory.arr("publishers")!!.items.flatMap { publisher ->
             (publisher as JsonValue.Obj).arr("keys")!!.items.map { key ->
                 val record = key as JsonValue.Obj
                 TrustedHybridKey(
@@ -385,11 +403,34 @@ class LocalPackStore(
                     },
                 )
             }
+        },
+        BouncyCastleProvider(),
+        mlDsa,
+    )
+
+    private fun readerOptions(
+        manifest: PackManifest,
+        loadedTrust: LoadedTrust?,
+        areaId: String,
+        lineage: String?,
+        commitFloors: Boolean,
+    ): PackReaderOptions {
+        val floorIds = PackRollbackFloors.ids(manifest.packId, areaId, lineage)
+        if (manifest.schemaVersion != 3) {
+            return PackReaderOptions(
+                verifySignature = verifier,
+                rollbackStore = rollbackStore,
+                commitRollbackFloors = commitFloors,
+                rollbackIds = floorIds,
+            )
         }
+        val directory = loadedTrust?.directory
+            ?: throw IllegalStateException("Trust metadata is missing")
         return PackReaderOptions(
-            verifyHybrid = HybridVerifier.create(keys, BouncyCastleProvider(), mlDsa),
+            verifyHybrid = hybridVerifier(directory),
             rollbackStore = rollbackStore,
             commitRollbackFloors = commitFloors,
+            rollbackIds = floorIds,
         )
     }
 
@@ -397,26 +438,33 @@ class LocalPackStore(
         val root: JsonValue.Obj,
         val directory: JsonValue.Obj,
         val revocations: JsonValue.Obj,
+        val catalog: JsonValue.Obj,
         val rootBytes: List<Pair<Int, ByteArray>>,
         val directoryBytes: ByteArray,
         val revocationBytes: ByteArray,
+        val catalogBytes: ByteArray,
     )
 
     private fun authorizeV3(
-        source: String?,
+        loaded: LoadedTrust,
         manifest: PackManifest,
         reader: PackReader,
-        offline: Boolean,
-    ): LoadedTrust {
-        val loaded = loadTrust(source, offline)
+        packDir: File,
+        areaId: String,
+        lineage: String?,
+    ) {
         trust.verifyRevocations(loaded.revocations, loaded.root)
+        val catalogArea = trust.catalogArea(loaded.catalog, manifest.packId, areaId, lineage)
+        trust.assertCatalogManifest(catalogArea, File(packDir, "manifest.json").readBytes())
         trust.authorizePack(
             manifest, loaded.directory, loaded.revocations, loaded.root,
             reader.loadZones(), reader.loadSafePoints(),
             java.time.Instant.now().toString(),
+            catalogPackId = catalogArea.str("packId"),
+            catalogPublisherId = catalogArea.str("publisherId"),
+            catalogSequence = (catalogArea["sequence"] as? JsonValue.Num)?.asLong,
             floodZones = reader.loadFloodZones(),
         )
-        return loaded
     }
 
     private fun trustCacheFile(path: String): File = File(packsRoot, "trust-cache/" + path)
@@ -431,12 +479,7 @@ class LocalPackStore(
 
     private fun trustBytes(source: String?, path: String, offline: Boolean): ByteArray {
         if (offline || source == null) return cachedTrustBytes(path)
-        return try {
-            httpGetBytes(trustUrl(source, path))
-        } catch (error: Exception) {
-            val cached = trustCacheFile(path)
-            if (cached.exists()) cached.readBytes() else throw error
-        }
+        return httpGetBytes(trustUrl(source, path))
     }
 
     private fun fetchRootOrNull(source: String?, version: Int, offline: Boolean): ByteArray? {
@@ -474,6 +517,7 @@ class LocalPackStore(
         }
         File(dir, "trust-directory.json").writeBytes(loaded.directoryBytes)
         File(dir, "revoked-keys.json").writeBytes(loaded.revocationBytes)
+        File(dir, "catalog.json").writeBytes(loaded.catalogBytes)
         val versions = loaded.rootBytes.map { it.first }
         File(dir, "root-chain.json").writeText(
             Json.stringify(
@@ -492,16 +536,19 @@ class LocalPackStore(
         else fetchRootOrNull(source, 1, offline = false)
             ?: throw IllegalStateException("Root metadata is missing")
         RootPin.assertPinned(first, pin)
+        val fetchedRoots = linkedMapOf(1 to first)
         val versions = if (offline || source == null) {
             cachedRootVersions()
         } else {
-            RootPin.discoverVersions { version -> fetchRootOrNull(source, version, offline = false) }
+            RootPin.discoverVersions { version ->
+                val bytes = fetchRootOrNull(source, version, offline = false)
+                if (bytes != null) fetchedRoots[version] = bytes
+                bytes
+            }
         }
         val rootBytes = versions.map { version ->
-            val bytes = if (version == 1) first else {
-                fetchRootOrNull(source, version, offline)
-                    ?: throw IllegalStateException("Root metadata is missing: root/" + version + ".json")
-            }
+            val bytes = fetchedRoots[version] ?: fetchRootOrNull(source, version, offline)
+                ?: throw IllegalStateException("Root metadata is missing: root/" + version + ".json")
             version to bytes
         }
         val roots = rootBytes.map { Json.parse(String(it.second, Charsets.UTF_8)) as JsonValue.Obj }
@@ -512,11 +559,22 @@ class LocalPackStore(
         trust.verifyDirectory(directory, root, now, allowExpired = offline)
         val revocationBytes = trustBytes(source, "revoked-keys.json", offline)
         val revocations = Json.parse(String(revocationBytes, Charsets.UTF_8)) as JsonValue.Obj
-        return LoadedTrust(root, directory, revocations, rootBytes, directoryBytes, revocationBytes)
+        trust.verifyRevocations(revocations, root)
+        val catalogBytes = trustBytes(source, "catalog.json", offline)
+        val catalog = Json.parse(String(catalogBytes, Charsets.UTF_8)) as JsonValue.Obj
+        trust.verifyCatalog(catalog, root, now, minimumVersion = null)
+        trust.assertCatalogBindings(
+            catalog,
+            directoryBytes,
+            (directory["version"] as JsonValue.Num).asLong!!,
+            revocationBytes,
+            (revocations["version"] as JsonValue.Num).asLong!!,
+        )
+        return LoadedTrust(
+            root, directory, revocations, catalog, rootBytes,
+            directoryBytes, revocationBytes, catalogBytes,
+        )
     }
-
-    private fun loadDirectory(source: String?, offline: Boolean): JsonValue.Obj =
-        loadTrust(source, offline).directory
 
     private fun trustUrl(source: String, path: String): String {
         val origin = source.trimEnd('/').removeSuffix("/packs")
@@ -524,17 +582,10 @@ class LocalPackStore(
     }
 
     private fun isIntegrityFailure(error: Exception): Boolean {
-        val message = error.message ?: return false
-        return message.contains("signature", ignoreCase = true)
-            || message.contains("hash", ignoreCase = true)
-            || message.contains("verification", ignoreCase = true)
-            || message.contains("expired", ignoreCase = true)
-            || message.contains("identity", ignoreCase = true)
-            || message.contains("rollback", ignoreCase = true)
-            || message.contains("scope", ignoreCase = true)
-            || message.contains("revoked", ignoreCase = true)
-            || message.contains("pin", ignoreCase = true)
-            || message.contains("unpinned", ignoreCase = true)
+        if (error is com.ridgetopwalker.evacup.core.trust.TrustException && error.code == "root-unpinned") {
+            return false
+        }
+        return PackIntegrity.isMirrorIntegrityFailure(error.message)
     }
 
     private fun httpGetBytes(urlStr: String): ByteArray {

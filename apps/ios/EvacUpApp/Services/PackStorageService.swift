@@ -204,9 +204,19 @@ public actor PackStorageService {
                     try fileData.write(to: dest, options: .atomic)
                 }
 
+                let loadedTrust = preview.schemaVersion == 3
+                    ? try await loadTrust(source: source, offline: false)
+                    : nil
                 let stagingReader = PackReader(
                     source: DirectoryPackSource(directoryURL: stagingURL),
-                    options: try await readerOptions(source: source, schemaVersion: preview.schemaVersion, commitFloors: false)
+                    options: try readerOptions(
+                        schemaVersion: preview.schemaVersion,
+                        loadedTrust: loadedTrust,
+                        packId: preview.packId,
+                        areaId: areaId,
+                        lineage: lineage,
+                        commitFloors: false
+                    )
                 )
                 let verifiedManifest = try await stagingReader.readManifest()
                 if !PackIdentity.matchesRequested(
@@ -222,8 +232,12 @@ public actor PackStorageService {
                     throw PackError.invalidManifest("Downloaded pack is expired")
                 }
                 if verifiedManifest.schemaVersion == 3 {
-                    let loadedTrust = try await authorize(
-                        source: source, manifest: verifiedManifest, reader: stagingReader, offline: false
+                    guard let loadedTrust else {
+                        throw PackError.invalidManifest("Trust metadata is missing")
+                    }
+                    try await authorize(
+                        loadedTrust, manifest: verifiedManifest, reader: stagingReader,
+                        packDirectory: stagingURL, areaId: areaId, lineage: lineage
                     )
                     try cacheTrust(loadedTrust)
                 }
@@ -242,8 +256,11 @@ public actor PackStorageService {
                 do {
                     try FileManager.default.moveItem(at: stagingURL, to: finalURL)
                     let loaded = try await loadVerifiedPack(areaId: areaId)
-                    let accepted = await rollbackStore.acceptFloors(
-                        packId: loaded.manifest.packId,
+                    let accepted = await PackRollbackFloors.acceptAll(
+                        store: rollbackStore,
+                        ids: PackRollbackFloors.ids(
+                            packId: loaded.manifest.packId, areaId: areaId, lineage: lineage
+                        ),
                         builtAt: loaded.manifest.builtAt,
                         sequence: loaded.manifest.schemaVersion == 3 ? loaded.manifest.sequence : nil
                     )
@@ -273,9 +290,17 @@ public actor PackStorageService {
         let dirURL = packsRootURL.appendingPathComponent(areaId, isDirectory: true)
         let previewData = try Data(contentsOf: dirURL.appendingPathComponent("manifest.json"))
         let preview = try JSONDecoder().decode(PackManifest.self, from: previewData)
+        let loadedTrust = preview.schemaVersion == 3 ? try await loadTrust(source: nil, offline: true) : nil
         let reader = PackReader(
             source: DirectoryPackSource(directoryURL: dirURL),
-            options: try await readerOptions(source: nil, schemaVersion: preview.schemaVersion, commitFloors: false)
+            options: try readerOptions(
+                schemaVersion: preview.schemaVersion,
+                loadedTrust: loadedTrust,
+                packId: preview.packId,
+                areaId: areaId,
+                lineage: nil,
+                commitFloors: false
+            )
         )
         let manifest = try await reader.readManifest()
         let bound = try? String(contentsOf: dirURL.appendingPathComponent("pack-id.txt"), encoding: .utf8)
@@ -284,7 +309,13 @@ public actor PackStorageService {
             throw PackError.invalidManifest("Stored pack identity does not match the requested area")
         }
         if manifest.schemaVersion == 3 {
-            _ = try await authorize(source: nil, manifest: manifest, reader: reader, offline: true)
+            guard let loadedTrust else {
+                throw PackError.invalidManifest("Trust metadata is missing")
+            }
+            try await authorize(
+                loadedTrust, manifest: manifest, reader: reader,
+                packDirectory: dirURL, areaId: areaId, lineage: nil
+            )
         }
         let zones = try await reader.loadZones()
         let safePoints = try await reader.loadSafePoints()
@@ -311,16 +342,9 @@ public actor PackStorageService {
         }
     }
 
-    private func readerOptions(source: URL?, schemaVersion: Int, commitFloors: Bool) async throws -> PackReaderOptions {
-        if schemaVersion != 3 {
-            return PackReaderOptions(
-                verifier: verifier, allowUnsigned: false, rollbackStore: rollbackStore,
-                commitRollbackFloors: commitFloors
-            )
-        }
-        let directory = try await loadTrust(source: source, offline: source == nil).directory
+    private func hybridKeys(from directory: [String: Any]) -> [TrustedHybridKey] {
         let publishers = directory["publishers"] as? [[String: Any]] ?? []
-        let keys = publishers.flatMap { publisher -> [TrustedHybridKey] in
+        return publishers.flatMap { publisher -> [TrustedHybridKey] in
             ((publisher["keys"] as? [[String: Any]]) ?? []).map { key in
                 TrustedHybridKey(
                     keyId: key["keyId"] as? String ?? "",
@@ -330,11 +354,32 @@ public actor PackStorageService {
                 )
             }
         }
+    }
+
+    private func readerOptions(
+        schemaVersion: Int,
+        loadedTrust: LoadedTrust?,
+        packId: String,
+        areaId: String,
+        lineage: String?,
+        commitFloors: Bool
+    ) throws -> PackReaderOptions {
+        let floorIds = PackRollbackFloors.ids(packId: packId, areaId: areaId, lineage: lineage)
+        if schemaVersion != 3 {
+            return PackReaderOptions(
+                verifier: verifier, allowUnsigned: false, rollbackStore: rollbackStore,
+                commitRollbackFloors: commitFloors, rollbackIds: floorIds
+            )
+        }
+        guard let loadedTrust else {
+            throw PackError.invalidManifest("Trust metadata is missing")
+        }
         return PackReaderOptions(
-            hybridVerifier: HybridPackVerifier(trustedKeys: keys),
+            hybridVerifier: HybridPackVerifier(trustedKeys: hybridKeys(from: loadedTrust.directory)),
             allowUnsigned: false,
             rollbackStore: rollbackStore,
-            commitRollbackFloors: commitFloors
+            commitRollbackFloors: commitFloors,
+            rollbackIds: floorIds
         )
     }
 
@@ -342,24 +387,37 @@ public actor PackStorageService {
         let root: [String: Any]
         let directory: [String: Any]
         let revocations: [String: Any]
+        let catalog: [String: Any]
         let rootBytes: [(Int, Data)]
         let directoryBytes: Data
         let revocationBytes: Data
+        let catalogBytes: Data
     }
 
     private func authorize(
-        source: URL?, manifest: PackManifest, reader: PackReader, offline: Bool
-    ) async throws -> LoadedTrust {
-        let loaded = try await loadTrust(source: source, offline: offline)
+        _ loaded: LoadedTrust,
+        manifest: PackManifest,
+        reader: PackReader,
+        packDirectory: URL,
+        areaId: String,
+        lineage: String?
+    ) async throws {
         let trust = TrustVerifier()
         try trust.verifyRevocations(loaded.revocations, root: loaded.root)
+        let catalogArea = try trust.catalogArea(
+            loaded.catalog, packId: manifest.packId, areaId: areaId, lineage: lineage
+        )
+        let manifestBytes = try Data(contentsOf: packDirectory.appendingPathComponent("manifest.json"))
+        try trust.assertCatalogManifest(catalogArea, manifestBytes: manifestBytes)
         try trust.authorizePack(
             manifest: manifest, directory: loaded.directory, revocations: loaded.revocations, root: loaded.root,
             zones: try await reader.loadZones(), points: try await reader.loadSafePoints(),
             now: ISO8601DateFormatter().string(from: Date()),
+            catalogPackId: catalogArea["packId"] as? String,
+            catalogPublisherId: catalogArea["publisherId"] as? String,
+            catalogSequence: (catalogArea["sequence"] as? NSNumber)?.int64Value ?? (catalogArea["sequence"] as? Int64),
             floodZones: try await reader.loadFloodZones()
         )
-        return loaded
     }
 
     private func trustCacheURL(_ path: String) -> URL {
@@ -376,24 +434,7 @@ public actor PackStorageService {
 
     private func trustData(source: URL?, path: String, offline: Bool) async throws -> Data {
         if offline || source == nil { return try cachedTrustData(path) }
-        let origin = source!.absoluteString.hasSuffix("/packs")
-            ? source!.deletingLastPathComponent()
-            : source!
-        let url = origin.appendingPathComponent("trust").appendingPathComponent(path)
-        do {
-            let (data, response) = try await URLSession.shared.data(from: url)
-            if let http = response as? HTTPURLResponse, http.statusCode == 404 {
-                throw PackError.invalidManifest("HTTP 404 fetching trust metadata")
-            }
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                throw PackError.invalidManifest("Trust metadata fetch failed")
-            }
-            return data
-        } catch {
-            let cache = trustCacheURL(path)
-            if FileManager.default.fileExists(atPath: cache.path) { return try Data(contentsOf: cache) }
-            throw error
-        }
+        return try await fetchOnlineTrust(source: source!, path: path)
     }
 
     private func fetchOnlineTrust(source: URL, path: String) async throws -> Data {
@@ -454,6 +495,7 @@ public actor PackStorageService {
         }
         try loaded.directoryBytes.write(to: cacheRoot.appendingPathComponent("trust-directory.json"), options: .atomic)
         try loaded.revocationBytes.write(to: cacheRoot.appendingPathComponent("revoked-keys.json"), options: .atomic)
+        try loaded.catalogBytes.write(to: cacheRoot.appendingPathComponent("catalog.json"), options: .atomic)
         let versions = loaded.rootBytes.map(\.0)
         let chain: [String: Any] = ["versions": versions, "tipVersion": versions.last ?? 1]
         let chainData = try JSONSerialization.data(withJSONObject: chain)
@@ -472,18 +514,19 @@ public actor PackStorageService {
             first = fetched
         }
         try RootPin.assertPinned(first, pin: pin)
+        var fetchedRoots: [Int: Data] = [1: first]
         let versions: [Int]
         if offline || source == nil {
             versions = try cachedRootVersions()
         } else {
-            versions = try await discoverOnlineRoots(source: source!)
+            versions = try await discoverOnlineRoots(source: source!, fetched: &fetchedRoots)
         }
         var rootBytes: [(Int, Data)] = []
         var roots: [[String: Any]] = []
         for version in versions {
             let bytes: Data
-            if version == 1 {
-                bytes = first
+            if let cached = fetchedRoots[version] {
+                bytes = cached
             } else if let fetched = try await fetchRootOrNil(source: source, version: version, offline: offline) {
                 bytes = fetched
             } else {
@@ -508,16 +551,31 @@ public actor PackStorageService {
         guard let revocations = try JSONSerialization.jsonObject(with: revocationBytes) as? [String: Any] else {
             throw PackError.invalidManifest("Trust metadata is invalid")
         }
+        try TrustVerifier().verifyRevocations(revocations, root: root)
+        let catalogBytes = try await trustData(source: source, path: "catalog.json", offline: offline)
+        guard let catalog = try JSONSerialization.jsonObject(with: catalogBytes) as? [String: Any] else {
+            throw PackError.invalidManifest("Trust metadata is invalid")
+        }
+        try TrustVerifier().verifyCatalog(catalog, root: root, now: now, minimumVersion: nil)
+        try TrustVerifier().assertCatalogBindings(
+            catalog: catalog,
+            directoryBytes: directoryBytes,
+            directoryVersion: intValue(directory["version"]),
+            revocationBytes: revocationBytes,
+            revocationVersion: intValue(revocations["version"])
+        )
         return LoadedTrust(
-            root: root, directory: directory, revocations: revocations,
-            rootBytes: rootBytes, directoryBytes: directoryBytes, revocationBytes: revocationBytes
+            root: root, directory: directory, revocations: revocations, catalog: catalog,
+            rootBytes: rootBytes, directoryBytes: directoryBytes, revocationBytes: revocationBytes,
+            catalogBytes: catalogBytes
         )
     }
 
-    private func discoverOnlineRoots(source: URL) async throws -> [Int] {
+    private func discoverOnlineRoots(source: URL, fetched: inout [Int: Data]) async throws -> [Int] {
         var versions = [1]
         for version in 2...(RootPin.discoveryLimit + 1) {
-            guard let _ = try await fetchRootOrNil(source: source, version: version, offline: false) else { break }
+            guard let bytes = try await fetchRootOrNil(source: source, version: version, offline: false) else { break }
+            fetched[version] = bytes
             if version > RootPin.discoveryLimit {
                 throw TrustError(
                     code: "root-truncated",
@@ -530,16 +588,13 @@ public actor PackStorageService {
     }
 
     private func isIntegrityFailure(_ error: Error) -> Bool {
-        let text = String(describing: error)
-        return text.localizedCaseInsensitiveContains("signature")
-            || text.localizedCaseInsensitiveContains("hash")
-            || text.localizedCaseInsensitiveContains("verification")
-            || text.localizedCaseInsensitiveContains("expired")
-            || text.localizedCaseInsensitiveContains("identity")
-            || text.localizedCaseInsensitiveContains("rollback")
-            || text.localizedCaseInsensitiveContains("scope")
-            || text.localizedCaseInsensitiveContains("revoked")
-            || text.localizedCaseInsensitiveContains("pin")
-            || text.localizedCaseInsensitiveContains("unpinned")
+        if let trust = error as? TrustError, trust.code == "root-unpinned" { return false }
+        return PackIntegrity.isMirrorIntegrityFailure(error)
+    }
+
+    private func intValue(_ value: Any?) -> Int {
+        if let number = value as? NSNumber { return number.intValue }
+        if let int = value as? Int { return int }
+        return 0
     }
 }

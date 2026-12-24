@@ -71,6 +71,7 @@ final class PackUrlsAndAreasIndexTests: XCTestCase {
     func testPreliminaryDownloadsNeverRewriteTheManifest() {
         XCTAssertTrue(PackUrls.isPreliminaryPackFile("zones.json"))
         XCTAssertFalse(PackUrls.isPreliminaryPackFile("manifest.json"))
+        XCTAssertFalse(PackUrls.isPreliminaryPackFile("Manifest.json"))
         XCTAssertFalse(PackUrls.isPreliminaryPackFile(""))
     }
 

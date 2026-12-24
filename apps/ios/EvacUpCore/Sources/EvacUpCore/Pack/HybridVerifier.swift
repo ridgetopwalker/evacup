@@ -4,11 +4,7 @@
 // algorithm listed for it verifies. Missing or malformed ML-DSA fails closed.
 
 import Foundation
-#if canImport(CryptoKit)
-import CryptoKit
-#else
 import Crypto
-#endif
 
 public struct TrustedAlgorithmKey: Equatable, Sendable, Codable {
     public let alg: String
@@ -51,10 +47,21 @@ public struct CryptoMlDsa65Verifier: MlDsa65Verifying {
 
 public struct HybridPackVerifier: Sendable {
     private let keys: [String: TrustedHybridKey]
+    private let duplicateKeyIds: Bool
     private let mlDsa: MlDsa65Verifying
 
     public init(trustedKeys: [TrustedHybridKey], mlDsa: MlDsa65Verifying = CryptoMlDsa65Verifier()) {
-        self.keys = Dictionary(uniqueKeysWithValues: trustedKeys.map { ($0.keyId, $0) })
+        var map: [String: TrustedHybridKey] = [:]
+        var duplicate = false
+        for key in trustedKeys {
+            if map[key.keyId] != nil {
+                duplicate = true
+            } else {
+                map[key.keyId] = key
+            }
+        }
+        self.keys = map
+        self.duplicateKeyIds = duplicate
         self.mlDsa = mlDsa
     }
 
@@ -64,6 +71,7 @@ public struct HybridPackVerifier: Sendable {
     }
 
     public func verify(payload: Data, signatures: [PackMultiSignature]) -> Bool {
+        if duplicateKeyIds { return false }
         let grouped = Dictionary(grouping: signatures, by: \.keyId)
         var anyValid = false
         for (keyId, group) in grouped {

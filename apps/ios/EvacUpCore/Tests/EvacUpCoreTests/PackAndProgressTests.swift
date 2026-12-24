@@ -4,11 +4,7 @@
 // rollback floor protection, and live RouteProgressTracker hysteresis / arrival latching.
 
 import XCTest
-#if canImport(CryptoKit)
-import CryptoKit
-#else
 import Crypto
-#endif
 @testable import EvacUpCore
 
 final class PackAndProgressTests: XCTestCase {

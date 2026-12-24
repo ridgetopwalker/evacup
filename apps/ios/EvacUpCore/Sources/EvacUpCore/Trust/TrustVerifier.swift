@@ -21,7 +21,7 @@ public struct VerifiedOverlay: @unchecked Sendable {
     public let authorizedPoints: [SafePoint]?
     public let authorizedZones: ZoneSet?
 
-    public init(
+    init(
         document: [String: Any],
         replacementZones: ZoneSet,
         authorizedPoints: [SafePoint]?,
@@ -149,6 +149,64 @@ public struct TrustVerifier: Sendable {
             throw TrustError(code: "catalog-rollback", message: "Catalog version is older than the trusted minimum")
         }
         try threshold(catalogPayload(doc), signatures(doc), keysFromRoot(root), try role(root, "snapshot"))
+    }
+
+    public func assertCatalogBindings(
+        catalog: [String: Any],
+        directoryBytes: Data,
+        directoryVersion: Int,
+        revocationBytes: Data,
+        revocationVersion: Int
+    ) throws {
+        try assertCatalogFile(
+            catalog["directory"] as? [String: Any],
+            bytes: directoryBytes,
+            version: directoryVersion,
+            label: "directory"
+        )
+        try assertCatalogFile(
+            catalog["revocations"] as? [String: Any],
+            bytes: revocationBytes,
+            version: revocationVersion,
+            label: "revocations"
+        )
+    }
+
+    public func catalogArea(
+        _ catalog: [String: Any],
+        packId: String,
+        areaId: String,
+        lineage: String?
+    ) throws -> [String: Any] {
+        let areas = catalog["areas"] as? [[String: Any]] ?? []
+        if let match = areas.first(where: { area in
+            let catalogPackId = area["packId"] as? String
+            let catalogAreaId = area["areaId"] as? String
+            return catalogPackId == packId || catalogAreaId == packId || catalogAreaId == areaId
+                || (lineage?.isEmpty == false && (catalogPackId == lineage || catalogAreaId == lineage))
+        }) {
+            return match
+        }
+        throw TrustError(code: "catalog-pack", message: "Pack is not listed in the signed catalog")
+    }
+
+    public func assertCatalogManifest(_ area: [String: Any], manifestBytes: Data) throws {
+        guard let manifest = area["manifest"] as? [String: Any],
+              let expectedHash = (manifest["sha256"] as? String)?.lowercased(),
+              manifestBytes.count == intValue(manifest["bytes"]),
+              PackCrypto.sha256Hex(manifestBytes) == expectedHash else {
+            throw TrustError(code: "catalog-manifest", message: "Catalog manifest hash does not match")
+        }
+    }
+
+    private func assertCatalogFile(_ ref: [String: Any]?, bytes: Data, version: Int, label: String) throws {
+        guard let ref,
+              let expectedHash = (ref["sha256"] as? String)?.lowercased(),
+              bytes.count == intValue(ref["bytes"]),
+              version == intValue(ref["version"]),
+              PackCrypto.sha256Hex(bytes) == expectedHash else {
+            throw TrustError(code: "catalog-\(label)", message: "Catalog \(label) hash does not match")
+        }
     }
 
     public func verifyMirrors(_ doc: [String: Any], root: [String: Any], now: String) throws {
@@ -282,7 +340,13 @@ public struct TrustVerifier: Sendable {
             throw TrustError(code: "overlay-base-points", message: "Base pack points are required to verify overlay point operations")
         }
         let authorizedPoints = mergePoints(input)
-        let basePoints = Dictionary(uniqueKeysWithValues: authorizedPoints.map { ($0.id, $0.coordinates) })
+        var basePoints: [String: LngLat] = [:]
+        for point in authorizedPoints {
+            if basePoints[point.id] != nil {
+                throw TrustError(code: "overlay-invalid", message: "Duplicate point id")
+            }
+            basePoints[point.id] = point.coordinates
+        }
         var scopedPoints: [LngLat] = []
         for operation in operations {
             if operation["op"] as? String == "upsert-point",
@@ -357,7 +421,12 @@ public struct TrustVerifier: Sendable {
                 scopedZones.append(next)
             }
         }
-        try assertScope(publisher, bounds: nil, points: scopedPoints + zonePoints(ZoneSet(zones: scopedZones)))
+        try assertScope(
+            publisher,
+            bounds: nil,
+            points: scopedPoints + zonePoints(ZoneSet(zones: scopedZones)),
+            fips: input["fips"] as? [String]
+        )
         return VerifiedOverlay(
             document: overlay,
             replacementZones: ZoneSet(zones: replacementZones),
@@ -547,9 +616,11 @@ public struct TrustVerifier: Sendable {
 
     private func revoked(_ revocations: [String: Any], keyId: String, signedAt: String) -> Bool {
         let entries = revocations["revoked"] as? [[String: Any]] ?? []
-        guard let entry = entries.first(where: { $0["keyId"] as? String == keyId }) else { return false }
-        guard let after = entry["invalidatesSignedAfter"] as? String else { return true }
-        return date(signedAt) >= date(after)
+        return entries.contains { entry in
+            guard entry["keyId"] as? String == keyId else { return false }
+            guard let after = entry["invalidatesSignedAfter"] as? String else { return true }
+            return date(signedAt) >= date(after)
+        }
     }
 
     private func assertScope(_ publisher: [String: Any], bounds: BBox?, points: [LngLat], fips: [String]? = nil) throws {

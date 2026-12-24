@@ -30,7 +30,7 @@ public enum PackUrls {
 
     /// Preliminary downloads must never rewrite the staged manifest.
     public static func isPreliminaryPackFile(_ path: String) -> Bool {
-        path != "manifest.json" && !path.isEmpty
+        !path.isEmpty && path.lowercased() != "manifest.json"
     }
 
     public static func fileURL(packBaseURL: URL, relativePath: String) throws -> URL {

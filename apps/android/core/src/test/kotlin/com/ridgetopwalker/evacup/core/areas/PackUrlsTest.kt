@@ -43,6 +43,7 @@ class PackUrlsTest {
     fun preliminaryDownloadsNeverRewriteTheManifest() {
         assertTrue(PackUrls.isPreliminaryPackFile("zones.json"))
         assertTrue(!PackUrls.isPreliminaryPackFile("manifest.json"))
+        assertTrue(!PackUrls.isPreliminaryPackFile("Manifest.json"))
         assertTrue(!PackUrls.isPreliminaryPackFile(""))
     }
 

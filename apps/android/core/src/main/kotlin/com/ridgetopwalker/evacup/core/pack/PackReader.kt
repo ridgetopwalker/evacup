@@ -87,6 +87,11 @@ data class PackReaderOptions(
      * checks all pass.
      */
     val commitRollbackFloors: Boolean = true,
+    /**
+     * Extra floor keys besides [PackManifest.packId], typically the catalog
+     * areaId and a legacy lineage slug.
+     */
+    val rollbackIds: List<String> = emptyList(),
 )
 
 /**
@@ -564,8 +569,9 @@ class PackReader(
             val minMs = Validation.parseTimestampMillis(minStatic) ?: throw IllegalArgumentException("Invalid minimumBuiltAt")
             if (builtMs < minMs) return true
         }
-        val persisted = options.rollbackStore?.getMinimumBuiltAt(manifest.packId)
-        if (persisted != null) {
+        val floorIds = (listOf(manifest.packId) + options.rollbackIds).distinct()
+        for (id in floorIds) {
+            val persisted = options.rollbackStore?.getMinimumBuiltAt(id) ?: continue
             val persistedMs = Validation.parseTimestampMillis(persisted)
                 ?: throw IllegalArgumentException("Invalid persisted pack build timestamp")
             if (builtMs < persistedMs) return true
@@ -574,8 +580,10 @@ class PackReader(
         // regardless of build time. Ignore any unsigned sequence on legacy manifests.
         val sequence = if (manifest.schemaVersion == 3) manifest.sequence else null
         if (options.minimumSequence != null && (sequence == null || sequence < options.minimumSequence)) return true
-        val persistedSequence = options.rollbackStore?.getMinimumSequence(manifest.packId)
-        if (persistedSequence != null && (sequence == null || sequence < persistedSequence)) return true
+        for (id in floorIds) {
+            val persistedSequence = options.rollbackStore?.getMinimumSequence(id) ?: continue
+            if (sequence == null || sequence < persistedSequence) return true
+        }
         return false
     }
 
@@ -636,7 +644,8 @@ class PackReader(
             }
             if (options.commitRollbackFloors) {
                 val sequence = if (manifest.schemaVersion == 3) manifest.sequence else null
-                if (!options.rollbackStore.acceptFloors(manifest.packId, manifest.builtAt, sequence)) {
+                val floorIds = (listOf(manifest.packId) + options.rollbackIds).distinct()
+                if (!PackRollbackFloors.acceptAll(options.rollbackStore, floorIds, manifest.builtAt, sequence)) {
                     throw IllegalStateException("Pack build timestamp is older than rollback floor")
                 }
             }

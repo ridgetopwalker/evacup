@@ -43,6 +43,7 @@ object HybridVerifier {
         mlDsa: MlDsa65Verifier? = null,
     ): Boolean {
         if (signatures.isEmpty()) return false
+        if (trustedKeys.map { it.keyId }.toSet().size != trustedKeys.size) return false
         val byId = trustedKeys.associateBy { it.keyId }
         val grouped = signatures.groupBy { it.keyId }
         var anyValid = false
@@ -58,15 +59,19 @@ object HybridVerifier {
                 val ok = when (algorithm.alg) {
                     "Ed25519" -> verifyEd25519(algorithm.publicKey, payload, match.value, ed25519Provider)
                     "ML-DSA-65" -> {
-                        val verifier = mlDsa ?: return false
-                        try {
-                            verifier.verify(
-                                Base64.getDecoder().decode(algorithm.publicKey),
-                                payload,
-                                Base64.getDecoder().decode(match.value),
-                            )
-                        } catch (_: Exception) {
+                        val verifier = mlDsa
+                        if (verifier == null) {
                             false
+                        } else {
+                            try {
+                                verifier.verify(
+                                    Base64.getDecoder().decode(algorithm.publicKey),
+                                    payload,
+                                    Base64.getDecoder().decode(match.value),
+                                )
+                            } catch (_: Exception) {
+                                false
+                            }
                         }
                     }
                     else -> false

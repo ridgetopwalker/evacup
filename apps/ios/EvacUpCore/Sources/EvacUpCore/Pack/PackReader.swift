@@ -8,14 +8,11 @@
 // so a compromised mirror or stale cache can never downgrade a device to an older,
 // superseded evacuation pack, including a v3-to-legacy replacement after a sequence floor exists.
 //
-// Uses Apple's CryptoKit on iOS/macOS and swift-crypto on Linux via conditional import.
+// Crypto comes from swift-crypto 4.2.0 on every platform so ML-DSA-65 and the
+// rest of the pack crypto path share one implementation.
 
 import Foundation
-#if canImport(CryptoKit)
-import CryptoKit
-#else
 import Crypto
-#endif
 
 public struct PackFileEntry: Equatable, Sendable, Codable {
     public let path: String
@@ -577,6 +574,9 @@ public struct PackReaderOptions: Sendable {
     /// after signature, hash, expiry, publisher authorization, revocation,
     /// geographic scope, and trust-cache checks all pass.
     public let commitRollbackFloors: Bool
+    /// Extra floor keys besides the signed packId, typically the catalog areaId
+    /// and a legacy lineage slug.
+    public let rollbackIds: [String]
 
     public init(
         minimumBuiltAt: String? = nil,
@@ -586,7 +586,8 @@ public struct PackReaderOptions: Sendable {
         hybridVerifier: HybridPackVerifier? = nil,
         allowUnsigned: Bool = false,
         rollbackStore: PackRollbackStore? = nil,
-        commitRollbackFloors: Bool = true
+        commitRollbackFloors: Bool = true,
+        rollbackIds: [String] = []
     ) {
         self.minimumBuiltAt = minimumBuiltAt
         self.minimumSequence = minimumSequence
@@ -596,6 +597,7 @@ public struct PackReaderOptions: Sendable {
         self.allowUnsigned = allowUnsigned
         self.rollbackStore = rollbackStore
         self.commitRollbackFloors = commitRollbackFloors
+        self.rollbackIds = rollbackIds
     }
 }
 
@@ -672,20 +674,27 @@ public actor PackReader {
            builtDate < minDate {
             return true
         }
-        if let store = options.rollbackStore,
-           let persistedStr = await store.getMinimumBuiltAt(packId: manifest.packId),
-           let persistedDate = Validation.parseTimestamp(persistedStr),
-           builtDate < persistedDate {
-            return true
+        let floorIds = Array(Set([manifest.packId] + options.rollbackIds))
+        if let store = options.rollbackStore {
+            for id in floorIds {
+                if let persistedStr = await store.getMinimumBuiltAt(packId: id),
+                   let persistedDate = Validation.parseTimestamp(persistedStr),
+                   builtDate < persistedDate {
+                    return true
+                }
+            }
         }
         // A configured or stored v3 sequence floor rejects v1/v2 replacements
         // regardless of build time. Ignore any unsigned sequence on legacy manifests.
         let sequence = manifest.schemaVersion == 3 ? manifest.sequence : nil
         if let minimum = options.minimumSequence, sequence == nil || sequence! < minimum { return true }
-        if let store = options.rollbackStore,
-           let persisted = await store.getMinimumSequence(packId: manifest.packId),
-           sequence == nil || sequence! < persisted {
-            return true
+        if let store = options.rollbackStore {
+            for id in floorIds {
+                if let persisted = await store.getMinimumSequence(packId: id),
+                   sequence == nil || sequence! < persisted {
+                    return true
+                }
+            }
         }
         return false
     }
@@ -749,8 +758,16 @@ public actor PackReader {
                     }
                     if options.commitRollbackFloors {
                         let sequence = manifest.schemaVersion == 3 ? manifest.sequence : nil
-                        let accepted = await store.acceptFloors(
-                            packId: manifest.packId, builtAt: manifest.builtAt, sequence: sequence
+                        let floorIds = PackRollbackFloors.ids(
+                            packId: manifest.packId,
+                            areaId: manifest.packId,
+                            lineage: nil
+                        ) + options.rollbackIds
+                        let accepted = await PackRollbackFloors.acceptAll(
+                            store: store,
+                            ids: Array(Set(floorIds)),
+                            builtAt: manifest.builtAt,
+                            sequence: sequence
                         )
                         if !accepted {
                             throw PackError.rollbackRejected(packId: manifest.packId, builtAt: manifest.builtAt)

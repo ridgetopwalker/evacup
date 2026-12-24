@@ -26,7 +26,8 @@ import com.ridgetopwalker.evacup.core.pack.TrustedHybridKey
  */
 class TrustException(val code: String, message: String) : Exception(message)
 
-data class VerifiedOverlay(
+@ConsistentCopyVisibility
+data class VerifiedOverlay internal constructor(
     val document: JsonValue.Obj,
     val replacementZones: ZoneSet,
     val authorizedPoints: List<SafePoint>?,
@@ -126,6 +127,53 @@ class TrustVerifier(
         threshold(catalogPayload(doc), signatures(doc), keysFromRoot(root), role(root, "snapshot"))
     }
 
+    fun assertCatalogBindings(
+        catalog: JsonValue.Obj,
+        directoryBytes: ByteArray,
+        directoryVersion: Long,
+        revocationBytes: ByteArray,
+        revocationVersion: Long,
+    ) {
+        assertCatalogFile(catalog.obj("directory")!!, directoryBytes, directoryVersion, "directory")
+        assertCatalogFile(catalog.obj("revocations")!!, revocationBytes, revocationVersion, "revocations")
+    }
+
+    fun catalogArea(catalog: JsonValue.Obj, packId: String, areaId: String, lineage: String?): JsonValue.Obj {
+        val areas = catalog.arr("areas")!!.items.map { it as JsonValue.Obj }
+        return areas.firstOrNull { area ->
+            val catalogPackId = area.str("packId")
+            val catalogAreaId = area.str("areaId")
+            catalogPackId == packId || catalogAreaId == packId || catalogAreaId == areaId
+                || (!lineage.isNullOrBlank() && (catalogPackId == lineage || catalogAreaId == lineage))
+        } ?: throw TrustException("catalog-pack", "Pack is not listed in the signed catalog")
+    }
+
+    fun assertCatalogManifest(area: JsonValue.Obj, manifestBytes: ByteArray) {
+        val manifest = area.obj("manifest")
+            ?: throw TrustException("catalog-manifest", "Catalog manifest hash does not match")
+        val expectedBytes = (manifest["bytes"] as? JsonValue.Num)?.asLong
+        val expectedHash = manifest.str("sha256")?.lowercase()
+        if (expectedBytes == null || expectedHash == null
+            || manifestBytes.size.toLong() != expectedBytes
+            || PackCrypto.sha256Hex(manifestBytes) != expectedHash
+        ) {
+            throw TrustException("catalog-manifest", "Catalog manifest hash does not match")
+        }
+    }
+
+    private fun assertCatalogFile(ref: JsonValue.Obj, bytes: ByteArray, version: Long, label: String) {
+        val expectedBytes = (ref["bytes"] as? JsonValue.Num)?.asLong
+        val expectedVersion = (ref["version"] as? JsonValue.Num)?.asLong
+        val expectedHash = ref.str("sha256")?.lowercase()
+        if (expectedBytes == null || expectedVersion == null || expectedHash == null
+            || bytes.size.toLong() != expectedBytes
+            || version != expectedVersion
+            || PackCrypto.sha256Hex(bytes) != expectedHash
+        ) {
+            throw TrustException("catalog-" + label, "Catalog " + label + " hash does not match")
+        }
+    }
+
     fun verifyMirrors(doc: JsonValue.Obj, root: JsonValue.Obj, now: String) {
         requireType(doc, "evacup-mirrors")
         if (expired(doc.str("expires")!!, now)) throw TrustException("mirrors-expired", "Mirrors report is expired")
@@ -220,11 +268,16 @@ class TrustVerifier(
         if (needsPoints && input.arr("basePoints") == null && input.arr("points") == null) {
             throw TrustException("overlay-base-points", "Base pack points are required to verify overlay point operations")
         }
-        val basePoints = basePointRecords.map { item ->
+        val basePoints = linkedMapOf<String, LngLat>()
+        for (item in basePointRecords) {
             val point = item as JsonValue.Obj
+            val id = point.str("id") ?: throw TrustException("overlay-invalid", "Overlay point is invalid")
+            if (basePoints.containsKey(id)) {
+                throw TrustException("overlay-invalid", "Duplicate point id")
+            }
             val coords = point.arr("coordinates")!!.items
-            point.str("id")!! to LngLat((coords[0] as JsonValue.Num).value, (coords[1] as JsonValue.Num).value)
-        }.toMap()
+            basePoints[id] = LngLat((coords[0] as JsonValue.Num).value, (coords[1] as JsonValue.Num).value)
+        }
         val scopedPoints = mutableListOf<LngLat>()
         for (operation in operations) {
             when (operation.str("op")) {
@@ -287,7 +340,8 @@ class TrustVerifier(
                 scopedZones.add(next)
             }
         }
-        assertScope(publisher, null, scopedPoints + zonePoints(ZoneSet(scopedZones)), null)
+        val fips = input.arr("fips")?.items?.map { (it as JsonValue.Str).value }
+        assertScope(publisher, null, scopedPoints + zonePoints(ZoneSet(scopedZones)), fips)
         val authorizedPoints = if (needsPoints) mergeBase(input).first else null
         return VerifiedOverlay(
             document = overlay,
@@ -468,10 +522,13 @@ class TrustVerifier(
     }
 
     private fun revoked(revocations: JsonValue.Obj, keyId: String, signedAt: String): Boolean {
-        val entry = revocations.arr("revoked")!!.items.map { it as JsonValue.Obj }.firstOrNull { it.str("keyId") == keyId }
-            ?: return false
-        val after = entry.str("invalidatesSignedAfter") ?: return true
-        return Validation.parseTimestampMillis(signedAt)!! >= Validation.parseTimestampMillis(after)!!
+        val signedMs = Validation.parseTimestampMillis(signedAt) ?: return true
+        return revocations.arr("revoked")!!.items.map { it as JsonValue.Obj }.any { entry ->
+            if (entry.str("keyId") != keyId) return@any false
+            val after = entry.str("invalidatesSignedAfter") ?: return@any true
+            val afterMs = Validation.parseTimestampMillis(after) ?: return@any true
+            signedMs >= afterMs
+        }
     }
 
     private fun assertScope(publisher: JsonValue.Obj, bounds: BBox?, points: List<LngLat>, fips: List<String>?) {

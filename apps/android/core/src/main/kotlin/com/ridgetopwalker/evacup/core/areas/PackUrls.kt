@@ -11,7 +11,7 @@ object PackUrls {
 
     /** Preliminary downloads must never rewrite the staged manifest. */
     fun isPreliminaryPackFile(path: String): Boolean =
-        path != "manifest.json" && path.isNotBlank()
+        path.isNotBlank() && path.lowercase() != "manifest.json"
 
     fun packBase(base: String, entry: AreaIndexEntry): String {
         val dir = entry.dir?.takeUnless { it.isBlank() } ?: entry.areaId
