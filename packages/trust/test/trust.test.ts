@@ -1,3 +1,4 @@
+import type { ZoneSet } from "@evacup/core";
 import { describe, expect, it } from "vitest";
 import {
   assertGeometryInScope, authorizationZones, catalogPayload, directoryPayload, generateTestHybridKey, mergeOverlay,
@@ -126,7 +127,7 @@ describe("trust directory and root chain", () => {
       directory, revocations, packId: "long-beach-wa", baseSequence: 1, root, basePoints: [],
       zones: { zones: [] }, options: { now: NOW },
     });
-    const hazard = {
+    const hazard: ZoneSet = {
       zones: [{
         id: "hz", hazard: "tsunami" as const, sourceId: "src",
         geometry: {
@@ -159,7 +160,7 @@ describe("trust directory and root chain", () => {
     })).rejects.toMatchObject({ code: "overlay-base-points" });
   });
 
-  it("rejects moving an out-of-scope point and accepts an expired intermediate root", async () => {
+  it("accepts an expired intermediate only when followed by a valid current root", async () => {
     const keys = await Promise.all(["root-a", "root-b", "root-c"].map((id) => generateTestHybridKey(id, true)));
     const root1 = await signedRoot(1, keys);
     const expiredUnsigned: RootMetadata = { ...root1, expires: "2027-02-01T00:00:00Z", signatures: signaturePlaceholders(keys.map((key) => key.material)) };
@@ -186,7 +187,18 @@ describe("trust directory and root chain", () => {
       signatures: await signPayload(rootPayload(root2Unsigned), [...keys, ...nextKeys].map((key) => key.material)),
     };
     await expect(walkRootChain(expiredRoot1, [root2], { now: NOW })).resolves.toMatchObject({ version: 2 });
+    const middle = { ...root2Unsigned, expires: expiredRoot1.expires };
+    const expiredRoot2 = {
+      ...middle, signatures: await signPayload(rootPayload(middle), [...keys, ...nextKeys].map((key) => key.material)),
+    };
+    const root3 = await signedRoot(3, nextKeys);
+    await expect(walkRootChain(root1, [expiredRoot2], { now: NOW })).rejects.toMatchObject({ code: "root-expired" });
+    await expect(walkRootChain(root1, [expiredRoot2, root3], { now: NOW })).resolves.toMatchObject({ version: 3 });
+  });
 
+  it("rejects moving an out-of-scope point", async () => {
+    const keys = await Promise.all(["root-a", "root-b"].map((id) => generateTestHybridKey(id, false)));
+    const root1 = await signedRoot(1, keys);
     const publisherKey = await generateTestHybridKey("pcem-2027-a", true);
     const directoryUnsigned: TrustDirectory = {
       _type: "evacup-trust-directory", specVersion: 1, version: 1,
@@ -255,7 +267,7 @@ describe("trust directory and root chain", () => {
       capabilities: ["pack" as const],
       witnessRequired: false,
     };
-    const zones = {
+    const zones: ZoneSet = {
       zones: [{
         id: "hz", hazard: "tsunami" as const, sourceId: "src",
         geometry: {
@@ -264,7 +276,7 @@ describe("trust directory and root chain", () => {
         },
       }],
     };
-    const flood = {
+    const flood: ZoneSet = {
       zones: [{
         id: "flood", hazard: "flood" as const, sourceId: "src",
         geometry: {

@@ -1,8 +1,8 @@
 /**
  * Manifest signing. SchemaVersion 3 signs `signatures[]` ({alg, keyId} pairs,
  * values excluded). Ed25519 uses Node crypto. ML-DSA-65 uses Node's native
- * `ml-dsa-65` implementation when the runtime provides it, and otherwise the
- * same FIPS 204 `@noble/post-quantum` implementation as `@evacup/core`.
+ * `ml-dsa-65` for seeds on supported runtimes. Expanded keys and older
+ * runtimes use the FIPS 204 implementation in `@noble/post-quantum`.
  * Hybrid keys must carry both signatures; dropping ML-DSA is a downgrade and
  * readers reject it.
  */
@@ -10,7 +10,7 @@ import { createPrivateKey, sign } from "node:crypto";
 import type { KeyObject } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
-  encodeBase64, packSignaturePayload, signMlDsa65,
+  decodeBase64Exact, encodeBase64, packSignaturePayload, parsePackManifest, signMlDsa65,
 } from "@evacup/core";
 import type { PackManifest, PackMultiSignature } from "@evacup/core";
 
@@ -25,7 +25,7 @@ function unsignedV3(manifest: PackManifest, signatures: readonly PackMultiSignat
   const ed25519 = signatures.find((entry) => entry.alg === "Ed25519");
   return {
     ...manifest,
-    schemaVersion: 3,
+    _type: "evacup-pack-manifest", specVersion: 1, schemaVersion: 3,
     signatures,
     signature: {
       algorithm: "Ed25519",
@@ -69,6 +69,7 @@ export function signManifest(
     expires: options.expires,
     buildProvenance: manifest.buildProvenance ?? { builderVersion: "pack-builder", reproducible: false },
   }, algorithms);
+  if (!parsePackManifest(unsigned)) throw new Error("Invalid release manifest");
   try {
     const payload = packSignaturePayload(unsigned);
     const signed: PackMultiSignature[] = [
@@ -102,15 +103,19 @@ export async function loadSigningKey(keyFile: string): Promise<KeyObject> {
   }
 }
 
-/** Reads a raw ML-DSA-65 secret key (4032 bytes) or a base64 encoding of those bytes. */
+/** Reads an ML-DSA-65 seed or expanded key in raw, hex or standard base64 form. */
 export async function loadMlDsa65SecretKey(keyFile: string): Promise<Uint8Array> {
   let bytes: Buffer | undefined;
   try {
     bytes = await readFile(keyFile);
-    if (bytes.byteLength === 4032) return new Uint8Array(bytes);
-    const decoded = Buffer.from(bytes.toString("utf8").trim(), "base64");
-    if (decoded.byteLength !== 4032) throw new Error();
-    return new Uint8Array(decoded);
+    if (bytes.byteLength === 32 || bytes.byteLength === 4032) return new Uint8Array(bytes);
+    const text = bytes.toString("utf8").trim();
+    if ((text.length === 64 || text.length === 8064) && /^[a-f0-9]+$/i.test(text)) {
+      return Buffer.from(text, "hex");
+    }
+    const decoded = decodeBase64Exact(text, 32) ?? decodeBase64Exact(text, 4032);
+    if (!decoded) throw new Error();
+    return decoded;
   } catch {
     throw new Error("Could not load the ML-DSA-65 signing key from the configured file");
   } finally {

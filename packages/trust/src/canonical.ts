@@ -5,7 +5,7 @@
  * be replayed under a different key or algorithm.
  */
 import type {
-  CatalogSnapshot, MirrorsReport, OverlayDocument, RevokedKeys, RootMetadata, TrustDirectory,
+  CatalogSnapshot, MirrorsReport, OverlayDocument, PublisherKeyRecord, RevokedKeys, RootMetadata, TrustDirectory,
 } from "./types.js";
 
 function encode(value: unknown): Uint8Array {
@@ -17,7 +17,7 @@ function signaturePairs(signatures: readonly { alg: string; keyId: string }[]) {
 }
 
 function sortedKeys(keys: RootMetadata["keys"]) {
-  const ordered: Record<string, { keys: { alg: string; publicKey: string }[] }> = {};
+  const ordered: Record<string, { keys: { alg: string; publicKey: string }[] }> = Object.create(null);
   for (const keyId of Object.keys(keys).sort()) {
     ordered[keyId] = {
       keys: keys[keyId].keys.map(({ alg, publicKey }) => ({ alg, publicKey })),
@@ -49,6 +49,16 @@ export function rootPayload(root: RootMetadata): Uint8Array {
   });
 }
 
+function directoryKey(key: PublisherKeyRecord) {
+  return {
+    keyId: key.keyId,
+    keys: key.keys.map(({ alg, publicKey }) => ({ alg, publicKey })),
+    notBefore: key.notBefore,
+    notAfter: key.notAfter,
+    delegatedBy: key.delegatedBy,
+  };
+}
+
 export function directoryPayload(directory: TrustDirectory): Uint8Array {
   return encode({
     _type: directory._type,
@@ -62,20 +72,16 @@ export function directoryPayload(directory: TrustDirectory): Uint8Array {
       kind: publisher.kind,
       domains: [...publisher.domains],
       status: publisher.status,
-      keys: publisher.keys.map((key) => ({
-        keyId: key.keyId,
-        keys: key.keys.map(({ alg, publicKey }) => ({ alg, publicKey })),
-        notBefore: key.notBefore,
-        notAfter: key.notAfter,
-        delegatedBy: key.delegatedBy,
-      })),
+      keys: publisher.keys.map(directoryKey),
       scopes: publisher.scopes.map((scope) => scope.type === "bbox"
         ? { type: "bbox", bounds: [...scope.bounds] }
         : { type: "fips", codes: [...scope.codes] }),
       capabilities: [...publisher.capabilities],
       witnessRequired: publisher.witnessRequired,
     })),
-    witnesses: directory.witnesses,
+    witnesses: directory.witnesses.map(({ witnessId, displayName, keys }) => ({
+      witnessId, displayName, keys: keys.map(directoryKey),
+    })),
     mirrors: directory.mirrors.map(({ url, operator }) => ({ url, operator })),
     signatures: signaturePairs(directory.signatures),
   });
@@ -110,6 +116,7 @@ export function catalogPayload(catalog: CatalogSnapshot): Uint8Array {
     revocations: {
       version: catalog.revocations.version, sha256: catalog.revocations.sha256, bytes: catalog.revocations.bytes,
     },
+    areasIndex: catalog.areasIndex && { sha256: catalog.areasIndex.sha256, bytes: catalog.areasIndex.bytes },
     areas: catalog.areas.map((area) => ({
       areaId: area.areaId,
       packId: area.packId,
@@ -132,6 +139,7 @@ export function mirrorsPayload(report: MirrorsReport): Uint8Array {
     version: report.version,
     publishedAt: report.publishedAt,
     expires: report.expires,
+    newestCatalogVersion: report.newestCatalogVersion,
     mirrors: report.mirrors.map((entry) => ({
       url: entry.url,
       status: entry.status,

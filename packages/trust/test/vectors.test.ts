@@ -12,60 +12,57 @@ const packV3 = JSON.parse(readFileSync(new URL("../../../fixtures/vectors/pack-m
 
 async function runTrust(entry: { input: Record<string, unknown> }): Promise<boolean> {
   const now = trust.now as string;
-  try {
-    const input = entry.input;
-    if (input.kind === "root") {
-      await verifyRoot(input.document, { now });
-      return true;
-    }
-    if (input.kind === "root-rotation") {
-      await verifyRootRotation(input.current as never, input.next, { now });
-      return true;
-    }
-    if (input.kind === "directory") {
-      await verifyDirectory(input.document, input.root as never, { now });
-      return true;
-    }
-    if (input.kind === "revocations") {
-      await verifyRevocations(input.document, input.root as never, { now });
-      return true;
-    }
-    if (input.kind === "catalog") {
-      await verifyCatalog(input.document, input.root as never, { now });
-      return true;
-    }
-    if (input.kind === "overlay" || input.kind === "overlay-merge") {
-      const document = input.document as { packId?: string };
-      const overlay = await verifyOverlay(input.document, {
-        directory: input.directory as never,
-        revocations: input.revocations as never,
-        packId: (input.packId as string | undefined) ?? document.packId ?? "",
-        baseSequence: input.baseSequence as number,
-        root: (input.root as never) ?? trust.root,
-        basePoints: ((input.basePoints ?? input.points) as { id: string; coordinates: [number, number] }[] | undefined)?.map((point) => ({
-          id: point.id, coordinates: point.coordinates, kind: "assembly-area", sourceId: "src",
-        })) ?? [],
-        zones: input.zones as ZoneSet | undefined,
-        options: { now },
-      });
-      if (input.kind === "overlay-merge") {
-        mergeOverlay(
-          { points: [], zones: input.zones as ZoneSet },
-          overlay,
-        );
-      }
-      return true;
-    }
-    return false;
-  } catch {
-    return false;
+  const input = entry.input;
+  if (input.kind === "root") {
+    await verifyRoot(input.document, { now });
+    return true;
   }
+  if (input.kind === "root-rotation") {
+    await verifyRootRotation(input.current as never, input.next, { now });
+    return true;
+  }
+  if (input.kind === "directory") {
+    await verifyDirectory(input.document, input.root as never, { now });
+    return true;
+  }
+  if (input.kind === "revocations") {
+    await verifyRevocations(input.document, input.root as never, { now });
+    return true;
+  }
+  if (input.kind === "catalog") {
+    await verifyCatalog(input.document, input.root as never, { now });
+    return true;
+  }
+  if (input.kind === "overlay" || input.kind === "overlay-merge") {
+    const document = input.document as { packId?: string };
+    const overlay = await verifyOverlay(input.document, {
+      directory: input.directory as never,
+      revocations: input.revocations as never,
+      packId: (input.packId as string | undefined) ?? document.packId ?? "",
+      baseSequence: input.baseSequence as number,
+      root: (input.root as never) ?? trust.root,
+      basePoints: ((input.basePoints ?? input.points) as { id: string; coordinates: [number, number] }[] | undefined)?.map((point) => ({
+        id: point.id, coordinates: point.coordinates, kind: "assembly-area", sourceId: "src",
+      })) ?? [],
+      zones: input.zones as ZoneSet | undefined,
+      options: { now },
+    });
+    if (input.kind === "overlay-merge") {
+      mergeOverlay(
+        { points: [], zones: input.zones as ZoneSet },
+        overlay,
+      );
+    }
+    return true;
+  }
+  throw new Error("Unknown trust vector kind");
 }
 
 describe("golden trust vectors", () => {
   for (const entry of trust.cases) {
     it(entry.id, async () => {
-      expect(await runTrust(entry)).toBe(entry.expected.ok);
+      if (entry.expected.ok) await expect(runTrust(entry)).resolves.toBe(true);
+      else await expect(runTrust(entry)).rejects.toMatchObject({ code: entry.expected.reason });
     });
   }
 });
@@ -85,14 +82,14 @@ describe("golden pack-manifest-v3 vectors", () => {
         verifyHybrid: verifier,
         minimumSequence: entry.input.minimumSequence,
       });
-      let ok = false;
-      try {
-        await reader.readManifest();
-        ok = await verifier(packSignaturePayload(manifest), manifest);
-      } catch {
-        ok = false;
+      if (entry.expected.ok) {
+        await expect(reader.readManifest()).resolves.toMatchObject({ schemaVersion: 3 });
+      } else if (entry.expected.reason === "rollback") {
+        await expect(reader.readManifest()).rejects.toThrow(/trusted minimum/);
+        await expect(verifier(packSignaturePayload(manifest), manifest)).resolves.toBe(true);
+      } else {
+        await expect(reader.readManifest()).rejects.toMatchObject({ reason: entry.expected.reason });
       }
-      expect(ok).toBe(entry.expected.ok);
     });
   }
 });

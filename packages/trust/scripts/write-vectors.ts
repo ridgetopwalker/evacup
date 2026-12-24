@@ -52,7 +52,11 @@ async function main() {
       capabilities: ["pack", "overlay:points", "overlay:zones"],
       witnessRequired: false,
     }],
-    witnesses: [],
+    witnesses: [{
+      witnessId: "test-witness", displayName: "Test witness",
+      keys: [{ keyId: "root-b", keys: rootKeys[1].record.keys,
+        notBefore: "2027-02-01T00:00:00Z", notAfter: "2027-08-01T00:00:00Z" }],
+    }],
     mirrors: [{ url: "https://app.evacup.app/", operator: "RidgetopWalker LLC" }],
     signatures: signaturePlaceholders([rootKeys[0].material]),
   };
@@ -178,11 +182,17 @@ async function main() {
   const ml = generateMlDsa65KeyPair();
   const spki = encodeBase64(new Uint8Array(await crypto.subtle.exportKey("spki", ed.publicKey)));
   const unsignedManifest: PackManifest = {
+    _type: "evacup-pack-manifest", specVersion: 1,
     schemaVersion: 3, packId: "vector-pack", region: "Vector Region", builtAt: "2027-03-01T00:00:00Z",
     publisherId: "ridgetopwalker", sequence: 4, publishedAt: NOW, expires: "2027-09-01T00:00:00Z",
     buildProvenance: { builderVersion: "pack-builder@vectors", reproducible: true },
     sources: [{ id: "src", dataset: "Synthetic", version: "1", license: "Apache-2.0", attribution: "Test" }],
-    files: [{ path: "zones.json", sha256: "d".repeat(64), bytes: 2, class: "S" }],
+    packVersion: "1", distribution: "public", bounds: [-124.2, 46.2, -123.4, 46.8],
+    safetyInventory: "safety-inventory.json",
+    files: [{
+      path: "safety-inventory.json", class: "S", bytes: 2,
+      sha256: "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    }],
     signatures: [
       { alg: "Ed25519", keyId: "vector-hybrid", value: "" },
       { alg: "ML-DSA-65", keyId: "vector-hybrid", value: "" },
@@ -222,8 +232,8 @@ async function main() {
     },
     cases: [
       { id: "root-valid", input: { kind: "root", document: root }, expected: { ok: true } },
-      { id: "root-tampered-steward", input: { kind: "root", document: tamperedRoot }, expected: { ok: false } },
-      { id: "root-skipped-version", input: { kind: "root-rotation", current: root, next: skippedRoot }, expected: { ok: false } },
+      { id: "root-tampered-steward", input: { kind: "root", document: tamperedRoot }, expected: { ok: false, reason: "threshold" } },
+      { id: "root-skipped-version", input: { kind: "root-rotation", current: root, next: skippedRoot }, expected: { ok: false, reason: "root-skip" } },
       { id: "directory-valid", input: { kind: "directory", document: directory, root }, expected: { ok: true } },
       { id: "revocations-valid", input: { kind: "revocations", document: revocations, root }, expected: { ok: true } },
       { id: "catalog-valid", input: { kind: "catalog", document: catalog, root }, expected: { ok: true } },
@@ -249,12 +259,12 @@ async function main() {
     trustedKey: trust.trustedManifestKey,
     cases: [
       { id: "v3-hybrid-valid", input: { manifest }, expected: { ok: true } },
-      { id: "v3-tampered-region", input: { manifest: { ...manifest, region: "Changed" } }, expected: { ok: false } },
-      { id: "v3-wrong-key", input: { manifest, keyId: "other" }, expected: { ok: false } },
+      { id: "v3-tampered-region", input: { manifest: { ...manifest, region: "Changed" } }, expected: { ok: false, reason: "invalid" } },
+      { id: "v3-wrong-key", input: { manifest, keyId: "other" }, expected: { ok: false, reason: "invalid" } },
       { id: "v3-downgraded-hybrid", input: {
         manifest: { ...manifest, signatures: manifest.signatures!.filter((entry) => entry.alg === "Ed25519") },
-      }, expected: { ok: false } },
-      { id: "v3-rolled-back-sequence", input: { manifest, minimumSequence: 5 }, expected: { ok: false } },
+      }, expected: { ok: false, reason: "invalid" } },
+      { id: "v3-rolled-back-sequence", input: { manifest, minimumSequence: 5 }, expected: { ok: false, reason: "rollback" } },
       { id: "v3-invalid-ml-dsa-value", input: {
         manifest: {
           ...manifest,
@@ -263,7 +273,7 @@ async function main() {
             { alg: "ML-DSA-65", keyId: "vector-hybrid", value: invalidMlValue },
           ],
         },
-      }, expected: { ok: false } },
+      }, expected: { ok: false, reason: "invalid" } },
     ],
   };
 

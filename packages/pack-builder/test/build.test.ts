@@ -1,15 +1,18 @@
-import { createHash, generateKeyPairSync } from "node:crypto";
+import nodeCrypto, { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createHybridPackVerifier, createPackReader, encodeBase64, generateMlDsa65KeyPair, loadTrustedPackKeys, PACK_BUDGET_BYTES, resolvePointSourceProfile } from "@evacup/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createEd25519Verifier, createHybridPackVerifier, createPackReader, encodeBase64, generateMlDsa65KeyPair,
+  loadTrustedPackKeys, nativeMlDsa65Available, PACK_BUDGET_BYTES, packSignaturePayload, resolvePointSourceProfile,
+} from "@evacup/core";
 import type { BBox, PackManifest, PackRollbackStore, PackSource, TrustedPackKey } from "@evacup/core";
 import { createCoreAdapter } from "../../../apps/web/src/adapter/coreAdapter.js";
 import { memoryStore } from "../../../apps/web/src/adapter/storage.js";
-import { buildPack } from "../src/index.js";
+import { buildPack, loadMlDsa65SecretKey } from "../src/index.js";
 import { legacyGlyphPaths } from "../src/inputs.js";
 
 const fixture = fileURLToPath(new URL("../../../fixtures/pack-builder/", import.meta.url));
@@ -76,10 +79,20 @@ function memoryRollbackStore(storage: Map<string, string>): PackRollbackStore {
     async getMinimumBuiltAt(packId) {
       return storage.get(packId);
     },
+    async getMinimumSequence(packId) {
+      const value = storage.get(packId + "/sequence");
+      return value === undefined ? undefined : Number(value);
+    },
     async acceptBuiltAt(packId, candidate) {
+      return this.acceptFloors!(packId, candidate, undefined);
+    },
+    async acceptFloors(packId, candidate, sequence) {
       const current = storage.get(packId);
+      const floor = storage.get(packId + "/sequence");
       if (current && Date.parse(current) > Date.parse(candidate)) return false;
+      if (floor && (sequence ?? 0) < Number(floor)) return false;
       storage.set(packId, candidate);
+      if (sequence !== undefined) storage.set(packId + "/sequence", String(sequence));
       return true;
     },
   };
@@ -101,7 +114,7 @@ describe("synthetic pack builds", () => {
     await buildPack({ inputDir, outDir, builtAt, distribution: "local" });
     const bytes = await readFile(join(outDir, "manifest.json"));
     expect(createHash("sha256").update(bytes).digest("hex"))
-      .toBe("5f1abfb5bcabcecb08b2d6a182d52d01ea3fe169ef1987c7904fad1cb4d68c57");
+      .toBe("d639c591677caf120cd057a80b0663e11e92d28e8978cc1a6fe797449fda6a12");
   });
 
   it("keeps name and ref on both directed edges and leaves untagged ways unnamed", async () => {
@@ -300,7 +313,7 @@ describe("synthetic pack builds", () => {
   });
 
   it("uses caller-supplied pack identity, bbox and release URL and can compare a prior build", async () => {
-    const { manifest } = await buildPack({ inputDir, outDir, builtAt });
+    const { manifest } = await buildPack({ inputDir, outDir, builtAt, packId: "regional-fixture" });
     const bounds = [-123.98, 45.96, -123.885, 46.02] as const;
     const nextRelease = "https://example.invalid/packs/v2";
     await editInput("sources.json", (data) => {
@@ -804,10 +817,20 @@ describe("synthetic pack builds", () => {
     const alert = (name: string) => readFileSync(new URL(
       `../../../apps/web/public/packs/alerts/${name}.xml`, import.meta.url,
     ), "utf8");
-    const adapter = createCoreAdapter({
-      pack, verifyHybrid: verifySignature, allowUnsigned: false, store: memoryStore(), pmtilesUrl: "unused.pmtiles",
+    // Exercise the web adapter's v2 verifier over the very same payload files.
+    const { _type, specVersion, signatures, publisherId, sequence, publishedAt, expires, buildProvenance, ...shared } = manifest;
+    const legacy = { ...shared, schemaVersion: 2 };
+    const signedLegacy = { ...legacy, signature: {
+      ...legacy.signature, value: sign(null, packSignaturePayload(legacy), signing.loadKey()).toString("base64"),
+    } };
+    const webVerifier = createEd25519Verifier(await loadTrustedPackKeys([entry]));
+    const adapterFor = (candidate: PackManifest) => createCoreAdapter({
+      pack: source(outDir, candidate), verifySignature: webVerifier, allowUnsigned: false, store: memoryStore(),
+      pmtilesUrl: "unused.pmtiles",
       alerts: { warningXml: alert("warning"), advisoryXml: alert("advisory"), exerciseXml: alert("exercise") },
     });
+    await expect(adapterFor({ ...signedLegacy, region: "tampered" }).listPoints()).rejects.toThrow(/signature/);
+    const adapter = adapterFor(signedLegacy);
     const listed = await adapter.listPoints();
     expect(listed.slice(0, 2)).toMatchObject(Array(2).fill(l26Lines));
     expect(listed.slice(2, 6)).toMatchObject(Array(4).fill({ ...brochureLines, sourceDisclaimerSet: "wadnr-wa" }));
@@ -1290,7 +1313,58 @@ describe("build-side signing and device trust", () => {
     })).rejects.toThrow(/greater than the previous/);
     await expect(buildPack({
       inputDir, outDir: join(directory, "missing-previous-sequence"), builtAt, signing,
-      previousManifest: { files: first.manifest.files, schemaVersion: 3 },
-    })).rejects.toThrow(/missing a valid sequence/);
+      previousManifest: { ...first.manifest, sequence: undefined },
+    })).rejects.toThrow(/Invalid previous/);
+    await expect(buildPack({
+      inputDir, outDir: join(directory, "other"), builtAt, signing, packId: "other", previousManifest: first.manifest,
+    })).rejects.toThrow(/packId does not match/);
+    const next = await buildPack({
+      inputDir, outDir: join(directory, "next"), builtAt: later, signing, previousManifest: first.manifest,
+    });
+    expect(next.manifest.sequence).toBe(3);
+  });
+
+  it("rejects invalid release metadata before loading private keys", async () => {
+    const { signing } = ephemeralSigner();
+    const loadKey = vi.spyOn(signing, "loadKey");
+    for (const changes of [
+      { packId: "Abc" }, { packId: "a..b" }, { packId: "index.json" }, { expires: "2027-02-30T00:00:00Z" }, { publishedAt: "invalid" },
+      { previousManifest: { packId: "seaside-or", files: [], sequence: 9, schemaVersion: 3 } as unknown as PackManifest },
+    ]) {
+      await expect(buildPack({ inputDir, outDir, builtAt, signing, sequence: 10, ...changes })).rejects.toThrow(/Invalid/);
+    }
+    expect(loadKey).not.toHaveBeenCalled();
+  });
+
+  it("signs with native Node when loading an operator seed and supports expanded keys", async () => {
+    const { entry, signing, mlPublicKey } = ephemeralSigner();
+    const seed = Buffer.from(signing.loadMlDsaKey());
+    const path = join(directory, "operator.key");
+    await writeFile(path, seed);
+    expect(Buffer.from(await loadMlDsa65SecretKey(path))).toEqual(seed);
+    for (const encoding of ["base64", "hex"] as const) {
+      await writeFile(path, seed.toString(encoding) + "\n");
+      expect(Buffer.from(await loadMlDsa65SecretKey(path))).toEqual(seed);
+    }
+    const nativeSign = vi.spyOn(nodeCrypto, "sign");
+    try {
+      await buildPack({ inputDir, outDir, builtAt, sequence: 1,
+        signing: { ...signing, loadMlDsaKey: () => loadMlDsa65SecretKey(path) } });
+      if (nativeMlDsa65Available()) {
+        expect(nativeSign.mock.calls.some((args) => typeof args[2] === "object" && "asymmetricKeyType" in args[2]
+          && args[2].asymmetricKeyType === "ml-dsa-65")).toBe(true);
+      }
+    } finally {
+      nativeSign.mockRestore();
+    }
+    await expect(createPackReader(source(outDir), { verifyHybrid: v3Verifier(entry, mlPublicKey) }).readManifest())
+      .resolves.toMatchObject({ sequence: 1 });
+    const expanded = generateMlDsa65KeyPair(seed, "expanded").secretKey;
+    for (const bytes of [expanded, encodeBase64(expanded)]) {
+      await writeFile(path, bytes);
+      expect(await loadMlDsa65SecretKey(path)).toEqual(expanded);
+    }
+    await writeFile(path, "invalid");
+    await expect(loadMlDsa65SecretKey(path)).rejects.toThrow(/Could not load/);
   });
 });

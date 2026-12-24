@@ -8,8 +8,8 @@
   "properties": {
     "_type": { "const": "evacup-overlay" },
     "specVersion": { "const": 1 },
-    "overlayId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
-    "packId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+    "overlayId": { "type": "string", "pattern": "^(?!.*\\.\\.)(?!.*\\.$)[a-z0-9][a-z0-9._-]*$" },
+    "packId": { "type": "string", "pattern": "^(?!.*\\.\\.)(?!.*\\.$)[a-z0-9][a-z0-9._-]*$" },
     "baseSequenceMin": { "type": "integer", "minimum": 1 },
     "publisherId": { "type": "string", "minLength": 1 },
     "sequence": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
@@ -32,7 +32,7 @@
                   "id": { "type": "string", "minLength": 1 },
                   "name": { "type": "string" },
                   "coordinates": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
-                  "kind": { "type": "string", "minLength": 1 },
+                  "kind": { "enum": ["assembly-area", "published-local-assembly-area", "route-high-end", "ves", "computed-boundary-node"] },
                   "sourceId": { "type": "string" }
                 }
               }
@@ -61,7 +61,7 @@
                   "path": {
                     "type": "string",
                     "minLength": 1,
-                    "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[a-zA-Z0-9][a-zA-Z0-9._-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._-]*)*$"
+                    "pattern": "^(?!.*\\.\\.)(?!.*\\.(?:/|$))[a-zA-Z0-9][a-zA-Z0-9._-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._-]*)*$"
                   },
                   "bytes": { "type": "integer", "minimum": 0 },
                   "sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" }

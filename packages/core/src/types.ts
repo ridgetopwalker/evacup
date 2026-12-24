@@ -385,6 +385,9 @@ export interface PackBuildProvenance {
 
 /** The signed table of contents of a pack (see pack/index.ts for how it is checked). */
 export interface PackManifest {
+  /** Signed domain fields required on schema v3 manifests. */
+  readonly _type?: "evacup-pack-manifest";
+  readonly specVersion?: 1;
   readonly schemaVersion: number;
   readonly packId: string;
   readonly region: string;
@@ -656,8 +659,13 @@ export interface PackRollbackStore {
   acceptBuiltAt(packId: string, builtAt: string): Promise<boolean>;
   /** Schema v3. Highest accepted sequence for this pack ID. */
   getMinimumSequence?(packId: string): Promise<number | undefined>;
-  /** Schema v3. Persist the sequence floor; return false if the candidate is lower. */
-  acceptSequence?(packId: string, sequence: number): Promise<boolean>;
+  /**
+   * Required together with getMinimumSequence for v3. In a single transaction
+   * compare both floors and commit both or neither. Reject a missing sequence
+   * (legacy candidate) once a sequence exists. On false or error leave both
+   * floors unchanged. Timestamp-only stores can read legacy packs only.
+   */
+  acceptFloors?(packId: string, builtAt: string, sequence: number | undefined): Promise<boolean>;
 }
 
 /** Trust settings for a pack reader. */
@@ -665,8 +673,7 @@ export interface PackReaderOptions {
   /** When supplied, manifest reads and data loaders require a valid signature. */
   readonly verifySignature?: PackSignatureVerifier;
   /**
-   * Schema v3 hybrid verifier. When omitted, a v3 pack is accepted only through
-   * the Ed25519-only compatibility path, and any ML-DSA signature fails closed.
+   * Required to authenticate schema v3. The legacy verifier rejects all v3 packs.
    */
   readonly verifyHybrid?: (payload: Uint8Array, manifest: PackManifest) => Promise<boolean>;
   /** Accept an empty signature even when a verifier is configured. Defaults to false. */

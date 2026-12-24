@@ -5,9 +5,8 @@
  * hybrid key cannot be accepted on Ed25519 alone.
  *
  * Public keys on the wire stay the raw 1952-byte FIPS encoding so Node and
- * noble signatures remain interchangeable. Operator secret keys stay the
- * 4032-byte expanded noble encoding; a 32-byte seed is also accepted for
- * native Node signing.
+ * noble signatures remain interchangeable. New keys use 32-byte seeds.
+ * Existing expanded 4032-byte keys continue to sign with noble.
  */
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 
@@ -29,7 +28,7 @@ interface NodeMlDsaCrypto {
 }
 
 interface NodeMlDsaKey {
-  export(options: { format: "jwk" }): { pub?: string };
+  export(options: { format: "jwk" }): { pub?: string; priv?: string };
 }
 
 let nativeCrypto: NodeMlDsaCrypto | null | undefined;
@@ -147,19 +146,21 @@ export function signMlDsa65(secretKey: Uint8Array, payload: Uint8Array): Uint8Ar
   return ml_dsa65.sign(payload, expandedSecret(secretKey), { extraEntropy: false });
 }
 
-export function generateMlDsa65KeyPair(seed?: Uint8Array): { publicKey: Uint8Array; secretKey: Uint8Array } {
-  const crypto = nodeMlDsaCrypto();
-  if (crypto && !seed) {
-    const pair = crypto.generateKeyPairSync("ml-dsa-65");
+/** New operator keys default to seeds. Expanded keys support deterministic builds. */
+export function generateMlDsa65KeyPair(
+  seed?: Uint8Array, format: "seed" | "expanded" = "seed",
+): { publicKey: Uint8Array; secretKey: Uint8Array } {
+  if (format === "expanded") return ml_dsa65.keygen(seed);
+  const native = nodeMlDsaCrypto();
+  if (native && !seed) {
+    const pair = native.generateKeyPairSync("ml-dsa-65");
     const exported = pair.publicKey.export({ format: "jwk" });
     if (!exported.pub) throw new Error("Native ML-DSA-65 public key export failed");
     const publicKey = decodeBase64Url(exported.pub);
-    // Native private keys export a 32-byte seed. Expand it so existing 4032-byte
-    // key-file loaders keep working, while signMlDsa65 can still take the seed.
-    const privateJwk = (pair.privateKey as unknown as { export(options: { format: "jwk" }): { priv?: string } })
-      .export({ format: "jwk" });
-    if (!privateJwk.priv) throw new Error("Native ML-DSA-65 private key export failed");
-    return { publicKey, secretKey: ml_dsa65.keygen(decodeBase64Url(privateJwk.priv)).secretKey };
+    const { priv } = pair.privateKey.export({ format: "jwk" });
+    if (!priv) throw new Error("Native ML-DSA-65 private key export failed");
+    return { publicKey, secretKey: decodeBase64Url(priv) };
   }
-  return seed ? ml_dsa65.keygen(seed) : ml_dsa65.keygen();
+  const secretKey = seed ? Uint8Array.from(seed) : crypto.getRandomValues(new Uint8Array(ML_DSA_65_SEED_BYTES));
+  return { publicKey: ml_dsa65.keygen(secretKey).publicKey, secretKey };
 }

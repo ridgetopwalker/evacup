@@ -1,13 +1,15 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readlink, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { packSignaturePayload, parseAreasIndex } from "@evacup/core";
+import type { PackManifest } from "@evacup/core";
 import {
-  catalogPayload, directoryPayload, generateTestHybridKey, mirrorsPayload, revocationsPayload, rootPayload, signPayload,
+  catalogPayload, directoryPayload, generateTestHybridKey, mirrorsPayload, overlayPayload, revocationsPayload, rootPayload, signaturePlaceholders, signPayload, verifyMirrorsReport,
 } from "@evacup/trust";
-import type { CatalogSnapshot, MirrorsReport, RevokedKeys, RootMetadata, TrustDirectory } from "@evacup/trust";
+import type { CatalogArea, CatalogSnapshot, MirrorsReport, OverlayDocument, RevokedKeys, RootMetadata, TrustDirectory } from "@evacup/trust";
 import { monitorMirrors, syncMirror } from "../src/index.js";
 
 const NOW = "2027-03-01T00:00:00Z";
@@ -29,10 +31,16 @@ async function buildUpstream() {
     signatures: keys.map((key) => ({ alg: "Ed25519" as const, keyId: key.material.keyId, value: "" })),
   };
   const root: RootMetadata = { ...rootUnsigned, signatures: await signPayload(rootPayload(rootUnsigned), keys.map((k) => k.material)) };
+  const publisher = await generateTestHybridKey("publisher", true);
   const directoryUnsigned: TrustDirectory = {
     _type: "evacup-trust-directory", specVersion: 1, version: 1,
     publishedAt: NOW, expires: "2027-05-01T00:00:00Z",
-    publishers: [], witnesses: [],
+    publishers: [{
+      publisherId: "pub", kind: "test", displayName: "Test", status: "active", domains: [],
+      keys: [{ ...publisher.record, keyId: publisher.material.keyId, notBefore: NOW, notAfter: root.expires }],
+      capabilities: ["pack", "overlay:zones"], scopes: [{ type: "bbox", bounds: [-125, 45, -123, 47] }],
+      witnessRequired: false,
+    }], witnesses: [],
     mirrors: [{ url: "https://mirror.test/", operator: "Test" }],
     signatures: [{ alg: "Ed25519", keyId: "root-a", value: "" }],
   };
@@ -81,9 +89,9 @@ async function buildUpstream() {
     const url = String(input);
     const bytes = files.get(url);
     if (!bytes) return new Response("missing", { status: 404 });
-    return new Response(bytes, { status: 200 });
+    return new Response(Uint8Array.from(bytes), { status: 200 });
   };
-  return { root, rootPin: sha(rootBytes), fetchImpl, keys, files };
+  return { root, rootPin: sha(rootBytes), fetchImpl, keys, files, publisher, catalog };
 }
 
 describe("mirror sync and monitor", () => {
@@ -113,7 +121,7 @@ describe("mirror sync and monitor", () => {
     expect(JSON.parse(await readFile(join(outDir, "catalog.json"), "utf8")).version).toBe(4);
   });
 
-  it("verifies and publishes a signed pack listed in the catalog", async () => {
+  it("verifies the served Long Beach v2 pack but refuses its signed local-only distribution", async () => {
     const upstream = await buildUpstream();
     const packDir = fileURLToPath(new URL("../../../apps/web/public/packs/long-beach-wa/", import.meta.url));
     const manifestBytes = new Uint8Array(await readFile(join(packDir, "manifest.json")));
@@ -145,17 +153,10 @@ describe("mirror sync and monitor", () => {
     };
     upstream.files.set("https://upstream.test/catalog.json", new TextEncoder().encode(JSON.stringify(signed)));
     const outDir = await mkdtemp(join(tmpdir(), "evacup-mirror-pack-"));
-    const summary = await syncMirror({
-      upstream: "https://upstream.test/", outDir, rootPin: upstream.rootPin, fetchImpl: upstream.fetchImpl, now: NOW,
-    });
-    expect(summary.packs).toEqual(["long-beach-wa"]);
-    const published = await readdir(join(outDir, "packs", "long-beach-wa"));
-    expect(published).toContain("manifest.json");
-    expect(published).toContain("zones.json");
-    const zones = await readFile(join(outDir, "packs", "long-beach-wa", "zones.json"));
-    expect(sha(new Uint8Array(zones))).toBe(manifest.files.find((file) => file.path === "zones.json")
-      ? JSON.parse(new TextDecoder().decode(manifestBytes)).files.find((file: { path: string }) => file.path === "zones.json").sha256
-      : "");
+    await expect(syncMirror(syncOptions(upstream, outDir))).rejects.toThrow(/local-only/);
+    const report = await monitorMirrors(monitorOptions(upstream));
+    expect(report.mirrors[0]).toMatchObject({ status: "quarantined", reason: expect.stringMatching(/local-only/) });
+    await expect(stat(join(outDir, "packs"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("quarantines a mirror that fails HTTPS probes", async () => {
@@ -167,55 +168,6 @@ describe("mirror sync and monitor", () => {
     expect(report.mirrors.find((entry) => entry.url === "https://upstream.test/")?.status).toBe("healthy");
     expect(report.mirrors.find((entry) => entry.url === "https://missing.test/")?.status).toBe("quarantined");
     expect(report.signatures[0].value.length).toBeGreaterThan(0);
-  });
-
-  it("fails closed on corrupt local mirror state and keeps pack floors after catalog omission", async () => {
-    const upstream = await buildUpstream();
-    const packDir = fileURLToPath(new URL("../../../apps/web/public/packs/long-beach-wa/", import.meta.url));
-    const manifestBytes = new Uint8Array(await readFile(join(packDir, "manifest.json")));
-    const manifest = JSON.parse(new TextDecoder().decode(manifestBytes)) as { files: { path: string }[]; packId: string; schemaVersion: number; builtAt: string };
-    const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-    upstream.files.set("https://upstream.test/packs/long-beach-wa/manifest.json", manifestBytes);
-    for (const file of manifest.files) {
-      upstream.files.set(
-        "https://upstream.test/packs/long-beach-wa/" + file.path,
-        new Uint8Array(await readFile(join(packDir, file.path))),
-      );
-    }
-    const catalog = JSON.parse(new TextDecoder().decode(upstream.files.get("https://upstream.test/catalog.json")!)) as CatalogSnapshot;
-    const withPack: CatalogSnapshot = {
-      ...catalog,
-      areas: [{
-        areaId: "long-beach-wa", packId: "long-beach-wa", publisherId: "ridgetopwalker", sequence: 1,
-        manifest: { sha256: sha(manifestBytes), bytes: manifestBytes.byteLength }, overlays: [],
-      }],
-      signatures: [{ alg: "Ed25519", keyId: "root-a", value: "" }],
-    };
-    upstream.files.set("https://upstream.test/catalog.json", new TextEncoder().encode(JSON.stringify({
-      ...withPack, signatures: await signPayload(catalogPayload(withPack), [upstream.keys[0].material]),
-    })));
-    const outDir = await mkdtemp(join(tmpdir(), "evacup-mirror-floor-"));
-    await syncMirror({
-      upstream: "https://upstream.test/", outDir, rootPin: upstream.rootPin, fetchImpl: upstream.fetchImpl, now: NOW,
-    });
-    const omitted: CatalogSnapshot = {
-      ...catalog, version: 5, areas: [], signatures: [{ alg: "Ed25519", keyId: "root-a", value: "" }],
-    };
-    upstream.files.set("https://upstream.test/catalog.json", new TextEncoder().encode(JSON.stringify({
-      ...omitted, signatures: await signPayload(catalogPayload(omitted), [upstream.keys[0].material]),
-    })));
-    await syncMirror({
-      upstream: "https://upstream.test/", outDir, rootPin: upstream.rootPin, fetchImpl: upstream.fetchImpl, now: NOW,
-    });
-    const state = JSON.parse(await readFile(join(outDir, "mirror-state.json"), "utf8")) as {
-      packs: Record<string, { schemaVersion: number; builtAt: string }>;
-    };
-    expect(state.packs["long-beach-wa"]).toMatchObject({ schemaVersion: manifest.schemaVersion, builtAt: manifest.builtAt });
-
-    await writeFile(join(outDir, "mirror-state.json"), "{not-json");
-    await expect(syncMirror({
-      upstream: "https://upstream.test/", outDir, rootPin: upstream.rootPin, fetchImpl: upstream.fetchImpl, now: NOW,
-    })).rejects.toThrow(/unreadable/);
   });
 
   it("quarantines a mirror whose mirrors.json signature does not verify", async () => {
@@ -240,5 +192,253 @@ describe("mirror sync and monitor", () => {
       fetchImpl: upstream.fetchImpl, now: NOW,
     });
     expect(report.mirrors[0].status).toBe("quarantined");
+  });
+});
+
+type Upstream = Awaited<ReturnType<typeof buildUpstream>>;
+const url = "https://upstream.test/";
+const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+const ref = (bytes: Uint8Array) => ({
+  sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length,
+});
+const syncOptions = (upstream: Upstream, outDir: string) => ({
+  upstream: url, outDir, rootPin: upstream.rootPin, fetchImpl: upstream.fetchImpl, now: NOW,
+});
+const monitorOptions = (upstream: Upstream) => ({
+  mirrors: [url], root: upstream.root, rootPin: upstream.rootPin,
+  signingKey: upstream.keys[0].material, fetchImpl: upstream.fetchImpl, now: NOW,
+});
+const newOutput = async () => join(await mkdtemp(join(tmpdir(), "evacup-test-")), "public");
+const stateFile = (outDir: string) => join(outDir, "mirror-state.json");
+const state = async (outDir: string) => JSON.parse(await readFile(stateFile(outDir), "utf8"));
+
+async function setCatalog(upstream: Upstream, changes: Partial<CatalogSnapshot>) {
+  const unsigned = { ...upstream.catalog, ...changes };
+  upstream.files.set(url + "catalog.json", encode({
+    ...unsigned, signatures: await signPayload(catalogPayload(unsigned), [upstream.keys[0].material]),
+  }));
+}
+
+const zone = {
+  id: "target", hazard: "tsunami", sourceId: "src",
+  geometry: { type: "Polygon", coordinates: [[[-124, 46], [-124, 46.1], [-123.9, 46], [-124, 46]]] },
+};
+
+async function v3Area(upstream: Upstream, changes: Partial<PackManifest> = {}): Promise<CatalogArea> {
+  const files = Object.entries({
+    "zones.json": { zones: [zone] }, "safe-points.json": { safePoints: [] }, "safety-inventory.json": {},
+  }).map(([path, data]) => {
+    const bytes = encode(data);
+    upstream.files.set(url + "packs/p/" + path, bytes);
+    return { path, ...ref(bytes), class: "S" as const };
+  });
+  const keys = [upstream.publisher.material];
+  const unsigned: PackManifest = {
+    _type: "evacup-pack-manifest", specVersion: 1, schemaVersion: 3, packId: "p", packVersion: "1",
+    publisherId: "pub", sequence: 9, region: "Test", bounds: [-125, 45, -123, 47], distribution: "public",
+    builtAt: NOW, publishedAt: NOW, expires: "2027-04-01T00:00:00Z",
+    buildProvenance: { builderVersion: "test", reproducible: false },
+    sources: [{ id: "src", dataset: "Test", version: "1", license: "Apache-2.0", attribution: "Test" }],
+    files, safetyInventory: "safety-inventory.json", signatures: signaturePlaceholders(keys),
+    signature: { algorithm: "Ed25519", keyId: "publisher", value: "" }, ...changes,
+  };
+  const signatures = await signPayload(packSignaturePayload(unsigned), keys);
+  const bytes = encode({ ...unsigned, signatures, signature: { ...unsigned.signature, value: signatures[0].value } });
+  upstream.files.set(url + "packs/p/manifest.json", bytes);
+  return {
+    areaId: "wa-7f4c2b8a91e0", packId: "p", sequence: unsigned.sequence!, publisherId: "pub",
+    manifest: ref(bytes), overlays: [],
+  };
+}
+
+async function addOverlay(upstream: Upstream, overlayId: string, path: string, sequence = 2) {
+  const file = encode({ zones: [zone] });
+  const keys = [upstream.publisher.material];
+  const unsigned: OverlayDocument = {
+    _type: "evacup-overlay", specVersion: 1, overlayId, packId: "p", baseSequenceMin: 9,
+    sequence, publisherId: "pub", publishedAt: NOW, expires: "2027-04-01T00:00:00Z",
+    operations: [{ op: "replace-zone", zoneId: "target", file: { path, ...ref(file) } }],
+    signatures: signaturePlaceholders(keys),
+  };
+  const bytes = encode({ ...unsigned, signatures: await signPayload(overlayPayload(unsigned), keys) });
+  upstream.files.set(url + "overlays/p/" + overlayId + ".json", bytes);
+  upstream.files.set(url + "overlays/p/" + path, file);
+  return { overlayId, sequence, ...ref(bytes) };
+}
+
+describe("public mirror publication", () => {
+  it("retains v3 and overlay sequences across omissions and refuses lower reintroductions", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const options = syncOptions(upstream, outDir);
+    const area = await v3Area(upstream);
+    const overlay = await addOverlay(upstream, "alert", "data/zone.json");
+    await setCatalog(upstream, { areas: [{ ...area, overlays: [overlay] }] });
+    await syncMirror(options);
+    const first = await readlink(outDir);
+    expect(await readFile(join(outDir, "packs/p/zones.json"))).toEqual(Buffer.from(encode({ zones: [zone] })));
+    expect(JSON.parse(await readFile(join(outDir, "packs/index.json"), "utf8"))).toEqual({ bundledDir: "packs/p/" });
+    await setCatalog(upstream, { version: 5, areas: [] });
+    await syncMirror(options);
+    expect(await readlink(outDir)).not.toBe(first);
+    expect(await state(outDir)).toMatchObject({
+      catalogVersion: 5, packs: { p: { schemaVersion: 3, builtAt: NOW, sequence: 9 } }, overlays: { "p/alert": 2 },
+    });
+    await setCatalog(upstream, { version: 6, areas: [await v3Area(upstream, { sequence: 8 })] });
+    await expect(syncMirror(options)).rejects.toThrow(/older sequence/);
+    const older = await addOverlay(upstream, "alert", "data/zone.json", 1);
+    await setCatalog(upstream, { version: 6, areas: [{ ...await v3Area(upstream), overlays: [older] }] });
+    await expect(syncMirror(options)).rejects.toThrow(/Overlay sequence/);
+    expect((await state(outDir)).catalogVersion).toBe(5);
+  });
+
+  it.each([
+    [{ expires: "2027-02-27T00:00:00Z" }, "expired"],
+    [{ distribution: "local-only" as const }, "local-only"],
+  ] as const)("blocks %j on sync and monitor without advancing state", async (change, reason) => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const options = syncOptions(upstream, outDir);
+    await syncMirror(options);
+    const live = await readlink(outDir);
+    await setCatalog(upstream, { version: 5, areas: [await v3Area(upstream, change)] });
+    await expect(syncMirror(options)).rejects.toThrow(reason);
+    expect(await readlink(outDir)).toBe(live);
+    expect((await state(outDir)).packs).toEqual({});
+    const report = await monitorMirrors(monitorOptions(upstream));
+    expect(report.mirrors[0]).toMatchObject({ status: "quarantined", reason: expect.stringContaining(reason) });
+  });
+
+  it("authenticates and checks the area index against the catalog and serves existing discovery paths", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const areas = [await v3Area(upstream)];
+    const index = JSON.parse(await readFile(new URL("../../../apps/web/public/packs/index.json", import.meta.url), "utf8"));
+    const options = syncOptions(upstream, outDir);
+    upstream.files.set(url + "packs/index.json", encode(index));
+    await setCatalog(upstream, { areas, areasIndex: ref(encode(index)) });
+    await expect(syncMirror(options)).rejects.toThrow(/directory does not match/);
+    index.areas[0].dir = "packs/p/";
+    upstream.files.set(url + "packs/index.json", encode(index));
+    await expect(syncMirror(options)).rejects.toThrow(/index hash mismatch/);
+    const report = await monitorMirrors(monitorOptions(upstream));
+    expect(report.mirrors[0]).toMatchObject({ status: "quarantined", reason: expect.stringMatching(/index hash mismatch/) });
+    await setCatalog(upstream, { areas, areasIndex: ref(encode(index)) });
+    await syncMirror(options);
+    const published = JSON.parse(await readFile(join(outDir, "packs/index.json"), "utf8"));
+    expect(parseAreasIndex(published)?.areas[0].areaId).toBe(areas[0].areaId);
+    expect(published.areas[0].dir).toBe("packs/p/");
+  });
+
+  it("prevents replacement collisions across overlays, pack paths and overlay documents", async () => {
+    for (const path of ["Data/a.json", "data/a.json/child", "a.JSON", "ZONES.json"]) {
+      const upstream = await buildUpstream();
+      const overlays = [await addOverlay(upstream, "a", "data/a.json"), await addOverlay(upstream, "b", path)];
+      await setCatalog(upstream, { areas: [{ ...await v3Area(upstream), overlays }] });
+      await expect(syncMirror(syncOptions(upstream, await newOutput()))).rejects.toThrow(/collision/);
+    }
+  });
+
+  it("fails closed on malformed state, missing sequences, invalid schemas, dates and overlay keys", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    await mkdir(outDir);
+    const floor = { schemaVersion: 3, sequence: 9, builtAt: NOW };
+    const valid = { rootVersion: 1, catalogVersion: 4, packs: { p: floor }, overlays: {} };
+    for (const invalid of [
+      "{bad", ...[
+        ...[{ schemaVersion: 3, builtAt: NOW }, { ...floor, schemaVersion: 4 }, { ...floor, schemaVersion: 2 },
+          { ...floor, builtAt: "2027-02-30T00:00:00Z" }, { ...floor, builtAt: "invalid" }, { ...floor, sequence: 0 }]
+          .map((p) => ({ ...valid, packs: { p } })),
+        ...["bad", "../overlay", "p/../a", "p/", "p/a/b", "p/A", "nonexistent/id"]
+          .map((key) => ({ ...valid, overlays: { [key]: 1 } })),
+      ].map((value) => JSON.stringify(value)),
+    ]) {
+      await writeFile(stateFile(outDir), invalid);
+      await expect(syncMirror(syncOptions(upstream, outDir))).rejects.toThrow(/unreadable/);
+    }
+  });
+
+  it("recovers an interrupted directory swap before reading floors and reuses a stale lock", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const backup = outDir + ".previous-888888";
+    await mkdir(backup);
+    await writeFile(stateFile(backup), JSON.stringify({ rootVersion: 1, catalogVersion: 5, packs: {}, overlays: {} }));
+    await writeFile(outDir + ".lock", "");
+    await expect(syncMirror(syncOptions(upstream, outDir))).rejects.toThrow(/older/);
+    expect((await state(outDir)).catalogVersion).toBe(5);
+    await setCatalog(upstream, { version: 6 });
+    await syncMirror(syncOptions(upstream, outDir));
+    expect((await state(outDir)).catalogVersion).toBe(6);
+  });
+
+  it("excludes a live writer and detects new pack and overlay floors during the final check", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const options = syncOptions(upstream, outDir);
+    await setCatalog(upstream, { areas: [await v3Area(upstream)] });
+    await syncMirror(options);
+    const live = await readlink(outDir);
+    for (const kind of ["pack", "overlay"]) {
+      const latest = await state(outDir);
+      if (kind === "pack") latest.packs.q = latest.packs.p;
+      else latest.overlays["p/alert"] = 5;
+      const fetchImpl: typeof fetch = async (input) => {
+        if (String(input).endsWith("/catalog.json")) {
+          await expect(syncMirror(options)).rejects.toThrow(/publication lock/);
+          await writeFile(stateFile(outDir), JSON.stringify(latest));
+        }
+        return upstream.fetchImpl(input);
+      };
+      await expect(syncMirror({ ...options, fetchImpl })).rejects.toThrow(kind === "pack" ? /pack floor/ : /overlay sequence/);
+      expect(await readlink(outDir)).toBe(live);
+    }
+  });
+});
+
+describe("monitor continuity and signing", () => {
+  it("deduplicates threshold keys and verifies the finished report before replacing the file", async () => {
+    const upstream = await buildUpstream();
+    const options = monitorOptions(upstream);
+    const root = { ...options.root, roles: { ...options.root.roles, timestamp: { keyIds: ["root-a", "root-b"], threshold: 2 } } };
+    const [a, b] = upstream.keys.map((key) => key.material);
+    const outFile = await newOutput();
+    const run = (key: typeof a) => monitorMirrors({ ...options, root, outFile, signingKeys: [key] });
+    await expect(run(a)).rejects.toThrow(/distinct timestamp/);
+    await expect(run({ ...a, keyId: b.keyId })).rejects.toMatchObject({ code: "threshold" });
+    await expect(stat(outFile)).rejects.toMatchObject({ code: "ENOENT" });
+    const report = await run(b);
+    await expect(verifyMirrorsReport(report, root, { now: NOW })).resolves.toMatchObject({ version: 1 });
+    await expect(run({ ...a, keyId: b.keyId })).rejects.toMatchObject({ code: "threshold" });
+    expect(JSON.parse(await readFile(outFile, "utf8"))).toEqual(report);
+  });
+
+  it("increments reports atomically and remembers the newest authenticated catalog through outages", async () => {
+    const upstream = await buildUpstream();
+    const outFile = await newOutput();
+    const options = { ...monitorOptions(upstream), outFile };
+    await monitorMirrors(options);
+    const first = await stat(outFile);
+    const second = await monitorMirrors({ ...options, mirrors: ["https://missing.test/"], now: "2027-03-03T00:00:00Z" });
+    expect(second).toMatchObject({ version: 2, newestCatalogVersion: 4 });
+    expect((await stat(outFile)).ino).not.toBe(first.ino);
+    await setCatalog(upstream, { version: 3 });
+    for (const version of [3, 4]) {
+      const report = await monitorMirrors(options);
+      expect(report).toMatchObject({ version, newestCatalogVersion: 4 });
+      expect(report.mirrors[0]).toMatchObject({ status: "quarantined", reason: "stale catalog" });
+    }
+    const forged = { ...second, version: 22 };
+    await writeFile(outFile, JSON.stringify(forged));
+    await expect(monitorMirrors(options)).rejects.toMatchObject({ code: "threshold" });
+  });
+
+  it("fails discovery explicitly if root 100 exists, on sync and on probe", async () => {
+    const upstream = await buildUpstream();
+    for (let n = 2; n <= 100; n++) upstream.files.set(url + "root/" + n + ".json", encode({ version: n }));
+    await expect(syncMirror(syncOptions(upstream, await newOutput()))).rejects.toThrow(/discovery limit/);
+    const report = await monitorMirrors(monitorOptions(upstream));
+    expect(report.mirrors[0].reason).toMatch(/discovery limit/);
   });
 });

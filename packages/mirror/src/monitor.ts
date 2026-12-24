@@ -7,17 +7,19 @@
  * mirrors.json must also verify against the timestamp role.
  * Signing uses caller-supplied keys; tests pass test-only keys.
  */
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { createPackReader } from "@evacup/core";
-import type { PackManifest } from "@evacup/core";
 import {
-  assertCatalogBindings, parseMirrors, sha256Hex, verifyCatalog, verifyDirectory, verifyMirrorsReport,
-  verifyRevocations, walkRootChain,
+  assertCatalogBindings, assertThreshold, parseMirrors, sha256Hex, verifyCatalog, verifyDirectory, verifyMirrorsReport,
+  trustedKeysFromRoot, verifyRevocations,
 } from "@evacup/trust";
 import type { MirrorHealthEntry, MirrorsReport, RootMetadata, SigningKeyMaterial } from "@evacup/trust";
 import { mirrorsPayload, signPayload, signaturePlaceholders } from "@evacup/trust";
-import { FetchError, fetchHttpsBytes, joinUrl } from "./fetch.js";
+import { discoveryIndex } from "./area-index.js";
+import { withPublicationLock, writeReport } from "./publication.js";
+import { discoverRoots } from "./roots.js";
+import { fetchHttpsBytes, joinUrl } from "./fetch.js";
 import { authorizeMirroredPack, memoryPackSource, openVerifiedPack } from "./pack-auth.js";
 
 export interface MonitorOptions {
@@ -44,7 +46,10 @@ interface VerifiedProbe {
 function signingKeys(options: MonitorOptions): SigningKeyMaterial[] {
   const keys = [...(options.signingKeys ?? []), ...(options.signingKey ? [options.signingKey] : [])];
   const unique = new Map(keys.map((key) => [key.keyId, key]));
-  if (unique.size === 0) throw new Error("Monitor signing requires at least one timestamp key");
+  const role = options.root.roles.timestamp;
+  if ([...unique.keys()].some((id) => !role.keyIds.includes(id)) || unique.size < role.threshold) {
+    throw new Error("Monitor signing requires " + role.threshold + " distinct timestamp role keys");
+  }
   return [...unique.values()];
 }
 
@@ -54,22 +59,7 @@ async function probeMirror(
 ): Promise<VerifiedProbe> {
   const fetchOpts = { allowInsecureLoopback };
   const started = Date.now();
-  const rootBytes = (await fetchHttpsBytes(joinUrl(url, "root/1.json"), fetchImpl, fetchOpts)).bytes;
-  const pin = await sha256Hex(rootBytes);
-  if (pin !== rootPin.replace(/^sha256:/, "").toLowerCase()) {
-    throw new Error("root pin mismatch");
-  }
-  const roots: unknown[] = [JSON.parse(new TextDecoder().decode(rootBytes))];
-  for (let version = 2; version < 100; version++) {
-    try {
-      const bytes = (await fetchHttpsBytes(joinUrl(url, "root/" + version + ".json"), fetchImpl, fetchOpts)).bytes;
-      roots.push(JSON.parse(new TextDecoder().decode(bytes)));
-    } catch (error) {
-      if (error instanceof FetchError && error.status === 404) break;
-      throw error;
-    }
-  }
-  const root = await walkRootChain(roots[0], roots.slice(1), { now });
+  const { root } = await discoverRoots(url, rootPin, fetchImpl, now, allowInsecureLoopback);
   if (root.version < pinned.version) throw new Error("root chain is older than the pinned root");
   const directoryBytes = (await fetchHttpsBytes(joinUrl(url, "trust-directory.json"), fetchImpl, fetchOpts)).bytes;
   const revocationBytes = (await fetchHttpsBytes(joinUrl(url, "revoked-keys.json"), fetchImpl, fetchOpts)).bytes;
@@ -82,8 +72,9 @@ async function probeMirror(
   await verifyMirrorsReport(JSON.parse(new TextDecoder().decode(mirrorsBytes)), root, { now });
 
   let sampleError: string | undefined;
-  for (const area of catalog.areas) {
-    try {
+  try {
+    await discoveryIndex(catalog, async (path) => (await fetchHttpsBytes(joinUrl(url, path), fetchImpl, fetchOpts)).bytes);
+    for (const area of catalog.areas) {
       const manifestFetch = await fetchHttpsBytes(
         joinUrl(url, "packs/" + area.packId + "/manifest.json"), fetchImpl, fetchOpts,
       );
@@ -102,13 +93,12 @@ async function probeMirror(
       const { reader, manifest } = await openVerifiedPack(files, directory);
       const verified = await reader.verifyFiles(manifest);
       if (!verified.ok) throw new Error("sampled pack file hash mismatch");
-      await authorizeMirroredPack(reader, manifest as PackManifest, {
+      await authorizeMirroredPack(reader, manifest, {
         directory, revocations, root, catalogArea: area, now, requireFresh: true,
       });
-    } catch (error) {
-      sampleError = error instanceof Error ? error.message : "sampled pack verification failed";
-      break;
     }
+  } catch (error) {
+    sampleError = error instanceof Error ? error.message : "sampled pack verification failed";
   }
   return {
     url,
@@ -118,10 +108,41 @@ async function probeMirror(
   };
 }
 
+async function readReport(path: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(path, "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new Error("Previous mirrors report is unreadable");
+  }
+}
+
 export async function monitorMirrors(options: MonitorOptions): Promise<MirrorsReport> {
+  if (!options.outFile) return createReport(options);
+  const outFile = resolve(options.outFile);
+  return withPublicationLock(outFile, () => createReport({ ...options, outFile }));
+}
+
+async function createReport(options: MonitorOptions): Promise<MirrorsReport> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? new Date().toISOString();
   const keys = signingKeys(options);
+  let previousVersion = 0;
+  let highestSeen = 0;
+  const stored = options.outFile ? await readReport(options.outFile) : undefined;
+  for (const value of [stored, options.previous]) {
+    if (value === undefined) continue;
+    const previous = parseMirrors(value);
+    if (!previous) throw new Error("Previous mirrors report is invalid");
+    // Expiry ends a report's use as live health data. Its authenticated floors survive.
+    await assertThreshold(mirrorsPayload(previous), previous.signatures,
+      trustedKeysFromRoot(options.root), options.root.roles.timestamp);
+    previousVersion = Math.max(previousVersion, previous.version);
+    highestSeen = Math.max(highestSeen, previous.newestCatalogVersion ?? 0);
+    for (const entry of previous.mirrors) highestSeen = Math.max(highestSeen, entry.catalogVersion ?? 0);
+  }
+  const version = options.version ?? previousVersion + 1;
+  if (!Number.isSafeInteger(version) || version <= previousVersion) throw new Error("Report version must increase");
   const probes: { url: string; probe?: VerifiedProbe; error?: string }[] = [];
   for (const url of options.mirrors) {
     try {
@@ -133,7 +154,7 @@ export async function monitorMirrors(options: MonitorOptions): Promise<MirrorsRe
       probes.push({ url, error: error instanceof Error ? error.message : "probe failed" });
     }
   }
-  const newest = probes.reduce((max, entry) => Math.max(max, entry.probe?.catalogVersion ?? 0), 0);
+  const newest = probes.reduce((max, entry) => Math.max(max, entry.probe?.catalogVersion ?? 0), highestSeen);
   const mirrors: MirrorHealthEntry[] = probes.map((entry) => {
     if (!entry.probe) {
       return { url: entry.url, status: "quarantined", reason: entry.error ?? "probe failed", checkedAt: now };
@@ -158,18 +179,16 @@ export async function monitorMirrors(options: MonitorOptions): Promise<MirrorsRe
   const unsigned: MirrorsReport = {
     _type: "evacup-mirrors",
     specVersion: 1,
-    version: options.version ?? ((options.previous?.version ?? 0) + 1),
+    version,
     publishedAt: now,
     expires: new Date(Date.parse(now) + 24 * 60 * 60 * 1000).toISOString(),
+    newestCatalogVersion: newest || undefined,
     mirrors,
     signatures: signaturePlaceholders(keys),
   };
   const signatures = await signPayload(mirrorsPayload(unsigned), keys);
-  const report = { ...unsigned, signatures };
-  if (options.outFile) {
-    await mkdir(dirname(options.outFile), { recursive: true });
-    await writeFile(options.outFile, JSON.stringify(report, null, 2) + "\n");
-  }
+  const report = await verifyMirrorsReport({ ...unsigned, signatures }, options.root, { now });
+  if (options.outFile) await writeReport(options.outFile, JSON.stringify(report, null, 2) + "\n");
   return report;
 }
 

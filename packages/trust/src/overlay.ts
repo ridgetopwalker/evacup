@@ -7,9 +7,9 @@
  * bytes parsed here. Callers cannot supply a disconnected replacement set.
  */
 import {
-  classifyOfficialPoint, validHybridKeyIds,
+  classifyOfficialPoint, isZoneSet, validHybridKeyIds,
 } from "@evacup/core";
-import type { AreaGeometry, SafePoint, ZoneSet } from "@evacup/core";
+import type { SafePoint, ZoneSet } from "@evacup/core";
 import { overlayPayload } from "./canonical.js";
 import {
   findPublisher, findPublisherKey, keyIsInWindow, keyIsRevoked,
@@ -17,9 +17,28 @@ import {
 import { parseOverlay } from "./parse.js";
 import { assertCapability, assertGeometryInScope } from "./scope.js";
 import type {
-  OverlayDocument, RevokedKeys, RootMetadata, TrustDirectory, TrustVerifyOptions, VerifiedOverlay,
+  OverlayDocument, RevokedKeys, RootMetadata, TrustDirectory, TrustVerifyOptions,
 } from "./types.js";
 import { assertKeyMeetsPolicy, isExpired, sha256Hex, TrustError } from "./verify.js";
+
+const verifiedOverlay = Symbol("verified overlay");
+
+/** Only verifyOverlay issues a result that mergeOverlay accepts. */
+export interface VerifiedOverlay {
+  readonly [verifiedOverlay]: true;
+  readonly document: OverlayDocument;
+  readonly replacementZones: ZoneSet;
+}
+
+// A structural copy cannot transfer verification to a different document or base.
+const authorizedBases = new WeakMap<VerifiedOverlay, { points?: string; zones?: string }>();
+
+function freezeJson(value: unknown): void {
+  if (value && typeof value === "object") {
+    Object.freeze(value);
+    for (const child of Object.values(value)) freezeJson(child);
+  }
+}
 
 export async function verifyOverlay(
   value: unknown,
@@ -32,12 +51,15 @@ export async function verifyOverlay(
     minimumOverlaySequence?: number;
     basePoints?: readonly SafePoint[];
     zones?: ZoneSet;
+    sourceIds?: readonly string[];
     replacementFiles?: ReadonlyMap<string, Uint8Array>;
     fips?: readonly string[];
     options?: TrustVerifyOptions;
   },
 ): Promise<VerifiedOverlay> {
-  const overlay = parseOverlay(value);
+  const overlay = parseOverlay(structuredClone(value));
+  const basePoints = structuredClone(input.basePoints);
+  const baseZones = structuredClone(input.zones);
   if (!overlay) throw new TrustError("overlay-invalid", "Overlay is invalid");
   if (overlay.packId !== input.packId) {
     throw new TrustError("overlay-pack", "Overlay packId does not match the base pack");
@@ -61,10 +83,10 @@ export async function verifyOverlay(
     operation.op === "upsert-point" || operation.op === "retire-point");
   if (needsPoints) assertCapability(publisher, "overlay:points");
   if (needsZones) assertCapability(publisher, "overlay:zones");
-  if (needsPoints && !input.basePoints) {
+  if (needsPoints && !basePoints) {
     throw new TrustError("overlay-base-points", "Base pack points are required to verify overlay point operations");
   }
-  if (needsZones && !input.zones) {
+  if (needsZones && !baseZones) {
     throw new TrustError("overlay-base-zones", "Base pack zones are required to verify overlay zone replacements");
   }
 
@@ -90,18 +112,18 @@ export async function verifyOverlay(
   for (const operation of overlay.operations) {
     if (operation.op === "upsert-point") {
       scopedPoints.push(operation.point.coordinates);
-      const existing = input.basePoints?.find((point) => point.id === operation.point.id);
+      const existing = basePoints?.find((point) => point.id === operation.point.id);
       // Moving an existing point must stay in scope at both the old and new positions.
       if (existing) scopedPoints.push(existing.coordinates);
     }
     if (operation.op === "retire-point") {
-      const existing = input.basePoints?.find((point) => point.id === operation.id);
+      const existing = basePoints?.find((point) => point.id === operation.id);
       if (!existing) throw new TrustError("overlay-retire", "Retired point is not in the base pack");
       scopedPoints.push(existing.coordinates);
     }
   }
 
-  let scopedZones: ZoneSet["zones"][number][] = [...(input.zones?.zones ?? [])];
+  const scopedZones: ZoneSet["zones"][number][] = [];
   const replacementZones: ZoneSet["zones"][number][] = [];
 
   if (needsZones) {
@@ -110,47 +132,64 @@ export async function verifyOverlay(
     }
     for (const operation of overlay.operations) {
       if (operation.op !== "replace-zone") continue;
-      const bytes = input.replacementFiles.get(operation.file.path);
-      if (!bytes) throw new TrustError("overlay-zone-file", "Replacement zone file is missing");
+      const targets = baseZones!.zones.filter((zone) => zone.id === operation.zoneId);
+      if (targets.length !== 1) throw new TrustError("overlay-zone-missing", "Expected exactly one base zone to replace");
+      const file = input.replacementFiles.get(operation.file.path);
+      if (!file) throw new TrustError("overlay-zone-file", "Replacement zone file is missing");
+      const bytes = Uint8Array.from(file);
       if (bytes.byteLength !== operation.file.bytes || await sha256Hex(bytes) !== operation.file.sha256.toLowerCase()) {
         throw new TrustError("overlay-zone-hash", "Replacement zone file hash does not match");
       }
+      const original = targets[0];
       const replacement = parseReplacementZone(bytes, operation.zoneId);
+      if (replacement.hazard !== original.hazard || Boolean(replacement.outsideHazard) !== Boolean(original.outsideHazard)
+        || !(input.sourceIds ?? [original.sourceId]).includes(replacement.sourceId)) {
+        throw new TrustError("overlay-zone-file", "Replacement zone hazard or source is invalid");
+      }
       replacementZones.push(replacement);
-      scopedZones = [
-        ...scopedZones.filter((zone) => zone.id !== operation.zoneId),
-        replacement,
-      ];
+      scopedZones.push(original, replacement);
     }
   }
   assertGeometryInScope(publisher, {
     points: scopedPoints,
-    zones: scopedZones.length > 0 ? { zones: scopedZones } : input.zones,
+    zones: { zones: scopedZones },
     fips: input.fips,
   });
-  return { document: overlay, replacementZones: { zones: replacementZones } };
+  const verified: VerifiedOverlay = {
+    [verifiedOverlay]: true, document: overlay, replacementZones: { zones: replacementZones },
+  };
+  freezeJson(verified);
+  authorizedBases.set(verified, {
+    points: needsPoints ? JSON.stringify(basePoints) : undefined,
+    zones: needsZones ? JSON.stringify(baseZones!.zones) : undefined,
+  });
+  return verified;
 }
 
 function parseReplacementZone(bytes: Uint8Array, zoneId: string): ZoneSet["zones"][number] {
   let value: unknown;
   try {
-    value = JSON.parse(new TextDecoder().decode(bytes));
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch {
     throw new TrustError("overlay-zone-file", "Replacement zone file is not valid JSON");
   }
-  if (!value || typeof value !== "object" || !Array.isArray((value as { zones?: unknown }).zones)) {
-    throw new TrustError("overlay-zone-file", "Replacement zone file is invalid");
+  if (!isZoneSet(value) || value.zones.length !== 1) {
+    throw new TrustError("overlay-zone-file", "Replacement file must contain one valid zone");
   }
-  const zone = (value as { zones: { id?: unknown; geometry?: AreaGeometry }[] }).zones
-    .find((entry) => entry.id === zoneId);
-  if (!zone?.geometry) throw new TrustError("overlay-zone-missing", "Replacement zone is missing from the supplied file");
-  return zone as ZoneSet["zones"][number];
+  const zone = value.zones[0];
+  if (zone.id !== zoneId) throw new TrustError("overlay-zone-missing", "Replacement zone is missing from the supplied file");
+  return zone;
 }
 
 export function mergeOverlay(
   base: { points: readonly SafePoint[]; zones: ZoneSet },
   verified: VerifiedOverlay,
 ): { points: SafePoint[]; zones: ZoneSet } {
+  const authorized = authorizedBases.get(verified);
+  if (!authorized || (authorized.points !== undefined && authorized.points !== JSON.stringify(base.points))
+    || (authorized.zones !== undefined && authorized.zones !== JSON.stringify(base.zones.zones))) {
+    throw new TrustError("overlay-unverified", "Overlay was not verified for this base");
+  }
   const overlay = verified.document;
   const points = new Map(base.points.map((point) => [point.id, point]));
   let zones = base.zones;

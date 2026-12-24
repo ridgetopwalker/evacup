@@ -133,15 +133,15 @@ export function createHybridPackVerifier(
 ): (payload: Uint8Array, manifest: PackManifest) => Promise<boolean> {
   const keys = trustedKeys.map((key) => ({ keyId: key.keyId, keys: [...key.keys] }));
   return async (payload, manifest) => {
-    if (manifest.schemaVersion !== 3 || !manifest.signatures?.length) return false;
+    if (manifest.schemaVersion !== 3 || manifest._type !== "evacup-pack-manifest"
+      || manifest.specVersion !== 1 || !manifest.signatures?.length) return false;
     return verifyHybridSignatures(payload, manifest.signatures, keys, options);
   };
 }
 
 /**
  * Compatibility path for callers that still pass an Ed25519-only verifier.
- * Hybrid signatures fail closed here so a missing ML-DSA verifier cannot
- * silently accept a downgraded pack.
+ * Rejects every v3 pack because this verifier cannot enforce a key's full policy.
  */
 export async function verifyV3WithLegacyEd25519(
   _payload: Uint8Array,

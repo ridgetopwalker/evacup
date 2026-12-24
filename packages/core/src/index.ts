@@ -29,7 +29,11 @@ export {
   haversineDistance,
   pointInPolygon,
 } from "./geo/index.js";
-export { createEd25519Verifier, createPackReader, MAX_PACK_SEQUENCE, PackSignatureError, packSignaturePayload } from "./pack/index.js";
+export { FileNamespace } from "./pack/paths.js";
+export {
+  createEd25519Verifier, createPackReader, isZoneSet, MAX_PACK_SEQUENCE, PackSignatureError, packSignaturePayload,
+  parsePackManifest,
+} from "./pack/index.js";
 export { loadTrustedPackKeys } from "./pack/keys.js";
 export type { HybridVerifyOptions, SignatureAlgorithm, TrustedAlgorithmKey, TrustedHybridKey } from "./pack/hybrid.js";
 export {

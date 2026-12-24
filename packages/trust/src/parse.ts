@@ -1,4 +1,4 @@
-import { isRecord, isTimestamp } from "@evacup/core";
+import { FileNamespace, isLngLat, isRecord, isSafePointKind, isTimestamp, PACK_ID_PATTERN } from "@evacup/core";
 import type { TrustedHybridKey } from "@evacup/core";
 import type {
   CatalogSnapshot, MirrorsReport, OverlayDocument, PublisherCapability, PublisherRecord, PublisherScope,
@@ -10,15 +10,15 @@ function nonempty(value: unknown): value is string {
 }
 
 /** Catalog and overlay identifiers become filesystem path segments, so they stay inside one safe component. */
-export const TRUST_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+export const TRUST_ID_PATTERN = PACK_ID_PATTERN;
 
 export function isTrustId(value: unknown): value is string {
-  return typeof value === "string" && TRUST_ID_PATTERN.test(value) && !value.includes("..");
+  return typeof value === "string" && TRUST_ID_PATTERN.test(value);
 }
 
 const reservedSnapshotNames = new Set([
   "root", "packs", "overlays", "catalog.json", "trust-directory.json", "revoked-keys.json",
-  "mirrors.json", "mirror-state.json",
+  "mirrors.json", "mirror-state.json", "manifest.json",
 ]);
 
 /**
@@ -33,8 +33,8 @@ export function isOverlayReplacementPath(value: unknown): value is string {
   }
   const parts = value.split("/");
   if (parts.some((part) => part.length === 0 || part === "." || part === "..")) return false;
-  if (reservedSnapshotNames.has(parts[0]) || reservedSnapshotNames.has(value)) return false;
-  return parts.every((part) => /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(part));
+  if (reservedSnapshotNames.has(parts[0].toLowerCase())) return false;
+  return parts.every((part) => !part.endsWith(".") && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(part));
 }
 
 function isPositiveInteger(value: unknown): value is number {
@@ -44,6 +44,10 @@ function isPositiveInteger(value: unknown): value is number {
 function isSignature(value: unknown): value is TrustSignature {
   return isRecord(value) && (value.alg === "Ed25519" || value.alg === "ML-DSA-65")
     && nonempty(value.keyId) && typeof value.value === "string";
+}
+
+function isSignatureList(value: unknown): value is TrustSignature[] {
+  return Array.isArray(value) && value.length > 0 && value.every(isSignature);
 }
 
 function isAlgorithmKey(value: unknown): value is TrustedHybridKey["keys"][number] {
@@ -60,11 +64,11 @@ export function parseRoot(value: unknown): RootMetadata | null {
   if (!isRecord(value) || value._type !== "evacup-root" || value.specVersion !== 1
     || !isPositiveInteger(value.version) || !isTimestamp(value.publishedAt) || !isTimestamp(value.expires)
     || !isRecord(value.steward) || !nonempty(value.steward.name) || !nonempty(value.steward.contact)
-    || !isRecord(value.roles) || !isRole(value.roles.root) || !isRole(value.roles.directory)
+    || !isRecord(value.roles) || Object.keys(value.roles).length !== 4 || !isRole(value.roles.root) || !isRole(value.roles.directory)
     || !isRole(value.roles.snapshot) || !isRole(value.roles.timestamp)
     || !isRecord(value.keys) || !isRecord(value.policy) || !nonempty(value.policy.minClientSignaturePolicy)
     || !(value.policy.hybridRequiredAfter === null || isTimestamp(value.policy.hybridRequiredAfter))
-    || !Array.isArray(value.signatures) || !value.signatures.every(isSignature)) {
+    || !isSignatureList(value.signatures)) {
     return null;
   }
   for (const [keyId, record] of Object.entries(value.keys)) {
@@ -72,6 +76,10 @@ export function parseRoot(value: unknown): RootMetadata | null {
       || !record.keys.every(isAlgorithmKey)) {
       return null;
     }
+  }
+  const keyIds = new Set(Object.keys(value.keys));
+  for (const role of [value.roles.root, value.roles.directory, value.roles.snapshot, value.roles.timestamp]) {
+    if (!role.keyIds.every((id) => keyIds.has(id))) return null;
   }
   return value as unknown as RootMetadata;
 }
@@ -88,14 +96,17 @@ function isScope(value: unknown): value is PublisherScope {
 
 const capabilities = new Set<PublisherCapability>(["pack", "overlay:points", "overlay:zones"]);
 
+function isDirectoryKey(key: unknown): boolean {
+  return isRecord(key) && nonempty(key.keyId) && Array.isArray(key.keys) && key.keys.length > 0
+    && key.keys.every(isAlgorithmKey) && isTimestamp(key.notBefore) && isTimestamp(key.notAfter)
+    && (key.delegatedBy === undefined || nonempty(key.delegatedBy));
+}
+
 function isPublisher(value: unknown): value is PublisherRecord {
   return isRecord(value) && nonempty(value.publisherId) && nonempty(value.displayName) && nonempty(value.kind)
     && Array.isArray(value.domains) && value.domains.every(nonempty)
     && (value.status === "active" || value.status === "suspended" || value.status === "retired")
-    && Array.isArray(value.keys) && value.keys.every((key) => isRecord(key) && nonempty(key.keyId)
-      && Array.isArray(key.keys) && key.keys.every(isAlgorithmKey)
-      && isTimestamp(key.notBefore) && isTimestamp(key.notAfter)
-      && (key.delegatedBy === undefined || nonempty(key.delegatedBy)))
+    && Array.isArray(value.keys) && value.keys.every(isDirectoryKey)
     && Array.isArray(value.scopes) && value.scopes.length > 0 && value.scopes.every(isScope)
     && Array.isArray(value.capabilities) && value.capabilities.every((cap) => capabilities.has(cap as PublisherCapability))
     && typeof value.witnessRequired === "boolean";
@@ -105,10 +116,13 @@ export function parseDirectory(value: unknown): TrustDirectory | null {
   if (!isRecord(value) || value._type !== "evacup-trust-directory" || value.specVersion !== 1
     || !isPositiveInteger(value.version) || !isTimestamp(value.publishedAt) || !isTimestamp(value.expires)
     || !Array.isArray(value.publishers) || !value.publishers.every(isPublisher)
-    || !Array.isArray(value.witnesses)
+    || !Array.isArray(value.witnesses) || !value.witnesses.every((witness) =>
+      isRecord(witness) && nonempty(witness.witnessId) && nonempty(witness.displayName)
+      && Array.isArray(witness.keys) && witness.keys.length > 0 && witness.keys.every(isDirectoryKey))
+    || new Set(value.witnesses.map((entry) => entry.witnessId)).size !== value.witnesses.length
     || !Array.isArray(value.mirrors) || !value.mirrors.every((mirror) =>
       isRecord(mirror) && nonempty(mirror.url) && nonempty(mirror.operator))
-    || !Array.isArray(value.signatures) || !value.signatures.every(isSignature)) {
+    || !isSignatureList(value.signatures)) {
     return null;
   }
   return value as unknown as TrustDirectory;
@@ -120,7 +134,7 @@ export function parseRevocations(value: unknown): RevokedKeys | null {
     || !Array.isArray(value.revoked) || !value.revoked.every((entry) =>
       isRecord(entry) && nonempty(entry.keyId) && isTimestamp(entry.revokedAt) && nonempty(entry.reason)
       && (entry.invalidatesSignedAfter === undefined || isTimestamp(entry.invalidatesSignedAfter)))
-    || !Array.isArray(value.signatures) || !value.signatures.every(isSignature)) {
+    || !isSignatureList(value.signatures)) {
     return null;
   }
   return value as unknown as RevokedKeys;
@@ -136,7 +150,7 @@ export function parseCatalog(value: unknown): CatalogSnapshot | null {
     || !isPositiveInteger(value.version) || !isTimestamp(value.publishedAt) || !isTimestamp(value.expires)
     || !isRecord(value.directory) || !isPositiveInteger(value.directory.version) || !isFileRef(value.directory)
     || !isRecord(value.revocations) || !isPositiveInteger(value.revocations.version) || !isFileRef(value.revocations)
-    || !isFileRef(value.mirrors)
+    || !isFileRef(value.mirrors) || (value.areasIndex !== undefined && !isFileRef(value.areasIndex))
     || !Array.isArray(value.areas) || !value.areas.every((area) =>
       isRecord(area) && isTrustId(area.areaId) && isTrustId(area.packId) && nonempty(area.publisherId)
       && isPositiveInteger(area.sequence) && isFileRef(area.manifest)
@@ -144,20 +158,28 @@ export function parseCatalog(value: unknown): CatalogSnapshot | null {
         isRecord(overlay) && isTrustId(overlay.overlayId) && isPositiveInteger(overlay.sequence)
         && typeof overlay.sha256 === "string" && /^[a-f0-9]{64}$/i.test(overlay.sha256)
         && typeof overlay.bytes === "number" && Number.isSafeInteger(overlay.bytes) && overlay.bytes >= 0))
-    || !Array.isArray(value.signatures) || !value.signatures.every(isSignature)) {
+    || !isSignatureList(value.signatures)) {
     return null;
   }
-  return value as unknown as CatalogSnapshot;
+  const catalog = value as unknown as CatalogSnapshot;
+  if (new Set(catalog.areas.map((area) => area.packId)).size !== catalog.areas.length
+    || new Set(catalog.areas.map((area) => area.areaId)).size !== catalog.areas.length) return null;
+  for (const area of catalog.areas) {
+    if (area.packId === "index.json"
+      || new Set(area.overlays.map((ref) => ref.overlayId)).size !== area.overlays.length) return null;
+  }
+  return catalog;
 }
 
 export function parseMirrors(value: unknown): MirrorsReport | null {
   if (!isRecord(value) || value._type !== "evacup-mirrors" || value.specVersion !== 1
     || !isPositiveInteger(value.version) || !isTimestamp(value.publishedAt) || !isTimestamp(value.expires)
+    || (value.newestCatalogVersion !== undefined && !isPositiveInteger(value.newestCatalogVersion))
     || !Array.isArray(value.mirrors) || !value.mirrors.every((entry) =>
       isRecord(entry) && nonempty(entry.url) && (entry.status === "healthy" || entry.status === "quarantined")
-      && isTimestamp(entry.checkedAt)
+      && isTimestamp(entry.checkedAt) && (entry.catalogVersion === undefined || isPositiveInteger(entry.catalogVersion))
       && (entry.reason === undefined || nonempty(entry.reason)))
-    || !Array.isArray(value.signatures) || !value.signatures.every(isSignature)) {
+    || !isSignatureList(value.signatures)) {
     return null;
   }
   return value as unknown as MirrorsReport;
@@ -168,24 +190,29 @@ export function parseOverlay(value: unknown): OverlayDocument | null {
     || !isTrustId(value.overlayId) || !isTrustId(value.packId) || !isPositiveInteger(value.baseSequenceMin)
     || !nonempty(value.publisherId) || !isPositiveInteger(value.sequence)
     || !isTimestamp(value.publishedAt) || !isTimestamp(value.expires)
-    || !Array.isArray(value.operations) || !Array.isArray(value.signatures)
-    || !value.signatures.every(isSignature)) {
+    || !Array.isArray(value.operations) || !isSignatureList(value.signatures)) {
     return null;
   }
+  const zoneIds = new Set<string>();
+  const paths = new FileNamespace();
+  paths.add(value.overlayId + ".json");
   for (const operation of value.operations) {
     if (!isRecord(operation)) return null;
     if (operation.op === "upsert-point") {
-      if (!isRecord(operation.point) || !nonempty(operation.point.id) || !nonempty(operation.point.kind)
-        || !Array.isArray(operation.point.coordinates) || operation.point.coordinates.length !== 2) {
+      if (!isRecord(operation.point) || !nonempty(operation.point.id) || !isSafePointKind(operation.point.kind)
+        || !isLngLat(operation.point.coordinates)
+        || (operation.point.sourceId !== undefined && !nonempty(operation.point.sourceId))
+        || (operation.point.name !== undefined && typeof operation.point.name !== "string")) {
         return null;
       }
     } else if (operation.op === "retire-point") {
       if (!nonempty(operation.id)) return null;
     } else if (operation.op === "replace-zone") {
       if (!nonempty(operation.zoneId) || !isRecord(operation.file) || !isOverlayReplacementPath(operation.file.path)
-        || !isFileRef(operation.file)) {
+        || !isFileRef(operation.file) || zoneIds.has(operation.zoneId) || !paths.add(operation.file.path)) {
         return null;
       }
+      zoneIds.add(operation.zoneId);
     } else {
       return null;
     }

@@ -4,18 +4,19 @@
  * The tool never needs a signing key. The whole snapshot is staged and swapped
  * only after every object verifies. Newer local content is never replaced.
  */
-import { createHash } from "node:crypto";
-import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
-import { createPackReader } from "@evacup/core";
-import type { PackManifest } from "@evacup/core";
+import { FileNamespace, isRecord, isTimestamp, parsePackManifest } from "@evacup/core";
 import {
-  assertCatalogBindings, isOverlayReplacementPath, isTrustId, mergeOverlay, parseCatalog, sha256Hex,
-  verifyCatalog, verifyDirectory, verifyMirrorsReport, verifyOverlay, verifyRevocations, walkRootChain,
+  assertCatalogBindings, isTrustId, mergeOverlay, parseCatalog, parseOverlay, sha256Hex,
+  verifyCatalog, verifyDirectory, verifyMirrorsReport, verifyOverlay, verifyRevocations,
 } from "@evacup/trust";
-import type { CatalogSnapshot, RootMetadata } from "@evacup/trust";
-import { FetchError, fetchHttpsBytes, joinUrl } from "./fetch.js";
-import { authorizeMirroredPack, memoryPackSource, openVerifiedPack } from "./pack-auth.js";
+import type { CatalogSnapshot } from "@evacup/trust";
+import { discoverRoots } from "./roots.js";
+import { discoveryIndex } from "./area-index.js";
+import { publishSnapshot, recoverSnapshot, withPublicationLock } from "./publication.js";
+import { fetchHttpsBytes, joinUrl } from "./fetch.js";
+import { authorizeMirroredPack, openVerifiedPack } from "./pack-auth.js";
 
 export interface SyncOptions {
   readonly upstream: string;
@@ -45,13 +46,6 @@ interface MirrorState {
   readonly overlays: Record<string, number>;
 }
 
-async function writeAtomic(path: string, bytes: Uint8Array): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  const temporary = path + ".tmp-" + process.pid;
-  await writeFile(temporary, bytes);
-  await rename(temporary, path);
-}
-
 async function readBytes(path: string): Promise<Uint8Array | undefined> {
   try {
     return new Uint8Array(await readFile(path));
@@ -71,7 +65,7 @@ function contained(outDir: string, ...parts: string[]): string {
 }
 
 function decode(bytes: Uint8Array): unknown {
-  return JSON.parse(new TextDecoder().decode(bytes));
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
 
 function isPositiveInteger(value: unknown): value is number {
@@ -79,35 +73,32 @@ function isPositiveInteger(value: unknown): value is number {
 }
 
 function parsePackFloor(value: unknown): PackFloor | null {
-  if (!value || typeof value !== "object") return null;
-  const record = value as Record<string, unknown>;
-  if (!isPositiveInteger(record.schemaVersion) || typeof record.builtAt !== "string" || record.builtAt.length === 0) {
-    return null;
-  }
-  if (record.sequence !== undefined && !isPositiveInteger(record.sequence)) return null;
-  return {
-    schemaVersion: record.schemaVersion,
-    sequence: record.sequence as number | undefined,
-    builtAt: record.builtAt,
-  };
+  if (!isRecord(value) || !isTimestamp(value.builtAt)
+    || Object.keys(value).some((field) => !["schemaVersion", "sequence", "builtAt"].includes(field))) return null;
+  const { schemaVersion, builtAt, sequence } = value;
+  if (schemaVersion === 3 && isPositiveInteger(sequence)) return { schemaVersion, builtAt, sequence };
+  if ((schemaVersion === 1 || schemaVersion === 2) && sequence === undefined) return { schemaVersion, builtAt };
+  return null;
 }
 
-function parseMirrorState(value: unknown): MirrorState | null {
-  if (!value || typeof value !== "object") return null;
-  const record = value as Record<string, unknown>;
-  if (!isPositiveInteger(record.rootVersion) || !isPositiveInteger(record.catalogVersion)) return null;
-  if (!record.packs || typeof record.packs !== "object" || Array.isArray(record.packs)) return null;
-  if (!record.overlays || typeof record.overlays !== "object" || Array.isArray(record.overlays)) return null;
-  const packs: Record<string, PackFloor> = {};
-  for (const [packId, floor] of Object.entries(record.packs as Record<string, unknown>)) {
+function parseMirrorState(record: unknown): MirrorState | null {
+  if (!isRecord(record) || !isPositiveInteger(record.rootVersion) || !isPositiveInteger(record.catalogVersion)
+    || !isRecord(record.packs) || !isRecord(record.overlays)
+    || Object.keys(record).some((field) => !["rootVersion", "catalogVersion", "packs", "overlays"].includes(field))) {
+    return null;
+  }
+  const packs: Record<string, PackFloor> = Object.create(null);
+  for (const [packId, floor] of Object.entries(record.packs)) {
     if (!isTrustId(packId)) return null;
     const parsed = parsePackFloor(floor);
     if (!parsed) return null;
     packs[packId] = parsed;
   }
-  const overlays: Record<string, number> = {};
-  for (const [overlayKey, sequence] of Object.entries(record.overlays as Record<string, unknown>)) {
-    if (!isPositiveInteger(sequence)) return null;
+  const overlays: Record<string, number> = Object.create(null);
+  for (const [overlayKey, sequence] of Object.entries(record.overlays)) {
+    const parts = overlayKey.split("/");
+    if (parts.length !== 2 || !parts.every(isTrustId) || !Object.hasOwn(packs, parts[0])
+      || !isPositiveInteger(sequence)) return null;
     overlays[overlayKey] = sequence;
   }
   return {
@@ -127,7 +118,7 @@ async function loadState(outDir: string): Promise<MirrorState | undefined> {
     throw new Error("Local mirror-state.json is unreadable; refusing to drop rollback protection");
   }
   try {
-    const parsed = parseMirrorState(JSON.parse(new TextDecoder().decode(bytes)));
+    const parsed = parseMirrorState(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
     if (!parsed) throw new Error("invalid");
     return parsed;
   } catch {
@@ -135,7 +126,7 @@ async function loadState(outDir: string): Promise<MirrorState | undefined> {
   }
 }
 
-function assertPackFloor(previous: PackFloor | undefined, manifest: PackManifest): void {
+function assertPackFloor(previous: PackFloor | undefined, manifest: PackFloor): void {
   if (!previous) return;
   if (previous.schemaVersion === 3 && manifest.schemaVersion !== 3) {
     throw new Error("Refusing to replace a schemaVersion 3 pack with an older schema");
@@ -149,53 +140,25 @@ function assertPackFloor(previous: PackFloor | undefined, manifest: PackManifest
   }
 }
 
-async function withMirrorLock<T>(outDir: string, run: () => Promise<T>): Promise<T> {
-  const lockPath = outDir + ".lock";
-  let handle;
-  try {
-    handle = await open(lockPath, "wx");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-      throw new Error("Another mirror sync holds the publication lock");
-    }
-    throw error;
+function assertNoRollback(latest: MirrorState, next: MirrorState): void {
+  if (next.rootVersion < latest.rootVersion || next.catalogVersion < latest.catalogVersion) {
+    throw new Error("Refusing to publish after a newer local snapshot appeared");
   }
-  try {
-    return await run();
-  } finally {
-    await handle.close();
-    await rm(lockPath, { force: true });
+  for (const [id, floor] of Object.entries(latest.packs)) {
+    if (!Object.hasOwn(next.packs, id)) throw new Error("Refusing to lose a newly discovered pack floor");
+    assertPackFloor(floor, next.packs[id]);
   }
-}
-
-async function publishSnapshot(outDir: string, stagingDir: string): Promise<void> {
-  const backup = outDir + ".previous-" + process.pid;
-  await rm(backup, { recursive: true, force: true });
-  let movedLive = false;
-  try {
-    await rename(outDir, backup);
-    movedLive = true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  for (const [id, floor] of Object.entries(latest.overlays)) {
+    if ((next.overlays[id] ?? 0) < floor) throw new Error("Refusing to lower a local overlay sequence");
   }
-  try {
-    await rename(stagingDir, outDir);
-  } catch (error) {
-    if (movedLive) {
-      try {
-        await rename(backup, outDir);
-      } catch {
-        throw new Error("Mirror publication failed and the previous snapshot could not be restored");
-      }
-    }
-    throw error;
-  }
-  await rm(backup, { recursive: true, force: true });
 }
 
 export async function syncMirror(options: SyncOptions): Promise<SyncSummary> {
-  await mkdir(resolve(options.outDir, ".."), { recursive: true });
-  return withMirrorLock(options.outDir, () => syncMirrorLocked(options));
+  const outDir = resolve(options.outDir);
+  return withPublicationLock(outDir, async () => {
+    await recoverSnapshot(outDir);
+    return syncMirrorLocked({ ...options, outDir });
+  });
 }
 
 async function syncMirrorLocked(options: SyncOptions): Promise<SyncSummary> {
@@ -203,30 +166,11 @@ async function syncMirrorLocked(options: SyncOptions): Promise<SyncSummary> {
   const now = options.now ?? new Date().toISOString();
   const fetchOpts = { allowInsecureLoopback: options.allowInsecureLoopback };
   const get = async (path: string) => (await fetchHttpsBytes(joinUrl(options.upstream, path), fetchImpl, fetchOpts)).bytes;
-  const getOptional = async (path: string) => {
-    try {
-      return await get(path);
-    } catch (error) {
-      if (error instanceof FetchError && error.status === 404) return undefined;
-      throw error;
-    }
-  };
 
   const local = await loadState(options.outDir);
-  const root1Bytes = await get("root/1.json");
-  const pin = createHash("sha256").update(root1Bytes).digest("hex");
-  const expectedPin = options.rootPin.replace(/^sha256:/, "").toLowerCase();
-  if (pin !== expectedPin) throw new Error("Root pin does not match upstream root/1.json");
-
-  const rootBytes: Uint8Array[] = [root1Bytes];
-  const roots: unknown[] = [decode(root1Bytes)];
-  for (let version = 2; version < 100; version++) {
-    const bytes = await getOptional("root/" + version + ".json");
-    if (!bytes) break;
-    rootBytes.push(bytes);
-    roots.push(decode(bytes));
-  }
-  const root: RootMetadata = await walkRootChain(roots[0], roots.slice(1), { now });
+  const { root, rootBytes } = await discoverRoots(
+    options.upstream, options.rootPin, fetchImpl, now, options.allowInsecureLoopback,
+  );
   if (local && root.version < local.rootVersion) {
     throw new Error("Refusing to replace a newer local root chain with an older upstream chain");
   }
@@ -253,13 +197,23 @@ async function syncMirrorLocked(options: SyncOptions): Promise<SyncSummary> {
   }
 
   const staged = new Map<string, Uint8Array>();
+  const destinations = new FileNamespace();
+  function stage(path: string, bytes: Uint8Array): void {
+    if (!destinations.add(path)) throw new Error("Snapshot path collision: " + path);
+    staged.set(path, bytes);
+  }
+  rootBytes.forEach((bytes, i) => stage("root/" + (i + 1) + ".json", bytes));
+  stage("trust-directory.json", directoryBytes);
+  stage("revoked-keys.json", revocationBytes);
+  stage("catalog.json", catalogBytes);
+  stage("mirrors.json", mirrorsBytes);
   // Pack floors survive catalog omissions so a dropped pack cannot later return
   // at a lower sequence or an older schema.
   const nextState: MirrorState = {
     rootVersion: root.version,
     catalogVersion: catalog.version,
-    packs: { ...(local?.packs ?? {}) },
-    overlays: { ...(local?.overlays ?? {}) },
+    packs: Object.assign(Object.create(null), local?.packs),
+    overlays: Object.assign(Object.create(null), local?.overlays),
   };
   const packs: string[] = [];
 
@@ -272,7 +226,8 @@ async function syncMirrorLocked(options: SyncOptions): Promise<SyncSummary> {
       || manifestBytes.byteLength !== area.manifest.bytes) {
       throw new Error("Manifest hash mismatch for " + area.packId);
     }
-    const manifest = decode(manifestBytes) as PackManifest;
+    const manifest = parsePackManifest(decode(manifestBytes));
+    if (!manifest) throw new Error("Invalid pack manifest for " + area.packId);
     if (manifest.packId !== area.packId) {
       throw new Error("Catalog packId does not match the manifest for " + area.packId);
     }
@@ -285,19 +240,14 @@ async function syncMirrorLocked(options: SyncOptions): Promise<SyncSummary> {
     if (!local?.packs[area.packId]) {
       const localManifestBytes = await readBytes(join(options.outDir, "packs", area.packId, "manifest.json"));
       if (localManifestBytes) {
-        assertPackFloor(parsePackFloor(decode(localManifestBytes)) ?? undefined, manifest);
-        const localManifest = decode(localManifestBytes) as PackManifest;
-        assertPackFloor({
-          schemaVersion: localManifest.schemaVersion,
-          sequence: localManifest.sequence,
-          builtAt: localManifest.builtAt,
-        }, manifest);
+        const previous = parsePackManifest(decode(localManifestBytes));
+        if (!previous || previous.packId !== area.packId) throw new Error("Invalid local pack manifest");
+        assertPackFloor(previous, manifest);
       }
     }
 
     const files = new Map<string, Uint8Array>([["manifest.json", manifestBytes]]);
-    const preview = await createPackReader(memoryPackSource(files)).readManifest();
-    for (const file of preview.files) {
+    for (const file of manifest.files) {
       files.set(file.path, await get("packs/" + area.packId + "/" + file.path));
     }
     const { reader, manifest: loaded } = await openVerifiedPack(files, directory);
@@ -307,9 +257,17 @@ async function syncMirrorLocked(options: SyncOptions): Promise<SyncSummary> {
     const verified = await reader.verifyFiles(loaded);
     if (!verified.ok) throw new Error("Pack file verification failed for " + area.packId);
     const contents = await authorizeMirroredPack(reader, loaded, {
-      directory, revocations, root, catalogArea: area, now,
+      directory, revocations, root, catalogArea: area, now, requireFresh: true,
     });
-    for (const [path, bytes] of files) staged.set("packs/" + area.packId + "/" + path, bytes);
+    const overlayPaths = new FileNamespace();
+    for (const [path, bytes] of files) {
+      stage("packs/" + area.packId + "/" + path, bytes);
+      overlayPaths.add(path);
+    }
+    const overlayDir = "overlays/" + area.packId + "/";
+    for (const ref of area.overlays) {
+      if (!overlayPaths.add(ref.overlayId + ".json")) throw new Error("Overlay document path collision");
+    }
 
     for (const overlayRef of area.overlays) {
       if (!isTrustId(overlayRef.overlayId)) throw new Error("Overlay identifier is not a safe path component");
@@ -318,32 +276,20 @@ async function syncMirrorLocked(options: SyncOptions): Promise<SyncSummary> {
         || overlayBytes.byteLength !== overlayRef.bytes) {
         throw new Error("Overlay hash mismatch for " + overlayRef.overlayId);
       }
-      const overlayValue = decode(overlayBytes);
-      const overlayPreview = overlayValue as { operations?: { op: string; file?: { path: string } }[] };
+      const overlayValue = parseOverlay(decode(overlayBytes));
+      if (!overlayValue) throw new Error("Invalid overlay document or replacement path");
       const replacementFiles = new Map<string, Uint8Array>();
-      for (const operation of overlayPreview.operations ?? []) {
+      for (const operation of overlayValue.operations) {
         if (operation.op !== "replace-zone") continue;
-        const path = operation.file?.path;
-        if (!isOverlayReplacementPath(path)) {
-          throw new Error("Overlay replacement path is not contained in the overlay directory");
-        }
-        if (path === overlayRef.overlayId + ".json"
-          || area.overlays.some((other) => path === other.overlayId + ".json")
-          || loaded.files.some((file) => file.path === path)
-          || path === "manifest.json") {
-          throw new Error("Overlay replacement path collides with a snapshot file");
-        }
-        const stagedPath = "overlays/" + area.packId + "/" + path;
-        if (staged.has(stagedPath)) {
-          throw new Error("Overlay replacement path collides with another overlay file");
-        }
-        replacementFiles.set(path, await get("overlays/" + area.packId + "/" + path));
+        const path = operation.file.path;
+        if (!overlayPaths.add(path)) throw new Error("Overlay replacement path collision: " + path);
+        replacementFiles.set(path, await get(overlayDir + path));
       }
       const previousOverlay = local?.overlays[area.packId + "/" + overlayRef.overlayId];
       const verifiedOverlay = await verifyOverlay(overlayValue, {
         directory, revocations, packId: area.packId, baseSequence: area.sequence,
         minimumOverlaySequence: previousOverlay, root, zones: contents.zones, basePoints: contents.points,
-        replacementFiles, fips: contents.fips, options: { now },
+        replacementFiles, sourceIds: loaded.sources.map((source) => source.id), fips: contents.fips, options: { now },
       });
       if (verifiedOverlay.document.overlayId !== overlayRef.overlayId) {
         throw new Error("Catalog overlayId does not match the signed overlay " + overlayRef.overlayId);
@@ -352,8 +298,8 @@ async function syncMirrorLocked(options: SyncOptions): Promise<SyncSummary> {
         throw new Error("Catalog overlay sequence does not match " + overlayRef.overlayId);
       }
       mergeOverlay({ points: contents.points, zones: contents.zones }, verifiedOverlay);
-      staged.set("overlays/" + area.packId + "/" + overlayRef.overlayId + ".json", overlayBytes);
-      for (const [path, bytes] of replacementFiles) staged.set("overlays/" + area.packId + "/" + path, bytes);
+      stage(overlayDir + overlayRef.overlayId + ".json", overlayBytes);
+      for (const [path, bytes] of replacementFiles) stage(overlayDir + path, bytes);
       nextState.overlays[area.packId + "/" + overlayRef.overlayId] = verifiedOverlay.document.sequence;
     }
 
@@ -365,37 +311,18 @@ async function syncMirrorLocked(options: SyncOptions): Promise<SyncSummary> {
     packs.push(area.packId);
   }
 
-  const stagingDir = options.outDir + ".staging-" + process.pid;
-  await rm(stagingDir, { recursive: true, force: true });
-  await mkdir(stagingDir, { recursive: true });
+  stage("packs/index.json", await discoveryIndex(catalog, get));
+  stage("mirror-state.json", new TextEncoder().encode(JSON.stringify(nextState) + "\n"));
+  const stagingDir = await mkdtemp(options.outDir + ".snapshot-");
   try {
-    for (let i = 0; i < rootBytes.length; i++) {
-      await writeAtomic(contained(stagingDir, "root", (i + 1) + ".json"), rootBytes[i]);
+    for (const [path, bytes] of staged) {
+      const target = contained(stagingDir, path);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, bytes, { flag: "wx" });
     }
-    await writeAtomic(contained(stagingDir, "trust-directory.json"), directoryBytes);
-    await writeAtomic(contained(stagingDir, "revoked-keys.json"), revocationBytes);
-    await writeAtomic(contained(stagingDir, "catalog.json"), catalogBytes);
-    await writeAtomic(contained(stagingDir, "mirrors.json"), mirrorsBytes);
-    for (const [path, bytes] of staged) await writeAtomic(contained(stagingDir, path), bytes);
-    await writeAtomic(
-      contained(stagingDir, "mirror-state.json"),
-      new TextEncoder().encode(JSON.stringify(nextState) + "\n"),
-    );
     const latest = await loadState(options.outDir);
-    if (latest) {
-      if (root.version < latest.rootVersion || catalog.version < latest.catalogVersion) {
-        throw new Error("Refusing to publish after a newer local snapshot appeared");
-      }
-      for (const [packId, floor] of Object.entries(latest.packs)) {
-        const incoming = nextState.packs[packId];
-        if (!incoming) continue;
-        assertPackFloor(floor, {
-          schemaVersion: incoming.schemaVersion,
-          sequence: incoming.sequence,
-          builtAt: incoming.builtAt,
-        } as PackManifest);
-      }
-    }
+    if (local && !latest) throw new Error("Local mirror state disappeared during publication");
+    if (latest) assertNoRollback(latest, nextState);
     await publishSnapshot(options.outDir, stagingDir);
   } catch (error) {
     await rm(stagingDir, { recursive: true, force: true });

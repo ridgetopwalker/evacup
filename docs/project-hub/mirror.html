@@ -7,9 +7,10 @@
 <body>
   <h1>Set up a public mirror</h1>
   <p>Draft content only. This page is not deployed.</p>
-  <p>Anyone may copy EvacUp packs. Trust comes from signatures, not from the host.</p>
+  <p>Publish only packs approved for public distribution. Clients verify signatures independently of the host.</p>
   <pre>evacup-mirror sync --upstream https://app.evacup.app/ --out ./public --root-pin &lt;fingerprint&gt;</pre>
   <p>The command verifies the root chain, Trust Directory, revocations, and catalog, then writes files atomically. It never needs a signing key.</p>
+  <p>Use a dedicated output path with symlink support and the <code>flock</code> utility. Serve <code>./public</code> as the site root, following its symlink. Clients discover areas at <code>/packs/index.json</code>. A multi-pack catalog must sign the index hash and length in <code>areasIndex</code>.</p>
   <p><a href="index.html">Back to the hub</a></p>
 </body>
 </html>

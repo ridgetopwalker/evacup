@@ -16,6 +16,7 @@ export {
   verifyCatalog, verifyDirectory, verifyMirrorsReport, verifyRevocations,
 } from "./directory.js";
 export { assertCapability, assertGeometryInScope, assertPackInScope, authorizationZones } from "./scope.js";
+export type { VerifiedOverlay } from "./overlay.js";
 export { mergeOverlay, verifyOverlay } from "./overlay.js";
 export { generateTestHybridKey, signaturePlaceholders, signPayload } from "./sign.js";
 export type { SigningKeyMaterial } from "./sign.js";

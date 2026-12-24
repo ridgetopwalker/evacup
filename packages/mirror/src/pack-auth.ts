@@ -66,17 +66,20 @@ export async function authorizeMirroredPack(
     root: RootMetadata;
     catalogArea: CatalogArea;
     now: string;
-    requireFresh?: boolean;
+    requireFresh: true;
   },
 ): Promise<AuthorizedPackContents> {
   if (manifest.packId !== input.catalogArea.packId) {
     throw new Error("Catalog packId does not match the manifest for " + input.catalogArea.packId);
   }
-  const contents = await loadPackAuthorizationInputs(reader);
+  if (manifest.distribution === "local-only") {
+    throw new Error("Pack " + manifest.packId + " is local-only");
+  }
   if (input.requireFresh && manifest.schemaVersion === 3 && manifest.expires
     && Date.parse(manifest.expires) < Date.parse(input.now)) {
     throw new Error("Pack " + manifest.packId + " is expired");
   }
+  const contents = await loadPackAuthorizationInputs(reader);
   if (manifest.schemaVersion === 3) {
     if (!await reader.verifySignature(manifest)) {
       throw new Error("Pack signature is invalid for " + manifest.packId);

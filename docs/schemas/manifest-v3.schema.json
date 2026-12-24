@@ -3,19 +3,21 @@
   "$id": "https://evacup.app/schemas/manifest-v3.schema.json",
   "title": "EvacUp pack manifest schemaVersion 3",
   "type": "object",
-  "required": ["schemaVersion", "packId", "region", "builtAt", "publisherId", "sequence", "publishedAt", "expires", "sources", "files", "safetyInventory", "packVersion", "bounds", "distribution", "buildProvenance", "signatures"],
+  "required": ["_type", "specVersion", "schemaVersion", "packId", "region", "builtAt", "publisherId", "sequence", "publishedAt", "expires", "sources", "files", "safetyInventory", "packVersion", "bounds", "distribution", "buildProvenance", "signatures"],
   "properties": {
+    "_type": { "const": "evacup-pack-manifest" },
+    "specVersion": { "const": 1 },
     "schemaVersion": { "const": 3 },
-    "packId": { "type": "string", "minLength": 1 },
-    "region": { "type": "string", "minLength": 1 },
-    "builtAt": { "type": "string", "minLength": 1 },
-    "publisherId": { "type": "string", "minLength": 1 },
+    "packId": { "type": "string", "not": { "const": "index.json" }, "pattern": "^(?!.*\\.\\.)(?!.*\\.$)[a-z0-9][a-z0-9._-]*$" },
+    "region": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "builtAt": { "type": "string", "format": "date-time" },
+    "publisherId": { "type": "string", "minLength": 1, "pattern": "\\S" },
     "sequence": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
-    "publishedAt": { "type": "string", "minLength": 1 },
-    "expires": { "type": "string", "minLength": 1 },
-    "safetyInventory": { "type": "string", "minLength": 1 },
-    "areaNames": { "type": "string", "minLength": 1 },
-    "packVersion": { "type": "string", "minLength": 1 },
+    "publishedAt": { "type": "string", "format": "date-time" },
+    "expires": { "type": "string", "format": "date-time" },
+    "safetyInventory": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "areaNames": { "const": "area-names.json" },
+    "packVersion": { "type": "string", "minLength": 1, "pattern": "\\S" },
     "bounds": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } },
     "distribution": { "enum": ["public", "local-only"] },
     "sources": {
@@ -25,24 +27,26 @@
         "type": "object",
         "required": ["id", "dataset", "version", "license", "attribution"],
         "properties": {
-          "id": { "type": "string", "minLength": 1 },
-          "dataset": { "type": "string", "minLength": 1 },
-          "version": { "type": "string", "minLength": 1 },
-          "license": { "type": "string", "minLength": 1 },
-          "attribution": { "type": "string", "minLength": 1 }
+          "id": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "dataset": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "version": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "license": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "attribution": { "type": "string", "minLength": 1, "pattern": "\\S" }
         }
       }
     },
     "files": {
       "type": "array",
       "minItems": 1,
+      "contains": { "type": "object", "required": ["class"], "properties": { "class": { "const": "S" } } },
       "items": {
         "type": "object",
         "required": ["path", "sha256", "bytes"],
         "properties": {
-          "path": { "type": "string", "minLength": 1 },
+          "path": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "class": { "enum": ["S", "H"] },
           "sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
-          "bytes": { "type": "integer", "minimum": 0 }
+          "bytes": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
         }
       }
     },
@@ -50,9 +54,9 @@
       "type": "object",
       "required": ["builderVersion", "reproducible"],
       "properties": {
-        "builderVersion": { "type": "string", "minLength": 1 },
+        "builderVersion": { "type": "string", "minLength": 1, "pattern": "\\S" },
         "reproducible": { "type": "boolean" },
-        "transparencyLogIndex": { "type": "integer", "minimum": 0 }
+        "transparencyLogIndex": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
       }
     },
     "signatures": {
@@ -63,7 +67,7 @@
         "required": ["alg", "keyId", "value"],
         "properties": {
           "alg": { "enum": ["Ed25519", "ML-DSA-65"] },
-          "keyId": { "type": "string", "minLength": 1 },
+          "keyId": { "type": "string", "minLength": 1, "pattern": "\\S" },
           "value": { "type": "string" }
         }
       }
@@ -73,7 +77,7 @@
       "required": ["algorithm", "keyId", "value"],
       "properties": {
         "algorithm": { "const": "Ed25519" },
-        "keyId": { "type": "string", "minLength": 1 },
+        "keyId": { "type": "string", "minLength": 1, "pattern": "\\S" },
         "value": { "type": "string" }
       }
     }

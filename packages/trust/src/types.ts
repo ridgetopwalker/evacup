@@ -1,4 +1,4 @@
-import type { PackMultiSignature, TrustedHybridKey, ZoneSet } from "@evacup/core";
+import type { PackMultiSignature, TrustedHybridKey } from "@evacup/core";
 
 export const SPEC_VERSION = 1;
 
@@ -63,6 +63,12 @@ export interface PublisherRecord {
   readonly witnessRequired: boolean;
 }
 
+export interface WitnessRecord {
+  readonly witnessId: string;
+  readonly displayName: string;
+  readonly keys: readonly PublisherKeyRecord[];
+}
+
 export interface TrustDirectory {
   readonly _type: "evacup-trust-directory";
   readonly specVersion: 1;
@@ -70,7 +76,7 @@ export interface TrustDirectory {
   readonly publishedAt: string;
   readonly expires: string;
   readonly publishers: readonly PublisherRecord[];
-  readonly witnesses: readonly unknown[];
+  readonly witnesses: readonly WitnessRecord[];
   readonly mirrors: readonly { readonly url: string; readonly operator: string }[];
   readonly signatures: readonly TrustSignature[];
 }
@@ -118,6 +124,7 @@ export interface CatalogSnapshot {
   readonly expires: string;
   readonly directory: CatalogFileRef & { readonly version: number };
   readonly revocations: CatalogFileRef & { readonly version: number };
+  readonly areasIndex?: CatalogFileRef;
   readonly areas: readonly CatalogArea[];
   readonly mirrors: CatalogFileRef;
   readonly signatures: readonly TrustSignature[];
@@ -138,6 +145,7 @@ export interface MirrorsReport {
   readonly version: number;
   readonly publishedAt: string;
   readonly expires: string;
+  readonly newestCatalogVersion?: number;
   readonly mirrors: readonly MirrorHealthEntry[];
   readonly signatures: readonly TrustSignature[];
 }
@@ -159,12 +167,6 @@ export type OverlayOperation =
     readonly zoneId: string;
     readonly file: { readonly path: string; readonly bytes: number; readonly sha256: string };
   };
-
-/** Overlay document plus replacement zones parsed from hash-verified file bytes. */
-export interface VerifiedOverlay {
-  readonly document: OverlayDocument;
-  readonly replacementZones: ZoneSet;
-}
 
 export interface OverlayDocument {
   readonly _type: "evacup-overlay";

@@ -9,13 +9,12 @@
  * Hybrid roots need an ML-DSA-65 secret for every timestamp key that lists that algorithm.
  * Repeat --key-file/--key-id when the timestamp role threshold is greater than 1.
  */
-import { createHash, createPrivateKey } from "node:crypto";
+import { createPrivateKey } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { walkRootChain } from "@evacup/trust";
+import { discoverRoots } from "./roots.js";
 import type { RootMetadata, SigningKeyMaterial } from "@evacup/trust";
 import { monitorMirrors } from "./monitor.js";
 import { syncMirror } from "./sync.js";
-import { FetchError, fetchHttpsBytes, joinUrl } from "./fetch.js";
 
 function arg(name: string): string | undefined {
   const index = process.argv.indexOf(name);
@@ -58,9 +57,10 @@ async function loadTimestampKeys(root: RootMetadata): Promise<SigningKeyMaterial
   if (mlFiles.length !== 0 && mlFiles.length !== keyFiles.length) {
     throw new Error("Provide one --ml-dsa-key-file for each --key-file, or omit ML-DSA files");
   }
-  const keys: SigningKeyMaterial[] = [];
+  const keys = new Map<string, SigningKeyMaterial>();
   for (let index = 0; index < keyFiles.length; index++) {
     const keyId = keyIds[index];
+    if (keys.has(keyId)) continue;
     const record = root.keys[keyId];
     if (!record) throw new Error("Timestamp key " + keyId + " is not listed in the current root");
     if (!root.roles.timestamp.keyIds.includes(keyId)) {
@@ -73,7 +73,7 @@ async function loadTimestampKeys(root: RootMetadata): Promise<SigningKeyMaterial
     if (needsMlDsa && !mlFiles[index]) {
       throw new Error("Hybrid timestamp key " + keyId + " requires --ml-dsa-key-file");
     }
-    keys.push({
+    keys.set(keyId, {
       keyId,
       ed25519PrivateKey: await crypto.subtle.importKey(
         "pkcs8",
@@ -85,10 +85,10 @@ async function loadTimestampKeys(root: RootMetadata): Promise<SigningKeyMaterial
       mlDsa65SecretKey: mlFiles[index] ? await loadMlDsa65SecretKey(mlFiles[index]) : undefined,
     });
   }
-  if (keys.length < root.roles.timestamp.threshold) {
+  if (keys.size < root.roles.timestamp.threshold) {
     throw new Error("Monitor signing needs at least " + root.roles.timestamp.threshold + " timestamp keys");
   }
-  return keys;
+  return [...keys.values()];
 }
 
 async function main(): Promise<void> {
@@ -112,22 +112,7 @@ async function main(): Promise<void> {
     if (!mirrors?.length || !rootPin || !outFile || !upstream) {
       throw new Error("Usage: evacup-mirror monitor --mirrors URL[,URL] --root-pin HEX --out FILE --key-file PATH --key-id ID [--ml-dsa-key-file PATH] [--upstream URL]");
     }
-    const rootBytes = (await fetchHttpsBytes(joinUrl(upstream, "root/1.json"))).bytes;
-    const pin = createHash("sha256").update(rootBytes).digest("hex");
-    if (pin !== rootPin.replace(/^sha256:/, "").toLowerCase()) {
-      throw new Error("Root pin does not match upstream root/1.json");
-    }
-    const roots: unknown[] = [JSON.parse(new TextDecoder().decode(rootBytes))];
-    for (let version = 2; version < 100; version++) {
-      try {
-        const bytes = (await fetchHttpsBytes(joinUrl(upstream, "root/" + version + ".json"))).bytes;
-        roots.push(JSON.parse(new TextDecoder().decode(bytes)));
-      } catch (error) {
-        if (error instanceof FetchError && error.status === 404) break;
-        throw error;
-      }
-    }
-    const root = await walkRootChain(roots[0], roots.slice(1));
+    const { root } = await discoverRoots(upstream, rootPin);
     const report = await monitorMirrors({
       mirrors,
       root,

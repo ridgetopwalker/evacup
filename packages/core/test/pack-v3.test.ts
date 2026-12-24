@@ -1,7 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   createEd25519Verifier, createHybridPackVerifier, createPackReader, encodeBase64, generateMlDsa65KeyPair,
-  packSignaturePayload, signMlDsa65,
+  loadTrustedPackKeys, packSignaturePayload, parsePackManifest, signMlDsa65,
 } from "../src/index.js";
 import type { PackManifest, PackSource } from "../src/index.js";
 import { fileSource, samplePack } from "./fixtures.js";
@@ -22,6 +23,7 @@ const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value
 
 async function packFiles(manifest: PackManifest): Promise<Record<string, Uint8Array>> {
   const files: Record<string, Uint8Array> = { "manifest.json": encode(manifest) };
+  files["safety-inventory.json"] = encode({});
   const sampleManifest = await samplePack().readManifest();
   for (const file of sampleManifest.files) {
     files[file.path] = await fileSource("seaside-sample").getBytes(file.path);
@@ -39,7 +41,13 @@ async function signedV3(options: { hybrid: boolean; sequence: number; expires: s
   const ml = options.hybrid ? generateMlDsa65KeyPair() : undefined;
   const unsigned: PackManifest = {
     ...original,
-    schemaVersion: 3,
+    _type: "evacup-pack-manifest", specVersion: 1, schemaVersion: 3,
+    packVersion: "1", bounds: [-125, 44, -123, 47], distribution: "public",
+    safetyInventory: "safety-inventory.json",
+    files: [...original.files, {
+      path: "safety-inventory.json", class: "S", bytes: 2,
+      sha256: "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    }],
     publisherId: "ridgetopwalker",
     sequence: options.sequence,
     publishedAt: original.builtAt,
@@ -124,10 +132,12 @@ describe("schemaVersion 3 manifests", () => {
       async getMinimumBuiltAt(packId: string) { return built.get(packId); },
       async acceptBuiltAt(packId: string, builtAt: string) { built.set(packId, builtAt); return true; },
       async getMinimumSequence(packId: string) { return floors.get(packId); },
-      async acceptSequence(packId: string, sequence: number) {
+      async acceptFloors(packId: string, builtAt: string, sequence: number | undefined) {
         const current = floors.get(packId);
-        if (current !== undefined && sequence < current) return false;
-        floors.set(packId, sequence);
+        if (current !== undefined && (sequence === undefined || sequence < current)) return false;
+        if (built.has(packId) && Date.parse(builtAt) < Date.parse(built.get(packId)!)) return false;
+        built.set(packId, builtAt);
+        if (sequence !== undefined) floors.set(packId, sequence);
         return true;
       },
     };
@@ -136,6 +146,9 @@ describe("schemaVersion 3 manifests", () => {
     });
     await expect(reader.readManifest()).resolves.toMatchObject({ sequence: 2 });
     expect(floors.get(newer.manifest.packId)).toBe(2);
+    expect(built.get(newer.manifest.packId)).toBe(newer.manifest.builtAt);
+    await expect(createPackReader(fileSource("seaside-sample"), { rollbackStore: store }).readManifest())
+      .rejects.toThrow(/trusted minimum/);
 
     const older = await signedV3({
       hybrid: false, sequence: 1, expires: "2099-01-01T00:00:00Z", keyId: "rollback-older",
@@ -144,5 +157,63 @@ describe("schemaVersion 3 manifests", () => {
     await expect(createPackReader(memorySource(await packFiles(older.manifest)), {
       verifyHybrid: older.verifier, rollbackStore: store,
     }).readManifest()).rejects.toThrow(/trusted minimum/);
+  });
+
+  it("strips unsigned legacy sequences and blocks Long Beach v2 only after a v3 floor", async () => {
+    const bytes = readFileSync(new URL("../../../apps/web/public/packs/long-beach-wa/manifest.json", import.meta.url));
+    const manifest = { ...JSON.parse(bytes.toString()), sequence: 999 };
+    const source = memorySource({ "manifest.json": encode(manifest) });
+    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys());
+    const reader = createPackReader(source, { verifySignature });
+    expect(await reader.readManifest()).not.toHaveProperty("sequence");
+    expect(parsePackManifest({ ...await samplePack().readManifest(), sequence: 12 })).not.toHaveProperty("sequence");
+    for (const options of [{ minimumSequence: 9 }, { rollbackStore: {
+      async getMinimumBuiltAt() { return undefined; }, async acceptBuiltAt() { return true; },
+      async getMinimumSequence() { return 9; }, async acceptFloors() { return false; },
+    } }]) {
+      const restricted = createPackReader(source, { ...options, verifySignature });
+      await expect(restricted.readManifest()).rejects.toThrow(/trusted minimum/);
+      await expect(restricted.verifySignature(manifest)).resolves.toBe(false);
+    }
+  });
+
+  it("requires atomic v3 storage and never separately advances builtAt on decline or failure", async () => {
+    const { manifest, verifier } = await signedV3({
+      hybrid: true, sequence: 3, expires: "2099-01-01T00:00:00Z", keyId: "atomic",
+    });
+    const source = memorySource(await packFiles(manifest));
+    let builtAt = "2025-01-01T00:00:00Z";
+    const legacy = {
+      async getMinimumBuiltAt() { return builtAt; },
+      async acceptBuiltAt(_id: string, time: string) { builtAt = time; return true; },
+    };
+    const read = (rollbackStore: import("../src/index.js").PackRollbackStore) =>
+      createPackReader(source, { verifyHybrid: verifier, rollbackStore }).readManifest();
+    await expect(read(legacy)).rejects.toThrow(/atomic/);
+    const partial = { ...legacy, async getMinimumSequence() { return 1; } };
+    await expect(read(partial)).rejects.toThrow(/atomic/);
+    await expect(read({ ...partial, async acceptFloors() { return false; } })).rejects.toThrow(/trusted minimum/);
+    await expect(read({ ...partial, async acceptFloors() { throw new Error("disk full"); } })).rejects.toThrow(/disk full/);
+    expect(builtAt).toBe("2025-01-01T00:00:00Z");
+  });
+
+  it("requires signed v3 domain and release fields and unique file destinations", async () => {
+    const { manifest } = await signedV3({
+      hybrid: true, sequence: 3, expires: "2099-01-01T00:00:00Z", keyId: "domain",
+    });
+    expect(new TextDecoder().decode(packSignaturePayload(manifest)))
+      .toMatch(/^\{"_type":"evacup-pack-manifest","specVersion":1,"schemaVersion":3,/);
+    for (const field of ["_type", "specVersion", "safetyInventory", "packVersion", "bounds", "distribution"]) {
+      expect(parsePackManifest({ ...manifest, [field]: undefined }), field).toBeNull();
+    }
+    for (const changes of [{ _type: "evacup-root" }, { specVersion: 2 }, { sources: [] }, { files: [] }]) {
+      expect(parsePackManifest({ ...manifest, ...changes })).toBeNull();
+    }
+    for (const path of ["Manifest.json", "ZONES.json", "graph.json/x", "MANIFEST.JSON/x"]) {
+      const extra = { ...manifest.files[0], path };
+      for (const files of [[...manifest.files, extra], [extra, ...manifest.files]]) {
+        expect(parsePackManifest({ ...manifest, files }), path).toBeNull();
+      }
+    }
   });
 });

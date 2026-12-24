@@ -11,6 +11,7 @@
     "version": { "type": "integer", "minimum": 1 },
     "publishedAt": { "type": "string", "minLength": 1 },
     "expires": { "type": "string", "minLength": 1 },
+    "newestCatalogVersion": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
     "mirrors": {
       "type": "array",
       "items": {

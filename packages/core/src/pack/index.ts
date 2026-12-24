@@ -4,11 +4,9 @@
  *
  * A pack is a folder of JSON files for one area: hazard zones, evacuation
  * points, the routing graph, and optional extras. Its `manifest.json` lists
- * every file with a SHA-256 hash and byte size, and is signed with Ed25519
- * (a public-key signature: the operator signs with a private key kept outside
- * the repo; the app checks with the public key bundled in `keys/`). So the
- * trust chain is: bundled public key -> manifest signature -> file hashes ->
- * file contents. See docs/ARCHITECTURE.md "Packs" and docs/PACK-BUILDER.md.
+ * every file with a SHA-256 hash and byte size. Legacy signatures use
+ * Ed25519. Schema v3 authenticates the release with the publisher's
+ * authorized algorithm set, including ML-DSA-65 for hybrid keys. See docs/ARCHITECTURE.md "Packs" and docs/PACK-BUILDER.md.
  *
  * Wrong evacuation data is worse than none, so every check fails closed: a bad
  * file throws instead of being partly used.
@@ -23,6 +21,8 @@ import {
   isAreaGeometry, isBounds, isDisclaimerSet, isFiniteNumber, isLineGeometry, isLngLat, isNonemptyString as nonempty,
   isPointMetadata, isRecord, isSafePointKind, isTimestamp, isZoneSemantics,
 } from "../validation.js";
+import { PACK_ID_PATTERN } from "../regions.js";
+import { FileNamespace } from "./paths.js";
 import { isMultiSignature, verifyV3WithLegacyEd25519 } from "./hybrid.js";
 
 const digestPattern = /^[a-f0-9]{64}$/i;
@@ -50,7 +50,7 @@ function safePath(path: unknown): path is string {
 
 /** A manifest file entry: guarded path (never the manifest itself), 64-hex SHA-256, whole-number byte size. */
 function isPackFile(value: unknown): value is PackFile {
-  return isRecord(value) && safePath(value.path) && value.path !== "manifest.json"
+  return isRecord(value) && safePath(value.path) && value.path.toLowerCase() !== "manifest.json"
     && typeof value.sha256 === "string" && digestPattern.test(value.sha256)
     && isFiniteNumber(value.bytes) && Number.isSafeInteger(value.bytes) && value.bytes >= 0;
 }
@@ -123,10 +123,10 @@ function validLandcover(value: unknown): boolean {
 }
 
 /**
- * Full structural check of a parsed manifest for schema 1 or 2. Schema 2 adds
- * licensing, notice, and provenance fields; those are validated only for v2,
- * and a v1 manifest must not carry the v2 `assemblyLimitsKeys` lists because the v1
- * signature would not cover them. Cross-references are checked too: the
+ * Structural validation for schemas 1–3. Schema 3 requires signed domain,
+ * release, inventory and provenance fields. A v1 manifest must not carry
+ * the v2 `assemblyLimitsKeys` lists because the v1 signature would not
+ * cover them. Cross-references are checked too: the
  * declared evacuation-point inventory must be a listed class "S" file, and the
  * area-names file must be the fixed path listed as class "H".
  */
@@ -134,11 +134,19 @@ function isManifest(value: unknown): value is PackManifest {
   if (!isRecord(value) || (value.schemaVersion !== 1 && value.schemaVersion !== 2 && value.schemaVersion !== 3)
     || !nonempty(value.packId) || !nonempty(value.region) || !isTimestamp(value.builtAt)
     || !Array.isArray(value.sources) || !value.sources.every(isDataset) || !unique(value.sources, (source) => source.id)
-    || !Array.isArray(value.files) || !value.files.every(isPackFile) || !unique(value.files, (file) => file.path)) {
+    || !Array.isArray(value.files) || !value.files.every(isPackFile)) {
     return false;
   }
+  const paths = new FileNamespace();
+  paths.add("manifest.json");
+  if (!value.files.every((file) => paths.add(file.path))) return false;
   if (value.schemaVersion === 3) {
-    if (!nonempty(value.publisherId) || !isPositiveInteger(value.sequence) || !isTimestamp(value.publishedAt)
+    if (value._type !== "evacup-pack-manifest" || value.specVersion !== 1 || !PACK_ID_PATTERN.test(value.packId)
+      || value.packId === "index.json" || (value.signature !== undefined && !isSignature(value.signature))
+      || !nonempty(value.safetyInventory) || !nonempty(value.packVersion) || !isBounds(value.bounds)
+      || (value.distribution !== "public" && value.distribution !== "local-only")
+      || value.sources.length === 0 || value.files.length === 0
+      || !nonempty(value.publisherId) || !isPositiveInteger(value.sequence) || !isTimestamp(value.publishedAt)
       || !isTimestamp(value.expires) || !isBuildProvenance(value.buildProvenance)
       || !Array.isArray(value.signatures) || value.signatures.length === 0
       || !value.signatures.every(isMultiSignature)
@@ -178,14 +186,18 @@ function isManifest(value: unknown): value is PackManifest {
       && value.files.some((file) => file.path === AREA_NAMES_PATH && file.class === "H")));
 }
 
-/** After a successful shape check, fill the v1/v2 `signature` view used by existing callers. */
-function normalizeManifest(value: PackManifest): PackManifest {
-  if (value.schemaVersion !== 3 || !value.signatures) return value;
-  return { ...value, signature: isSignature(value.signature) ? value.signature : synthesizedSignature(value.signatures) };
+/** Validate the wire shape and normalize compatibility fields before authentication. */
+export function parsePackManifest(value: unknown): PackManifest | null {
+  if (!isManifest(value)) return null;
+  if (value.schemaVersion === 3) {
+    return { ...value, signature: synthesizedSignature(value.signatures!) };
+  }
+  const { sequence: _unsigned, ...legacy } = value;
+  return legacy;
 }
 
 /** Validates zones.json: known hazard types, unique zone IDs, valid polygon geometry. */
-function isZones(value: unknown): value is ZoneSet {
+export function isZoneSet(value: unknown): value is ZoneSet {
   return isRecord(value) && Array.isArray(value.zones) && value.zones.every((zone) =>
     isRecord(zone) && nonempty(zone.id) && nonempty(zone.sourceId)
     && typeof zone.hazard === "string" && hazards.has(zone.hazard)
@@ -272,6 +284,7 @@ export function packSignaturePayload(manifest: PackManifest): Uint8Array {
   const v2 = schemaVersion >= 2;
   const v3 = schemaVersion === 3;
   return new TextEncoder().encode(JSON.stringify({
+    ...(v3 && { _type: manifest._type, specVersion: manifest.specVersion }),
     schemaVersion, packId, region, builtAt,
     ...(v3 && {
       publisherId: manifest.publisherId, sequence: manifest.sequence,
@@ -373,7 +386,7 @@ export function createPackReader(
     throw new Error("Invalid minimum pack sequence");
   }
   if (options.now !== undefined && !isTimestamp(options.now)) throw new Error("Invalid pack reader clock");
-  /** True when the build time is older than the static floor or the floor stored for this pack ID. */
+  /** Check both configured and stored floors, including a downgrade to an unsequenced schema. */
   async function tooOld(manifest: PackManifest): Promise<boolean> {
     if (minimum !== undefined && Date.parse(manifest.builtAt) < Date.parse(minimum)) return true;
     const persisted = await rollbackStore?.getMinimumBuiltAt(manifest.packId);
@@ -381,13 +394,16 @@ export function createPackReader(
       if (!isTimestamp(persisted)) throw new Error("Invalid persisted pack build timestamp");
       if (Date.parse(manifest.builtAt) < Date.parse(persisted)) return true;
     }
-    if (manifest.schemaVersion === 3 && manifest.sequence !== undefined) {
-      if (minimumSequence !== undefined && manifest.sequence < minimumSequence) return true;
-      const persistedSequence = await rollbackStore?.getMinimumSequence?.(manifest.packId);
-      if (persistedSequence !== undefined) {
-        if (!isPositiveInteger(persistedSequence)) throw new Error("Invalid persisted pack sequence");
-        if (manifest.sequence < persistedSequence) return true;
-      }
+    const sequence = manifest.sequence;
+    if (minimumSequence !== undefined && (sequence === undefined || sequence < minimumSequence)) return true;
+    const persistedSequence = await rollbackStore?.getMinimumSequence?.(manifest.packId);
+    if (persistedSequence !== undefined) {
+      if (!isPositiveInteger(persistedSequence)) throw new Error("Invalid persisted pack sequence");
+      if (sequence === undefined || sequence < persistedSequence) return true;
+    }
+    if (rollbackStore && (manifest.schemaVersion === 3 || rollbackStore.getMinimumSequence || rollbackStore.acceptFloors)
+      && (!rollbackStore.getMinimumSequence || !rollbackStore.acceptFloors)) {
+      throw new Error("Rollback store requires sequence reads and atomic floor acceptance");
     }
     return false;
   }
@@ -420,7 +436,7 @@ export function createPackReader(
 
   /**
    * Loads and checks the manifest once, caching the promise. When a rollback store
-   * is configured, the new build time is persisted only after the signature AND
+   * is configured, the floors are advanced only after the signature AND
    * every file hash pass, so a broken download cannot raise the floor and lock
    * out the last good pack. Signature failures stay cached (the same bytes will
    * not become valid); other errors clear the cache so a retry can succeed, for
@@ -428,9 +444,8 @@ export function createPackReader(
    */
   function readManifest(): Promise<PackManifest> {
     manifestRead ??= source.getBytes("manifest.json").then(async (bytes) => {
-      const parsed = parseJson(bytes);
-      if (!isManifest(parsed)) throw new Error("Invalid or unsupported pack manifest");
-      const manifest = normalizeManifest(parsed);
+      const manifest = parsePackManifest(parseJson(bytes));
+      if (!manifest) throw new Error("Invalid or unsupported pack manifest");
       if (await tooOld(manifest)) throw new Error("Pack build predates the trusted minimum");
       if (verifier || verifyHybrid) {
         if (manifestIsUnsigned(manifest)) {
@@ -443,14 +458,10 @@ export function createPackReader(
               const { path, reason } = verified.errors[0];
               throw new Error("Pack file " + path + " failed verification (" + reason + ")");
             }
-            if (!await rollbackStore.acceptBuiltAt(manifest.packId, manifest.builtAt)) {
-              throw new Error("Pack build predates the trusted minimum");
-            }
-            if (manifest.schemaVersion === 3 && manifest.sequence !== undefined && rollbackStore.acceptSequence) {
-              if (!await rollbackStore.acceptSequence(manifest.packId, manifest.sequence)) {
-                throw new Error("Pack build predates the trusted minimum");
-              }
-            }
+            const accepted = rollbackStore.acceptFloors
+              ? await rollbackStore.acceptFloors(manifest.packId, manifest.builtAt, manifest.sequence)
+              : await rollbackStore.acceptBuiltAt(manifest.packId, manifest.builtAt);
+            if (accepted !== true) throw new Error("Pack build predates the trusted minimum");
           }
         }
       }
@@ -501,7 +512,7 @@ export function createPackReader(
 
   /** Loads a zones file; `floodOnly` requires every zone to be a flood zone (for flood-zones.json). */
   async function loadZones(path: string, floodOnly = false): Promise<ZoneSet> {
-    const { value, sourceIds } = await loadFile(path, (data) => isZones(data)
+    const { value, sourceIds } = await loadFile(path, (data) => isZoneSet(data)
       && (!floodOnly || data.zones.every(({ hazard }) => hazard === "flood")) ? data : null);
     if (value.zones.some(({ sourceId }) => !sourceIds.has(sourceId))) throw new Error("Unknown zone source");
     return value;
@@ -518,8 +529,8 @@ export function createPackReader(
     },
     /** Checks an arbitrary manifest object against this reader's verifier and rollback floor. */
     async verifySignature(manifest) {
-      return isManifest(manifest) && !await tooOld(normalizeManifest(manifest))
-        && checkSignature(normalizeManifest(manifest));
+      const parsed = parsePackManifest(manifest);
+      return parsed !== null && !await tooOld(parsed) && checkSignature(parsed);
     },
     verifyFiles,
     loadZones: () => loadZones("zones.json"),

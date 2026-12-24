@@ -6,7 +6,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { isRecord } from "@evacup/core";
+import { isRecord, parsePackManifest } from "@evacup/core";
 import type { PackManifest } from "@evacup/core";
 import { buildPack } from "./build.js";
 import { calibrationUsage, runCalibration } from "./calibration-cli.js";
@@ -18,33 +18,18 @@ const usage = [
   "       [--region-config <json>] [--pack-id <id>] [--region <name>]",
   "       [--bbox=west,south,east,north] [--distribution public|local] [--release-url <url>]",
   "       [--previous-manifest <path>] [--sequence <n>] [--publisher-id <id>] [--expires <timestamp>]",
-  "       [--sign --key-file <path> --key-id <id> [--ml-dsa-key-file <path>]]",
+  "       [--sign --key-file <path> --key-id <id> --ml-dsa-key-file <path>]",
+  "       Signing requires --sequence or a previous v3 manifest for this pack.",
   calibrationUsage,
 ].join("\n");
 
-/** Reads the file list and, for schemaVersion 3, the sequence used to enforce a rising release number. */
-async function previousManifest(path: string): Promise<Pick<PackManifest, "files"> & Partial<Pick<PackManifest, "schemaVersion" | "sequence">>> {
+async function previousManifest(path: string): Promise<PackManifest> {
   try {
-    const value: unknown = JSON.parse(await readFile(path, "utf8"));
-    if (!isRecord(value) || !Array.isArray(value.files) || !value.files.every((file) =>
-      isRecord(file) && typeof file.path === "string" && typeof file.sha256 === "string"
-      && /^[\da-f]{64}$/i.test(file.sha256) && typeof file.bytes === "number"
-      && Number.isSafeInteger(file.bytes) && file.bytes >= 0)) throw new Error();
-    const schemaVersion = typeof value.schemaVersion === "number" ? value.schemaVersion : undefined;
-    if (schemaVersion === 3) {
-      if (typeof value.sequence !== "number" || !Number.isSafeInteger(value.sequence) || value.sequence < 1) {
-        throw new Error("Previous schemaVersion 3 manifest is missing a valid sequence");
-      }
-    }
-    const sequence = typeof value.sequence === "number" && Number.isSafeInteger(value.sequence) && value.sequence >= 1
-      ? value.sequence : undefined;
-    return {
-      files: value.files.map(({ path, sha256, bytes }) => ({ path, sha256, bytes })),
-      schemaVersion,
-      sequence,
-    };
+    const previous = parsePackManifest(JSON.parse(await readFile(path, "utf8")));
+    if (!previous) throw new Error();
+    return previous;
   } catch {
-    throw new Error("Could not read file metadata from the previous manifest");
+    throw new Error("Could not read a valid previous manifest");
   }
 }
 

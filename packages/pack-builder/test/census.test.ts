@@ -277,7 +277,7 @@ it("builds deterministic, signed optional labels with bbox selection and rejects
     const inputDir = join(root, "input");
     await cp(new URL("../../../fixtures/pack-builder/", import.meta.url), inputDir, { recursive: true });
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-    const ml = generateMlDsa65KeyPair();
+    const ml = generateMlDsa65KeyPair(undefined, "expanded");
     const keyId = "ephemeral-census-test";
     const verifySignature = createHybridPackVerifier([{
       keyId,
