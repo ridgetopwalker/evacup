@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readlink, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +12,7 @@ import {
 } from "@evacup/trust";
 import type { CatalogArea, CatalogSnapshot, MirrorsReport, OverlayDocument, RevokedKeys, RootMetadata, TrustDirectory } from "@evacup/trust";
 import { monitorMirrors, syncMirror } from "../src/index.js";
+import { exportSnapshot } from "../src/publication.js";
 
 const NOW = "2027-03-01T00:00:00Z";
 
@@ -396,6 +398,88 @@ describe("public mirror publication", () => {
     }
   });
 });
+
+  it("never restores a stale migration backup after the live symlink is lost", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const options = syncOptions(upstream, outDir);
+    // A pre-symlink install published catalog version 4 as a real directory.
+    await syncMirror(options);
+    await cp(outDir, outDir + ".copy", { recursive: true, dereference: true });
+    await rm(outDir, { recursive: true });
+    await rename(outDir + ".copy", outDir);
+    expect((await lstat(outDir)).isDirectory()).toBe(true);
+    // Migration to the symlink layout, with the old tree left behind as .previous.
+    await setCatalog(upstream, { version: 5 });
+    await syncMirror(options);
+    expect((await lstat(outDir)).isSymbolicLink()).toBe(true);
+    await cp(outDir, outDir + ".previous", { recursive: true, dereference: true });
+    await writeFile(stateFile(outDir + ".previous"), JSON.stringify({ rootVersion: 1, catalogVersion: 4, packs: {}, overlays: {} }));
+    // A later publish runs while the stale backup is still present.
+    await setCatalog(upstream, { version: 6 });
+    await syncMirror(options);
+    expect(await readdir(dirname(outDir))).not.toContain("public.previous");
+    // The stale backup comes back only if cleanup failed; recreate it and lose the live symlink.
+    await cp(outDir, outDir + ".previous", { recursive: true, dereference: true });
+    await writeFile(stateFile(outDir + ".previous"), JSON.stringify({ rootVersion: 1, catalogVersion: 4, packs: {}, overlays: {} }));
+    const live = await readlink(outDir);
+    await rm(outDir);
+    await setCatalog(upstream, { version: 5 });
+    await expect(syncMirror(options)).rejects.toThrow(/rollback floors/);
+    await expect(lstat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+    // Once the lost live snapshot is restored, the newer floors still reject version 5.
+    await symlink(live, outDir, "dir");
+    expect((await state(outDir)).catalogVersion).toBe(6);
+    await expect(syncMirror(options)).rejects.toThrow(/older/);
+    expect((await state(outDir)).catalogVersion).toBe(6);
+  });
+
+  it("restores the migration backup only while the migration publish is uncommitted", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    await syncMirror(syncOptions(upstream, outDir));
+    await cp(outDir, outDir + ".previous", { recursive: true, dereference: true });
+    await rm(outDir);
+    const staged = outDir + ".snapshot-abc123";
+    await mkdir(staged);
+    await symlink("public.snapshot-abc123", staged + ".current", "dir");
+    await setCatalog(upstream, { version: 5 });
+    await syncMirror(syncOptions(upstream, outDir));
+    expect((await state(outDir)).catalogVersion).toBe(5);
+    const current = await readlink(outDir);
+    expect((await readdir(dirname(outDir))).filter((name) => name.startsWith("public.")).sort()).toEqual(["public.lock", current]);
+  });
+
+  it("cleans crash leftovers and fails closed when the live snapshot was deleted", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const options = syncOptions(upstream, outDir);
+    await syncMirror(options);
+    const live = await readlink(outDir);
+    await mkdir(outDir + ".snapshot-zzz999");
+    await symlink("public.snapshot-zzz999", outDir + ".snapshot-zzz999.current", "dir");
+    await setCatalog(upstream, { version: 5 });
+    await syncMirror(options);
+    expect(await readlink(outDir)).not.toBe(live);
+    const current = await readlink(outDir);
+    expect((await readdir(dirname(outDir))).filter((name) => name.startsWith("public.")).sort()).toEqual(["public.lock", current]);
+    await rm(join(dirname(outDir), current), { recursive: true });
+    await expect(syncMirror(options)).rejects.toThrow(/rollback floors/);
+  });
+
+  it("exports the resolved snapshot without symlinks or local rollback state", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    await syncMirror(syncOptions(upstream, outDir));
+    const toDir = join(dirname(outDir), "upload");
+    await exportSnapshot(outDir, toDir);
+    expect((await lstat(toDir)).isDirectory()).toBe(true);
+    expect(await readFile(join(toDir, "catalog.json"))).toEqual(await readFile(join(outDir, "catalog.json")));
+    const names = await readdir(toDir);
+    expect(names).toContain("packs");
+    expect(names).not.toContain("mirror-state.json");
+    await expect(exportSnapshot(outDir, toDir)).rejects.toThrow(/already exists/);
+  });
 
 describe("monitor continuity and signing", () => {
   it("deduplicates threshold keys and verifies the finished report before replacing the file", async () => {

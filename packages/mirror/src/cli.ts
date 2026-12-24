@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
  * evacup-mirror sync --upstream URL --out DIR --root-pin HEX
+ * evacup-mirror export --out DIR --to STAGING
  * evacup-mirror monitor --mirrors URL[,URL] --root-pin HEX --out FILE
  *   --key-file PATH [--key-file PATH ...] --key-id ID [--key-id ID ...]
  *   [--ml-dsa-key-file PATH ...] [--upstream URL]
@@ -15,6 +16,8 @@ import { discoverRoots } from "./roots.js";
 import type { RootMetadata, SigningKeyMaterial } from "@evacup/trust";
 import { monitorMirrors } from "./monitor.js";
 import { syncMirror } from "./sync.js";
+import { exportSnapshot } from "./publication.js";
+import { resolve } from "node:path";
 
 function arg(name: string): string | undefined {
   const index = process.argv.indexOf(name);
@@ -104,6 +107,14 @@ async function main(): Promise<void> {
     process.stdout.write(JSON.stringify(summary) + "\n");
     return;
   }
+  if (command === "export") {
+    const outDir = arg("--out");
+    const toDir = arg("--to");
+    if (!outDir || !toDir) throw new Error("Usage: evacup-mirror export --out DIR --to STAGING");
+    await exportSnapshot(resolve(outDir), resolve(toDir));
+    process.stdout.write(JSON.stringify({ exported: resolve(toDir) }) + "\n");
+    return;
+  }
   if (command === "monitor") {
     const mirrors = arg("--mirrors")?.split(",").map((item) => item.trim()).filter(Boolean);
     const rootPin = arg("--root-pin");
@@ -123,7 +134,9 @@ async function main(): Promise<void> {
     process.stdout.write(JSON.stringify({ version: report.version, mirrors: report.mirrors.length }) + "\n");
     return;
   }
-  throw new Error("Usage: evacup-mirror sync --upstream URL --out DIR --root-pin HEX");
+  throw new Error("Usage: evacup-mirror sync --upstream URL --out DIR --root-pin HEX\n"
+    + "       evacup-mirror export --out DIR --to STAGING\n"
+    + "       evacup-mirror monitor --mirrors URL[,URL] --root-pin HEX --out FILE --key-file PATH --key-id ID");
 }
 
 main().catch((error: unknown) => {
