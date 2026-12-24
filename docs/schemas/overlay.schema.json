@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://evacup.app/schemas/overlay.schema.json",
+  "title": "evacup-overlay",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_type", "specVersion", "overlayId", "packId", "baseSequenceMin", "publisherId", "sequence", "publishedAt", "expires", "operations", "signatures"],
+  "properties": {
+    "_type": { "const": "evacup-overlay" },
+    "specVersion": { "const": 1 },
+    "overlayId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+    "packId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+    "baseSequenceMin": { "type": "integer", "minimum": 1 },
+    "publisherId": { "type": "string", "minLength": 1 },
+    "sequence": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "publishedAt": { "type": "string", "minLength": 1 },
+    "expires": { "type": "string", "minLength": 1 },
+    "operations": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["op", "point"],
+            "properties": {
+              "op": { "const": "upsert-point" },
+              "point": {
+                "type": "object",
+                "required": ["id", "coordinates", "kind"],
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "name": { "type": "string" },
+                  "coordinates": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+                  "kind": { "type": "string", "minLength": 1 },
+                  "sourceId": { "type": "string" }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["op", "id"],
+            "properties": {
+              "op": { "const": "retire-point" },
+              "id": { "type": "string", "minLength": 1 }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["op", "zoneId", "file"],
+            "properties": {
+              "op": { "const": "replace-zone" },
+              "zoneId": { "type": "string", "minLength": 1 },
+              "file": {
+                "type": "object",
+                "required": ["path", "bytes", "sha256"],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[a-zA-Z0-9][a-zA-Z0-9._-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._-]*)*$"
+                  },
+                  "bytes": { "type": "integer", "minimum": 0 },
+                  "sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "signatures": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["alg", "keyId", "value"],
+        "properties": {
+          "alg": { "enum": ["Ed25519", "ML-DSA-65"] },
+          "keyId": { "type": "string", "minLength": 1 },
+          "value": { "type": "string" }
+        }
+      }
+    }
+  }
+}

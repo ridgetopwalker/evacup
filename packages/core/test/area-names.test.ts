@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { AREA_HYSTERESIS_M, AREA_RADIUS_M, nameArea, nameAreaStable, parseAreaNames } from "../src/index.js";
+import { AREA_HYSTERESIS_M, AREA_RADIUS_M, nameArea, nameAreaStable, packFipsCodes, parseAreaNames } from "../src/index.js";
 import type { NameAreaOptions, AreaNamePlace, AreaNames, LngLat } from "../src/index.js";
 
 const fixture = JSON.parse(readFileSync(new URL("fixtures/remote-area-names.json", import.meta.url), "utf8"));
@@ -176,5 +176,10 @@ describe("nameArea", () => {
     ] };
     expect(nameArea(meridian(25_100), data, fallback, { previous: { kind: "town", id: "2200001" } }).name)
       .toBe("North");
+  });
+
+  it("extracts unique 5-digit county GEOIDs as pack FIPS identity", () => {
+    expect(packFipsCodes(undefined)).toEqual([]);
+    expect(packFipsCodes(remote)).toEqual([...new Set(remote.counties.map((county) => county.geoid))]);
   });
 });

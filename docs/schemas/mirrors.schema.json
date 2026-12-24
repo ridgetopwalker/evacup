@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://evacup.app/schemas/mirrors.schema.json",
+  "title": "evacup-mirrors",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_type", "specVersion", "version", "publishedAt", "expires", "mirrors", "signatures"],
+  "properties": {
+    "_type": { "const": "evacup-mirrors" },
+    "specVersion": { "const": 1 },
+    "version": { "type": "integer", "minimum": 1 },
+    "publishedAt": { "type": "string", "minLength": 1 },
+    "expires": { "type": "string", "minLength": 1 },
+    "mirrors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["url", "status", "checkedAt"],
+        "properties": {
+          "url": { "type": "string", "minLength": 1 },
+          "status": { "enum": ["healthy", "quarantined"] },
+          "reason": { "type": "string", "minLength": 1 },
+          "latencyMs": { "type": "number", "minimum": 0 },
+          "catalogVersion": { "type": "integer", "minimum": 1 },
+          "checkedAt": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "signatures": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["alg", "keyId", "value"],
+        "properties": {
+          "alg": { "enum": ["Ed25519", "ML-DSA-65"] },
+          "keyId": { "type": "string", "minLength": 1 },
+          "value": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -136,7 +136,9 @@ const handlers = {
 const files = readdirSync(new URL("vectors/", fixtures)).filter((name) => name.endsWith(".json")).sort();
 const areas = new Set<Area>();
 for (const name of files) {
-  const file = JSON.parse(fixtureText("vectors/" + name)) as VectorFile;
+  const file = JSON.parse(fixtureText("vectors/" + name)) as VectorFile & { area: string };
+  // Trust and pack-manifest-v3 vectors are replayed by packages/trust and the native ports.
+  if (file.area === "trust" || file.area === "pack-manifest-v3") continue;
   if (file.version !== 1 || !Object.hasOwn(handlers, file.area) || !file.cases.length) {
     throw new Error("Unsupported vector file: " + name);
   }
@@ -160,7 +162,7 @@ it("loads all golden vector areas", () => {
 
 it("covers every rules table row with a golden case", () => {
   const covered = files.flatMap((name) => {
-    const file = JSON.parse(fixtureText("vectors/" + name)) as VectorFile;
+    const file = JSON.parse(fixtureText("vectors/" + name)) as VectorFile & { area: string };
     return file.area === "rules"
       ? file.cases.filter(({ input }) => !("table" in input)).map(({ expected }) => expected.matchedRuleId)
       : [];

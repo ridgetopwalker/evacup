@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createEd25519Verifier, createPackReader, loadTrustedPackKeys, PACK_BUDGET_BYTES, resolvePointSourceProfile } from "@evacup/core";
+import { createHybridPackVerifier, createPackReader, encodeBase64, generateMlDsa65KeyPair, loadTrustedPackKeys, PACK_BUDGET_BYTES, resolvePointSourceProfile } from "@evacup/core";
 import type { BBox, PackManifest, PackRollbackStore, PackSource, TrustedPackKey } from "@evacup/core";
 import { createCoreAdapter } from "../../../apps/web/src/adapter/coreAdapter.js";
 import { memoryStore } from "../../../apps/web/src/adapter/storage.js";
@@ -49,11 +49,26 @@ function source(path: string, replaceManifest?: PackManifest): PackSource {
 
 function ephemeralSigner(keyId = "synthetic-test-signer") {
   const keys = generateKeyPairSync("ed25519");
+  const ml = generateMlDsa65KeyPair();
   const entry: TrustedPackKey = {
     keyId, algorithm: "Ed25519", publicKeySpkiBase64: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64"),
     createdAt: builtAt, purpose: "Synthetic test pack only",
   };
-  return { entry, signing: { keyId, loadKey: () => keys.privateKey } };
+  return {
+    entry,
+    mlPublicKey: ml.publicKey,
+    signing: { keyId, loadKey: () => keys.privateKey, loadMlDsaKey: () => ml.secretKey },
+  };
+}
+
+function v3Verifier(entry: TrustedPackKey, mlPublicKey: Uint8Array) {
+  return createHybridPackVerifier([{
+    keyId: entry.keyId,
+    keys: [
+      { alg: "Ed25519", publicKey: entry.publicKeySpkiBase64 },
+      { alg: "ML-DSA-65", publicKey: encodeBase64(mlPublicKey) },
+    ],
+  }]);
 }
 
 function memoryRollbackStore(storage: Map<string, string>): PackRollbackStore {
@@ -86,7 +101,7 @@ describe("synthetic pack builds", () => {
     await buildPack({ inputDir, outDir, builtAt, distribution: "local" });
     const bytes = await readFile(join(outDir, "manifest.json"));
     expect(createHash("sha256").update(bytes).digest("hex"))
-      .toBe("4061518a68cad7b4dd0ff7918d3e6acea5aa2f6382729dbfde0da7f382c8c806");
+      .toBe("5f1abfb5bcabcecb08b2d6a182d52d01ea3fe169ef1987c7904fad1cb4d68c57");
   });
 
   it("keeps name and ref on both directed edges and leaves untagged ways unnamed", async () => {
@@ -121,9 +136,9 @@ describe("synthetic pack builds", () => {
       }
     });
     for (const path of legacyGlyphPaths) await writeFile(join(inputDir, path), new Uint8Array([1, 2, 3]));
-    const { entry, signing } = ephemeralSigner();
-    const { manifest, report } = await buildPack({ inputDir, outDir, builtAt, signing });
-    const reader = createPackReader(source(outDir), { verifySignature: createEd25519Verifier(await loadTrustedPackKeys([entry])) });
+    const { entry, signing, mlPublicKey } = ephemeralSigner();
+    const { manifest, report } = await buildPack({ inputDir, outDir, builtAt, signing, sequence: 1 });
+    const reader = createPackReader(source(outDir), { verifyHybrid: v3Verifier(entry, mlPublicKey) });
     await expect(reader.verifyFiles(await reader.readManifest())).resolves.toEqual({ ok: true });
     for (const path of legacyGlyphPaths) {
       expect(manifest.files.find((file) => file.path === path)).toMatchObject({
@@ -135,7 +150,7 @@ describe("synthetic pack builds", () => {
       + manifest.files.reduce((bytes, file) => bytes + file.bytes, 0));
 
     await truncate(join(inputDir, legacyGlyphPaths[0]), PACK_BUDGET_BYTES);
-    const trimmed = await buildPack({ inputDir, outDir: join(directory, "trimmed-glyphs"), builtAt, signing });
+    const trimmed = await buildPack({ inputDir, outDir: join(directory, "trimmed-glyphs"), builtAt, signing, sequence: 1 });
     expect(trimmed.report.trimmed.map(({ path }) => path)).toEqual(legacyGlyphPaths);
     expect(trimmed.report.budget.totalBytes).toBeLessThanOrEqual(PACK_BUDGET_BYTES);
     expect(trimmed.manifest.files.some(({ path }) => path.startsWith("glyphs/"))).toBe(false);
@@ -169,9 +184,9 @@ describe("synthetic pack builds", () => {
     }
     const sourcesPath = join(inputDir, "sources.json");
     await writeFile(sourcesPath, JSON.stringify(sources));
-    const { entry, signing } = ephemeralSigner();
-    const { manifest } = await buildPack({ inputDir, outDir, builtAt, signing });
-    const reader = createPackReader(source(outDir), { verifySignature: createEd25519Verifier(await loadTrustedPackKeys([entry])) });
+    const { entry, signing, mlPublicKey } = ephemeralSigner();
+    const { manifest } = await buildPack({ inputDir, outDir, builtAt, signing, sequence: 1 });
+    const reader = createPackReader(source(outDir), { verifyHybrid: v3Verifier(entry, mlPublicKey) });
     await expect(reader.verifyFiles(await reader.readManifest())).resolves.toEqual({ ok: true });
     const glyphFiles = manifest.files.filter(({ path }) => path.startsWith("glyphs/"));
     expect(glyphFiles.map(({ path }) => path)).toEqual(glyphs);
@@ -241,7 +256,7 @@ describe("synthetic pack builds", () => {
 
   it("clips and converts all safety layers, audits all source IDs, and measures all download bytes", async () => {
     const { manifest, report, auditDir } = await buildPack({ inputDir, outDir, builtAt });
-    expect(manifest).toMatchObject({ schemaVersion: 2, distribution: "public", bounds: FIXTURE_BOUNDS, builtAt });
+    expect(manifest).toMatchObject({ schemaVersion: 3, distribution: "public", bounds: FIXTURE_BOUNDS, builtAt });
     expect(report).toMatchObject({
       counts: { zones: 3, safePoints: 2, graphNodes: 7, graphEdges: 10 },
       invariants: { ok: true }, budget: { ok: true, limitBytes: PACK_BUDGET_BYTES },
@@ -637,7 +652,7 @@ describe("synthetic pack builds", () => {
       path: tilePath, archiveLayers: ["tsunami_hazard"], declaredLayers: ["tsunami_hazard"], layerListMismatch: false,
     }));
     const reader = createPackReader(source(outDir));
-    await expect(reader.readManifest()).resolves.toMatchObject({ schemaVersion: 2 });
+    await expect(reader.readManifest()).resolves.toMatchObject({ schemaVersion: 3 });
     expect(manifest.sources.find(({ id }) => id === "synthetic-zones")).toMatchObject({
       disclaimerSet: "wadnr-wa", zoneSemantics: "modeled-inundation", zoneSemanticsKey: "wa.zoneSemantics.modeled-inundation",
       disclaimerKey: "wa.disclaimer.wadnr", disclaimer: "[TEST ONLY: Washington source disclaimer]",
@@ -683,10 +698,10 @@ describe("synthetic pack builds", () => {
         kind: "published-local-assembly-area", tier: 2, attributionKey: "published-local.attribution.test",
       };
     });
-    const { entry, signing } = ephemeralSigner();
-    await buildPack({ inputDir, outDir, builtAt, signing, distribution: "local" });
-    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
-    const reader = createPackReader(source(outDir), { verifySignature });
+    const { entry, signing, mlPublicKey } = ephemeralSigner();
+    await buildPack({ inputDir, outDir, builtAt, signing, distribution: "local", sequence: 1 });
+    const verifySignature = v3Verifier(entry, mlPublicKey);
+    const reader = createPackReader(source(outDir), { verifyHybrid: verifySignature });
     const manifest = await reader.readManifest();
     await expect(reader.verifyFiles(manifest)).resolves.toEqual({ ok: true });
     await expect(reader.loadSafePoints()).resolves.toMatchObject([
@@ -740,11 +755,11 @@ describe("synthetic pack builds", () => {
       );
     });
 
-    const { entry, signing } = ephemeralSigner();
-    await buildPack({ inputDir, outDir, builtAt, signing, distribution: "local" });
+    const { entry, signing, mlPublicKey } = ephemeralSigner();
+    await buildPack({ inputDir, outDir, builtAt, signing, distribution: "local", sequence: 1 });
     const pack = source(outDir);
-    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
-    const reader = createPackReader(pack, { verifySignature, allowUnsigned: false });
+    const verifySignature = v3Verifier(entry, mlPublicKey);
+    const reader = createPackReader(pack, { verifyHybrid: verifySignature, allowUnsigned: false });
     const manifest = await reader.readManifest();
     await expect(reader.verifyFiles(manifest)).resolves.toEqual({ ok: true });
     const points = await reader.loadSafePoints();
@@ -790,7 +805,7 @@ describe("synthetic pack builds", () => {
       `../../../apps/web/public/packs/alerts/${name}.xml`, import.meta.url,
     ), "utf8");
     const adapter = createCoreAdapter({
-      pack, verifySignature, allowUnsigned: false, store: memoryStore(), pmtilesUrl: "unused.pmtiles",
+      pack, verifyHybrid: verifySignature, allowUnsigned: false, store: memoryStore(), pmtilesUrl: "unused.pmtiles",
       alerts: { warningXml: alert("warning"), advisoryXml: alert("advisory"), exerciseXml: alert("exercise") },
     });
     const listed = await adapter.listPoints();
@@ -1172,11 +1187,11 @@ describe("build-side signing and device trust", () => {
   it("imports the operator's bundled public key and verifies a pack signed with a separately trusted ephemeral key", async () => {
     const bundled = await loadTrustedPackKeys();
     expect(bundled.get("evacup-pack-b77d1125a099")).toMatchObject({ type: "public", usages: ["verify"] });
-    const { entry, signing } = ephemeralSigner();
+    const { entry, signing, mlPublicKey } = ephemeralSigner();
     const unsigned = await buildPack({ inputDir, outDir, builtAt });
-    const signed = await buildPack({ inputDir, outDir: join(directory, "signed"), builtAt, signing });
-    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
-    const reader = createPackReader(source(signed.outDir), { verifySignature });
+    const signed = await buildPack({ inputDir, outDir: join(directory, "signed"), builtAt, signing, sequence: 1 });
+    const verifySignature = v3Verifier(entry, mlPublicKey);
+    const reader = createPackReader(source(signed.outDir), { verifyHybrid: verifySignature });
     const manifest = await reader.readManifest();
     expect(manifest).toEqual(signed.manifest);
     expect(manifest.signature).toMatchObject({ algorithm: "Ed25519", keyId: entry.keyId });
@@ -1185,19 +1200,19 @@ describe("build-side signing and device trust", () => {
     for (const { path } of unsigned.manifest.files) {
       expect(await readFile(join(signed.outDir, path))).toEqual(await readFile(join(unsigned.outDir, path)));
     }
-    await expect(createPackReader(source(unsigned.outDir), { verifySignature }).readManifest())
+    await expect(createPackReader(source(unsigned.outDir), { verifyHybrid: verifySignature }).readManifest())
       .rejects.toMatchObject({ reason: "unsigned" });
   });
 
   it("rejects a wrong key, tampered content and unsigned changes to v2 provenance and distribution", async () => {
-    const { entry, signing } = ephemeralSigner();
-    const signed = await buildPack({ inputDir, outDir, builtAt, signing });
-    const wrongKey = ephemeralSigner(entry.keyId).entry;
-    const wrong = createEd25519Verifier(await loadTrustedPackKeys([wrongKey]));
-    await expect(createPackReader(source(outDir), { verifySignature: wrong }).readManifest())
+    const { entry, signing, mlPublicKey } = ephemeralSigner();
+    const signed = await buildPack({ inputDir, outDir, builtAt, signing, sequence: 1 });
+    const wrongSigner = ephemeralSigner(entry.keyId);
+    const wrong = v3Verifier(wrongSigner.entry, wrongSigner.mlPublicKey);
+    await expect(createPackReader(source(outDir), { verifyHybrid: wrong }).readManifest())
       .rejects.toMatchObject({ reason: "invalid" });
     expect(await readFile(join(outDir, "basemap.pmtiles"))).toEqual(await readFile(join(inputDir, "basemap.pmtiles")));
-    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
+    const verifySignature = v3Verifier(entry, mlPublicKey);
     const { manifest } = signed;
     for (const changed of [
       { ...manifest, distribution: "local-only" as const },
@@ -1206,38 +1221,38 @@ describe("build-side signing and device trust", () => {
         ...entry, input: { ...entry.input, pinnedUrl: "https://example.invalid/2025-01-01" },
       }) },
     ]) {
-      await expect(createPackReader(source(outDir, changed), { verifySignature }).readManifest())
+      await expect(createPackReader(source(outDir, changed), { verifyHybrid: verifySignature }).readManifest())
         .rejects.toMatchObject({ reason: "invalid" });
     }
     const graph = await readFile(join(outDir, "graph.json"));
     graph[2] ^= 1;
     await writeFile(join(outDir, "graph.json"), graph);
-    const reader = createPackReader(source(outDir), { verifySignature });
+    const reader = createPackReader(source(outDir), { verifyHybrid: verifySignature });
     await expect(reader.loadGraph()).rejects.toThrow(/hash-mismatch/);
     expect(await readFile(join(outDir, "graph.json"))).toEqual(graph);
   });
 
   it("persists the last verified build and rejects older packs with a new reader and adapter", async () => {
-    const { entry, signing } = ephemeralSigner();
-    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
-    const old = await buildPack({ inputDir, outDir, builtAt, signing });
-    const newer = await buildPack({ inputDir, outDir: join(directory, "newer"), builtAt: later, signing });
+    const { entry, signing, mlPublicKey } = ephemeralSigner();
+    const verifySignature = v3Verifier(entry, mlPublicKey);
+    const old = await buildPack({ inputDir, outDir, builtAt, signing, sequence: 1 });
+    const newer = await buildPack({ inputDir, outDir: join(directory, "newer"), builtAt: later, signing, sequence: 2 });
     const disk = new Map<string, string>();
-    const reader = createPackReader(source(newer.outDir), { verifySignature, rollbackStore: memoryRollbackStore(disk) });
+    const reader = createPackReader(source(newer.outDir), { verifyHybrid: verifySignature, rollbackStore: memoryRollbackStore(disk) });
     await expect(reader.readManifest()).resolves.toMatchObject({ builtAt: later });
     expect(disk.get("seaside-or")).toBe(later);
-    const restarted = createPackReader(source(old.outDir), { verifySignature, rollbackStore: memoryRollbackStore(disk) });
+    const restarted = createPackReader(source(old.outDir), { verifyHybrid: verifySignature, rollbackStore: memoryRollbackStore(disk) });
     await expect(restarted.readManifest()).rejects.toThrow(/predates the trusted minimum/);
     await expect(restarted.verifySignature(old.manifest)).resolves.toBe(false);
   });
 
   it("never raises the persisted floor for an unsigned, forged or damaged pack", async () => {
-    const { entry, signing } = ephemeralSigner();
-    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
+    const { entry, signing, mlPublicKey } = ephemeralSigner();
+    const verifySignature = v3Verifier(entry, mlPublicKey);
     const unsigned = await buildPack({ inputDir, outDir, builtAt: later });
-    const signed = await buildPack({ inputDir, outDir: join(directory, "signed"), builtAt: later, signing });
+    const signed = await buildPack({ inputDir, outDir: join(directory, "signed"), builtAt: later, signing, sequence: 1 });
     const disk = new Map<string, string>([["seaside-or", builtAt]]);
-    const options = { verifySignature, rollbackStore: memoryRollbackStore(disk), allowUnsigned: true };
+    const options = { verifyHybrid: verifySignature, rollbackStore: memoryRollbackStore(disk), allowUnsigned: true };
     await expect(createPackReader(source(unsigned.outDir), options).readManifest()).resolves.toMatchObject({ builtAt: later });
     const forged = { ...signed.manifest, region: "FORGED" };
     await expect(createPackReader(source(signed.outDir, forged), options).readManifest()).rejects.toMatchObject({ reason: "invalid" });
@@ -1247,21 +1262,35 @@ describe("build-side signing and device trust", () => {
   });
 
   it("rejects a pack if a concurrent acceptance advanced the floor after its initial check", async () => {
-    const { entry, signing } = ephemeralSigner();
-    const verifySignature = createEd25519Verifier(await loadTrustedPackKeys([entry]));
-    const old = await buildPack({ inputDir, outDir, builtAt, signing });
-    const newer = await buildPack({ inputDir, outDir: join(directory, "newer"), builtAt: later, signing });
+    const { entry, signing, mlPublicKey } = ephemeralSigner();
+    const verifySignature = v3Verifier(entry, mlPublicKey);
+    const old = await buildPack({ inputDir, outDir, builtAt, signing, sequence: 1 });
+    const newer = await buildPack({ inputDir, outDir: join(directory, "newer"), builtAt: later, signing, sequence: 2 });
     const disk = new Map<string, string>();
     const rollbackStore = memoryRollbackStore(disk);
     const readOld = source(old.outDir);
     const readBytes = readOld.getBytes;
     readOld.getBytes = async (path) => {
       if (path === "zones.json") {
-        await createPackReader(source(newer.outDir), { verifySignature, rollbackStore }).readManifest();
+        await createPackReader(source(newer.outDir), { verifyHybrid: verifySignature, rollbackStore }).readManifest();
       }
       return readBytes(path);
     };
-    await expect(createPackReader(readOld, { verifySignature, rollbackStore }).readManifest()).rejects.toThrow(/trusted minimum/);
+    await expect(createPackReader(readOld, { verifyHybrid: verifySignature, rollbackStore }).readManifest()).rejects.toThrow(/trusted minimum/);
     expect(disk.get("seaside-or")).toBe(later);
+  });
+
+  it("refuses a signed release without a sequence and rejects a non-monotonic previous sequence", async () => {
+    const { signing } = ephemeralSigner();
+    await expect(buildPack({ inputDir, outDir, builtAt, signing })).rejects.toThrow(/sequence/);
+    const first = await buildPack({ inputDir, outDir, builtAt, signing, sequence: 2 });
+    await expect(buildPack({
+      inputDir, outDir: join(directory, "same-sequence"), builtAt, signing, sequence: 2,
+      previousManifest: first.manifest,
+    })).rejects.toThrow(/greater than the previous/);
+    await expect(buildPack({
+      inputDir, outDir: join(directory, "missing-previous-sequence"), builtAt, signing,
+      previousManifest: { files: first.manifest.files, schemaVersion: 3 },
+    })).rejects.toThrow(/missing a valid sequence/);
   });
 });

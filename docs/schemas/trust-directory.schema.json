@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://evacup.app/schemas/trust-directory.schema.json",
+  "title": "evacup-trust-directory",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_type", "specVersion", "version", "publishedAt", "expires", "publishers", "witnesses", "mirrors", "signatures"],
+  "properties": {
+    "_type": { "const": "evacup-trust-directory" },
+    "specVersion": { "const": 1 },
+    "version": { "type": "integer", "minimum": 1 },
+    "publishedAt": { "type": "string", "minLength": 1 },
+    "expires": { "type": "string", "minLength": 1 },
+    "publishers": { "type": "array", "items": { "$ref": "#/$defs/publisher" } },
+    "witnesses": { "type": "array" },
+    "mirrors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["url", "operator"],
+        "properties": {
+          "url": { "type": "string", "minLength": 1 },
+          "operator": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "signatures": { "$ref": "#/$defs/signatures" }
+  },
+  "$defs": {
+    "signatures": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["alg", "keyId", "value"],
+        "properties": {
+          "alg": { "enum": ["Ed25519", "ML-DSA-65"] },
+          "keyId": { "type": "string", "minLength": 1 },
+          "value": { "type": "string" }
+        }
+      }
+    },
+    "publisher": {
+      "type": "object",
+      "required": ["publisherId", "displayName", "kind", "domains", "status", "keys", "scopes", "capabilities", "witnessRequired"],
+      "properties": {
+        "publisherId": { "type": "string", "minLength": 1 },
+        "displayName": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "minLength": 1 },
+        "domains": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "status": { "enum": ["active", "suspended", "retired"] },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["keyId", "keys", "notBefore", "notAfter"],
+            "properties": {
+              "keyId": { "type": "string", "minLength": 1 },
+              "keys": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": ["alg", "publicKey"],
+                  "properties": {
+                    "alg": { "enum": ["Ed25519", "ML-DSA-65"] },
+                    "publicKey": { "type": "string", "minLength": 1 }
+                  }
+                }
+              },
+              "notBefore": { "type": "string", "minLength": 1 },
+              "notAfter": { "type": "string", "minLength": 1 },
+              "delegatedBy": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "scopes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["type", "bounds"],
+                "properties": {
+                  "type": { "const": "bbox" },
+                  "bounds": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["type", "codes"],
+                "properties": {
+                  "type": { "const": "fips" },
+                  "codes": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^\\d{5}$" } }
+                }
+              }
+            ]
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "items": { "enum": ["pack", "overlay:points", "overlay:zones"] }
+        },
+        "witnessRequired": { "type": "boolean" }
+      }
+    }
+  }
+}

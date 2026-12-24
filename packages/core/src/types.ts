@@ -368,6 +368,21 @@ export interface PackSignature {
   readonly value: string;
 }
 
+/** One entry in a schemaVersion 3 `signatures` array. */
+export interface PackMultiSignature {
+  readonly alg: "Ed25519" | "ML-DSA-65";
+  readonly keyId: string;
+  /** Signature bytes encoded as base64. An empty value denotes an unsigned pack. */
+  readonly value: string;
+}
+
+/** Build-time provenance bound into the v3 signed payload. */
+export interface PackBuildProvenance {
+  readonly builderVersion: string;
+  readonly reproducible: boolean;
+  readonly transparencyLogIndex?: number;
+}
+
 /** The signed table of contents of a pack (see pack/index.ts for how it is checked). */
 export interface PackManifest {
   readonly schemaVersion: number;
@@ -386,7 +401,22 @@ export interface PackManifest {
   readonly distribution?: "public" | "local-only";
   readonly license?: string;
   readonly attribution?: readonly PackAttributionSource[];
+  /**
+   * Schema v1/v2 signature object. Schema v3 readers synthesize this from the
+   * Ed25519 entry in `signatures` so existing callers keep working; the v3
+   * signed payload covers `signatures` instead.
+   */
   readonly signature: PackSignature;
+  /** Schema v3. Publisher listed in the Trust Directory. */
+  readonly publisherId?: string;
+  /** Schema v3. Positive integer, strictly increasing per packId. */
+  readonly sequence?: number;
+  /** Schema v3. ISO 8601 timestamp with an offset or Z. */
+  readonly publishedAt?: string;
+  /** Schema v3. ISO 8601 timestamp with an offset or Z. Expired packs stay usable offline. */
+  readonly expires?: string;
+  readonly buildProvenance?: PackBuildProvenance;
+  readonly signatures?: readonly PackMultiSignature[];
 }
 
 /** A source feature deliberately left out of the pack, with the reason. */
@@ -624,19 +654,35 @@ export interface PackRollbackStore {
   getMinimumBuiltAt(packId: string): Promise<string | undefined>;
   /** Atomically compare timestamps for this pack ID, persist their maximum, and return false if builtAt is older. */
   acceptBuiltAt(packId: string, builtAt: string): Promise<boolean>;
+  /** Schema v3. Highest accepted sequence for this pack ID. */
+  getMinimumSequence?(packId: string): Promise<number | undefined>;
+  /** Schema v3. Persist the sequence floor; return false if the candidate is lower. */
+  acceptSequence?(packId: string, sequence: number): Promise<boolean>;
 }
 
 /** Trust settings for a pack reader. */
 export interface PackReaderOptions {
   /** When supplied, manifest reads and data loaders require a valid signature. */
   readonly verifySignature?: PackSignatureVerifier;
+  /**
+   * Schema v3 hybrid verifier. When omitted, a v3 pack is accepted only through
+   * the Ed25519-only compatibility path, and any ML-DSA signature fails closed.
+   */
+  readonly verifyHybrid?: (payload: Uint8Array, manifest: PackManifest) => Promise<boolean>;
   /** Accept an empty signature even when a verifier is configured. Defaults to false. */
   readonly allowUnsigned?: boolean;
   /** Optional trusted lower bound for this pack's build timestamp. */
   readonly minimumBuiltAt?: string;
+  /** Optional trusted lower bound for this pack's v3 sequence. */
+  readonly minimumSequence?: number;
   /** Persist the floor after signature and whole-pack file verification. */
   readonly rollbackStore?: PackRollbackStore;
+  /** Clock used for expiry/stale reporting. Defaults to the current time. */
+  readonly now?: string;
 }
+
+/** Offline packs past `expires` stay usable; callers see `stale` instead of a hard failure. */
+export type PackFreshness = "fresh" | "stale";
 
 /** Verified access to one pack's manifest and data files. */
 export interface PackReader {
@@ -646,12 +692,16 @@ export interface PackReader {
   /** Verifies lengths and SHA-256 hashes using a Web Crypto-compatible digest. */
   verifyFiles(manifest: PackManifest): Promise<PackVerificationResult>;
   loadZones(): Promise<ZoneSet>;
+  /** Optional flood-zones.json. Absent files return undefined. */
+  loadFloodZones?(): Promise<ZoneSet | undefined>;
   loadSafePoints(): Promise<readonly SafePoint[]>;
   loadGraph(): Promise<RoutingGraph>;
   /** Available on readers returned by createPackReader. */
   loadAreaNames?(): Promise<AreaNames | undefined>;
   /** Available on readers returned by createPackReader. Absent flood layers are omitted. */
   loadFloodPack?(): Promise<FloodPackData>;
+  /** Schema v3 expiry. v1/v2 packs have no expires field and report fresh. */
+  readFreshness?(): Promise<PackFreshness>;
 }
 
 export type CreatePackReader = (source: PackSource, options?: PackReaderOptions) => PackReader;
