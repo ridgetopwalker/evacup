@@ -13,7 +13,9 @@ import com.ridgetopwalker.evacup.core.PackDatasetSource
 import com.ridgetopwalker.evacup.core.PackFile
 import com.ridgetopwalker.evacup.core.PackFileError
 import com.ridgetopwalker.evacup.core.PackLicenseMetadata
+import com.ridgetopwalker.evacup.core.PackBuildProvenance
 import com.ridgetopwalker.evacup.core.PackManifest
+import com.ridgetopwalker.evacup.core.PackMultiSignature
 import com.ridgetopwalker.evacup.core.PackSignature
 import com.ridgetopwalker.evacup.core.PackSourceInput
 import com.ridgetopwalker.evacup.core.PackVerificationResult
@@ -60,9 +62,15 @@ class PackSignatureError(val reason: String) : Exception(
     if (reason == "unsigned") "Pack manifest is unsigned" else "Pack manifest signature is invalid"
 )
 
+fun interface HybridPackVerifier {
+    fun verify(payload: ByteArray, manifest: PackManifest): Boolean
+}
+
 data class PackReaderOptions(
     val minimumBuiltAt: String? = null,
+    val minimumSequence: Int? = null,
     val verifySignature: PackSignatureVerifier? = null,
+    val verifyHybrid: HybridPackVerifier? = null,
     val allowUnsigned: Boolean = false,
     val rollbackStore: RollbackStore? = null,
 )
@@ -105,7 +113,8 @@ object PackCrypto {
      * Field ordering matches @evacup/core/src/pack/index.ts packSignaturePayload().
      */
     fun packSignaturePayload(manifest: PackManifest): ByteArray {
-        val v2 = manifest.schemaVersion == 2
+        val v2 = manifest.schemaVersion >= 2
+        val v3 = manifest.schemaVersion == 3
         fun licPairs(m: PackLicenseMetadata): Array<Pair<String, JsonValue?>> = arrayOf(
             "licenseUrl" to m.licenseUrl?.let { Json.str(it) },
             "offer" to m.offer?.let { Json.str(it) },
@@ -171,11 +180,17 @@ object PackCrypto {
             "packId" to Json.str(manifest.packId),
             "region" to Json.str(manifest.region),
             "builtAt" to Json.str(manifest.builtAt),
-            "sources" to sourcesJson,
-            "files" to filesJson,
-            "safetyInventory" to if (v2) manifest.safetyInventory?.let { Json.str(it) } else null,
-            "areaNames" to if (v2) manifest.areaNames?.let { Json.str(it) } else null,
         )
+        if (v3) {
+            rootPairs.add("publisherId" to manifest.publisherId?.let { Json.str(it) })
+            rootPairs.add("sequence" to manifest.sequence?.let { Json.num(it) })
+            rootPairs.add("publishedAt" to manifest.publishedAt?.let { Json.str(it) })
+            rootPairs.add("expires" to manifest.expires?.let { Json.str(it) })
+        }
+        rootPairs.add("sources" to sourcesJson)
+        rootPairs.add("files" to filesJson)
+        rootPairs.add("safetyInventory" to if (v2) manifest.safetyInventory?.let { Json.str(it) } else null)
+        rootPairs.add("areaNames" to if (v2) manifest.areaNames?.let { Json.str(it) } else null)
         if (v2) {
             rootPairs.add("packVersion" to manifest.packVersion?.let { Json.str(it) })
             rootPairs.add("bounds" to manifest.bounds?.let { b ->
@@ -198,12 +213,28 @@ object PackCrypto {
                 })
             })
         }
-        rootPairs.add(
-            "signature" to Json.obj(
-                "algorithm" to Json.str(manifest.signature.algorithm),
-                "keyId" to Json.str(manifest.signature.keyId),
+        if (v3) {
+            rootPairs.add("buildProvenance" to manifest.buildProvenance?.let { provenance ->
+                Json.obj(
+                    "builderVersion" to Json.str(provenance.builderVersion),
+                    "reproducible" to Json.bool(provenance.reproducible),
+                    "transparencyLogIndex" to provenance.transparencyLogIndex?.let { Json.num(it) },
+                )
+            })
+            rootPairs.add("signatures" to Json.arr((manifest.signatures ?: emptyList()).map { signature ->
+                Json.obj(
+                    "alg" to Json.str(signature.alg),
+                    "keyId" to Json.str(signature.keyId),
+                )
+            }))
+        } else {
+            rootPairs.add(
+                "signature" to Json.obj(
+                    "algorithm" to Json.str(manifest.signature.algorithm),
+                    "keyId" to Json.str(manifest.signature.keyId),
+                )
             )
-        )
+        }
         return Json.stringify(Json.obj(*rootPairs.toTypedArray())).toByteArray(Charsets.UTF_8)
     }
 
@@ -335,7 +366,9 @@ class PackReader(
             ?: throw IllegalArgumentException("Invalid pack manifest")
         val schemaVersion = (root["schemaVersion"] as? JsonValue.Num)?.asInt
             ?: throw IllegalArgumentException("Invalid pack manifest")
-        if (schemaVersion != 1 && schemaVersion != 2) throw IllegalArgumentException("Unsupported schemaVersion")
+        if (schemaVersion != 1 && schemaVersion != 2 && schemaVersion != 3) {
+            throw IllegalArgumentException("Unsupported schemaVersion")
+        }
         val packId = root.str("packId")?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("Missing packId")
         val region = root.str("region")?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("Missing region")
         val builtAt = root.str("builtAt")?.takeIf { Validation.isTimestamp(it) }
@@ -393,12 +426,51 @@ class PackReader(
         }
         if (files.map { it.path }.toSet().size != files.size) throw IllegalArgumentException("Duplicate pack file paths")
 
-        val sigObj = root.obj("signature") ?: throw IllegalArgumentException("Missing signature")
-        val sigAlg = sigObj.str("algorithm")
-        val sigKey = sigObj.str("keyId")
-        val sigVal = sigObj.str("value")
+        val signatures = root.arr("signatures")?.items?.map { item ->
+            val s = item as? JsonValue.Obj ?: throw IllegalArgumentException("Invalid signatures entry")
+            val alg = s.str("alg")
+            val keyId = s.str("keyId")
+            val value = s.str("value")
+            if ((alg != "Ed25519" && alg != "ML-DSA-65") || keyId.isNullOrBlank() || value == null) {
+                throw IllegalArgumentException("Invalid pack signature metadata")
+            }
+            PackMultiSignature(alg, keyId, value)
+        }
+        val sigObj = root.obj("signature")
+        val synthesized = signatures?.firstOrNull { it.alg == "Ed25519" }?.let {
+            PackSignature("Ed25519", it.keyId, it.value)
+        }
+        val sigAlg = sigObj?.str("algorithm") ?: synthesized?.algorithm
+        val sigKey = sigObj?.str("keyId") ?: synthesized?.keyId
+        val sigVal = sigObj?.str("value") ?: synthesized?.value
+        if (schemaVersion == 3) {
+            if (signatures.isNullOrEmpty()) throw IllegalArgumentException("Missing signatures")
+        } else if (sigAlg != "Ed25519" || sigKey.isNullOrBlank() || sigVal == null) {
+            throw IllegalArgumentException("Invalid pack signature metadata")
+        }
         if (sigAlg != "Ed25519" || sigKey.isNullOrBlank() || sigVal == null) {
             throw IllegalArgumentException("Invalid pack signature metadata")
+        }
+        val publisherId = root.str("publisherId")
+        val sequence = (root["sequence"] as? JsonValue.Num)?.asInt
+        val publishedAt = root.str("publishedAt")
+        val expires = root.str("expires")
+        val provenanceObj = root.obj("buildProvenance")
+        val buildProvenance = provenanceObj?.let {
+            PackBuildProvenance(
+                builderVersion = it.str("builderVersion") ?: throw IllegalArgumentException("Invalid buildProvenance"),
+                reproducible = it.bool("reproducible") ?: throw IllegalArgumentException("Invalid buildProvenance"),
+                transparencyLogIndex = (it["transparencyLogIndex"] as? JsonValue.Num)?.asLong,
+            )
+        }
+        if (schemaVersion == 3) {
+            if (publisherId.isNullOrBlank() || sequence == null || sequence < 1
+                || publishedAt == null || !Validation.isTimestamp(publishedAt)
+                || expires == null || !Validation.isTimestamp(expires)
+                || buildProvenance == null
+            ) {
+                throw IllegalArgumentException("Invalid schemaVersion 3 manifest")
+            }
         }
 
         val boundsArr = root.arr("bounds")
@@ -443,6 +515,12 @@ class PackReader(
             distribution = root.str("distribution"),
             license = root.str("license"),
             attribution = attribution,
+            publisherId = publisherId,
+            sequence = sequence,
+            publishedAt = publishedAt,
+            expires = expires,
+            buildProvenance = buildProvenance,
+            signatures = signatures,
         )
     }
 
@@ -453,10 +531,16 @@ class PackReader(
             val minMs = Validation.parseTimestampMillis(minStatic) ?: throw IllegalArgumentException("Invalid minimumBuiltAt")
             if (builtMs < minMs) return true
         }
-        val persisted = options.rollbackStore?.getMinimumBuiltAt(manifest.packId) ?: return false
-        val persistedMs = Validation.parseTimestampMillis(persisted)
-            ?: throw IllegalArgumentException("Invalid persisted pack build timestamp")
-        return builtMs < persistedMs
+        val persisted = options.rollbackStore?.getMinimumBuiltAt(manifest.packId)
+        if (persisted != null) {
+            val persistedMs = Validation.parseTimestampMillis(persisted)
+                ?: throw IllegalArgumentException("Invalid persisted pack build timestamp")
+            if (builtMs < persistedMs) return true
+        }
+        if (manifest.schemaVersion == 3 && manifest.sequence != null) {
+            if (options.minimumSequence != null && manifest.sequence < options.minimumSequence) return true
+        }
+        return false
     }
 
     private fun verifyBytes(file: PackFile, bytes: ByteArray): String? {
@@ -473,8 +557,14 @@ class PackReader(
         if (tooOld(manifest)) throw IllegalStateException("Pack build timestamp is older than rollback floor")
 
         val verifier = options.verifySignature
-        if (verifier != null) {
-            if (manifest.signature.value.isEmpty()) {
+        val hybrid = options.verifyHybrid
+        if (verifier != null || hybrid != null) {
+            val unsigned = if (manifest.schemaVersion == 3) {
+                manifest.signatures.isNullOrEmpty() || manifest.signatures!!.none { it.value.isNotEmpty() }
+            } else {
+                manifest.signature.value.isEmpty()
+            }
+            if (unsigned) {
                 if (!options.allowUnsigned) {
                     val err = PackSignatureError("unsigned")
                     signatureFailure = err
@@ -482,7 +572,21 @@ class PackReader(
                 }
             } else {
                 val ok = try {
-                    verifier.verify(PackCrypto.packSignaturePayload(manifest), manifest.signature)
+                    val payload = PackCrypto.packSignaturePayload(manifest)
+                    if (manifest.schemaVersion == 3) {
+                        if (hybrid != null) {
+                            hybrid.verify(payload, manifest)
+                        } else if (verifier != null) {
+                            val signatures = manifest.signatures ?: emptyList()
+                            signatures.isNotEmpty() && signatures.none { it.alg != "Ed25519" } && signatures.all { entry ->
+                                verifier.verify(payload, PackSignature("Ed25519", entry.keyId, entry.value))
+                            }
+                        } else {
+                            false
+                        }
+                    } else {
+                        verifier?.verify(payload, manifest.signature) == true
+                    }
                 } catch (_: Exception) {
                     false
                 }
@@ -569,7 +673,7 @@ class PackReader(
     fun loadSafePoints(): List<SafePoint> {
         val (manifest, json) = loadVerifiedJson("safe-points.json")
         val sourceIds = manifest.sources.map { it.id }.toSet()
-        val arr = if (manifest.schemaVersion == 2 && json is JsonValue.Obj) {
+        val arr = if (manifest.schemaVersion >= 2 && json is JsonValue.Obj) {
             json.arr("safePoints")
         } else {
             json as? JsonValue.Arr

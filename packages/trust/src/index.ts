@@ -1,0 +1,17 @@
+export type * from "./types.js";
+export {
+  catalogPayload, directoryPayload, mirrorsPayload, overlayPayload, revocationsPayload, rootPayload,
+} from "./canonical.js";
+export {
+  parseCatalog, parseDirectory, parseMirrors, parseOverlay, parseRevocations, parseRoot, trustedKeysFromRoot,
+} from "./parse.js";
+export { assertThreshold, isExpired, sha256Hex, TrustError } from "./verify.js";
+export { verifyRoot, verifyRootRotation, walkRootChain } from "./root.js";
+export {
+  assertCatalogBindings, findPublisher, findPublisherKey, keyIsInWindow, keyIsRevoked,
+  verifyCatalog, verifyDirectory, verifyMirrorsReport, verifyRevocations,
+} from "./directory.js";
+export { assertCapability, assertGeometryInScope, assertPackInScope } from "./scope.js";
+export { mergeOverlay, verifyOverlay } from "./overlay.js";
+export { generateTestHybridKey, signaturePlaceholders, signPayload } from "./sign.js";
+export type { SigningKeyMaterial } from "./sign.js";

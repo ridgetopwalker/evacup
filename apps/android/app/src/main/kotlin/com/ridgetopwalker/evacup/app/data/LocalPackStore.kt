@@ -14,6 +14,7 @@ import com.ridgetopwalker.evacup.core.ZoneSet
 import com.ridgetopwalker.evacup.core.areas.AreaIndexEntry
 import com.ridgetopwalker.evacup.core.areas.AreasIndex
 import com.ridgetopwalker.evacup.core.areas.AreasIndexParser
+import com.ridgetopwalker.evacup.core.areas.PackSourceList
 import com.ridgetopwalker.evacup.core.areas.PackUrls
 import com.ridgetopwalker.evacup.core.pack.PackCrypto
 import com.ridgetopwalker.evacup.core.pack.PackReader
@@ -57,9 +58,12 @@ data class LoadedAreaPack(
  * 4. Every listed file's exact byte length and whole-file SHA-256 hash are
  *    checked before atomically promoting the staged folder to live storage.
  */
-class LocalPackStore(private val context: Context) {
+class LocalPackStore(
+    private val context: Context,
+    private val packSources: PackSourceList = PackSourceList(),
+) {
     companion object {
-        const val DEFAULT_PACK_BASE_URL = "https://app.evacup.app/packs"
+        const val DEFAULT_PACK_BASE_URL = PackSourceList.DEFAULT_PACK_BASE_URL
         private const val PREFS_ROLLBACK = "evacup_pack_rollback_v1"
         private const val PREFS_STATE = "evacup_area_state_v2"
         private const val KEY_ACTIVE_AREA_ID = "active_area_id"
@@ -119,7 +123,7 @@ class LocalPackStore(private val context: Context) {
             if (!forceRefresh && catalogCacheFile.exists()) {
                 return@runCatching AreasIndexParser.parse(catalogCacheFile.readText(Charsets.UTF_8))
             }
-            val bytes = httpGetBytes(PackUrls.catalog(DEFAULT_PACK_BASE_URL))
+            val bytes = httpGetBytesFromSources { source -> PackUrls.catalog(source) }
             val text = String(bytes, Charsets.UTF_8)
             val parsed = AreasIndexParser.parse(text)
             packsRoot.mkdirs()
@@ -146,36 +150,52 @@ class LocalPackStore(private val context: Context) {
             val stageDir = File(stagingRoot, entry.areaId + "-" + System.currentTimeMillis())
             stageDir.mkdirs()
             try {
-                val baseUrl = PackUrls.packBase(DEFAULT_PACK_BASE_URL, entry)
-                val manifestBytes = httpGetBytes(PackUrls.file(baseUrl, "manifest.json"))
-                File(stageDir, "manifest.json").writeBytes(manifestBytes)
+                var lastError: Exception? = null
+                var manifest: PackManifest? = null
+                for (source in packSources.sources()) {
+                    try {
+                        val baseUrl = PackUrls.packBase(source, entry)
+                        val manifestBytes = httpGetBytes(PackUrls.file(baseUrl, "manifest.json"))
+                        File(stageDir, "manifest.json").writeBytes(manifestBytes)
 
-                // Pre-parse manifest & verify signature BEFORE downloading large map/graph files.
-                val preReader = PackReader(
-                    fileSource(stageDir),
-                    PackReaderOptions(verifySignature = verifier),
-                )
-                val manifest = preReader.loadManifest()
-                onProgress(0.1f)
+                        // Pre-parse manifest & verify signature BEFORE downloading large map/graph files.
+                        val preReader = PackReader(
+                            fileSource(stageDir),
+                            PackReaderOptions(verifySignature = verifier),
+                        )
+                        manifest = preReader.loadManifest()
+                        onProgress(0.1f)
 
-                val totalFiles = manifest.files.size.coerceAtLeast(1)
-                manifest.files.forEachIndexed { idx, fileEntry ->
-                    val bytes = httpGetBytes(PackUrls.file(baseUrl, fileEntry.path))
-                    val dest = File(stageDir, fileEntry.path)
-                    dest.parentFile?.mkdirs()
-                    dest.writeBytes(bytes)
-                    onProgress(0.1f + 0.8f * ((idx + 1).toFloat() / totalFiles.toFloat()))
+                        val totalFiles = manifest.files.size.coerceAtLeast(1)
+                        manifest.files.forEachIndexed { idx, fileEntry ->
+                            val bytes = httpGetBytes(PackUrls.file(baseUrl, fileEntry.path))
+                            val dest = File(stageDir, fileEntry.path)
+                            dest.parentFile?.mkdirs()
+                            dest.writeBytes(bytes)
+                            onProgress(0.1f + 0.8f * ((idx + 1).toFloat() / totalFiles.toFloat()))
+                        }
+
+                        // Full cryptographic verification + rollback floor persistence.
+                        val fullReader = PackReader(
+                            fileSource(stageDir),
+                            PackReaderOptions(verifySignature = verifier, rollbackStore = rollbackStore),
+                        )
+                        val verify = fullReader.verifyAllFiles()
+                        if (!verify.ok) {
+                            val first = verify.errors.first()
+                            throw IllegalStateException("Pack verification failed (" + first.reason + "): " + first.path)
+                        }
+                        lastError = null
+                        break
+                    } catch (error: Exception) {
+                        lastError = error
+                        packSources.markBad(source)
+                        stageDir.deleteRecursively()
+                        stageDir.mkdirs()
+                    }
                 }
-
-                // Full cryptographic verification + rollback floor persistence.
-                val fullReader = PackReader(
-                    fileSource(stageDir),
-                    PackReaderOptions(verifySignature = verifier, rollbackStore = rollbackStore),
-                )
-                val verify = fullReader.verifyAllFiles()
-                if (!verify.ok) {
-                    val first = verify.errors.first()
-                    throw IllegalStateException("Pack verification failed (" + first.reason + "): " + first.path)
+                if (manifest == null) {
+                    throw lastError ?: IllegalStateException("No pack source succeeded")
                 }
 
                 liveRoot.mkdirs()
@@ -243,6 +263,19 @@ class LocalPackStore(private val context: Context) {
             if (!f.exists()) throw FileNotFoundException(path)
             return f.readBytes()
         }
+    }
+
+    private fun httpGetBytesFromSources(urlFor: (String) -> String): ByteArray {
+        var lastError: Exception? = null
+        for (source in packSources.sources()) {
+            try {
+                return httpGetBytes(urlFor(source))
+            } catch (error: Exception) {
+                lastError = error
+                packSources.markBad(source)
+            }
+        }
+        throw lastError ?: IllegalStateException("No pack source succeeded")
     }
 
     private fun httpGetBytes(urlStr: String): ByteArray {

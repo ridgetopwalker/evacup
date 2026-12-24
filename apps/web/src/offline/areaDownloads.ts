@@ -262,6 +262,13 @@ function assertNotRollback(nextBuiltAt: string, existingBuiltAt: string | undefi
   }
 }
 
+function assertNotSequenceRollback(nextSequence: number | undefined, existingSequence: number | undefined): void {
+  if (nextSequence === undefined || existingSequence === undefined) return;
+  if (!Number.isSafeInteger(nextSequence) || nextSequence < existingSequence) {
+    throw new AreaDownloadError("rollback");
+  }
+}
+
 function manifestMemorySource(manifestBytes: Uint8Array): PackSource {
   return {
     async getBytes(path: string) {
@@ -787,6 +794,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
           const initialEntries = readStoredDownloadRegistry(deps.store);
           const initialExisting = initialEntries.find((entry) => entry.areaId === area.areaId);
           assertNotRollback(manifest.builtAt, initialExisting?.builtAt);
+          assertNotSequenceRollback(manifest.sequence, initialExisting?.sequence);
 
           const stagingName = areaStagingCacheName(area.areaId, randomHexToken());
           const stagedUrls: string[] = [];
@@ -947,6 +955,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
                       (item) => item.areaId === area.areaId,
                     );
                     assertNotRollback(verifiedManifest.builtAt, freshExisting?.builtAt);
+                    assertNotSequenceRollback(verifiedManifest.sequence, freshExisting?.sequence);
 
                     committedEntry = {
                       areaId: area.areaId,
@@ -956,6 +965,7 @@ export function createAreaDownloads(deps: AreaDownloadsDeps): AreaDownloads {
                       bytes: totalBytes,
                       files: verifiedManifest.files.length + extraFilesCount,
                       cacheName: liveName,
+                      ...(verifiedManifest.sequence !== undefined ? { sequence: verifiedManifest.sequence } : {}),
                     };
 
                     const updatedEntries = [

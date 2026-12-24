@@ -70,7 +70,15 @@ export interface BuildPackOptions {
   distribution?: "public" | "local";
   releaseUrl?: string;
   builtAt?: string;
-  signing?: { keyId: string; loadKey: () => KeyObject | Promise<KeyObject> };
+  signing?: {
+    keyId: string;
+    loadKey: () => KeyObject | Promise<KeyObject>;
+    loadMlDsaKey?: () => Uint8Array | Promise<Uint8Array>;
+  };
+  publisherId?: string;
+  sequence?: number;
+  publishedAt?: string;
+  expires?: string;
   previousManifest?: Pick<PackManifest, "files">;
 }
 
@@ -461,9 +469,23 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   // length (86 base64 characters plus "==" encodes a 64-byte Ed25519 signature),
   // so the manifest size used for the budget matches the signed manifest.
   const attributionPath = "attribution.json";
+  const publishedAt = options.publishedAt ?? builtAt;
+  const expires = options.expires ?? new Date(Date.parse(publishedAt) + 180 * 24 * 60 * 60 * 1000).toISOString();
+  const hybrid = Boolean(options.signing?.loadMlDsaKey);
+  const placeholderSignatures = options.signing
+    ? [
+      { alg: "Ed25519" as const, keyId: options.signing.keyId, value: "A".repeat(86) + "==" },
+      ...(hybrid ? [{ alg: "ML-DSA-65" as const, keyId: options.signing.keyId, value: "A".repeat(4412) }] : []),
+    ]
+    : [{ alg: "Ed25519" as const, keyId: "unsigned", value: "" }];
   const manifestBase: PackManifest = {
-    schemaVersion: 2, packId, region, builtAt, packVersion, bounds, distribution,
+    schemaVersion: 3, packId, region, builtAt, packVersion, bounds, distribution,
+    publisherId: options.publisherId ?? "ridgetopwalker",
+    sequence: options.sequence ?? 1,
+    publishedAt, expires,
+    buildProvenance: { builderVersion: "pack-builder", reproducible: false },
     sources: [], files: [], safetyInventory: inventoryPath,
+    signatures: placeholderSignatures,
     signature: { algorithm: "Ed25519", keyId: options.signing?.keyId ?? "unsigned",
       value: options.signing ? "A".repeat(86) + "==" : "" },
   };
@@ -595,7 +617,10 @@ export async function buildPack(options: BuildPackOptions): Promise<BuildPackRes
   }
   // Sign last, after every check has passed; the key is loaded only now.
   const manifest = options.signing
-    ? signManifest(final.manifest, options.signing.keyId, await options.signing.loadKey())
+    ? signManifest(
+      final.manifest, options.signing.keyId, await options.signing.loadKey(),
+      options.signing.loadMlDsaKey ? await options.signing.loadMlDsaKey() : undefined,
+    )
     : final.manifest;
   await writeDirectory(outDir, async (temporary) => {
     for (const artifact of [...selected, final.credits]) await writeArtifact(temporary, artifact);

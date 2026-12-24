@@ -30,6 +30,15 @@ export {
 } from "./geo/index.js";
 export { createEd25519Verifier, createPackReader, PackSignatureError, packSignaturePayload } from "./pack/index.js";
 export { loadTrustedPackKeys } from "./pack/keys.js";
+export type { HybridVerifyOptions, SignatureAlgorithm, TrustedAlgorithmKey, TrustedHybridKey } from "./pack/hybrid.js";
+export {
+  createHybridPackVerifier, validHybridKeyIds, verifyHybridSignatures, verifyV3WithLegacyEd25519,
+} from "./pack/hybrid.js";
+export type { MlDsa65Verifier } from "./pack/mldsa.js";
+export {
+  decodeBase64Exact, defaultMlDsa65Verifier, encodeBase64, generateMlDsa65KeyPair, ML_DSA_65_PUBLIC_KEY_BYTES,
+  ML_DSA_65_SIGNATURE_BYTES, signMlDsa65,
+} from "./pack/mldsa.js";
 export type { RegionConfig } from "./regions.js";
 export { bundledRegions, PACK_ID_PATTERN, parseRegionRegistry, regionFromArea } from "./regions.js";
 export type { PointSourceProfile, PointSourceProfileId, SourceProfile } from "./source-profiles.js";
@@ -40,6 +49,10 @@ export {
 export type { UsJurisdiction } from "./us-states.js";
 export { US_JURISDICTIONS, US_STATES_BY_FIPS, US_STATES_BY_USPS, usStateByFips, usStateName } from "./us-states.js";
 export { checkSafetyInvariants, SAFETY_GEOMETRY_TOLERANCE_M, PACK_BUDGET_BYTES } from "./pack/safety.js";
+export {
+  classifyOfficialPoint, OFFICIAL_POINT_BORDER_TOLERANCE_M,
+} from "./pack/official-point-hazard.js";
+export type { OfficialPointPlacement } from "./pack/official-point-hazard.js";
 export { createRouter } from "./router/index.js";
 export { createRouteProgressTracker } from "./router/progress.js";
 export { evaluateRules, rulesV1 } from "./rules/index.js";

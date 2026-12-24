@@ -100,6 +100,18 @@ public struct PackSignature: Equatable, Sendable, Codable {
     }
 }
 
+public struct PackMultiSignature: Equatable, Sendable, Codable {
+    public let alg: String
+    public let keyId: String
+    public let value: String
+}
+
+public struct PackBuildProvenance: Equatable, Sendable, Codable {
+    public let builderVersion: String
+    public let reproducible: Bool
+    public let transparencyLogIndex: Int?
+}
+
 public struct PackManifest: Equatable, Sendable, Codable {
     public let schemaVersion: Int
     public let packId: String
@@ -115,6 +127,44 @@ public struct PackManifest: Equatable, Sendable, Codable {
     public let license: String?
     public let attribution: [PackAttributionEntry]?
     public let signature: PackSignature
+    public let publisherId: String?
+    public let sequence: Int?
+    public let publishedAt: String?
+    public let expires: String?
+    public let buildProvenance: PackBuildProvenance?
+    public let signatures: [PackMultiSignature]?
+
+    public init(
+        schemaVersion: Int, packId: String, region: String, builtAt: String,
+        sources: [PackDatasetSource], files: [PackFileEntry],
+        safetyInventory: String? = nil, areaNames: String? = nil, packVersion: String? = nil,
+        bounds: BBox? = nil, distribution: String? = nil, license: String? = nil,
+        attribution: [PackAttributionEntry]? = nil, signature: PackSignature,
+        publisherId: String? = nil, sequence: Int? = nil, publishedAt: String? = nil,
+        expires: String? = nil, buildProvenance: PackBuildProvenance? = nil,
+        signatures: [PackMultiSignature]? = nil
+    ) {
+        self.schemaVersion = schemaVersion
+        self.packId = packId
+        self.region = region
+        self.builtAt = builtAt
+        self.sources = sources
+        self.files = files
+        self.safetyInventory = safetyInventory
+        self.areaNames = areaNames
+        self.packVersion = packVersion
+        self.bounds = bounds
+        self.distribution = distribution
+        self.license = license
+        self.attribution = attribution
+        self.signature = signature
+        self.publisherId = publisherId
+        self.sequence = sequence
+        self.publishedAt = publishedAt
+        self.expires = expires
+        self.buildProvenance = buildProvenance
+        self.signatures = signatures
+    }
 }
 
 public struct TrustedPackKeyRecord: Equatable, Sendable, Codable {
@@ -289,12 +339,19 @@ public enum PackCrypto {
     /// exact key sequence explicitly. Reordering, adding, or dropping any field would
     /// break signature verification against packs signed by packages/pack-builder.
     public static func signaturePayload(for manifest: PackManifest) -> Data {
-        let v2 = (manifest.schemaVersion == 2)
+        let v2 = (manifest.schemaVersion >= 2)
+        let v3 = (manifest.schemaVersion == 3)
         var parts: [String] = []
         parts.append("\"schemaVersion\":\(manifest.schemaVersion)")
         parts.append("\"packId\":\(jsonString(manifest.packId))")
         parts.append("\"region\":\(jsonString(manifest.region))")
         parts.append("\"builtAt\":\(jsonString(manifest.builtAt))")
+        if v3 {
+            if let publisherId = manifest.publisherId { parts.append("\"publisherId\":\(jsonString(publisherId))") }
+            if let sequence = manifest.sequence { parts.append("\"sequence\":\(sequence)") }
+            if let publishedAt = manifest.publishedAt { parts.append("\"publishedAt\":\(jsonString(publishedAt))") }
+            if let expires = manifest.expires { parts.append("\"expires\":\(jsonString(expires))") }
+        }
 
         let sourcesJson = manifest.sources.map { entry -> String in
             var fields: [String] = [
@@ -384,7 +441,24 @@ public enum PackCrypto {
             }
         }
 
-        parts.append("\"signature\":{\"algorithm\":\(jsonString(manifest.signature.algorithm)),\"keyId\":\(jsonString(manifest.signature.keyId))}")
+        if v3 {
+            if let provenance = manifest.buildProvenance {
+                var provenanceFields = [
+                    "\"builderVersion\":\(jsonString(provenance.builderVersion))",
+                    "\"reproducible\":\(provenance.reproducible ? "true" : "false")"
+                ]
+                if let index = provenance.transparencyLogIndex {
+                    provenanceFields.append("\"transparencyLogIndex\":\(index)")
+                }
+                parts.append("\"buildProvenance\":{\(provenanceFields.joined(separator: ","))}")
+            }
+            let signaturePairs = (manifest.signatures ?? []).map {
+                "{\"alg\":\(jsonString($0.alg)),\"keyId\":\(jsonString($0.keyId))}"
+            }.joined(separator: ",")
+            parts.append("\"signatures\":[\(signaturePairs)]")
+        } else {
+            parts.append("\"signature\":{\"algorithm\":\(jsonString(manifest.signature.algorithm)),\"keyId\":\(jsonString(manifest.signature.keyId))}")
+        }
         return Data("{\(parts.joined(separator: ","))}".utf8)
     }
 
@@ -474,15 +548,28 @@ public actor PackReader {
     }
 
     private static func isValidManifest(_ manifest: PackManifest) -> Bool {
-        guard manifest.schemaVersion == 1 || manifest.schemaVersion == 2,
+        guard manifest.schemaVersion == 1 || manifest.schemaVersion == 2 || manifest.schemaVersion == 3,
               Validation.isNonEmpty(manifest.packId),
               Validation.isNonEmpty(manifest.region),
               Validation.isTimestamp(manifest.builtAt),
-              manifest.signature.algorithm == "Ed25519",
-              Validation.isNonEmpty(manifest.signature.keyId),
               !manifest.sources.isEmpty,
               !manifest.files.isEmpty else {
             return false
+        }
+        if manifest.schemaVersion == 3 {
+            guard Validation.isNonEmpty(manifest.publisherId ?? ""),
+                  let sequence = manifest.sequence, sequence >= 1,
+                  Validation.isTimestamp(manifest.publishedAt ?? ""),
+                  Validation.isTimestamp(manifest.expires ?? ""),
+                  manifest.buildProvenance != nil,
+                  let signatures = manifest.signatures, !signatures.isEmpty else {
+                return false
+            }
+        } else {
+            guard manifest.signature.algorithm == "Ed25519",
+                  Validation.isNonEmpty(manifest.signature.keyId) else {
+                return false
+            }
         }
         let sourceIds = Set(manifest.sources.map(\.id))
         guard sourceIds.count == manifest.sources.count else { return false }

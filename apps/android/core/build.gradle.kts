@@ -18,6 +18,9 @@ kotlin {
 dependencies {
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
+    // ML-DSA-65 verification for hybrid golden vectors. Runtime apps inject the
+    // same BouncyCastle provider already bundled in :app.
+    testImplementation(libs.bouncycastle.bcprov)
 }
 
 tasks.test {

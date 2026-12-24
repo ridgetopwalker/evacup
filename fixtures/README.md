@@ -6,7 +6,7 @@ The rule, alert, and routing fixtures are synthetic. The alerts use reserved exa
 
 ## Golden vector format
 
-The core runner discovers every JSON file directly under `fixtures/vectors`. Each file has `version: 1`, an `area` of `cap`, `geometry`, `rules`, `router`, or `safety`, and a nonempty `cases` array. A case contains a stable `id` unique to its file plus `input` and `expected` fields. Use longitude then latitude in decimal degrees unless reading CAP XML, which uses latitude then longitude. Times use ISO 8601 with an offset. Distances are meters and ETAs are seconds.
+The core runner discovers every JSON file directly under `fixtures/vectors`. Each file has `version: 1`, an `area` of `cap`, `geometry`, `rules`, `router`, or `safety`, and a nonempty `cases` array. Trust and pack-manifest-v3 vectors live in the same folder (`trust.v1.json`, `pack-manifest-v3.v1.json`) and are replayed by `packages/trust` plus the Android and iOS ports. A case contains a stable `id` unique to its file plus `input` and `expected` fields. Use longitude then latitude in decimal degrees unless reading CAP XML, which uses latitude then longitude. Times use ISO 8601 with an offset. Distances are meters and ETAs are seconds.
 
 | Area | Input | Expected |
 | --- | --- | --- |

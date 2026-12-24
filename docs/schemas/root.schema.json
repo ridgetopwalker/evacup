@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://evacup.app/schemas/root.schema.json",
+  "title": "evacup-root",
+  "type": "object",
+  "required": ["_type", "specVersion", "version", "publishedAt", "expires", "steward", "roles", "keys", "policy", "signatures"],
+  "properties": {
+    "_type": { "const": "evacup-root" },
+    "specVersion": { "const": 1 },
+    "version": { "type": "integer", "minimum": 1 },
+    "publishedAt": { "type": "string" },
+    "expires": { "type": "string" },
+    "steward": {
+      "type": "object",
+      "required": ["name", "contact"],
+      "properties": { "name": { "type": "string" }, "contact": { "type": "string" } }
+    },
+    "roles": { "type": "object" },
+    "keys": { "type": "object" },
+    "policy": { "type": "object" },
+    "signatures": { "type": "array" }
+  }
+}

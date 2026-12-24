@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://evacup.app/schemas/overlay.schema.json",
+  "title": "evacup-overlay",
+  "type": "object",
+  "required": ["_type", "specVersion", "overlayId", "packId", "baseSequenceMin", "publisherId", "sequence", "publishedAt", "expires", "operations", "signatures"]
+}

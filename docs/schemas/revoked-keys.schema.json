@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://evacup.app/schemas/revoked-keys.schema.json",
+  "title": "evacup-revocations",
+  "type": "object",
+  "required": ["_type", "specVersion", "version", "publishedAt", "revoked", "signatures"]
+}

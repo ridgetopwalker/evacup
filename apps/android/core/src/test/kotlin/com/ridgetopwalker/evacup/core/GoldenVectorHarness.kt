@@ -631,6 +631,8 @@ object GoldenVectorHarness {
         for (file in files) {
             val parsed = Json.parse(file.readText(Charsets.UTF_8)) as JsonValue.Obj
             val area = parsed.str("area")!!
+            // Trust and pack-manifest-v3 vectors are replayed by TrustVectorsTest.
+            if (area == "trust" || area == "pack-manifest-v3") continue
             areas.add(area)
             val cases = parsed.arr("cases")!!.items
             for (c in cases) {

@@ -86,7 +86,7 @@ describe("synthetic pack builds", () => {
     await buildPack({ inputDir, outDir, builtAt, distribution: "local" });
     const bytes = await readFile(join(outDir, "manifest.json"));
     expect(createHash("sha256").update(bytes).digest("hex"))
-      .toBe("4061518a68cad7b4dd0ff7918d3e6acea5aa2f6382729dbfde0da7f382c8c806");
+      .toBe("5f1abfb5bcabcecb08b2d6a182d52d01ea3fe169ef1987c7904fad1cb4d68c57");
   });
 
   it("keeps name and ref on both directed edges and leaves untagged ways unnamed", async () => {
@@ -241,7 +241,7 @@ describe("synthetic pack builds", () => {
 
   it("clips and converts all safety layers, audits all source IDs, and measures all download bytes", async () => {
     const { manifest, report, auditDir } = await buildPack({ inputDir, outDir, builtAt });
-    expect(manifest).toMatchObject({ schemaVersion: 2, distribution: "public", bounds: FIXTURE_BOUNDS, builtAt });
+    expect(manifest).toMatchObject({ schemaVersion: 3, distribution: "public", bounds: FIXTURE_BOUNDS, builtAt });
     expect(report).toMatchObject({
       counts: { zones: 3, safePoints: 2, graphNodes: 7, graphEdges: 10 },
       invariants: { ok: true }, budget: { ok: true, limitBytes: PACK_BUDGET_BYTES },
@@ -637,7 +637,7 @@ describe("synthetic pack builds", () => {
       path: tilePath, archiveLayers: ["tsunami_hazard"], declaredLayers: ["tsunami_hazard"], layerListMismatch: false,
     }));
     const reader = createPackReader(source(outDir));
-    await expect(reader.readManifest()).resolves.toMatchObject({ schemaVersion: 2 });
+    await expect(reader.readManifest()).resolves.toMatchObject({ schemaVersion: 3 });
     expect(manifest.sources.find(({ id }) => id === "synthetic-zones")).toMatchObject({
       disclaimerSet: "wadnr-wa", zoneSemantics: "modeled-inundation", zoneSemanticsKey: "wa.zoneSemantics.modeled-inundation",
       disclaimerKey: "wa.disclaimer.wadnr", disclaimer: "[TEST ONLY: Washington source disclaimer]",

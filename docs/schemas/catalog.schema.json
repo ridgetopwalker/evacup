@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://evacup.app/schemas/catalog.schema.json",
+  "title": "evacup-catalog",
+  "type": "object",
+  "required": ["_type", "specVersion", "version", "publishedAt", "expires", "directory", "revocations", "areas", "mirrors", "signatures"]
+}

@@ -58,14 +58,15 @@ public struct LoadedOfflinePack: Sendable {
 }
 
 public actor PackStorageService {
-    private let baseURL: URL
+    private let sources: PackSourceList
     private let packsRootURL: URL
     private let rollbackStore: FileRollbackStore
     private let verifier: Ed25519PackVerifier
 
-    public init(baseURL: URL? = nil) throws {
+    public init(baseURL: URL? = nil, sources: PackSourceList? = nil) throws {
         let infoBase = Bundle.main.object(forInfoDictionaryKey: "EVACUP_PACK_BASE_URL") as? String
-        self.baseURL = baseURL ?? URL(string: infoBase ?? "https://app.evacup.app")!
+        let resolved = baseURL ?? URL(string: infoBase ?? "https://app.evacup.app")!
+        self.sources = sources ?? PackSourceList(sources: [resolved])
 
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let evacRoot = appSupport.appendingPathComponent("EvacUp", isDirectory: true)
@@ -80,16 +81,18 @@ public actor PackStorageService {
     /// cached local copy when offline.
     public func fetchAreasIndex() async throws -> AreasIndex {
         let cacheURL = packsRootURL.appendingPathComponent("areas-index.json")
-        let remoteURL = baseURL.appendingPathComponent("packs/index.json")
-        do {
-            let (data, response) = try await URLSession.shared.data(from: remoteURL)
-            if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-               let parsed = AreasIndexParser.parse(data) {
-                try? data.write(to: cacheURL, options: .atomic)
-                return parsed
+        for source in sources.sources() {
+            let remoteURL = source.appendingPathComponent("packs/index.json")
+            do {
+                let (data, response) = try await URLSession.shared.data(from: remoteURL)
+                if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                   let parsed = AreasIndexParser.parse(data) {
+                    try? data.write(to: cacheURL, options: .atomic)
+                    return parsed
+                }
+            } catch {
+                sources.markBad(source)
             }
-        } catch {
-            // Offline fallback below.
         }
         let cached = try Data(contentsOf: cacheURL)
         guard let parsed = AreasIndexParser.parse(cached) else {
@@ -116,54 +119,58 @@ public actor PackStorageService {
     /// Downloads an area pack into a staging folder, verifies its Ed25519 signature, rollback floor,
     /// and every file's SHA-256 hash, then promotes it to active offline storage.
     public func downloadAndVerifyPack(areaId: String, dir: String? = nil) async throws -> LoadedOfflinePack {
-        let remotePackDir = try PackUrls.packBaseURL(baseURL: baseURL, areaId: areaId, dir: dir)
-        let stagingURL = packsRootURL.appendingPathComponent(".staging-\(areaId)-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: stagingURL, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: stagingURL) }
+        var lastError: Error = PackError.invalidManifest("No pack source succeeded")
+        for source in sources.sources() {
+            let stagingURL = packsRootURL.appendingPathComponent(".staging-\(areaId)-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: stagingURL, withIntermediateDirectories: true)
+            do {
+                let remotePackDir = try PackUrls.packBaseURL(baseURL: source, areaId: areaId, dir: dir)
+                let manifestURL = PackUrls.manifestURL(packBaseURL: remotePackDir)
+                let (manifestBytes, manifestResp) = try await URLSession.shared.data(from: manifestURL)
+                guard let http = manifestResp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    throw PackError.invalidManifest("HTTP error downloading manifest.json")
+                }
+                try manifestBytes.write(to: stagingURL.appendingPathComponent("manifest.json"), options: .atomic)
 
-        let manifestURL = PackUrls.manifestURL(packBaseURL: remotePackDir)
-        let (manifestBytes, manifestResp) = try await URLSession.shared.data(from: manifestURL)
-        guard let http = manifestResp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw PackError.invalidManifest("HTTP error downloading manifest.json")
-        }
-        try manifestBytes.write(to: stagingURL.appendingPathComponent("manifest.json"), options: .atomic)
+                let manifest = try JSONDecoder().decode(PackManifest.self, from: manifestBytes)
+                for file in manifest.files {
+                    let fileURL = try PackUrls.fileURL(packBaseURL: remotePackDir, relativePath: file.path)
+                    let (fileData, fileResp) = try await URLSession.shared.data(from: fileURL)
+                    guard let fHttp = fileResp as? HTTPURLResponse, (200...299).contains(fHttp.statusCode) else {
+                        throw PackError.fileVerificationFailed(path: file.path, reason: .unreadable)
+                    }
+                    let dest = stagingURL.appendingPathComponent(file.path)
+                    try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try fileData.write(to: dest, options: .atomic)
+                }
 
-        // Decode manifest to discover listed files, then download every listed file into staging.
-        let manifest = try JSONDecoder().decode(PackManifest.self, from: manifestBytes)
-        for file in manifest.files {
-            let fileURL = try PackUrls.fileURL(packBaseURL: remotePackDir, relativePath: file.path)
-            let (fileData, fileResp) = try await URLSession.shared.data(from: fileURL)
-            guard let fHttp = fileResp as? HTTPURLResponse, (200...299).contains(fHttp.statusCode) else {
-                throw PackError.fileVerificationFailed(path: file.path, reason: .unreadable)
+                let stagingReader = PackReader(
+                    source: DirectoryPackSource(directoryURL: stagingURL),
+                    options: PackReaderOptions(
+                        verifier: verifier,
+                        allowUnsigned: false,
+                        rollbackStore: rollbackStore
+                    )
+                )
+                let verifiedManifest = try await stagingReader.readManifest()
+                let verification = await stagingReader.verifyFiles(verifiedManifest)
+                if let firstErr = verification.errors.first {
+                    throw PackError.fileVerificationFailed(path: firstErr.path, reason: firstErr.reason)
+                }
+
+                let finalURL = packsRootURL.appendingPathComponent(areaId, isDirectory: true)
+                if FileManager.default.fileExists(atPath: finalURL.path) {
+                    try FileManager.default.removeItem(at: finalURL)
+                }
+                try FileManager.default.moveItem(at: stagingURL, to: finalURL)
+                return try await loadVerifiedPack(areaId: areaId)
+            } catch {
+                lastError = error
+                sources.markBad(source)
+                try? FileManager.default.removeItem(at: stagingURL)
             }
-            let dest = stagingURL.appendingPathComponent(file.path)
-            try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fileData.write(to: dest, options: .atomic)
         }
-
-        // Full fail-closed verification (Ed25519 signature + rollback floor + SHA-256 of every file).
-        let stagingReader = PackReader(
-            source: DirectoryPackSource(directoryURL: stagingURL),
-            options: PackReaderOptions(
-                verifier: verifier,
-                allowUnsigned: false,
-                rollbackStore: rollbackStore
-            )
-        )
-        let verifiedManifest = try await stagingReader.readManifest()
-        let verification = await stagingReader.verifyFiles(verifiedManifest)
-        if let firstErr = verification.errors.first {
-            throw PackError.fileVerificationFailed(path: firstErr.path, reason: firstErr.reason)
-        }
-
-        // Promote verified staging folder atomically into packs/<areaId>.
-        let finalURL = packsRootURL.appendingPathComponent(areaId, isDirectory: true)
-        if FileManager.default.fileExists(atPath: finalURL.path) {
-            try FileManager.default.removeItem(at: finalURL)
-        }
-        try FileManager.default.moveItem(at: stagingURL, to: finalURL)
-
-        return try await loadVerifiedPack(areaId: areaId)
+        throw lastError
     }
 
     /// Loads an already-downloaded pack from disk, re-verifying Ed25519 signature and file hashes.

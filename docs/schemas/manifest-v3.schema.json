@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://evacup.app/schemas/manifest-v3.schema.json",
+  "title": "EvacUp pack manifest schemaVersion 3",
+  "type": "object",
+  "required": ["schemaVersion", "packId", "region", "builtAt", "publisherId", "sequence", "publishedAt", "expires", "sources", "files", "buildProvenance", "signatures"],
+  "properties": {
+    "schemaVersion": { "const": 3 },
+    "sequence": { "type": "integer", "minimum": 1 }
+  }
+}

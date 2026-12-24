@@ -15,13 +15,15 @@
  */
 import { AREA_NAMES_PATH, parseAreaNames } from "../area-names.js";
 import type {
-  PackDatasetSource, PackFile, PackFileError, PackLicenseMetadata, PackManifest, PackReader, PackReaderOptions,
-  PackSignature, PackSignatureVerifier, PackSource, RoutingGraph, SafePoint, WaterwayCollection, ZoneSet,
+  PackBuildProvenance, PackDatasetSource, PackFile, PackFileError, PackFreshness, PackLicenseMetadata, PackManifest,
+  PackMultiSignature, PackReader, PackReaderOptions, PackSignature, PackSignatureVerifier, PackSource, RoutingGraph,
+  SafePoint, WaterwayCollection, ZoneSet,
 } from "../types.js";
 import {
   isAreaGeometry, isBounds, isDisclaimerSet, isFiniteNumber, isLineGeometry, isLngLat, isNonemptyString as nonempty,
   isPointMetadata, isRecord, isSafePointKind, isTimestamp, isZoneSemantics,
 } from "../validation.js";
+import { isMultiSignature, verifyV3WithLegacyEd25519 } from "./hybrid.js";
 
 const digestPattern = /^[a-f0-9]{64}$/i;
 // Allowed values for zone hazards, edge travel modes, and edge flags. Anything
@@ -62,6 +64,24 @@ function isDataset(value: unknown): value is PackDatasetSource {
 function isSignature(value: unknown): value is PackSignature {
   return isRecord(value) && value.algorithm === "Ed25519" && nonempty(value.keyId)
     && typeof value.value === "string";
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
+function isBuildProvenance(value: unknown): value is PackBuildProvenance {
+  return isRecord(value) && nonempty(value.builderVersion) && typeof value.reproducible === "boolean"
+    && (value.transparencyLogIndex === undefined
+      || (typeof value.transparencyLogIndex === "number" && Number.isSafeInteger(value.transparencyLogIndex)
+        && value.transparencyLogIndex >= 0));
+}
+
+function synthesizedSignature(signatures: readonly PackMultiSignature[]): PackSignature {
+  const ed25519 = signatures.find((entry) => entry.alg === "Ed25519");
+  if (ed25519) return { algorithm: "Ed25519", keyId: ed25519.keyId, value: ed25519.value };
+  const first = signatures[0];
+  return { algorithm: "Ed25519", keyId: first?.keyId ?? "unsigned", value: "" };
 }
 
 /**
@@ -108,10 +128,21 @@ function validLandcover(value: unknown): boolean {
  * area-names file must be the fixed path listed as class "H".
  */
 function isManifest(value: unknown): value is PackManifest {
-  if (!isRecord(value) || (value.schemaVersion !== 1 && value.schemaVersion !== 2)
-    || !nonempty(value.packId) || !nonempty(value.region) || !isTimestamp(value.builtAt) || !isSignature(value.signature)
+  if (!isRecord(value) || (value.schemaVersion !== 1 && value.schemaVersion !== 2 && value.schemaVersion !== 3)
+    || !nonempty(value.packId) || !nonempty(value.region) || !isTimestamp(value.builtAt)
     || !Array.isArray(value.sources) || !value.sources.every(isDataset) || !unique(value.sources, (source) => source.id)
     || !Array.isArray(value.files) || !value.files.every(isPackFile) || !unique(value.files, (file) => file.path)) {
+    return false;
+  }
+  if (value.schemaVersion === 3) {
+    if (!nonempty(value.publisherId) || !isPositiveInteger(value.sequence) || !isTimestamp(value.publishedAt)
+      || !isTimestamp(value.expires) || !isBuildProvenance(value.buildProvenance)
+      || !Array.isArray(value.signatures) || value.signatures.length === 0
+      || !value.signatures.every(isMultiSignature)
+      || !unique(value.signatures, (entry) => entry.alg + "\0" + entry.keyId)) {
+      return false;
+    }
+  } else if (!isSignature(value.signature)) {
     return false;
   }
   const { bounds, distribution, attribution } = value;
@@ -144,6 +175,12 @@ function isManifest(value: unknown): value is PackManifest {
       && value.files.some((file) => file.path === AREA_NAMES_PATH && file.class === "H")));
 }
 
+/** After a successful shape check, fill the v1/v2 `signature` view used by existing callers. */
+function normalizeManifest(value: PackManifest): PackManifest {
+  if (value.schemaVersion !== 3 || !value.signatures) return value;
+  return { ...value, signature: isSignature(value.signature) ? value.signature : synthesizedSignature(value.signatures) };
+}
+
 /** Validates zones.json: known hazard types, unique zone IDs, valid polygon geometry. */
 function isZones(value: unknown): value is ZoneSet {
   return isRecord(value) && Array.isArray(value.zones) && value.zones.every((zone) =>
@@ -168,7 +205,7 @@ function isWaterways(value: unknown): value is WaterwayCollection {
  * array; schema 2 wraps it in an object so other metadata can sit beside it.
  */
 function parseSafePoints(value: unknown, schemaVersion: number): readonly SafePoint[] | null {
-  const points = schemaVersion === 2 && isRecord(value) ? value.safePoints : value;
+  const points = schemaVersion >= 2 && isRecord(value) ? value.safePoints : value;
   return Array.isArray(points) && points.every((point) =>
     isRecord(point) && nonempty(point.id) && nonempty(point.sourceId) && isLngLat(point.coordinates)
     && isSafePointKind(point.kind) && isPointMetadata(point)
@@ -229,9 +266,14 @@ function licensePayload({
 export function packSignaturePayload(manifest: PackManifest): Uint8Array {
   const { schemaVersion, packId, region, builtAt, sources, files, safetyInventory, areaNames,
     packVersion, bounds, distribution, license, attribution: credits, signature } = manifest;
-  const v2 = schemaVersion === 2;
+  const v2 = schemaVersion >= 2;
+  const v3 = schemaVersion === 3;
   return new TextEncoder().encode(JSON.stringify({
     schemaVersion, packId, region, builtAt,
+    ...(v3 && {
+      publisherId: manifest.publisherId, sequence: manifest.sequence,
+      publishedAt: manifest.publishedAt, expires: manifest.expires,
+    }),
     sources: sources.map((entry) => {
       const { id, dataset, version, license, attribution, retrievedAt, input,
         disclaimerSet, attributionKey, zoneSemantics, zoneSemanticsKey } = entry;
@@ -260,7 +302,15 @@ export function packSignaturePayload(manifest: PackManifest): Uint8Array {
         ...licensePayload(entry), upstream: entry.upstream, landcoverDetected: entry.landcoverDetected,
       })),
     }),
-    signature: { algorithm: signature.algorithm, keyId: signature.keyId },
+    ...(v3 && {
+      buildProvenance: manifest.buildProvenance && {
+        builderVersion: manifest.buildProvenance.builderVersion,
+        reproducible: manifest.buildProvenance.reproducible,
+        transparencyLogIndex: manifest.buildProvenance.transparencyLogIndex,
+      },
+      signatures: (manifest.signatures ?? []).map(({ alg, keyId }) => ({ alg, keyId })),
+    }),
+    ...(!v3 && { signature: { algorithm: signature.algorithm, keyId: signature.keyId } }),
   }));
 }
 
@@ -313,24 +363,53 @@ export class PackSignatureError extends Error {
  */
 export function createPackReader(
   source: PackSource, options: PackReaderOptions = {},
-): PackReader & Required<Pick<PackReader, "loadFloodPack" | "loadAreaNames">> {
-  const { minimumBuiltAt: minimum, verifySignature: verifier, allowUnsigned, rollbackStore } = options;
+): PackReader & Required<Pick<PackReader, "loadFloodPack" | "loadAreaNames" | "readFreshness">> {
+  const { minimumBuiltAt: minimum, minimumSequence, verifySignature: verifier, verifyHybrid, allowUnsigned, rollbackStore } = options;
   if (minimum !== undefined && !isTimestamp(minimum)) throw new Error("Invalid minimum pack build timestamp");
+  if (minimumSequence !== undefined && !isPositiveInteger(minimumSequence)) {
+    throw new Error("Invalid minimum pack sequence");
+  }
+  if (options.now !== undefined && !isTimestamp(options.now)) throw new Error("Invalid pack reader clock");
   /** True when the build time is older than the static floor or the floor stored for this pack ID. */
   async function tooOld(manifest: PackManifest): Promise<boolean> {
     if (minimum !== undefined && Date.parse(manifest.builtAt) < Date.parse(minimum)) return true;
     const persisted = await rollbackStore?.getMinimumBuiltAt(manifest.packId);
-    if (persisted === undefined) return false;
-    if (!isTimestamp(persisted)) throw new Error("Invalid persisted pack build timestamp");
-    return Date.parse(manifest.builtAt) < Date.parse(persisted);
+    if (persisted !== undefined) {
+      if (!isTimestamp(persisted)) throw new Error("Invalid persisted pack build timestamp");
+      if (Date.parse(manifest.builtAt) < Date.parse(persisted)) return true;
+    }
+    if (manifest.schemaVersion === 3 && manifest.sequence !== undefined) {
+      if (minimumSequence !== undefined && manifest.sequence < minimumSequence) return true;
+      const persistedSequence = await rollbackStore?.getMinimumSequence?.(manifest.packId);
+      if (persistedSequence !== undefined) {
+        if (!isPositiveInteger(persistedSequence)) throw new Error("Invalid persisted pack sequence");
+        if (manifest.sequence < persistedSequence) return true;
+      }
+    }
+    return false;
   }
   let manifestRead: Promise<PackManifest> | undefined;
 
+  function manifestIsUnsigned(manifest: PackManifest): boolean {
+    if (manifest.schemaVersion === 3) {
+      return !manifest.signatures?.some((entry) => entry.value);
+    }
+    return !manifest.signature.value;
+  }
+
   /** True only for a present signature that the verifier explicitly accepts; any thrown error counts as invalid. */
   async function checkSignature(manifest: PackManifest): Promise<boolean> {
-    if (!verifier || !manifest.signature.value) return false;
+    if (manifestIsUnsigned(manifest)) return false;
     try {
-      return (await verifier.call(options, packSignaturePayload(manifest), { ...manifest.signature })) === true;
+      const payload = packSignaturePayload(manifest);
+      if (manifest.schemaVersion === 3) {
+        if (verifyHybrid) return (await verifyHybrid(payload, manifest)) === true;
+        if (!verifier || !manifest.signatures) return false;
+        return await verifyV3WithLegacyEd25519(payload, manifest.signatures, (bytes, signature) =>
+          verifier.call(options, bytes, signature));
+      }
+      if (!verifier) return false;
+      return (await verifier.call(options, payload, { ...manifest.signature })) === true;
     } catch {
       return false;
     }
@@ -346,11 +425,12 @@ export function createPackReader(
    */
   function readManifest(): Promise<PackManifest> {
     manifestRead ??= source.getBytes("manifest.json").then(async (bytes) => {
-      const manifest = parseJson(bytes);
-      if (!isManifest(manifest)) throw new Error("Invalid or unsupported pack manifest");
+      const parsed = parseJson(bytes);
+      if (!isManifest(parsed)) throw new Error("Invalid or unsupported pack manifest");
+      const manifest = normalizeManifest(parsed);
       if (await tooOld(manifest)) throw new Error("Pack build predates the trusted minimum");
-      if (verifier) {
-        if (!manifest.signature.value) {
+      if (verifier || verifyHybrid) {
+        if (manifestIsUnsigned(manifest)) {
           if (allowUnsigned !== true) throw new PackSignatureError("unsigned");
         } else {
           if (!(await checkSignature(manifest))) throw new PackSignatureError("invalid");
@@ -362,6 +442,11 @@ export function createPackReader(
             }
             if (!await rollbackStore.acceptBuiltAt(manifest.packId, manifest.builtAt)) {
               throw new Error("Pack build predates the trusted minimum");
+            }
+            if (manifest.schemaVersion === 3 && manifest.sequence !== undefined && rollbackStore.acceptSequence) {
+              if (!await rollbackStore.acceptSequence(manifest.packId, manifest.sequence)) {
+                throw new Error("Pack build predates the trusted minimum");
+              }
             }
           }
         }
@@ -430,7 +515,8 @@ export function createPackReader(
     },
     /** Checks an arbitrary manifest object against this reader's verifier and rollback floor. */
     async verifySignature(manifest) {
-      return isManifest(manifest) && !await tooOld(manifest) && checkSignature(manifest);
+      return isManifest(manifest) && !await tooOld(normalizeManifest(manifest))
+        && checkSignature(normalizeManifest(manifest));
     },
     verifyFiles,
     loadZones: () => loadZones("zones.json"),
@@ -443,7 +529,7 @@ export function createPackReader(
     /** Optional place-name labels (schema 2 only). A file that is declared but missing returns undefined. */
     async loadAreaNames() {
       const { schemaVersion, areaNames } = await readManifest();
-      if (schemaVersion !== 2 || areaNames === undefined) return undefined;
+      if (schemaVersion < 2 || areaNames === undefined) return undefined;
       try {
         return (await loadFile(areaNames, parseAreaNames)).value;
       } catch (error) {
@@ -458,6 +544,12 @@ export function createPackReader(
      * flood-zones.json, the graph, and optional waterways. `zones` is undefined
      * when the pack has no flood zones at all.
      */
+    async readFreshness(): Promise<PackFreshness> {
+      const manifest = await readManifest();
+      if (manifest.schemaVersion !== 3 || !manifest.expires) return "fresh";
+      const now = Date.parse(options.now ?? new Date().toISOString());
+      return Date.parse(manifest.expires) < now ? "stale" : "fresh";
+    },
     async loadFloodPack() {
       const { bounds, files } = await readManifest();
       const listed = (path: string) => files.some((file) => file.path === path);

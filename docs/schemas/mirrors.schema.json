@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://evacup.app/schemas/mirrors.schema.json",
+  "title": "evacup-mirrors",
+  "type": "object",
+  "required": ["_type", "specVersion", "version", "publishedAt", "expires", "mirrors", "signatures"]
+}
