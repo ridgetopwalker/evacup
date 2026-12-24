@@ -14,7 +14,7 @@ final class SignedManifestRegressionTests: XCTestCase {
         )
 
         let manifest = try await reader.readManifest()
-        XCTAssertEqual(manifest.signature.keyId, "evacup-pack-b77d1125a099")
+        XCTAssertEqual(manifest.signature?.keyId, "evacup-pack-b77d1125a099")
         XCTAssertTrue(manifest.sources.contains { $0.licenseUrl == "https://geo.wa.gov/" })
     }
 }

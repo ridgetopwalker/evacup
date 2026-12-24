@@ -418,6 +418,18 @@ data class PackSignature(
     val value: String,
 )
 
+data class PackMultiSignature(
+    val alg: String,
+    val keyId: String,
+    val value: String,
+)
+
+data class PackBuildProvenance(
+    val builderVersion: String,
+    val reproducible: Boolean,
+    val transparencyLogIndex: Long? = null,
+)
+
 data class PackAttributionEntry(
     val id: String,
     val files: List<String>,
@@ -447,6 +459,14 @@ data class PackManifest(
     val distribution: String? = null,
     val license: String? = null,
     val attribution: List<PackAttributionEntry>? = null,
+    val publisherId: String? = null,
+    val sequence: Long? = null,
+    val publishedAt: String? = null,
+    val expires: String? = null,
+    val buildProvenance: PackBuildProvenance? = null,
+    val signatures: List<PackMultiSignature>? = null,
+    val type: String? = null,
+    val specVersion: Int? = null,
 )
 
 data class PackFileError(

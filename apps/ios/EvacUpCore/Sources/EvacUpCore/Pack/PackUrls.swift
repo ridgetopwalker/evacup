@@ -28,6 +28,11 @@ public enum PackUrls {
         packBaseURL.appendingPathComponent("manifest.json")
     }
 
+    /// Preliminary downloads must never rewrite the staged manifest.
+    public static func isPreliminaryPackFile(_ path: String) -> Bool {
+        !path.isEmpty && path.lowercased() != "manifest.json"
+    }
+
     public static func fileURL(packBaseURL: URL, relativePath: String) throws -> URL {
         let segments = relativePath.components(separatedBy: "/")
         guard !relativePath.contains("://"), !relativePath.contains("\\"),

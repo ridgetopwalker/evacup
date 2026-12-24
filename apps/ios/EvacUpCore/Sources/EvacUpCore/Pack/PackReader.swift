@@ -1,20 +1,18 @@
 // Copyright 2026 RidgetopWalker LLC. Licensed under the Apache License, Version 2.0.
 //
 // Offline area pack reader with cryptographic trust verification:
-//   bundled Ed25519 public key -> manifest.json signature -> per-file SHA-256 + byte size -> validated JSON.
+//   legacy v1/v2: bundled Ed25519 public key -> manifest.json signature
+//   schemaVersion 3: publisher hybrid verifier (Ed25519 + ML-DSA-65) -> per-file SHA-256 + byte size -> validated JSON.
 //
-// Also enforces rollback floor protection (minimumBuiltAt + persisted PackRollbackStore)
+// Also enforces rollback floor protection (minimumBuiltAt + sequence + persisted PackRollbackStore)
 // so a compromised mirror or stale cache can never downgrade a device to an older,
-// superseded evacuation pack.
+// superseded evacuation pack, including a v3-to-legacy replacement after a sequence floor exists.
 //
-// Uses Apple's CryptoKit on iOS/macOS and swift-crypto on Linux via conditional import.
+// Crypto comes from swift-crypto 4.2.0 on every platform so ML-DSA-65 and the
+// rest of the pack crypto path share one implementation.
 
 import Foundation
-#if canImport(CryptoKit)
-import CryptoKit
-#else
 import Crypto
-#endif
 
 public struct PackFileEntry: Equatable, Sendable, Codable {
     public let path: String
@@ -100,6 +98,30 @@ public struct PackSignature: Equatable, Sendable, Codable {
     }
 }
 
+public struct PackMultiSignature: Equatable, Sendable, Codable {
+    public let alg: String
+    public let keyId: String
+    public let value: String
+
+    public init(alg: String, keyId: String, value: String) {
+        self.alg = alg
+        self.keyId = keyId
+        self.value = value
+    }
+}
+
+public struct PackBuildProvenance: Equatable, Sendable, Codable {
+    public let builderVersion: String
+    public let reproducible: Bool
+    public let transparencyLogIndex: Int?
+
+    public init(builderVersion: String, reproducible: Bool, transparencyLogIndex: Int? = nil) {
+        self.builderVersion = builderVersion
+        self.reproducible = reproducible
+        self.transparencyLogIndex = transparencyLogIndex
+    }
+}
+
 public struct PackManifest: Equatable, Sendable, Codable {
     public let schemaVersion: Int
     public let packId: String
@@ -114,7 +136,58 @@ public struct PackManifest: Equatable, Sendable, Codable {
     public let distribution: String?
     public let license: String?
     public let attribution: [PackAttributionEntry]?
-    public let signature: PackSignature
+    public let signature: PackSignature?
+    public let publisherId: String?
+    public let sequence: Int64?
+    public let publishedAt: String?
+    public let expires: String?
+    public let buildProvenance: PackBuildProvenance?
+    public let signatures: [PackMultiSignature]?
+    public let type: String?
+    public let specVersion: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, packId, region, builtAt, sources, files
+        case safetyInventory, areaNames, packVersion, bounds, distribution, license, attribution
+        case signature, publisherId, sequence, publishedAt, expires, buildProvenance, signatures
+        case type = "_type"
+        case specVersion
+    }
+
+    public init(
+        schemaVersion: Int, packId: String, region: String, builtAt: String,
+        sources: [PackDatasetSource], files: [PackFileEntry],
+        safetyInventory: String? = nil, areaNames: String? = nil, packVersion: String? = nil,
+        bounds: BBox? = nil, distribution: String? = nil, license: String? = nil,
+        attribution: [PackAttributionEntry]? = nil, signature: PackSignature? = nil,
+        publisherId: String? = nil, sequence: Int64? = nil, publishedAt: String? = nil,
+        expires: String? = nil, buildProvenance: PackBuildProvenance? = nil,
+        signatures: [PackMultiSignature]? = nil,
+        type: String? = nil, specVersion: Int? = nil
+    ) {
+        self.schemaVersion = schemaVersion
+        self.packId = packId
+        self.region = region
+        self.builtAt = builtAt
+        self.sources = sources
+        self.files = files
+        self.safetyInventory = safetyInventory
+        self.areaNames = areaNames
+        self.packVersion = packVersion
+        self.bounds = bounds
+        self.distribution = distribution
+        self.license = license
+        self.attribution = attribution
+        self.signature = signature
+        self.publisherId = publisherId
+        self.sequence = sequence
+        self.publishedAt = publishedAt
+        self.expires = expires
+        self.buildProvenance = buildProvenance
+        self.signatures = signatures
+        self.type = type
+        self.specVersion = specVersion
+    }
 }
 
 public struct TrustedPackKeyRecord: Equatable, Sendable, Codable {
@@ -170,15 +243,21 @@ public protocol PackSource: Sendable {
     func getBytes(path: String) async throws -> Data
 }
 
-/// Persists the highest verified `builtAt` timestamp seen for each `packId` to block rollback attacks.
+/// Persists the highest verified `builtAt` timestamp and schemaVersion 3 sequence
+/// seen for each `packId` to block rollback attacks.
 public protocol PackRollbackStore: Sendable {
     func getMinimumBuiltAt(packId: String) async -> String?
     func acceptBuiltAt(packId: String, builtAt: String) async -> Bool
+    func getMinimumSequence(packId: String) async -> Int64?
+    func acceptSequence(packId: String, sequence: Int64) async -> Bool
+    /// Compare and advance builtAt and sequence together. Failure leaves both floors unchanged.
+    func acceptFloors(packId: String, builtAt: String, sequence: Int64?) async -> Bool
 }
 
 /// Simple actor-backed in-memory rollback store (used in tests or ephemeral runs).
 public actor InMemoryRollbackStore: PackRollbackStore {
     private var floors: [String: String] = [:]
+    private var sequences: [String: Int64] = [:]
 
     public init(initialFloors: [String: String] = [:]) {
         self.floors = initialFloors
@@ -196,6 +275,31 @@ public actor InMemoryRollbackStore: PackRollbackStore {
             return false
         }
         floors[packId] = builtAt
+        return true
+    }
+
+    public func getMinimumSequence(packId: String) -> Int64? {
+        sequences[packId]
+    }
+
+    public func acceptSequence(packId: String, sequence: Int64) -> Bool {
+        if let existing = sequences[packId], sequence < existing { return false }
+        sequences[packId] = sequence
+        return true
+    }
+
+    public func acceptFloors(packId: String, builtAt: String, sequence: Int64?) -> Bool {
+        guard let candidate = Validation.parseTimestamp(builtAt) else { return false }
+        if let existingStr = floors[packId],
+           let existing = Validation.parseTimestamp(existingStr),
+           candidate < existing {
+            return false
+        }
+        if let existingSeq = sequences[packId], sequence == nil || sequence! < existingSeq {
+            return false
+        }
+        floors[packId] = builtAt
+        if let sequence { sequences[packId] = sequence }
         return true
     }
 }
@@ -289,12 +393,21 @@ public enum PackCrypto {
     /// exact key sequence explicitly. Reordering, adding, or dropping any field would
     /// break signature verification against packs signed by packages/pack-builder.
     public static func signaturePayload(for manifest: PackManifest) -> Data {
-        let v2 = (manifest.schemaVersion == 2)
+        let v2 = (manifest.schemaVersion >= 2)
+        let v3 = (manifest.schemaVersion == 3)
         var parts: [String] = []
         parts.append("\"schemaVersion\":\(manifest.schemaVersion)")
         parts.append("\"packId\":\(jsonString(manifest.packId))")
         parts.append("\"region\":\(jsonString(manifest.region))")
         parts.append("\"builtAt\":\(jsonString(manifest.builtAt))")
+        if v3 {
+            parts.insert("\"specVersion\":\(manifest.specVersion ?? 1)", at: 0)
+            parts.insert("\"_type\":\(jsonString(manifest.type ?? "evacup-pack-manifest"))", at: 0)
+            if let publisherId = manifest.publisherId { parts.append("\"publisherId\":\(jsonString(publisherId))") }
+            if let sequence = manifest.sequence { parts.append("\"sequence\":\(sequence)") }
+            if let publishedAt = manifest.publishedAt { parts.append("\"publishedAt\":\(jsonString(publishedAt))") }
+            if let expires = manifest.expires { parts.append("\"expires\":\(jsonString(expires))") }
+        }
 
         let sourcesJson = manifest.sources.map { entry -> String in
             var fields: [String] = [
@@ -384,7 +497,25 @@ public enum PackCrypto {
             }
         }
 
-        parts.append("\"signature\":{\"algorithm\":\(jsonString(manifest.signature.algorithm)),\"keyId\":\(jsonString(manifest.signature.keyId))}")
+        if v3 {
+            if let provenance = manifest.buildProvenance {
+                var provenanceFields = [
+                    "\"builderVersion\":\(jsonString(provenance.builderVersion))",
+                    "\"reproducible\":\(provenance.reproducible ? "true" : "false")"
+                ]
+                if let index = provenance.transparencyLogIndex {
+                    provenanceFields.append("\"transparencyLogIndex\":\(index)")
+                }
+                parts.append("\"buildProvenance\":{\(provenanceFields.joined(separator: ","))}")
+            }
+            let signaturePairs = (manifest.signatures ?? []).map {
+                "{\"alg\":\(jsonString($0.alg)),\"keyId\":\(jsonString($0.keyId))}"
+            }.joined(separator: ",")
+            parts.append("\"signatures\":[\(signaturePairs)]")
+        } else {
+            let signature = manifest.signature ?? PackSignature(algorithm: "Ed25519", keyId: "", value: "")
+            parts.append("\"signature\":{\"algorithm\":\(jsonString(signature.algorithm)),\"keyId\":\(jsonString(signature.keyId))}")
+        }
         return Data("{\(parts.joined(separator: ","))}".utf8)
     }
 
@@ -433,20 +564,40 @@ public enum PackCrypto {
 
 public struct PackReaderOptions: Sendable {
     public let minimumBuiltAt: String?
+    public let minimumSequence: Int64?
+    public let now: String?
     public let verifier: Ed25519PackVerifier?
+    public let hybridVerifier: HybridPackVerifier?
     public let allowUnsigned: Bool
     public let rollbackStore: PackRollbackStore?
+    /// Staging verification reads floors without writing them. Floors advance only
+    /// after signature, hash, expiry, publisher authorization, revocation,
+    /// geographic scope, and trust-cache checks all pass.
+    public let commitRollbackFloors: Bool
+    /// Extra floor keys besides the signed packId, typically the catalog areaId
+    /// and a legacy lineage slug.
+    public let rollbackIds: [String]
 
     public init(
         minimumBuiltAt: String? = nil,
+        minimumSequence: Int64? = nil,
+        now: String? = nil,
         verifier: Ed25519PackVerifier? = nil,
+        hybridVerifier: HybridPackVerifier? = nil,
         allowUnsigned: Bool = false,
-        rollbackStore: PackRollbackStore? = nil
+        rollbackStore: PackRollbackStore? = nil,
+        commitRollbackFloors: Bool = true,
+        rollbackIds: [String] = []
     ) {
         self.minimumBuiltAt = minimumBuiltAt
+        self.minimumSequence = minimumSequence
+        self.now = now
         self.verifier = verifier
+        self.hybridVerifier = hybridVerifier
         self.allowUnsigned = allowUnsigned
         self.rollbackStore = rollbackStore
+        self.commitRollbackFloors = commitRollbackFloors
+        self.rollbackIds = rollbackIds
     }
 }
 
@@ -474,15 +625,33 @@ public actor PackReader {
     }
 
     private static func isValidManifest(_ manifest: PackManifest) -> Bool {
-        guard manifest.schemaVersion == 1 || manifest.schemaVersion == 2,
+        guard manifest.schemaVersion == 1 || manifest.schemaVersion == 2 || manifest.schemaVersion == 3,
               Validation.isNonEmpty(manifest.packId),
               Validation.isNonEmpty(manifest.region),
               Validation.isTimestamp(manifest.builtAt),
-              manifest.signature.algorithm == "Ed25519",
-              Validation.isNonEmpty(manifest.signature.keyId),
               !manifest.sources.isEmpty,
               !manifest.files.isEmpty else {
             return false
+        }
+        if manifest.schemaVersion == 3 {
+            guard manifest.type == "evacup-pack-manifest", manifest.specVersion == 1,
+                  Validation.isNonEmpty(manifest.publisherId ?? ""),
+                  let sequence = manifest.sequence, sequence >= 1, sequence <= 9_007_199_254_740_991,
+                  Validation.isTimestamp(manifest.publishedAt ?? ""),
+                  Validation.isTimestamp(manifest.expires ?? ""),
+                  let provenance = manifest.buildProvenance,
+                  Validation.isNonEmpty(provenance.builderVersion),
+                  let signatures = manifest.signatures, !signatures.isEmpty,
+                  Set(signatures.map { $0.alg + "\u{0}" + $0.keyId }).count == signatures.count,
+                  signatures.allSatisfy({ ($0.alg == "Ed25519" || $0.alg == "ML-DSA-65") && Validation.isNonEmpty($0.keyId) }) else {
+                return false
+            }
+        } else {
+            guard let signature = manifest.signature,
+                  signature.algorithm == "Ed25519",
+                  Validation.isNonEmpty(signature.keyId) else {
+                return false
+            }
         }
         let sourceIds = Set(manifest.sources.map(\.id))
         guard sourceIds.count == manifest.sources.count else { return false }
@@ -505,11 +674,27 @@ public actor PackReader {
            builtDate < minDate {
             return true
         }
-        if let store = options.rollbackStore,
-           let persistedStr = await store.getMinimumBuiltAt(packId: manifest.packId),
-           let persistedDate = Validation.parseTimestamp(persistedStr),
-           builtDate < persistedDate {
-            return true
+        let floorIds = Array(Set([manifest.packId] + options.rollbackIds))
+        if let store = options.rollbackStore {
+            for id in floorIds {
+                if let persistedStr = await store.getMinimumBuiltAt(packId: id),
+                   let persistedDate = Validation.parseTimestamp(persistedStr),
+                   builtDate < persistedDate {
+                    return true
+                }
+            }
+        }
+        // A configured or stored v3 sequence floor rejects v1/v2 replacements
+        // regardless of build time. Ignore any unsigned sequence on legacy manifests.
+        let sequence = manifest.schemaVersion == 3 ? manifest.sequence : nil
+        if let minimum = options.minimumSequence, sequence == nil || sequence! < minimum { return true }
+        if let store = options.rollbackStore {
+            for id in floorIds {
+                if let persisted = await store.getMinimumSequence(packId: id),
+                   sequence == nil || sequence! < persisted {
+                    return true
+                }
+            }
         }
         return false
     }
@@ -545,30 +730,63 @@ public actor PackReader {
         if await isTooOld(manifest) {
             throw PackError.rollbackRejected(packId: manifest.packId, builtAt: manifest.builtAt)
         }
-        if let verifier = options.verifier {
-            if manifest.signature.value.isEmpty {
+        if options.verifier != nil || options.hybridVerifier != nil {
+            let unsigned = manifest.schemaVersion == 3
+                ? (manifest.signatures ?? []).allSatisfy { $0.value.isEmpty }
+                : (manifest.signature?.value.isEmpty ?? true)
+            if unsigned {
                 if !options.allowUnsigned { throw PackError.unsignedManifest }
             } else {
                 let payload = PackCrypto.signaturePayload(for: manifest)
-                guard verifier.verify(payload: payload, signature: manifest.signature) else {
-                    throw PackError.invalidSignature
+                let ok: Bool
+                if manifest.schemaVersion == 3 {
+                    // An Ed25519-only verifier cannot tell whether the key also requires ML-DSA-65.
+                    ok = options.hybridVerifier?.verify(payload: payload, manifest: manifest) == true
+                } else if let verifier = options.verifier, let signature = manifest.signature {
+                    ok = verifier.verify(payload: payload, signature: signature)
+                } else {
+                    ok = false
                 }
+                guard ok else { throw PackError.invalidSignature }
                 if let store = options.rollbackStore {
                     // Persist the rollback floor ONLY after signature AND every file hash pass,
                     // so a partial/corrupted download cannot lock out the last known good pack.
+                    // Staging sets commitRollbackFloors=false until authorization also succeeds.
                     let verified = await verifyFiles(manifest)
                     if let firstErr = verified.errors.first {
                         throw PackError.fileVerificationFailed(path: firstErr.path, reason: firstErr.reason)
                     }
-                    let accepted = await store.acceptBuiltAt(packId: manifest.packId, builtAt: manifest.builtAt)
-                    if !accepted {
-                        throw PackError.rollbackRejected(packId: manifest.packId, builtAt: manifest.builtAt)
+                    if options.commitRollbackFloors {
+                        let sequence = manifest.schemaVersion == 3 ? manifest.sequence : nil
+                        let floorIds = PackRollbackFloors.ids(
+                            packId: manifest.packId,
+                            areaId: manifest.packId,
+                            lineage: nil
+                        ) + options.rollbackIds
+                        let accepted = await PackRollbackFloors.acceptAll(
+                            store: store,
+                            ids: Array(Set(floorIds)),
+                            builtAt: manifest.builtAt,
+                            sequence: sequence
+                        )
+                        if !accepted {
+                            throw PackError.rollbackRejected(packId: manifest.packId, builtAt: manifest.builtAt)
+                        }
                     }
                 }
             }
         }
         cachedManifest = manifest
         return manifest
+    }
+
+    /// Expired schemaVersion 3 packs stay usable offline and report `stale`.
+    public func readFreshness() async throws -> String {
+        let manifest = try await readManifest()
+        guard manifest.schemaVersion == 3, let expires = manifest.expires,
+              let expiry = Validation.parseTimestamp(expires) else { return "fresh" }
+        let now = Validation.parseTimestamp(options.now ?? ISO8601DateFormatter().string(from: Date())) ?? Date()
+        return expiry < now ? "stale" : "fresh"
     }
 
     private func loadVerifiedFile<T: Decodable>(_ path: String, as type: T.Type) async throws -> (T, Set<String>) {
@@ -587,13 +805,24 @@ public actor PackReader {
     }
 
     public func loadZones() async throws -> ZoneSet {
-        let (zones, sourceIds) = try await loadVerifiedFile("zones.json", as: ZoneSet.self)
+        try await loadZones(path: "zones.json")
+    }
+
+    public func loadZones(path: String) async throws -> ZoneSet {
+        let (zones, sourceIds) = try await loadVerifiedFile(path, as: ZoneSet.self)
         for zone in zones.zones {
             if !sourceIds.contains(zone.sourceId) {
                 throw PackError.unknownSourceId(zone.sourceId)
             }
         }
         return zones
+    }
+
+    /// Optional flood-zones.json. Absent files return nil.
+    public func loadFloodZones() async throws -> ZoneSet? {
+        let manifest = try await readManifest()
+        guard manifest.files.contains(where: { $0.path == "flood-zones.json" }) else { return nil }
+        return try await loadZones(path: "flood-zones.json")
     }
 
     public func loadSafePoints() async throws -> [SafePoint] {
