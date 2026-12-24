@@ -1,10 +1,10 @@
+import * as fs from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { packSignaturePayload, parseAreasIndex } from "@evacup/core";
 import type { PackManifest } from "@evacup/core";
 import {
@@ -13,6 +13,10 @@ import {
 import type { CatalogArea, CatalogSnapshot, MirrorsReport, OverlayDocument, RevokedKeys, RootMetadata, TrustDirectory } from "@evacup/trust";
 import { monitorMirrors, syncMirror } from "../src/index.js";
 import { exportSnapshot } from "../src/publication.js";
+import { historyPath } from "../src/publication-history.js";
+import { parseOptions } from "../src/cli-options.js";
+
+vi.mock("node:fs/promises", async (original) => ({ ...await original<typeof fs>() }));
 
 const NOW = "2027-03-01T00:00:00Z";
 
@@ -269,6 +273,27 @@ async function addOverlay(upstream: Upstream, overlayId: string, path: string, s
 }
 
 describe("public mirror publication", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  // Stop the actual publisher at the live rename and prevent its rollback
+  // renames, leaving exactly the on-disk transaction that recovery will see.
+  async function interruptPublication(upstream: Upstream, outDir: string): Promise<string> {
+    const original = fs.rename;
+    let staged = "";
+    const fault = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (to === outDir && String(from).endsWith(".current")) staged = String(from).slice(0, -8);
+      if (staged) throw new Error("interrupted publication");
+      await original(from, to);
+    });
+    try {
+      await expect(syncMirror(syncOptions(upstream, outDir))).rejects.toThrow("interrupted publication");
+    } finally {
+      fault.mockRestore();
+    }
+    expect(await readlink(staged + ".current")).toBe(basename(staged));
+    return staged;
+  }
+
   it("retains v3 and overlay sequences across omissions and refuses lower reintroductions", async () => {
     const upstream = await buildUpstream();
     const outDir = await newOutput();
@@ -397,7 +422,6 @@ describe("public mirror publication", () => {
       expect(await readlink(outDir)).toBe(live);
     }
   });
-});
 
   it("never restores a stale migration backup after the live symlink is lost", async () => {
     const upstream = await buildUpstream();
@@ -434,7 +458,7 @@ describe("public mirror publication", () => {
     expect((await state(outDir)).catalogVersion).toBe(6);
   });
 
-  it("restores the migration backup only while the migration publish is uncommitted", async () => {
+  it("refuses an unrelated staged link beside a backup and a committed snapshot", async () => {
     const upstream = await buildUpstream();
     const outDir = await newOutput();
     await syncMirror(syncOptions(upstream, outDir));
@@ -443,6 +467,28 @@ describe("public mirror publication", () => {
     const staged = outDir + ".snapshot-abc123";
     await mkdir(staged);
     await symlink("public.snapshot-abc123", staged + ".current", "dir");
+    await setCatalog(upstream, { version: 5 });
+    const before = await readdir(dirname(outDir));
+    await expect(syncMirror(syncOptions(upstream, outDir))).rejects.toThrow(/rollback floors/);
+    expect(await readdir(dirname(outDir))).toEqual(before);
+    await expect(lstat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("restores the migration backup only while the migration publish is uncommitted", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const original = await newOutput();
+    await syncMirror(syncOptions(upstream, original));
+    await cp(original, outDir, { recursive: true, dereference: true });
+    const predecessor = await lstat(outDir);
+    await setCatalog(upstream, { version: 5 });
+    const staged = await interruptPublication(upstream, outDir);
+    expect((await state(staged)).catalogVersion).toBe(5);
+    expect((await lstat(outDir + ".previous")).ino).toBe(predecessor.ino);
+    await setCatalog(upstream, { version: 3 });
+    await expect(syncMirror(syncOptions(upstream, outDir))).rejects.toThrow(/older/);
+    expect((await lstat(outDir)).ino).toBe(predecessor.ino);
+    expect((await state(outDir)).catalogVersion).toBe(4);
     await setCatalog(upstream, { version: 5 });
     await syncMirror(syncOptions(upstream, outDir));
     expect((await state(outDir)).catalogVersion).toBe(5);
@@ -467,6 +513,268 @@ describe("public mirror publication", () => {
     await expect(syncMirror(options)).rejects.toThrow(/rollback floors/);
   });
 
+  it.each([false, true])("does not promote stale staged v5 over surviving v6 (stale backup = %s)", async (backup) => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const options = syncOptions(upstream, outDir);
+    await syncMirror(options);
+    const saved = outDir + ".saved";
+    if (backup) await cp(outDir, saved, { recursive: true, dereference: true });
+    await setCatalog(upstream, { version: 5 });
+    const staged = await interruptPublication(upstream, outDir);
+    expect((await state(staged)).catalogVersion).toBe(5);
+    const remove = fs.rm;
+    const fault = vi.spyOn(fs, "rm").mockImplementation(async (path, flags) => {
+      if (path === staged || path === staged + ".current") throw new Error("cleanup failed");
+      await remove(path, flags);
+    });
+    await setCatalog(upstream, { version: 6 });
+    await syncMirror(options);
+    fault.mockRestore();
+    const newest = await fs.realpath(outDir);
+    if (backup) await rename(saved, outDir + ".previous");
+    await rm(outDir);
+    await setCatalog(upstream, { version: 5 });
+    const before = await readdir(dirname(outDir));
+    await expect(syncMirror(options)).rejects.toThrow(/rollback floors/);
+    await expect(lstat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readdir(dirname(outDir))).toEqual(before);
+    expect((await state(newest)).catalogVersion).toBe(6);
+    expect(await readlink(staged + ".current")).toBe(basename(staged));
+    if (backup) expect((await state(outDir + ".previous")).catalogVersion).toBe(4);
+    await symlink(basename(newest), outDir);
+    await expect(syncMirror(options)).rejects.toThrow(/older/);
+  });
+
+  it.each(["current", "legacy"])("refuses an older PID backup beside a newer %s snapshot", async (layout) => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const options = syncOptions(upstream, outDir);
+    await syncMirror(options);
+    await cp(outDir, outDir + ".saved", { recursive: true, dereference: true });
+    await setCatalog(upstream, { version: 6 });
+    await syncMirror(options);
+    const newest = await fs.realpath(outDir);
+    await rename(outDir + ".saved", outDir + ".previous-123");
+    await rm(outDir);
+    if (layout === "legacy") {
+      await rm(historyPath(outDir));
+      await writeFile(outDir + ".lock", "");
+    }
+    await setCatalog(upstream, { version: 5 });
+    await expect(syncMirror(options)).rejects.toThrow(/rollback floors/);
+    await expect(lstat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await state(newest)).catalogVersion).toBe(6);
+    expect((await state(outDir + ".previous-123")).catalogVersion).toBe(4);
+  });
+
+  it.each(["unrelated backup", "extra link", "changed state", "substituted link"])(
+    "leaves an interrupted migration untouched with %s", async (problem) => {
+      const upstream = await buildUpstream();
+      const outDir = await newOutput();
+      const source = await newOutput();
+      await syncMirror(syncOptions(upstream, source));
+      await cp(source, outDir, { recursive: true, dereference: true });
+      await setCatalog(upstream, { version: 6 });
+      const staged = await interruptPublication(upstream, outDir);
+      const backup = outDir + ".previous";
+      if (problem === "unrelated backup") {
+        await rename(backup, outDir + ".saved");
+        await cp(source, backup, { recursive: true, dereference: true });
+      } else if (problem === "extra link") {
+        await symlink("public.snapshot-alt123", outDir + ".snapshot-alt123.current");
+      } else if (problem === "changed state") {
+        await writeFile(stateFile(staged), await readFile(stateFile(backup)));
+      } else {
+        await rename(staged + ".current", outDir + ".saved");
+        await symlink(basename(staged), staged + ".current");
+      }
+      const before = await readdir(dirname(outDir));
+      await expect(syncMirror(syncOptions(upstream, outDir))).rejects.toThrow(/rollback floors/);
+      expect(await readdir(dirname(outDir))).toEqual(before);
+      await expect(lstat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+
+  it("completes a recorded first publish only with its original staged link and valid floors", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    await setCatalog(upstream, { version: 6 });
+    const staged = await interruptPublication(upstream, outDir);
+    await setCatalog(upstream, { version: 5 });
+    await rename(stateFile(staged), outDir + ".saved");
+    await expect(syncMirror(syncOptions(upstream, outDir))).rejects.toThrow(/rollback floors/);
+    await expect(lstat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+    await rename(outDir + ".saved", stateFile(staged));
+    const index = join(staged, "packs/index.json");
+    await rename(index, outDir + ".saved");
+    await expect(syncMirror(syncOptions(upstream, outDir))).rejects.toThrow(/rollback floors/);
+    await expect(lstat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+    await rename(outDir + ".saved", index);
+    await expect(syncMirror(syncOptions(upstream, outDir))).rejects.toThrow(/older/);
+    expect(await readlink(outDir)).toBe(basename(staged));
+    expect((await state(outDir)).catalogVersion).toBe(6);
+  });
+
+  it.each(["./", "absolute"])("retains the live snapshot through a %s symlink", async (form) => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const options = syncOptions(upstream, outDir);
+    await setCatalog(upstream, { version: 6 });
+    await syncMirror(options);
+    const live = await fs.realpath(outDir);
+    await rm(outDir);
+    await symlink(form === "./" ? "./" + basename(live) : live, outDir);
+    await mkdir(outDir + ".snapshot-old123");
+    await setCatalog(upstream, { version: 5 });
+    await expect(syncMirror(options)).rejects.toThrow(/older/);
+    expect(await fs.realpath(outDir)).toBe(live);
+    expect((await state(live)).catalogVersion).toBe(6);
+    await expect(lstat(outDir + ".snapshot-old123")).rejects.toMatchObject({ code: "ENOENT" });
+    await exportSnapshot(outDir, outDir + ".upload");
+    expect((await state(live)).catalogVersion).toBe(6);
+  });
+
+  it("rejects a chained live symlink without removing any siblings", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    await syncMirror(syncOptions(upstream, outDir));
+    await rename(outDir, outDir + ".alias");
+    await symlink("public.alias", outDir);
+    await mkdir(outDir + ".snapshot-old123");
+    const before = await readdir(dirname(outDir));
+    await expect(syncMirror(syncOptions(upstream, outDir))).rejects.toThrow(/rollback floors/);
+    expect(await readdir(dirname(outDir))).toEqual(before);
+    expect((await state(outDir)).catalogVersion).toBe(4);
+  });
+
+  it.each(["empty directory", "missing live and snapshots", "only lock", "only history", "missing state"])(
+    "refuses signed v5 after v6 with %s", async (loss) => {
+      const upstream = await buildUpstream();
+      const outDir = await newOutput();
+      const options = syncOptions(upstream, outDir);
+      await setCatalog(upstream, { version: 6 });
+      await syncMirror(options);
+      const snapshot = await fs.realpath(outDir);
+      if (loss === "missing state") {
+        await rm(stateFile(outDir));
+      } else {
+        await rm(outDir);
+        if (loss === "empty directory") await mkdir(outDir);
+        else await rm(snapshot, { recursive: true });
+        if (loss === "only lock") await rm(historyPath(outDir));
+        if (loss === "only history") await rm(outDir + ".lock");
+      }
+      await setCatalog(upstream, { version: 5 });
+      await expect(syncMirror(options)).rejects.toThrow(/rollback floors/);
+      if (loss === "empty directory") {
+        expect(await readdir(outDir)).toEqual([]);
+        expect((await state(snapshot)).catalogVersion).toBe(6);
+      } else if (loss === "missing state") {
+        expect(JSON.parse(await readFile(join(snapshot, "catalog.json"), "utf8")).version).toBe(6);
+      } else await expect(lstat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+
+  it("does not treat a managed lock and stale PID backup as a legacy installation after journal loss", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const options = syncOptions(upstream, outDir);
+    await syncMirror(options);
+    await cp(outDir, outDir + ".saved", { recursive: true, dereference: true });
+    await setCatalog(upstream, { version: 6 });
+    await syncMirror(options);
+    await rm(await fs.realpath(outDir), { recursive: true });
+    await rm(outDir);
+    await rm(historyPath(outDir));
+    await rename(outDir + ".saved", outDir + ".previous-123");
+    await setCatalog(upstream, { version: 5 });
+    await expect(syncMirror(options)).rejects.toThrow(/rollback floors/);
+    await expect(lstat(outDir)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await state(outDir + ".previous-123")).catalogVersion).toBe(4);
+  });
+
+  it("retains the committed floor when an older snapshot is installed as the live directory", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const options = syncOptions(upstream, outDir);
+    await syncMirror(options);
+    await cp(outDir, outDir + ".saved", { recursive: true, dereference: true });
+    await setCatalog(upstream, { version: 6 });
+    await syncMirror(options);
+    const newest = await fs.realpath(outDir);
+    await rm(outDir);
+    await rename(outDir + ".saved", outDir);
+    await setCatalog(upstream, { version: 5 });
+    await expect(syncMirror(options)).rejects.toThrow(/newer local snapshot/);
+    expect((await state(newest)).catalogVersion).toBe(6);
+    await rm(newest, { recursive: true });
+    await expect(syncMirror(options)).rejects.toThrow(/newer local snapshot/);
+    expect((await state(outDir)).catalogVersion).toBe(4);
+  });
+
+  it("checks competing pack and overlay floors before deleting any siblings", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    await setCatalog(upstream, { areas: [await v3Area(upstream)] });
+    await syncMirror(syncOptions(upstream, outDir));
+    const other = outDir + ".snapshot-new123";
+    await mkdir(other);
+    await mkdir(outDir + ".previous");
+    const floors = await state(outDir);
+    for (const change of [{ packs: { p: { ...floors.packs.p, sequence: 10 } } }, { overlays: { "p/alert": 3 } }]) {
+      await writeFile(stateFile(other), JSON.stringify({ ...floors, ...change }));
+      await expect(syncMirror(syncOptions(upstream, outDir))).rejects.toThrow(/sequence/);
+      expect(await state(other)).toMatchObject(change);
+      expect((await lstat(outDir + ".previous")).isDirectory()).toBe(true);
+    }
+  });
+
+  it("keeps the committed snapshot on an EIO looking up the backup after commit", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const options = syncOptions(upstream, outDir);
+    await syncMirror(options);
+    await setCatalog(upstream, { version: 6 });
+    const previous = await readlink(outDir);
+    const original = fs.lstat;
+    let injected = false;
+    const fault = vi.spyOn(fs, "lstat").mockImplementation(async (path, ...args) => {
+      if (path === outDir + ".previous" && await readlink(outDir) !== previous) {
+        injected = true;
+        throw Object.assign(new Error("lookup failed"), { code: "EIO" });
+      }
+      return original(path, ...args);
+    });
+    await syncMirror(options);
+    fault.mockRestore();
+    expect(injected).toBe(true);
+    expect((await state(outDir)).catalogVersion).toBe(6);
+    await setCatalog(upstream, { version: 5 });
+    await expect(syncMirror(options)).rejects.toThrow(/older/);
+  });
+
+  it("preserves a new live snapshot even if finalizing its journal throws", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    const options = syncOptions(upstream, outDir);
+    await syncMirror(options);
+    await setCatalog(upstream, { version: 6 });
+    const original = fs.rename;
+    let installed = false;
+    const fault = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (installed && to === historyPath(outDir)) throw new Error("journal I/O failure");
+      await original(from, to);
+      if (to === outDir) installed = true;
+    });
+    await expect(syncMirror(options)).rejects.toThrow("journal I/O failure");
+    fault.mockRestore();
+    expect((await state(outDir)).catalogVersion).toBe(6);
+    await setCatalog(upstream, { version: 5 });
+    await expect(syncMirror(options)).rejects.toThrow(/older/);
+    expect((await state(outDir)).catalogVersion).toBe(6);
+  });
+
   it("exports the resolved snapshot without symlinks or local rollback state", async () => {
     const upstream = await buildUpstream();
     const outDir = await newOutput();
@@ -480,6 +788,108 @@ describe("public mirror publication", () => {
     expect(names).not.toContain("mirror-state.json");
     await expect(exportSnapshot(outDir, toDir)).rejects.toThrow(/already exists/);
   });
+  it("excludes state before writing and rejects nested links, including aliases of state", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    await syncMirror(syncOptions(upstream, outDir));
+    const parent = dirname(outDir);
+    const outside = join(parent, "private");
+    const destination = join(parent, "upload");
+    await mkdir(outside);
+    await writeFile(join(outside, "secret"), "private");
+    const alias = join(outDir, "packs", "alias");
+    for (const target of [outside, join(outside, "secret"), stateFile(outDir)]) {
+      await symlink(target, alias);
+      await expect(exportSnapshot(outDir, destination)).rejects.toThrow(/unsupported file/);
+      await expect(lstat(destination)).rejects.toMatchObject({ code: "ENOENT" });
+      expect((await readdir(parent)).some((item) => item.startsWith(".upload.export-"))).toBe(false);
+      await rm(alias);
+    }
+    await fs.link(stateFile(outDir), alias);
+    await expect(exportSnapshot(outDir, destination)).rejects.toThrow(/unsupported file/);
+    await rm(alias);
+    const writes = vi.spyOn(fs, "writeFile");
+    await exportSnapshot(outDir, destination);
+    expect(writes.mock.calls.map(([path]) => basename(String(path)))).not.toContain("mirror-state.json");
+    expect(await readdir(join(destination, "packs"))).toEqual(["index.json"]);
+    expect(await readFile(join(outside, "secret"), "utf8")).toBe("private");
+  });
+
+  it("rejects overlapping and reserved destinations before cleanup or export staging", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    await syncMirror(syncOptions(upstream, outDir));
+    const parent = dirname(outDir);
+    const snapshot = await fs.realpath(outDir);
+    const alias = join(parent, "alias");
+    await symlink(join(snapshot, "packs"), alias);
+    await symlink(parent, join(parent, "work"));
+    await mkdir(outDir + ".previous-123");
+    await mkdir(outDir + ".snapshot-old123");
+    const before = await readdir(parent);
+    const staging = vi.spyOn(fs, "mkdtemp");
+    for (const destination of [
+      outDir, parent, join(outDir, "upload"), snapshot, join(snapshot, "upload"), join(alias, "upload"),
+      join(parent, "work", "public", "upload"), join(parent, "work", "public.previous-981"),
+      outDir + ".previous", outDir + ".previous-123", outDir + ".previous.retired-test",
+      outDir + ".snapshot-abc123", outDir + ".snapshot-abc123.current", outDir + ".snapshot-extended",
+      outDir + ".lock", historyPath(outDir), outDir + ".export-abc123", join(parent, ".upload.export-abc123"),
+    ]) {
+      await expect(exportSnapshot(outDir, destination)).rejects.toThrow(/overlap|reserved/);
+      expect(await readdir(parent)).toEqual(before);
+    }
+    expect(staging).not.toHaveBeenCalled();
+  });
+
+  it("does not replace a dangling link or an empty destination created during copying", async () => {
+    const upstream = await buildUpstream();
+    const outDir = await newOutput();
+    await syncMirror(syncOptions(upstream, outDir));
+    const toDir = join(dirname(outDir), "upload");
+    await symlink("missing", toDir);
+    await expect(exportSnapshot(outDir, toDir)).rejects.toThrow(/already exists/);
+    expect(await readlink(toDir)).toBe("missing");
+    await rm(toDir);
+    const write = fs.writeFile;
+    let created: number | undefined;
+    vi.spyOn(fs, "writeFile").mockImplementation(async (file, data, options) => {
+      await write(file, data, options);
+      if (basename(String(file)) === "catalog.json") {
+        await mkdir(toDir);
+        created = (await lstat(toDir)).ino;
+      }
+    });
+    await expect(exportSnapshot(outDir, toDir)).rejects.toThrow(/already exists/);
+    expect(created).toBeDefined();
+    expect((await lstat(toDir)).ino).toBe(created);
+    expect(await readdir(toDir)).toEqual([]);
+    expect((await readdir(dirname(toDir))).some((name) => name.startsWith(".upload.export-"))).toBe(false);
+  });
+
+  it("rejects missing, flag-like and duplicate CLI values before recovery and preserves repeated signing keys", () => {
+    for (const args of [
+      ["--to", "--out", "public"], ["--out", "public", "--to"], ["--out", "", "--to", "upload"],
+      ["--out", "one", "--out", "two", "--to", "upload"], ["--out", "public", "--to", "one", "--to", "two"],
+    ]) expect(() => parseOptions("export", args)).toThrow(/Missing value|Duplicate option/);
+    expect(() => parseOptions("sync", ["--upstream", "a", "--upstream", "b"])).toThrow(/Duplicate option/);
+    expect(() => parseOptions("monitor", ["--key-file", "--key-id", "a"])).toThrow(/Missing value/);
+    const options = parseOptions("monitor", ["--key-id", "a,b", "--key-id", "c", "--key-file", "1,2,3"]);
+    expect(options.args("--key-id")).toEqual(["a", "b", "c"]);
+    expect(options.args("--key-file")).toEqual(["1", "2", "3"]);
+  });
+
+  it("documents a usable checkout command and removal of state from manual copies", async () => {
+    const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+    const command = "node " + join("packages/mirror", manifest.bin["evacup-mirror"]);
+    const spec = await readFile(new URL("../../../docs/TRUST-MIRROR-SPEC.md", import.meta.url), "utf8");
+    const guide = await readFile(new URL("../../../docs/project-hub/mirror.html", import.meta.url), "utf8");
+    for (const doc of [spec, guide]) {
+      expect(doc).toContain(command + " sync --upstream");
+      expect(doc).toContain(command + " export --out ./public --to ./upload");
+    }
+    expect(spec).toMatch(/cp -RL [^\n]+[Rr]emove `STAGING\/mirror-state\.json`/);
+  });
+});
 
 describe("monitor continuity and signing", () => {
   it("deduplicates threshold keys and verifies the finished report before replacing the file", async () => {

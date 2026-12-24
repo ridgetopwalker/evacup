@@ -18,22 +18,7 @@ import { monitorMirrors } from "./monitor.js";
 import { syncMirror } from "./sync.js";
 import { exportSnapshot } from "./publication.js";
 import { resolve } from "node:path";
-
-function arg(name: string): string | undefined {
-  const index = process.argv.indexOf(name);
-  return index >= 0 ? process.argv[index + 1] : undefined;
-}
-
-function args(name: string): string[] {
-  const values: string[] = [];
-  for (let index = 0; index < process.argv.length; index++) {
-    if (process.argv[index] !== name) continue;
-    const value = process.argv[index + 1];
-    if (!value || value.startsWith("--")) continue;
-    values.push(...value.split(",").map((item) => item.trim()).filter(Boolean));
-  }
-  return values;
-}
+import { parseOptions } from "./cli-options.js";
 
 async function loadMlDsa65SecretKey(keyFile: string): Promise<Uint8Array> {
   let bytes: Buffer | undefined;
@@ -50,7 +35,7 @@ async function loadMlDsa65SecretKey(keyFile: string): Promise<Uint8Array> {
   }
 }
 
-async function loadTimestampKeys(root: RootMetadata): Promise<SigningKeyMaterial[]> {
+async function loadTimestampKeys(root: RootMetadata, args: (name: string) => string[]): Promise<SigningKeyMaterial[]> {
   const keyFiles = args("--key-file");
   const keyIds = args("--key-id");
   const mlFiles = args("--ml-dsa-key-file");
@@ -96,6 +81,7 @@ async function loadTimestampKeys(root: RootMetadata): Promise<SigningKeyMaterial
 
 async function main(): Promise<void> {
   const command = process.argv[2];
+  const { arg, args } = parseOptions(command, process.argv.slice(3));
   if (command === "sync") {
     const upstream = arg("--upstream");
     const outDir = arg("--out");
@@ -129,7 +115,7 @@ async function main(): Promise<void> {
       root,
       rootPin,
       outFile,
-      signingKeys: await loadTimestampKeys(root),
+      signingKeys: await loadTimestampKeys(root, args),
     });
     process.stdout.write(JSON.stringify({ version: report.version, mirrors: report.mirrors.length }) + "\n");
     return;

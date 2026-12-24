@@ -8,9 +8,15 @@
   <h1>Set up a public mirror</h1>
   <p>Draft content only. This page is not deployed.</p>
   <p>Publish only packs approved for public distribution. Clients verify signatures independently of the host.</p>
-  <pre>evacup-mirror sync --upstream https://app.evacup.app/ --out ./public --root-pin &lt;fingerprint&gt;</pre>
-  <p>The command verifies the root chain, Trust Directory, revocations, and catalog, then writes files atomically. It never needs a signing key.</p>
-  <p>Use a dedicated output path with symlink support and the <code>flock</code> utility. Serve <code>./public</code> as the site root, following its symlink. For Amazon S3, Cloudflare R2, GitHub Pages, or any host without symlinks, run <code>evacup-mirror export --out ./public --to ./upload</code> and upload <code>./upload</code>, which is a dereferenced copy of the live snapshot without the local <code>mirror-state.json</code>. Do not upload <code>./public</code> or its parent directory. Upload to a new versioned prefix, upload <code>catalog.json</code> last, then switch the public prefix or deployment to it. Clients discover areas at <code>/packs/index.json</code>. A multi-pack catalog must sign the index hash and length in <code>areasIndex</code>.</p>
+  <p>From a source checkout, run <code>npm ci</code> and <code>npm run build</code> at the repository root. Set <code>ROOT_PIN</code> to your trusted root fingerprint. If you installed the executable, you can use <code>evacup-mirror</code> in place of <code>node packages/mirror/dist/cli.js</code>.</p>
+  <pre>node packages/mirror/dist/cli.js sync --upstream https://app.evacup.app/ --out ./public --root-pin "$ROOT_PIN"</pre>
+  <p>Sync verifies the root chain, Trust Directory, revocations and catalog, then publishes a snapshot atomically. It never needs a signing key.</p>
+  <p>Use a dedicated output path with symlink support and the <code>flock</code> utility. Keep <code>public.lock</code>, <code>.public.publication</code> and the live snapshot together. For filesystem hosting, follow the <code>./public</code> symlink and block access to <code>/mirror-state.json</code>.</p>
+  <h2>Export to a static host</h2>
+  <p>For Amazon S3, Cloudflare R2 or GitHub Pages, choose a new destination outside the mirror. Export requires Linux with no-replace rename support and GNU <code>mv</code> with <code>--no-copy -nT</code>.</p>
+  <pre>node packages/mirror/dist/cli.js export --out ./public --to ./upload</pre>
+  <p>Upload only <code>./upload</code>. The export omits local rollback state and rejects nested links. Use a new versioned prefix or branch, upload <code>catalog.json</code> last and switch traffic through your configured origin or deployment.</p>
+  <p>Clients discover areas at <code>/packs/index.json</code>. A multi-pack catalog must sign the index hash and length in <code>areasIndex</code>.</p>
   <p><a href="index.html">Back to the hub</a></p>
 </body>
 </html>
